@@ -1,0 +1,69 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NexusEvent {
+    DeviceFound {
+        device_id: Uuid,
+        name: String,
+        platform: String,
+    },
+    DeviceUpdated {
+        device_id: Uuid,
+        name: String,
+    },
+    DeviceLost {
+        device_id: Uuid,
+    },
+    PairingRequested {
+        device_id: Uuid,
+        name: String,
+        platform: String,
+        fingerprint: String,
+    },
+    PairingCompleted {
+        device_id: Uuid,
+    },
+    PairingRejected {
+        device_id: Uuid,
+    },
+    CapabilityChanged {
+        device_id: Uuid,
+        common: Vec<String>,
+    },
+    TrustChanged {
+        device_id: Uuid,
+        state: String,
+    },
+    TransferRequested {
+        device_id: Uuid,
+        transfer_id: Uuid,
+        name: String,
+        bytes: u64,
+    },
+    TransferStarted {
+        transfer_id: Uuid,
+    },
+    TransferProgress {
+        transfer_id: Uuid,
+        bytes_done: u64,
+        bytes_total: u64,
+        speed_bps: u64,
+        eta_ms: i64,
+    },
+    TransferCompleted {
+        transfer_id: Uuid,
+        sha256: String,
+    },
+    TransferFailed {
+        transfer_id: Uuid,
+        message: String,
+    },
+    TransferCancelled {
+        transfer_id: Uuid,
+    },
+    Error {
+        message: String,
+    },
+}

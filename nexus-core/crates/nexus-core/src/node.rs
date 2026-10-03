@@ -1,0 +1,635 @@
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nexus_discovery::{DiscoveryProvider, LocalNetworkDiscovery};
+use nexus_transport::{TlsMaterial, TlsTransport};
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+use crate::capability::{capability_names, Capability};
+use crate::error::NexusError;
+use crate::events::NexusEvent;
+use crate::features::{self, FeatureStatus};
+use crate::identity::{Identity, IdentityStore};
+use crate::session::{self, Command, Shared};
+use crate::trust::{TrustRecord, TrustStore};
+
+#[derive(Debug, Clone)]
+pub struct NodeConfig {
+    pub data_dir: PathBuf,
+    pub device_name: String,
+    pub save_dir: PathBuf,
+    pub auto_accept_pairing: bool,
+    pub auto_accept_files: bool,
+    pub loopback_only: bool,
+    pub listen_port: u16,
+}
+
+impl NodeConfig {
+    pub fn new(data_dir: impl Into<PathBuf>, device_name: impl Into<String>) -> Self {
+        let data_dir = data_dir.into();
+        let save_dir = data_dir.join("incoming");
+        Self {
+            data_dir,
+            device_name: device_name.into(),
+            save_dir,
+            auto_accept_pairing: false,
+            auto_accept_files: false,
+            loopback_only: true,
+            listen_port: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PeerInfo {
+    pub device_id: Uuid,
+    pub name: String,
+    pub platform: String,
+    pub fingerprint: String,
+    pub capabilities: Vec<String>,
+    pub common: Vec<String>,
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct IdentityInfo {
+    pub device_id: Uuid,
+    pub device_name: String,
+    pub platform: String,
+    pub platform_version: String,
+    pub protocol_version: u8,
+    pub public_key_fingerprint: String,
+    pub capabilities: Vec<String>,
+}
+
+struct Inner {
+    config: NodeConfig,
+    identity: Arc<Identity>,
+    trust: Arc<Mutex<TrustStore>>,
+    trust_path: PathBuf,
+    history: Mutex<Vec<NexusEvent>>,
+    hook: Mutex<Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>>,
+    links: Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>,
+    peers: Arc<Mutex<HashMap<Uuid, PeerInfo>>>,
+    pairing_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
+    file_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
+    port: AtomicU16,
+    auto_pair: AtomicBool,
+    auto_files: AtomicBool,
+    cancel: Arc<AtomicBool>,
+    break_link: Arc<AtomicBool>,
+    active: Arc<Mutex<Option<Uuid>>>,
+    advertised: Arc<Mutex<Vec<Capability>>>,
+    save_dir: Arc<Mutex<PathBuf>>,
+    display_name: Arc<Mutex<String>>,
+    transport: Mutex<Option<Arc<tokio::sync::Mutex<TlsTransport>>>>,
+    discovery: Mutex<Option<LocalNetworkDiscovery>>,
+    accept: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Inner {
+    fn emit(self: &Arc<Self>, event: NexusEvent) {
+        self.history.lock().expect("history").push(event.clone());
+        let hook = self.hook.lock().expect("hook").clone();
+        if let Some(hook) = hook {
+            hook(event);
+        }
+    }
+
+    fn shared(self: &Arc<Self>) -> Arc<Shared> {
+        let inner = Arc::clone(self);
+        Arc::new(Shared {
+            identity: Arc::clone(&self.identity),
+            trust: Arc::clone(&self.trust),
+            trust_path: self.trust_path.clone(),
+            save_dir: Arc::clone(&self.save_dir),
+            display_name: Arc::clone(&self.display_name),
+            auto_accept_pairing: self.auto_pair.load(Ordering::Relaxed),
+            auto_accept_files: self.auto_files.load(Ordering::Relaxed),
+            emit: Arc::new(move |event| inner.emit(event)),
+            pairing_wait: Arc::clone(&self.pairing_wait),
+            file_wait: Arc::clone(&self.file_wait),
+            peers: Arc::clone(&self.peers),
+            cancel: Arc::clone(&self.cancel),
+            break_link: Arc::clone(&self.break_link),
+            active: Arc::clone(&self.active),
+            advertised: Arc::clone(&self.advertised),
+        })
+    }
+}
+
+pub struct NexusNode {
+    runtime: tokio::runtime::Runtime,
+    inner: Arc<Inner>,
+}
+
+impl NexusNode {
+    pub fn open(config: NodeConfig) -> Result<Self, NexusError> {
+        let identity = Arc::new(IdentityStore::load_or_create(&config.data_dir, &config.device_name)?);
+        let trust_path = config.data_dir.join("trust.json");
+        let trust = TrustStore::load(&trust_path)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| NexusError::Io(e.to_string()))?;
+        Ok(Self {
+            runtime,
+            inner: Arc::new(Inner {
+                advertised: Arc::new(Mutex::new(identity.capabilities.clone())),
+                save_dir: Arc::new(Mutex::new(config.save_dir.clone())),
+                display_name: Arc::new(Mutex::new(identity.device_name.clone())),
+                identity,
+                trust: Arc::new(Mutex::new(trust)),
+                trust_path,
+                history: Mutex::new(Vec::new()),
+                hook: Mutex::new(None),
+                links: Mutex::new(HashMap::new()),
+                peers: Arc::new(Mutex::new(HashMap::new())),
+                pairing_wait: Arc::new(Mutex::new(HashMap::new())),
+                file_wait: Arc::new(Mutex::new(HashMap::new())),
+                port: AtomicU16::new(0),
+                auto_pair: AtomicBool::new(config.auto_accept_pairing),
+                auto_files: AtomicBool::new(config.auto_accept_files),
+                cancel: Arc::new(AtomicBool::new(false)),
+                break_link: Arc::new(AtomicBool::new(false)),
+                active: Arc::new(Mutex::new(None)),
+                transport: Mutex::new(None),
+                discovery: Mutex::new(None),
+                accept: Mutex::new(None),
+                config,
+            }),
+        })
+    }
+
+    pub fn start(&self) -> Result<u16, NexusError> {
+        if self.inner.port.load(Ordering::Relaxed) != 0 {
+            return Ok(self.inner.port.load(Ordering::Relaxed));
+        }
+        let host = if self.inner.config.loopback_only { "127.0.0.1" } else { "0.0.0.0" };
+        let addr: SocketAddr = format!("{host}:{}", self.inner.config.listen_port)
+            .parse()
+            .map_err(|e: std::net::AddrParseError| NexusError::InvalidArgument(e.to_string()))?;
+        let material = material_of(&self.inner.identity);
+        let inner = Arc::clone(&self.inner);
+        let port = self.runtime.block_on(async move {
+            let mut transport = TlsTransport::new(material);
+            let port = transport.bind(addr).await.map_err(|e| NexusError::Io(e.to_string()))?;
+            let transport = Arc::new(tokio::sync::Mutex::new(transport));
+            let accept_transport = Arc::clone(&transport);
+            let accept_inner = Arc::clone(&inner);
+            let handle = tokio::spawn(async move {
+                loop {
+                    let accepted = {
+                        let mut guard = accept_transport.lock().await;
+                        guard.accept().await
+                    };
+                    match accepted {
+                        Ok((link, fp)) => {
+                            let shared = accept_inner.shared();
+                            tokio::spawn(session::server_session(link, fp, shared));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            *inner.accept.lock().expect("accept") = Some(handle);
+            *inner.transport.lock().expect("transport") = Some(transport);
+            Ok::<u16, NexusError>(port)
+        })?;
+        self.inner.port.store(port, Ordering::Relaxed);
+        if !self.inner.config.loopback_only {
+            let mut discovery = LocalNetworkDiscovery::new();
+            discovery.start().map_err(|e| NexusError::Io(e.to_string()))?;
+            let id = self.inner.identity.device_id.to_string();
+            let name = self.inner.display_name.lock().expect("name").clone();
+            let caps = capability_names(&self.inner.advertised.lock().expect("caps")).join(",");
+            let fingerprint = self.inner.identity.public_key_fingerprint();
+            let platform = self.inner.identity.platform.as_str();
+            let txt = [
+                ("id", id.as_str()),
+                ("name", name.as_str()),
+                ("caps", caps.as_str()),
+                ("fp", fingerprint.as_str()),
+                ("platform", platform),
+            ];
+            discovery
+                .advertise(&id, port, &txt)
+                .map_err(|e| NexusError::Io(e.to_string()))?;
+            *self.inner.discovery.lock().expect("discovery") = Some(discovery);
+        }
+        Ok(port)
+    }
+
+    pub fn stop(&self) {
+        if let Some(handle) = self.inner.accept.lock().expect("accept").take() {
+            handle.abort();
+        }
+        let links: Vec<_> = self.inner.links.lock().expect("links").drain().map(|(_, tx)| tx).collect();
+        for tx in links {
+            let _ = tx.send(Command::Close);
+        }
+        self.inner.port.store(0, Ordering::Relaxed);
+        *self.inner.transport.lock().expect("transport") = None;
+        if let Some(mut discovery) = self.inner.discovery.lock().expect("discovery").take() {
+            let _ = discovery.stop();
+        }
+    }
+
+    pub fn listening_port(&self) -> u16 {
+        self.inner.port.load(Ordering::Relaxed)
+    }
+
+    pub fn connect(&self, host: &str, port: u16) -> Result<Uuid, NexusError> {
+        let addr: SocketAddr = format!("{host}:{port}")
+            .parse()
+            .map_err(|e: std::net::AddrParseError| NexusError::InvalidArgument(e.to_string()))?;
+        let material = material_of(&self.inner.identity);
+        let inner = Arc::clone(&self.inner);
+        let host = host.to_string();
+        self.runtime.block_on(async move {
+            let transport = TlsTransport::new(material);
+            let (link, fp) = transport.connect(addr).await.map_err(|e| NexusError::Io(e.to_string()))?;
+            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+            let (ready_tx, ready_rx) = oneshot::channel();
+            let shared = inner.shared();
+            tokio::spawn(session::client_session(link, fp, shared, cmd_rx, host, port, ready_tx));
+            let id = ready_rx.await.map_err(|_| NexusError::Io("session ended".into()))??;
+            inner.links.lock().expect("links").insert(id, cmd_tx);
+            Ok(id)
+        })
+    }
+
+    pub fn send_file(&self, peer: Uuid, path: &Path) -> Result<String, NexusError> {
+        let tx = self
+            .inner
+            .links
+            .lock()
+            .expect("links")
+            .get(&peer)
+            .cloned()
+            .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
+        let (ack_tx, ack_rx) = oneshot::channel();
+        tx.send(Command::SendFile {
+            path: path.to_path_buf(),
+            ack: ack_tx,
+        })
+        .map_err(|_| NexusError::Io("session closed".into()))?;
+        self.runtime
+            .block_on(ack_rx)
+            .map_err(|_| NexusError::Io("session closed".into()))?
+    }
+
+    pub fn ping(&self, peer: Uuid) -> Result<(), NexusError> {
+        let tx = self
+            .inner
+            .links
+            .lock()
+            .expect("links")
+            .get(&peer)
+            .cloned()
+            .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
+        let (ack_tx, ack_rx) = oneshot::channel();
+        tx.send(Command::Ping { ack: ack_tx }).map_err(|_| NexusError::Io("session closed".into()))?;
+        self.runtime.block_on(ack_rx).map_err(|_| NexusError::Io("session closed".into()))?
+    }
+
+    pub fn set_auto_accept_pairing(&self, value: bool) {
+        self.inner.auto_pair.store(value, Ordering::Relaxed);
+    }
+
+    pub fn cancel(&self) {
+        self.inner.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn arm_link_break(&self) {
+        self.inner.break_link.store(true, Ordering::Relaxed);
+    }
+
+    pub fn identity(&self) -> IdentityInfo {
+        let id = &self.inner.identity;
+        IdentityInfo {
+            device_id: id.device_id,
+            device_name: self.inner.display_name.lock().expect("name").clone(),
+            platform: id.platform.as_str().into(),
+            platform_version: id.platform_version.clone(),
+            protocol_version: id.protocol_version,
+            public_key_fingerprint: id.public_key_fingerprint(),
+            capabilities: capability_names(&self.inner.advertised.lock().expect("caps")),
+        }
+    }
+
+    pub fn set_capabilities(&self, capabilities: Vec<Capability>) {
+        *self.inner.advertised.lock().expect("caps") = capabilities;
+    }
+
+    pub fn trusted(&self) -> Vec<TrustRecord> {
+        self.inner.trust.lock().expect("trust").list()
+    }
+
+    pub fn remove_trust(&self, device_id: Uuid) -> Result<(), NexusError> {
+        let mut trust = self.inner.trust.lock().expect("trust");
+        trust.remove(device_id);
+        trust.save(&self.inner.trust_path)
+    }
+
+    pub fn block(&self, device_id: Uuid) -> Result<(), NexusError> {
+        let fingerprint = self
+            .inner
+            .peers
+            .lock()
+            .expect("peers")
+            .get(&device_id)
+            .map(|p| p.fingerprint.clone())
+            .unwrap_or_default();
+        let name = self
+            .inner
+            .peers
+            .lock()
+            .expect("peers")
+            .get(&device_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let mut trust = self.inner.trust.lock().expect("trust");
+        trust.block(device_id, fingerprint, name);
+        trust.save(&self.inner.trust_path)?;
+        drop(trust);
+        self.inner.emit(NexusEvent::TrustChanged {
+            device_id,
+            state: "blocked".into(),
+        });
+        Ok(())
+    }
+
+    pub fn decide_pairing(&self, device_id: Uuid, accept: bool) -> Result<(), NexusError> {
+        let tx = self
+            .inner
+            .pairing_wait
+            .lock()
+            .expect("pair")
+            .remove(&device_id)
+            .ok_or_else(|| NexusError::InvalidArgument("no pairing is waiting".into()))?;
+        tx.send(accept).map_err(|_| NexusError::Io("pairing waiter is gone".into()))
+    }
+
+    pub fn decide_transfer(&self, transfer_id: Uuid, accept: bool) -> Result<(), NexusError> {
+        let tx = self
+            .inner
+            .file_wait
+            .lock()
+            .expect("files")
+            .remove(&transfer_id)
+            .ok_or_else(|| NexusError::InvalidArgument("no transfer is waiting".into()))?;
+        tx.send(accept).map_err(|_| NexusError::Io("transfer waiter is gone".into()))
+    }
+
+    pub fn peers(&self) -> Vec<PeerInfo> {
+        self.inner.peers.lock().expect("peers").values().cloned().collect()
+    }
+
+    pub fn events(&self) -> Vec<NexusEvent> {
+        self.inner.history.lock().expect("history").clone()
+    }
+
+    pub fn set_event_hook(&self, hook: Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>) {
+        *self.inner.hook.lock().expect("hook") = hook;
+    }
+
+    pub fn capabilities(&self) -> Vec<String> {
+        capability_names(&self.inner.advertised.lock().expect("caps"))
+    }
+
+    pub fn features(&self, device_id: Uuid) -> Result<Vec<String>, NexusError> {
+        self.inner
+            .peers
+            .lock()
+            .expect("peers")
+            .get(&device_id)
+            .map(|peer| peer.common.clone())
+            .ok_or_else(|| NexusError::InvalidArgument("unknown device".into()))
+    }
+
+    pub fn invoke_feature(&self, name: &str) -> Result<(), NexusError> {
+        features::invoke_stub(name)
+    }
+
+    pub fn feature_status(&self, name: &str) -> Option<FeatureStatus> {
+        features::feature_catalog().into_iter().find(|(n, _, _)| *n == name).map(|(_, status, _)| status)
+    }
+
+    pub fn rename(&self, name: &str) -> Result<(), NexusError> {
+        let trimmed = name.trim();
+        IdentityStore::update_device_name(&self.inner.config.data_dir, trimmed)?;
+        *self.inner.display_name.lock().expect("name") = trimmed.to_string();
+        Ok(())
+    }
+
+    pub fn set_save_dir(&self, path: PathBuf) {
+        *self.inner.save_dir.lock().expect("save") = path;
+    }
+
+    pub fn trust_label(&self, device_id: Uuid, fingerprint: &str) -> String {
+        if fingerprint.is_empty() {
+            return "unknown".into();
+        }
+        match self.inner.trust.lock().expect("trust").evaluate(device_id, fingerprint) {
+            crate::trust::TrustDecision::Trusted => "trusted".into(),
+            crate::trust::TrustDecision::Blocked => "blocked".into(),
+            crate::trust::TrustDecision::Unknown => "unknown".into(),
+        }
+    }
+
+    pub fn discover(&self) -> Result<Vec<PeerInfo>, NexusError> {
+        let myself = self.inner.identity.device_id;
+        let mut found = self.peers();
+        if let Some(discovery) = self.inner.discovery.lock().expect("discovery").as_mut() {
+            let peers = discovery.poll().map_err(|e| NexusError::Io(e.to_string()))?;
+            for peer in peers {
+                if found.iter().any(|item| item.device_id == peer.device_id) {
+                    continue;
+                }
+                found.push(PeerInfo {
+                    device_id: peer.device_id,
+                    name: peer.name,
+                    platform: peer.platform,
+                    fingerprint: peer.fingerprint,
+                    capabilities: peer.capabilities,
+                    common: Vec::new(),
+                    host: peer.host,
+                    port: peer.port,
+                });
+            }
+        }
+        found.retain(|peer| peer.device_id != myself);
+        Ok(found)
+    }
+
+    pub fn wait_for(&self, timeout: Duration, mut pred: impl FnMut(&NexusEvent) -> bool) -> Result<NexusEvent, NexusError> {
+        let start = Instant::now();
+        let mut seen = 0usize;
+        loop {
+            let history = self.inner.history.lock().expect("history");
+            if let Some(event) = history.iter().skip(seen).find(|event| pred(event)) {
+                return Ok(event.clone());
+            }
+            seen = history.len();
+            drop(history);
+            if start.elapsed() > timeout {
+                return Err(NexusError::Timeout);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for NexusNode {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn material_of(identity: &Identity) -> TlsMaterial {
+    TlsMaterial {
+        cert_der: identity.certificate_der.clone(),
+        key_pkcs8: identity.key_pkcs8.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::NexusEvent;
+    use std::sync::mpsc;
+
+    fn temp_node(name: &str, auto: bool) -> NexusNode {
+        let dir = std::env::temp_dir().join(format!("nexus-node-{}-{}", name, Uuid::new_v4()));
+        let mut config = NodeConfig::new(&dir, name);
+        config.auto_accept_pairing = auto;
+        config.auto_accept_files = auto;
+        config.save_dir = dir.join("in");
+        NexusNode::open(config).unwrap()
+    }
+
+    #[test]
+    fn two_nodes_transfer_and_reconnect() {
+        let server = temp_node("server", true);
+        let port = server.start().unwrap();
+        let client = temp_node("client", true);
+        client.start().unwrap();
+        let id = client.connect("127.0.0.1", port).unwrap();
+        assert!(client.ping(id).is_ok());
+        let common = client.features(id).unwrap();
+        assert_eq!(common, vec!["file-transfer".to_string()]);
+        let file = client.inner.config.data_dir.join("note.txt");
+        std::fs::write(&file, b"nexus-payload").unwrap();
+        let hash = client.send_file(id, &file).unwrap();
+        let saved = server.inner.config.save_dir.join("note.txt");
+        let bytes = std::fs::read(&saved).unwrap();
+        assert_eq!(bytes, b"nexus-payload");
+        assert_eq!(hash, nexus_transfer::sha256_hex(&bytes));
+        assert!(server.events().iter().any(|e| matches!(e, NexusEvent::DeviceFound { .. })));
+        assert!(client.events().iter().any(|e| matches!(e, NexusEvent::TransferProgress { .. })));
+        assert!(server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
+        server.set_auto_accept_pairing(false);
+        client.stop();
+        let again = client.connect("127.0.0.1", port).unwrap();
+        let second = client.inner.config.data_dir.join("note2.txt");
+        std::fs::write(&second, b"again").unwrap();
+        client.send_file(again, &second).unwrap();
+        assert_eq!(std::fs::read(server.inner.config.save_dir.join("note2.txt")).unwrap(), b"again");
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn cancel_removes_the_partial_file() {
+        let server = temp_node("recv", true);
+        let port = server.start().unwrap();
+        let client = temp_node("send", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("blob.bin");
+        std::fs::write(&file, vec![7u8; 32]).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let flag = Arc::clone(&client.inner.cancel);
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if matches!(event, NexusEvent::TransferProgress { .. }) {
+                flag.store(true, Ordering::Relaxed);
+                let _ = tx.send(());
+            }
+        })));
+        let err = client.send_file(id, &file).unwrap_err();
+        assert_eq!(err, NexusError::Cancelled);
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+        let left = std::fs::read_dir(&server.inner.config.save_dir).map(|rd| rd.count()).unwrap_or(0);
+        assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn dropped_link_deletes_the_partial() {
+        let server = temp_node("drop-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("drop-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("blob.bin");
+        std::fs::write(&file, vec![3u8; 80]).unwrap();
+        client.arm_link_break();
+        let err = client.send_file(id, &file).unwrap_err();
+        assert!(matches!(err, NexusError::Io(_)));
+        server
+            .wait_for(Duration::from_secs(2), |event| matches!(event, NexusEvent::TransferFailed { .. }))
+            .unwrap();
+        let left = std::fs::read_dir(&server.inner.config.save_dir).map(|rd| rd.count()).unwrap_or(0);
+        assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn unequal_capabilities_intersect() {
+        let server = temp_node("cap-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("cap-c", true);
+        client.set_capabilities(vec![Capability::Clipboard]);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        assert!(client.features(id).unwrap().is_empty());
+        let file = client.inner.config.data_dir.join("x.bin");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(client.send_file(id, &file).unwrap_err(), NexusError::Unsupported);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn manual_pairing_waits_for_a_decision() {
+        let server = temp_node("ask", false);
+        let port = server.start().unwrap();
+        let client = temp_node("guest", true);
+        let server_hook = server.inner.pairing_wait.clone();
+        let (tx, rx) = mpsc::channel();
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingRequested { device_id, .. } = event {
+                let _ = tx.send(device_id);
+                let _ = server_hook;
+            }
+        })));
+        let handle = thread::spawn(move || {
+            let id = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            server.decide_pairing(id, true).unwrap();
+            server
+        });
+        let client_id = client.connect("127.0.0.1", port).unwrap();
+        let server = handle.join().unwrap();
+        assert!(server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
+        let _ = client_id;
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+}

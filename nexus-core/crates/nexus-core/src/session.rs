@@ -1,0 +1,737 @@
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use nexus_protocol::{
+    canonical_hello, canonical_pair_request, canonical_pair_response, decode_message, encode_message, fingerprint,
+    random_bytes, sign_p256, verify_p256, CapabilitiesBody, ErrorBody, FileChunk, FileMetadataBody,
+    FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
+    ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
+};
+use nexus_transfer::{hash_file, partial_path, sanitize_filename, unique_path, ChunkWriter, CHUNK, MAX_FILES};
+use nexus_transport::{read_frame, TlsLink, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+use crate::capability::{bits_of_names, capability_names, intersection, Capability};
+use crate::error::NexusError;
+use crate::events::NexusEvent;
+use crate::identity::Identity;
+use crate::node::PeerInfo;
+use crate::trust::{TrustDecision, TrustStore};
+
+const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
+
+pub struct Shared {
+    pub identity: Arc<Identity>,
+    pub trust: Arc<Mutex<TrustStore>>,
+    pub trust_path: PathBuf,
+    pub save_dir: Arc<Mutex<PathBuf>>,
+    pub display_name: Arc<Mutex<String>>,
+    pub auto_accept_pairing: bool,
+    pub auto_accept_files: bool,
+    pub emit: Arc<dyn Fn(NexusEvent) + Send + Sync>,
+    pub pairing_wait: Arc<Mutex<std::collections::HashMap<Uuid, oneshot::Sender<bool>>>>,
+    pub file_wait: Arc<Mutex<std::collections::HashMap<Uuid, oneshot::Sender<bool>>>>,
+    pub peers: Arc<Mutex<std::collections::HashMap<Uuid, PeerInfo>>>,
+    pub cancel: Arc<AtomicBool>,
+    pub break_link: Arc<AtomicBool>,
+    pub active: Arc<Mutex<Option<Uuid>>>,
+    pub advertised: Arc<Mutex<Vec<Capability>>>,
+}
+
+pub enum Command {
+    SendFile {
+        path: PathBuf,
+        ack: oneshot::Sender<Result<String, NexusError>>,
+    },
+    Ping {
+        ack: oneshot::Sender<Result<(), NexusError>>,
+    },
+    Close,
+}
+
+struct VerifiedPeer {
+    info: PeerInfo,
+    public_key: PublicKeyBytes,
+}
+
+pub async fn client_session(
+    mut link: TlsLink,
+    tls_fp: [u8; 32],
+    shared: Arc<Shared>,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    host: String,
+    port: u16,
+    ready: oneshot::Sender<Result<Uuid, NexusError>>,
+) {
+    let peer = match handshake(&mut link, tls_fp, &shared, true).await {
+        Ok(peer) => peer,
+        Err(err) => {
+            (shared.emit)(NexusEvent::Error { message: err.to_string() });
+            let _ = ready.send(Err(err));
+            return;
+        }
+    };
+    remember(&shared, &peer, &host, port);
+    let _ = ready.send(Ok(peer.info.device_id));
+    loop {
+        tokio::select! {
+            command = commands.recv() => {
+                match command {
+                    Some(Command::SendFile { path, ack }) => {
+                        let result = send_files(&mut link, &shared, &peer, &path).await;
+                        let broken = matches!(&result, Err(NexusError::Io(message)) if message.contains("connection closed"));
+                        let _ = ack.send(result);
+                        if broken {
+                            break;
+                        }
+                    }
+                    Some(Command::Ping { ack }) => {
+                        let result = ping(&mut link).await;
+                        let _ = ack.send(result);
+                    }
+                    Some(Command::Close) | None => break,
+                }
+            }
+            incoming = recv_idle(&mut link) => {
+                match incoming {
+                    Ok(message) => {
+                        if handle_server_message(&mut link, &shared, &peer, message).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+    shared.peers.lock().expect("peers").remove(&peer.info.device_id);
+    (shared.emit)(NexusEvent::DeviceLost { device_id: peer.info.device_id });
+}
+
+pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Shared>) {
+    let peer = match handshake(&mut link, tls_fp, &shared, false).await {
+        Ok(peer) => peer,
+        Err(err) => {
+            (shared.emit)(NexusEvent::Error { message: err.to_string() });
+            return;
+        }
+    };
+    remember(&shared, &peer, "incoming", 0);
+    loop {
+        match recv(&mut link).await {
+            Ok(message) => {
+                if handle_server_message(&mut link, &shared, &peer, message).await.is_err() {
+                    break;
+                }
+            }
+            Err(err) => {
+                (shared.emit)(NexusEvent::Error { message: err.to_string() });
+                break;
+            }
+        }
+    }
+    shared.peers.lock().expect("peers").remove(&peer.info.device_id);
+    (shared.emit)(NexusEvent::DeviceLost { device_id: peer.info.device_id });
+}
+
+fn remember(shared: &Shared, peer: &VerifiedPeer, host: &str, port: u16) {
+    let mut info = peer.info.clone();
+    info.host = host.to_string();
+    info.port = port;
+    shared.peers.lock().expect("peers").insert(info.device_id, info);
+}
+
+async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool) -> Result<VerifiedPeer, NexusError> {
+    let peer = if client {
+        send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
+        let remote = expect_hello(link, tls_fp).await?;
+        send_msg(link, ProtocolMessage::Capabilities(capabilities(shared))).await?;
+        let remote_caps = expect_capabilities(link, remote.info.device_id).await?;
+        finish_peer(shared, remote, remote_caps)
+    } else {
+        let remote = expect_hello(link, tls_fp).await?;
+        send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
+        let remote_caps = expect_capabilities(link, remote.info.device_id).await?;
+        send_msg(link, ProtocolMessage::Capabilities(capabilities(shared))).await?;
+        finish_peer(shared, remote, remote_caps)
+    };
+    (shared.emit)(NexusEvent::DeviceFound {
+        device_id: peer.info.device_id,
+        name: peer.info.name.clone(),
+        platform: peer.info.platform.clone(),
+    });
+    (shared.emit)(NexusEvent::CapabilityChanged {
+        device_id: peer.info.device_id,
+        common: peer.info.common.clone(),
+    });
+    let accepted = decide_pair(link, shared, &peer, client).await?;
+    if !accepted {
+        (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
+        return Err(NexusError::Rejected);
+    }
+    (shared.emit)(NexusEvent::PairingCompleted { device_id: peer.info.device_id });
+    Ok(peer)
+}
+
+fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>) -> VerifiedPeer {
+    let local = capability_names(&shared.advertised.lock().expect("caps"));
+    peer.info.capabilities = remote_caps.clone();
+    peer.info.common = intersection(&local, &remote_caps);
+    peer
+}
+
+async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, client: bool) -> Result<bool, NexusError> {
+    if client {
+        let nonce: [u8; 16] = random_bytes();
+        {
+            let mut trust = shared.trust.lock().expect("trust");
+            trust.remember_nonce(&hex::encode(nonce))?;
+        }
+        let message = canonical_pair_request(shared.identity.device_id, &nonce);
+        let signature = sign_p256(&shared.identity.signing, &message);
+        send_msg(
+            link,
+            ProtocolMessage::PairRequest(PairRequestBody {
+                device_id: shared.identity.device_id,
+                nonce: b64(&nonce),
+                signature: b64(&signature),
+            }),
+        )
+        .await?;
+        let ProtocolMessage::PairResponse(body) = recv_handshake(link).await? else {
+            return Err(NexusError::Protocol("expected pair response".into()));
+        };
+        verify_pair_response(&peer.public_key, &body, &nonce)?;
+        if body.accepted {
+            store_trust(shared, peer);
+        }
+        return Ok(body.accepted);
+    }
+
+    let ProtocolMessage::PairRequest(body) = recv_handshake(link).await? else {
+        return Err(NexusError::Protocol("expected pair request".into()));
+    };
+    if body.device_id != peer.info.device_id {
+        return Err(NexusError::Protocol("pair device mismatch".into()));
+    }
+    let nonce = decode_array::<16>(&body.nonce)?;
+    let signature = decode_array::<64>(&body.signature)?;
+    verify_p256(&peer.public_key, &canonical_pair_request(body.device_id, &nonce), &signature)
+        .map_err(|e| NexusError::Protocol(e.to_string()))?;
+    {
+        let mut trust = shared.trust.lock().expect("trust");
+        trust.remember_nonce(&body.nonce)?;
+    }
+    let decision = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint);
+    let accepted = match decision {
+        TrustDecision::Blocked => false,
+        TrustDecision::Trusted => true,
+        TrustDecision::Unknown if shared.auto_accept_pairing => true,
+        TrustDecision::Unknown => {
+            let (tx, rx) = oneshot::channel();
+            shared.pairing_wait.lock().expect("pair").insert(peer.info.device_id, tx);
+            (shared.emit)(NexusEvent::PairingRequested {
+                device_id: peer.info.device_id,
+                name: peer.info.name.clone(),
+                platform: peer.info.platform.clone(),
+                fingerprint: peer.info.fingerprint.clone(),
+            });
+            match tokio::time::timeout(PAIR_TIMEOUT, rx).await {
+                Ok(Ok(value)) => value,
+                _ => false,
+            }
+        }
+    };
+    let message = canonical_pair_response(shared.identity.device_id, accepted, &nonce);
+    let signature = sign_p256(&shared.identity.signing, &message);
+    send_msg(
+        link,
+        ProtocolMessage::PairResponse(PairResponseBody {
+            device_id: shared.identity.device_id,
+            accepted,
+            nonce: body.nonce,
+            signature: b64(&signature),
+        }),
+    )
+    .await?;
+    if accepted {
+        store_trust(shared, peer);
+    }
+    Ok(accepted)
+}
+
+fn store_trust(shared: &Shared, peer: &VerifiedPeer) {
+    let mut trust = shared.trust.lock().expect("trust");
+    trust.trust(peer.info.device_id, peer.info.fingerprint.clone(), peer.info.name.clone());
+    let _ = trust.save(&shared.trust_path);
+    drop(trust);
+    (shared.emit)(NexusEvent::TrustChanged {
+        device_id: peer.info.device_id,
+        state: "trusted".into(),
+    });
+}
+
+fn hello(shared: &Shared) -> Result<HelloBody, NexusError> {
+    let identity = &shared.identity;
+    let nonce: [u8; 16] = random_bytes();
+    let names = capability_names(&shared.advertised.lock().expect("caps"));
+    let bits = bits_of_names(&names);
+    let display_name = shared.display_name.lock().expect("name").clone();
+    let message = canonical_hello(
+        identity.device_id,
+        &display_name,
+        identity.platform as u8,
+        identity.protocol_version,
+        bits,
+        &identity.public_key,
+        &nonce,
+        &identity.cert_fingerprint,
+    )
+    .map_err(|e| NexusError::Protocol(e.to_string()))?;
+    let signature = sign_p256(&identity.signing, &message);
+    Ok(HelloBody {
+        device_id: identity.device_id,
+        device_name: display_name,
+        platform: identity.platform.as_str().into(),
+        platform_version: identity.platform_version.clone(),
+        protocol_version: identity.protocol_version,
+        capabilities: names,
+        public_key: b64(&identity.public_key),
+        nonce: b64(&nonce),
+        certificate_fingerprint: hex::encode(identity.cert_fingerprint),
+        signature: b64(&signature),
+    })
+}
+
+fn capabilities(shared: &Shared) -> CapabilitiesBody {
+    CapabilitiesBody {
+        device_id: shared.identity.device_id,
+        capabilities: capability_names(&shared.advertised.lock().expect("caps")),
+    }
+}
+
+async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPeer, NexusError> {
+    let ProtocolMessage::Hello(body) = recv_handshake(link).await? else {
+        return Err(NexusError::Protocol("expected hello".into()));
+    };
+    if body.protocol_version != PROTOCOL_VERSION {
+        return Err(NexusError::Protocol("protocol version".into()));
+    }
+    let public_key = decode_array::<65>(&body.public_key)?;
+    let nonce = decode_array::<16>(&body.nonce)?;
+    let signature = decode_array::<64>(&body.signature)?;
+    let cert_fp = decode_hex32(&body.certificate_fingerprint)?;
+    if cert_fp != tls_fp {
+        return Err(NexusError::Protocol("certificate fingerprint mismatch".into()));
+    }
+    let platform = crate::identity::Platform::parse(&body.platform);
+    let bits = bits_of_names(&body.capabilities);
+    let message = canonical_hello(
+        body.device_id,
+        &body.device_name,
+        platform as u8,
+        body.protocol_version,
+        bits,
+        &public_key,
+        &nonce,
+        &cert_fp,
+    )
+    .map_err(|e| NexusError::Protocol(e.to_string()))?;
+    verify_p256(&public_key, &message, &signature).map_err(|e| NexusError::Protocol(e.to_string()))?;
+    let fp = hex::encode(fingerprint(&public_key));
+    Ok(VerifiedPeer {
+        info: PeerInfo {
+            device_id: body.device_id,
+            name: body.device_name,
+            platform: body.platform,
+            fingerprint: fp,
+            capabilities: body.capabilities,
+            common: Vec::new(),
+            host: String::new(),
+            port: 0,
+        },
+        public_key,
+    })
+}
+
+async fn expect_capabilities(link: &mut TlsLink, device_id: Uuid) -> Result<Vec<String>, NexusError> {
+    let ProtocolMessage::Capabilities(body) = recv_handshake(link).await? else {
+        return Err(NexusError::Protocol("expected capabilities".into()));
+    };
+    if body.device_id != device_id {
+        return Err(NexusError::Protocol("capabilities device mismatch".into()));
+    }
+    Ok(body.capabilities)
+}
+
+fn verify_pair_response(public_key: &PublicKeyBytes, body: &PairResponseBody, nonce: &[u8; 16]) -> Result<(), NexusError> {
+    if decode_array::<16>(&body.nonce)? != *nonce {
+        return Err(NexusError::Protocol("pair nonce mismatch".into()));
+    }
+    let signature = decode_array::<64>(&body.signature)?;
+    let message = canonical_pair_response(body.device_id, body.accepted, nonce);
+    verify_p256(public_key, &message, &signature).map_err(|e| NexusError::Protocol(e.to_string()))
+}
+
+async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
+    match message {
+        ProtocolMessage::Ping(body) => send_msg(link, ProtocolMessage::Pong(body)).await,
+        ProtocolMessage::FileTransferRequest(body) => receive_files(link, shared, peer, body).await,
+        ProtocolMessage::TrustRevoke(_) => {
+            shared.trust.lock().expect("trust").remove(peer.info.device_id);
+            let _ = shared.trust.lock().expect("trust").save(&shared.trust_path);
+            Ok(())
+        }
+        ProtocolMessage::Error(body) => Err(NexusError::Protocol(body.message)),
+        other => Err(NexusError::Protocol(format!("unexpected {}", other.message_type()))),
+    }
+}
+
+async fn ping(link: &mut TlsLink) -> Result<(), NexusError> {
+    let nonce = b64(&random_bytes::<16>());
+    send_msg(link, ProtocolMessage::Ping(PingBody { nonce: nonce.clone() })).await?;
+    match recv(link).await? {
+        ProtocolMessage::Pong(body) if body.nonce == nonce => Ok(()),
+        _ => Err(NexusError::Protocol("pong mismatch".into())),
+    }
+}
+
+async fn send_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<String, NexusError> {
+    if !peer.info.common.iter().any(|c| c == "file-transfer") {
+        return Err(NexusError::Unsupported);
+    }
+    let (size, hash) = hash_file(path).map_err(|e| NexusError::Io(e.to_string()))?;
+    if size > MAX_FILE_BYTES {
+        return Err(NexusError::InvalidArgument("file is too large".into()));
+    }
+    let transfer_id = Uuid::new_v4();
+    {
+        let mut active = shared.active.lock().expect("active");
+        if active.is_some() {
+            return Err(NexusError::InvalidArgument("a transfer is already active".into()));
+        }
+        *active = Some(transfer_id);
+    }
+    shared.cancel.store(false, Ordering::Relaxed);
+    let result = send_one(link, shared, path, transfer_id, size, &hash).await;
+    *shared.active.lock().expect("active") = None;
+    result
+}
+
+async fn send_one(link: &mut TlsLink, shared: &Shared, path: &Path, transfer_id: Uuid, size: u64, hash: &str) -> Result<String, NexusError> {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+    send_msg(
+        link,
+        ProtocolMessage::FileTransferRequest(FileTransferRequestBody {
+            transfer_id,
+            file_count: 1,
+            total_bytes: size,
+        }),
+    )
+    .await?;
+    send_msg(
+        link,
+        ProtocolMessage::FileMetadata(FileMetadataBody {
+            transfer_id,
+            file_index: 0,
+            filename: name.to_string(),
+            size,
+            mime_type: "application/octet-stream".into(),
+            sha256: hash.to_string(),
+        }),
+    )
+    .await?;
+    match recv(link).await? {
+        ProtocolMessage::FileTransferAccept(_) => {}
+        ProtocolMessage::FileTransferReject(_) => return Err(NexusError::Rejected),
+        _ => return Err(NexusError::Protocol("expected accept".into())),
+    }
+    (shared.emit)(NexusEvent::TransferStarted { transfer_id });
+    let pace = std::time::Instant::now();
+    let mut file = File::open(path).map_err(|e| NexusError::Io(e.to_string()))?;
+    let mut offset = 0u64;
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        if shared.break_link.swap(false, Ordering::Relaxed) {
+            return Err(NexusError::Io("connection closed".into()));
+        }
+        if shared.cancel.load(Ordering::Relaxed) {
+            send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: hash.into() })).await?;
+            let _ = recv(link).await;
+            (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
+            return Err(NexusError::Cancelled);
+        }
+        let n = file.read(&mut buf).map_err(|e| NexusError::Io(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        send_msg(
+            link,
+            ProtocolMessage::FileChunk(FileChunk {
+                transfer_id,
+                file_index: 0,
+                offset,
+                data: buf[..n].to_vec(),
+            }),
+        )
+        .await?;
+        offset += n as u64;
+        let (speed_bps, eta_ms) = pace_of(pace, offset, size);
+        (shared.emit)(NexusEvent::TransferProgress {
+            transfer_id,
+            bytes_done: offset,
+            bytes_total: size,
+            speed_bps,
+            eta_ms,
+        });
+        if shared.cancel.load(Ordering::Relaxed) {
+            send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: hash.into() })).await?;
+            let _ = recv(link).await;
+            (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
+            return Err(NexusError::Cancelled);
+        }
+        if shared.break_link.swap(false, Ordering::Relaxed) {
+            return Err(NexusError::Io("connection closed".into()));
+        }
+    }
+    send_msg(
+        link,
+        ProtocolMessage::FileTransferComplete(FileTransferCompleteBody {
+            transfer_id,
+            sha256: hash.to_string(),
+        }),
+    )
+    .await?;
+    match recv(link).await? {
+        ProtocolMessage::FileTransferComplete(body) if body.sha256.eq_ignore_ascii_case(hash) => {
+            (shared.emit)(NexusEvent::TransferCompleted {
+                transfer_id,
+                sha256: hash.to_string(),
+            });
+            Ok(hash.to_string())
+        }
+        ProtocolMessage::Error(body) => {
+            (shared.emit)(NexusEvent::TransferFailed { transfer_id, message: body.message.clone() });
+            Err(NexusError::Protocol(body.message))
+        }
+        _ => Err(NexusError::Protocol("expected complete".into())),
+    }
+}
+
+async fn receive_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, request: FileTransferRequestBody) -> Result<(), NexusError> {
+    if !peer.info.common.iter().any(|c| c == "file-transfer") {
+        send_msg(
+            link,
+            ProtocolMessage::FileTransferReject(ErrorBody {
+                code: "unsupported".into(),
+                message: "file transfer is not in the common set".into(),
+            }),
+        )
+        .await?;
+        return Ok(());
+    }
+    if request.file_count == 0 || request.file_count > MAX_FILES || request.total_bytes > MAX_FILE_BYTES {
+        return Err(NexusError::InvalidArgument("transfer limits".into()));
+    }
+    {
+        let mut active = shared.active.lock().expect("active");
+        if active.is_some() {
+            return Err(NexusError::InvalidArgument("a transfer is already active".into()));
+        }
+        *active = Some(request.transfer_id);
+    }
+    let result = receive_one(link, shared, request, peer.info.device_id).await;
+    *shared.active.lock().expect("active") = None;
+    result
+}
+
+async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferRequestBody, peer_id: Uuid) -> Result<(), NexusError> {
+    let mut metas = Vec::new();
+    for _ in 0..request.file_count {
+        match recv(link).await? {
+            ProtocolMessage::FileMetadata(body) if body.transfer_id == request.transfer_id => metas.push(body),
+            _ => return Err(NexusError::Protocol("expected metadata".into())),
+        }
+    }
+    let label = metas.first().map(|m| m.filename.clone()).unwrap_or_default();
+    (shared.emit)(NexusEvent::TransferRequested {
+        device_id: peer_id,
+        transfer_id: request.transfer_id,
+        name: label,
+        bytes: request.total_bytes,
+    });
+    let accept = if shared.auto_accept_files {
+        true
+    } else {
+        let (tx, rx) = oneshot::channel();
+        shared.file_wait.lock().expect("files").insert(request.transfer_id, tx);
+        match tokio::time::timeout(Duration::from_secs(120), rx).await {
+            Ok(Ok(value)) => value,
+            _ => false,
+        }
+    };
+    if !accept {
+        send_msg(
+            link,
+            ProtocolMessage::FileTransferReject(ErrorBody {
+                code: "rejected".into(),
+                message: "transfer rejected".into(),
+            }),
+        )
+        .await?;
+        return Ok(());
+    }
+    send_msg(
+        link,
+        ProtocolMessage::FileTransferAccept(FileTransferCompleteBody {
+            transfer_id: request.transfer_id,
+            sha256: metas.first().map(|m| m.sha256.clone()).unwrap_or_default(),
+        }),
+    )
+    .await?;
+    (shared.emit)(NexusEvent::TransferStarted { transfer_id: request.transfer_id });
+    let save_dir = shared.save_dir.lock().expect("save").clone();
+    let pace = std::time::Instant::now();
+    fs::create_dir_all(&save_dir).map_err(|e| NexusError::Io(e.to_string()))?;
+    let mut partials = Vec::new();
+    let mut writers = Vec::new();
+    for meta in &metas {
+        let partial = partial_path(&save_dir, request.transfer_id, meta.file_index);
+        writers.push(ChunkWriter::create(&partial, meta.size).map_err(|e| NexusError::Io(e.to_string()))?);
+        partials.push(partial);
+    }
+    let outcome = async {
+        loop {
+            match recv(link).await? {
+                ProtocolMessage::FileChunk(chunk) => {
+                    let writer = writers.get_mut(chunk.file_index as usize).ok_or_else(|| NexusError::Protocol("bad file index".into()))?;
+                    writer.write(chunk.offset, &chunk.data).map_err(|e| NexusError::Io(e.to_string()))?;
+                    let done = writers.iter().map(|w| w.written).sum();
+                    let (speed_bps, eta_ms) = pace_of(pace, done, request.total_bytes);
+                    (shared.emit)(NexusEvent::TransferProgress {
+                        transfer_id: request.transfer_id,
+                        bytes_done: done,
+                        bytes_total: request.total_bytes,
+                        speed_bps,
+                        eta_ms,
+                    });
+                }
+                ProtocolMessage::FileTransferComplete(body) => {
+                    if metas.len() != 1 {
+                        return Err(NexusError::Protocol("multi-file complete".into()));
+                    }
+                    let hex = writers
+                        .pop()
+                        .unwrap()
+                        .finish(&metas[0].sha256)
+                        .map_err(|_| NexusError::HashMismatch)?;
+                    if !body.sha256.eq_ignore_ascii_case(&hex) {
+                        return Err(NexusError::HashMismatch);
+                    }
+                    let dest = sanitize_filename(&metas[0].filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+                    let dest = unique_path(dest);
+                    fs::rename(&partials[0], &dest).map_err(|e| NexusError::Io(e.to_string()))?;
+                    partials.clear();
+                    send_msg(
+                        link,
+                        ProtocolMessage::FileTransferComplete(FileTransferCompleteBody {
+                            transfer_id: request.transfer_id,
+                            sha256: hex.clone(),
+                        }),
+                    )
+                    .await?;
+                    (shared.emit)(NexusEvent::TransferCompleted {
+                        transfer_id: request.transfer_id,
+                        sha256: hex,
+                    });
+                    return Ok(());
+                }
+                ProtocolMessage::FileTransferCancel(_) => {
+                    send_msg(
+                        link,
+                        ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
+                            transfer_id: request.transfer_id,
+                            sha256: String::new(),
+                        }),
+                    )
+                    .await?;
+                    (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
+                    return Err(NexusError::Cancelled);
+                }
+                _ => return Err(NexusError::Protocol("unexpected transfer frame".into())),
+            }
+        }
+    }
+    .await;
+    if outcome.is_err() {
+        for path in &partials {
+            let _ = fs::remove_file(path);
+        }
+        if let Err(err) = &outcome {
+            if !matches!(err, NexusError::Cancelled) {
+                (shared.emit)(NexusEvent::TransferFailed {
+                    transfer_id: request.transfer_id,
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+    outcome
+}
+
+async fn send_msg(link: &mut TlsLink, message: ProtocolMessage) -> Result<(), NexusError> {
+    let bytes = encode_message(&message).map_err(|e| NexusError::Protocol(e.to_string()))?;
+    link.write_raw(&bytes).await.map_err(|e| NexusError::Io(e.to_string()))
+}
+
+async fn recv(link: &mut TlsLink) -> Result<ProtocolMessage, NexusError> {
+    let frame = read_frame(link).await.map_err(|e| NexusError::Io(e.to_string()))?;
+    decode_message(&frame).map_err(|e| NexusError::Protocol(e.to_string()))
+}
+
+async fn recv_idle(link: &mut TlsLink) -> Result<ProtocolMessage, NexusError> {
+    let frame = link.read_frame().await.map_err(|e| NexusError::Io(e.to_string()))?;
+    decode_message(&frame).map_err(|e| NexusError::Protocol(e.to_string()))
+}
+
+async fn recv_handshake(link: &mut TlsLink) -> Result<ProtocolMessage, NexusError> {
+    match tokio::time::timeout(HANDSHAKE_TIMEOUT, recv_idle(link)).await {
+        Ok(result) => result,
+        Err(_) => Err(NexusError::Timeout),
+    }
+}
+
+fn pace_of(started: std::time::Instant, done: u64, total: u64) -> (u64, i64) {
+    let elapsed = started.elapsed().as_secs_f64();
+    if elapsed < 0.05 || done == 0 {
+        return (0, -1);
+    }
+    let speed = (done as f64 / elapsed) as u64;
+    if speed == 0 {
+        return (0, -1);
+    }
+    let eta = ((total.saturating_sub(done)) as f64 / speed as f64 * 1000.0) as i64;
+    (speed, eta)
+}
+
+fn b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn decode_array<const N: usize>(text: &str) -> Result<[u8; N], NexusError> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(text)
+        .map_err(|e| NexusError::Protocol(e.to_string()))?;
+    bytes.try_into().map_err(|_| NexusError::Protocol("bad length".into()))
+}
+
+fn decode_hex32(text: &str) -> Result<[u8; 32], NexusError> {
+    let bytes = hex::decode(text).map_err(|e| NexusError::Protocol(e.to_string()))?;
+    bytes.try_into().map_err(|_| NexusError::Protocol("bad fingerprint".into()))
+}

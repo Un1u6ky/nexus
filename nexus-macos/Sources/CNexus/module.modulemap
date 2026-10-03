@@ -1,0 +1,4 @@
+module CNexus {
+    header "include/nexus.h"
+    export *
+}

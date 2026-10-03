@@ -1,0 +1,13 @@
+[package]
+name = "nexus-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nexus-protocol.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+sha2.workspace = true

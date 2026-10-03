@@ -1,0 +1,664 @@
+//! Stable C ABI. Rust types do not cross this boundary.
+//! Callbacks run on a dedicated thread and must not keep the event pointers.
+
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int, c_void};
+use std::path::PathBuf;
+use std::ptr;
+use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
+use std::thread::JoinHandle;
+
+use nexus_core::{NexusError, NexusEvent, NexusNode, NodeConfig};
+use uuid::Uuid;
+
+pub const NEXUS_OK: i32 = 0;
+pub const NEXUS_NOT_IMPLEMENTED: i32 = 1;
+pub const NEXUS_UNSUPPORTED: i32 = 2;
+pub const NEXUS_PERMISSION_REQUIRED: i32 = 3;
+pub const NEXUS_INVALID_ARGUMENT: i32 = 4;
+pub const NEXUS_IO: i32 = 5;
+pub const NEXUS_PROTOCOL: i32 = 6;
+
+pub const NEXUS_EVENT_DEVICE_FOUND: i32 = 1;
+pub const NEXUS_EVENT_TRANSFER_PROGRESS: i32 = 2;
+pub const NEXUS_EVENT_TRANSFER_COMPLETED: i32 = 3;
+pub const NEXUS_EVENT_TRANSFER_FAILED: i32 = 4;
+pub const NEXUS_EVENT_PAIRING_REQUESTED: i32 = 5;
+pub const NEXUS_EVENT_ERROR: i32 = 6;
+pub const NEXUS_EVENT_OTHER: i32 = 7;
+pub const NEXUS_EVENT_TRANSFER_REQUESTED: i32 = 8;
+pub const NEXUS_EVENT_DEVICE_LOST: i32 = 9;
+pub const NEXUS_EVENT_TRUST_CHANGED: i32 = 10;
+pub const NEXUS_EVENT_PAIRING_COMPLETED: i32 = 11;
+pub const NEXUS_EVENT_TRANSFER_CANCELLED: i32 = 12;
+
+#[repr(C)]
+pub struct NexusResult {
+    pub status: i32,
+    pub message: *mut c_char,
+}
+
+#[repr(C)]
+pub struct NexusUuid {
+    pub bytes: [u8; 16],
+}
+
+#[repr(C)]
+pub struct NexusEventC {
+    pub kind: i32,
+    pub device_id: NexusUuid,
+    pub transfer_id: NexusUuid,
+    pub name: *const c_char,
+    pub platform: *const c_char,
+    pub fingerprint: *const c_char,
+    pub sha256: *const c_char,
+    pub message: *const c_char,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub speed_bytes_per_second: u64,
+    pub eta_ms: i64,
+}
+
+#[repr(C)]
+pub struct NexusStringList {
+    pub items: *mut *mut c_char,
+    pub count: usize,
+}
+
+#[repr(C)]
+pub struct NexusPeer {
+    pub device_id: NexusUuid,
+    pub name: *mut c_char,
+    pub platform: *mut c_char,
+    pub host: *mut c_char,
+    pub port: u16,
+    pub fingerprint: *mut c_char,
+    pub capabilities: *mut c_char,
+    pub trust: i32,
+    pub online: i32,
+}
+
+#[repr(C)]
+pub struct NexusPeerList {
+    pub items: *mut NexusPeer,
+    pub count: usize,
+}
+
+pub type NexusEventCallback = Option<unsafe extern "C" fn(*const NexusEventC, *mut c_void)>;
+
+struct Callback {
+    function: unsafe extern "C" fn(*const NexusEventC, *mut c_void),
+    user_data: *mut c_void,
+}
+
+unsafe impl Send for Callback {}
+
+struct Worker {
+    tx: Sender<NexusEvent>,
+    handle: JoinHandle<()>,
+}
+
+pub struct NexusCore {
+    node: NexusNode,
+    worker: Mutex<Option<Worker>>,
+}
+
+fn ok() -> NexusResult {
+    NexusResult {
+        status: NEXUS_OK,
+        message: ptr::null_mut(),
+    }
+}
+
+fn fail(err: NexusError) -> NexusResult {
+    let status = match err {
+        NexusError::NotImplemented => NEXUS_NOT_IMPLEMENTED,
+        NexusError::Unsupported => NEXUS_UNSUPPORTED,
+        NexusError::PermissionRequired { .. } => NEXUS_PERMISSION_REQUIRED,
+        NexusError::InvalidArgument(_) => NEXUS_INVALID_ARGUMENT,
+        NexusError::Protocol(_) => NEXUS_PROTOCOL,
+        _ => NEXUS_IO,
+    };
+    let message = CString::new(err.to_string()).unwrap_or_else(|_| CString::new("error").unwrap());
+    NexusResult {
+        status,
+        message: message.into_raw(),
+    }
+}
+
+fn from_result(value: Result<(), NexusError>) -> NexusResult {
+    match value {
+        Ok(()) => ok(),
+        Err(err) => fail(err),
+    }
+}
+
+unsafe fn c_str<'a>(ptr: *const c_char) -> Result<&'a str, NexusError> {
+    if ptr.is_null() {
+        return Err(NexusError::InvalidArgument("null string".into()));
+    }
+    CStr::from_ptr(ptr)
+        .to_str()
+        .map_err(|_| NexusError::InvalidArgument("string is not utf-8".into()))
+}
+
+fn uuid_of(id: Uuid) -> NexusUuid {
+    NexusUuid { bytes: *id.as_bytes() }
+}
+
+fn uuid_from(id: &NexusUuid) -> Uuid {
+    Uuid::from_bytes(id.bytes)
+}
+
+fn empty() -> CString {
+    CString::new("").unwrap()
+}
+
+fn cstring(value: &str) -> CString {
+    CString::new(value).unwrap_or_else(|_| empty())
+}
+
+fn event_kind(event: &NexusEvent) -> i32 {
+    match event {
+        NexusEvent::DeviceFound { .. } => NEXUS_EVENT_DEVICE_FOUND,
+        NexusEvent::TransferProgress { .. } => NEXUS_EVENT_TRANSFER_PROGRESS,
+        NexusEvent::TransferCompleted { .. } => NEXUS_EVENT_TRANSFER_COMPLETED,
+        NexusEvent::TransferFailed { .. } => NEXUS_EVENT_TRANSFER_FAILED,
+        NexusEvent::PairingRequested { .. } => NEXUS_EVENT_PAIRING_REQUESTED,
+        NexusEvent::Error { .. } => NEXUS_EVENT_ERROR,
+        NexusEvent::TransferRequested { .. } => NEXUS_EVENT_TRANSFER_REQUESTED,
+        NexusEvent::DeviceLost { .. } => NEXUS_EVENT_DEVICE_LOST,
+        NexusEvent::TrustChanged { .. } => NEXUS_EVENT_TRUST_CHANGED,
+        NexusEvent::PairingCompleted { .. } => NEXUS_EVENT_PAIRING_COMPLETED,
+        NexusEvent::TransferCancelled { .. } => NEXUS_EVENT_TRANSFER_CANCELLED,
+        _ => NEXUS_EVENT_OTHER,
+    }
+}
+
+fn deliver(callback: &Callback, event: NexusEvent) {
+    let (device, transfer, name, platform, fingerprint, sha, message, done, total, speed, eta) = match &event {
+        NexusEvent::DeviceFound { device_id, name, platform } => {
+            (*device_id, Uuid::nil(), name.clone(), platform.clone(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::TransferProgress { transfer_id, bytes_done, bytes_total, speed_bps, eta_ms } => {
+            (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), String::new(), *bytes_done, *bytes_total, *speed_bps, *eta_ms)
+        }
+        NexusEvent::TransferCompleted { transfer_id, sha256 } => {
+            (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), sha256.clone(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::TransferFailed { transfer_id, message } => {
+            (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), message.clone(), 0, 0, 0, -1)
+        }
+        NexusEvent::TransferRequested { device_id, transfer_id, name, bytes } => {
+            (*device_id, *transfer_id, name.clone(), String::new(), String::new(), String::new(), String::new(), 0, *bytes, 0, -1)
+        }
+        NexusEvent::TransferCancelled { transfer_id } => {
+            (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::PairingRequested { device_id, name, platform, fingerprint } => {
+            (*device_id, Uuid::nil(), name.clone(), platform.clone(), fingerprint.clone(), String::new(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::PairingCompleted { device_id } | NexusEvent::DeviceLost { device_id } => {
+            (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::TrustChanged { device_id, state } => {
+            (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), state.clone(), 0, 0, 0, -1)
+        }
+        NexusEvent::Error { message } => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), message.clone(), 0, 0, 0, -1),
+        _ => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1),
+    };
+    let name = cstring(&name);
+    let platform = cstring(&platform);
+    let fingerprint = cstring(&fingerprint);
+    let sha = cstring(&sha);
+    let message = cstring(&message);
+    let c_event = NexusEventC {
+        kind: event_kind(&event),
+        device_id: uuid_of(device),
+        transfer_id: uuid_of(transfer),
+        name: name.as_ptr(),
+        platform: platform.as_ptr(),
+        fingerprint: fingerprint.as_ptr(),
+        sha256: sha.as_ptr(),
+        message: message.as_ptr(),
+        bytes_done: done,
+        bytes_total: total,
+        speed_bytes_per_second: speed,
+        eta_ms: eta,
+    };
+    unsafe { (callback.function)(&c_event, callback.user_data) };
+}
+
+impl NexusCore {
+    fn clear_callback(&self) {
+        self.node.set_event_hook(None);
+        if let Some(worker) = self.worker.lock().expect("worker").take() {
+            drop(worker.tx);
+            let _ = worker.handle.join();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_core_create(
+    data_dir: *const c_char,
+    device_name: *const c_char,
+    save_dir: *const c_char,
+    auto_accept_pairing: c_int,
+    auto_accept_files: c_int,
+    loopback_only: c_int,
+) -> *mut NexusCore {
+    let created = std::panic::catch_unwind(|| {
+        let data_dir = c_str(data_dir)?;
+        let device_name = c_str(device_name)?;
+        let mut config = NodeConfig::new(PathBuf::from(data_dir), device_name);
+        if !save_dir.is_null() {
+            config.save_dir = PathBuf::from(c_str(save_dir)?);
+        }
+        config.auto_accept_pairing = auto_accept_pairing != 0;
+        config.auto_accept_files = auto_accept_files != 0;
+        config.loopback_only = loopback_only != 0;
+        let node = NexusNode::open(config)?;
+        Ok::<Box<NexusCore>, NexusError>(Box::new(NexusCore {
+            node,
+            worker: Mutex::new(None),
+        }))
+    });
+    match created {
+        Ok(Ok(core)) => Box::into_raw(core),
+        _ => ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_core_destroy(core: *mut NexusCore) {
+    if core.is_null() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(|| {
+        let core = Box::from_raw(core);
+        core.clear_callback();
+        drop(core);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_core_start(core: *mut NexusCore, out_port: *mut u16) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    match std::panic::catch_unwind(|| (*core).node.start()) {
+        Ok(Ok(port)) => {
+            if !out_port.is_null() {
+                *out_port = port;
+            }
+            ok()
+        }
+        Ok(Err(err)) => fail(err),
+        Err(_) => fail(NexusError::Io("panic".into())),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_core_stop(core: *mut NexusCore) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    (*core).node.stop();
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_core_listening_port(core: *const NexusCore) -> u16 {
+    if core.is_null() {
+        0
+    } else {
+        (*core).node.listening_port()
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_event_callback(core: *mut NexusCore, callback: NexusEventCallback, user_data: *mut c_void) {
+    if core.is_null() {
+        return;
+    }
+    let core = &*core;
+    core.clear_callback();
+    let Some(function) = callback else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel();
+    let hook_tx = tx.clone();
+    core.node.set_event_hook(Some(std::sync::Arc::new(move |event| {
+        let _ = hook_tx.send(event);
+    })));
+    let callback = Callback { function, user_data };
+    let handle = std::thread::spawn(move || {
+        while let Ok(event) = rx.recv() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver(&callback, event)));
+        }
+    });
+    *core.worker.lock().expect("worker") = Some(Worker { tx, handle });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_string_free(value: *mut c_char) {
+    if !value.is_null() {
+        drop(CString::from_raw(value));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_string_list_free(list: NexusStringList) {
+    if list.items.is_null() || list.count == 0 {
+        return;
+    }
+    let items = Vec::from_raw_parts(list.items, list.count, list.count);
+    for item in items {
+        if !item.is_null() {
+            drop(CString::from_raw(item));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_connect(core: *mut NexusCore, host: *const c_char, port: u16, out_id: *mut NexusUuid) -> NexusResult {
+    if core.is_null() || out_id.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    match c_str(host).and_then(|host| (*core).node.connect(host, port)) {
+        Ok(id) => {
+            *out_id = uuid_of(id);
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_send_file(core: *mut NexusCore, peer: *const NexusUuid, path: *const c_char, out_sha256: *mut *mut c_char) -> NexusResult {
+    if core.is_null() || peer.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let path = match c_str(path) {
+        Ok(path) => path,
+        Err(err) => return fail(err),
+    };
+    match (*core).node.send_file(uuid_from(&*peer), std::path::Path::new(path)) {
+        Ok(hash) => {
+            if !out_sha256.is_null() {
+                *out_sha256 = cstring(&hash).into_raw();
+            }
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_cancel(core: *mut NexusCore) {
+    if !core.is_null() {
+        (*core).node.cancel();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_ping(core: *mut NexusCore, peer: *const NexusUuid) -> NexusResult {
+    if core.is_null() || peer.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    from_result((*core).node.ping(uuid_from(&*peer)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_decide_pairing(core: *mut NexusCore, device: *const NexusUuid, accept: c_int) -> NexusResult {
+    if core.is_null() || device.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    from_result((*core).node.decide_pairing(uuid_from(&*device), accept != 0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_identity_text(core: *mut NexusCore, out_text: *mut *mut c_char) -> NexusResult {
+    if core.is_null() || out_text.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let id = (*core).node.identity();
+    let text = format!("{}\t{}\t{}", id.device_id, id.device_name, id.public_key_fingerprint);
+    *out_text = cstring(&text).into_raw();
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_capabilities(core: *mut NexusCore, out_list: *mut NexusStringList) -> NexusResult {
+    if core.is_null() || out_list.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let mut items: Vec<*mut c_char> = (*core).node.capabilities().into_iter().map(|name| cstring(&name).into_raw()).collect();
+    let count = items.len();
+    let ptr = items.as_mut_ptr();
+    std::mem::forget(items);
+    *out_list = NexusStringList { items: ptr, count };
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_trusted_text(core: *mut NexusCore, out_text: *mut *mut c_char) -> NexusResult {
+    if core.is_null() || out_text.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let mut lines = Vec::new();
+    for record in (*core).node.trusted() {
+        let state = match record.state {
+            nexus_core::TrustState::Trusted => "trusted",
+            nexus_core::TrustState::Blocked => "blocked",
+        };
+        lines.push(format!("{}\t{}\t{}\t{state}", record.device_id, record.name, record.public_key_fingerprint));
+    }
+    *out_text = cstring(&lines.join("\n")).into_raw();
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_call_feature(core: *mut NexusCore, name: *const c_char) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    match c_str(name) {
+        Ok(name) => from_result((*core).node.invoke_feature(name)),
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_remove_trust(core: *mut NexusCore, device: *const NexusUuid) -> NexusResult {
+    if core.is_null() || device.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    from_result((*core).node.remove_trust(uuid_from(&*device)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_block(core: *mut NexusCore, device: *const NexusUuid) -> NexusResult {
+    if core.is_null() || device.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    from_result((*core).node.block(uuid_from(&*device)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut NexusPeerList) -> NexusResult {
+    if core.is_null() || out_list.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    match (*core).node.discover() {
+        Ok(peers) => {
+            let mut items = Vec::with_capacity(peers.len());
+            for peer in peers {
+                let trust = match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
+                    "trusted" => 1,
+                    "blocked" => 2,
+                    _ => 0,
+                };
+                items.push(NexusPeer {
+                    device_id: uuid_of(peer.device_id),
+                    name: cstring(&peer.name).into_raw(),
+                    platform: cstring(&peer.platform).into_raw(),
+                    host: cstring(&peer.host).into_raw(),
+                    port: peer.port,
+                    fingerprint: cstring(&peer.fingerprint).into_raw(),
+                    capabilities: cstring(&peer.capabilities.join(",")).into_raw(),
+                    trust,
+                    online: 1,
+                });
+            }
+            let count = items.len();
+            let ptr = items.as_mut_ptr();
+            std::mem::forget(items);
+            *out_list = NexusPeerList { items: ptr, count };
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_peer_list_free(list: NexusPeerList) {
+    if list.items.is_null() || list.count == 0 {
+        return;
+    }
+    let items = Vec::from_raw_parts(list.items, list.count, list.count);
+    for item in items {
+        nexus_string_free(item.name);
+        nexus_string_free(item.platform);
+        nexus_string_free(item.host);
+        nexus_string_free(item.fingerprint);
+        nexus_string_free(item.capabilities);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_decide_transfer(core: *mut NexusCore, transfer: *const NexusUuid, accept: c_int) -> NexusResult {
+    if core.is_null() || transfer.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    from_result((*core).node.decide_transfer(uuid_from(&*transfer), accept != 0))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_rename(core: *mut NexusCore, name: *const c_char) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    match c_str(name) {
+        Ok(name) => from_result((*core).node.rename(name)),
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_save_dir(core: *mut NexusCore, path: *const c_char) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    match c_str(path) {
+        Ok(path) => {
+            (*core).node.set_save_dir(std::path::PathBuf::from(path));
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    unsafe fn temp(name: &str) -> (PathBuf, *mut NexusCore) {
+        let dir = std::env::temp_dir().join(format!("nexus-ffi-{name}-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        let data = CString::new(dir.to_str().unwrap()).unwrap();
+        let device = CString::new(name).unwrap();
+        let save = CString::new(dir.join("in").to_str().unwrap()).unwrap();
+        let core = nexus_core_create(data.as_ptr(), device.as_ptr(), save.as_ptr(), 1, 1, 1);
+        assert!(!core.is_null());
+        (dir, core)
+    }
+
+    #[test]
+    fn create_destroy_string_and_stub() {
+        unsafe {
+            let (dir, core) = temp("solo");
+            let mut text = ptr::null_mut();
+            let identity = nexus_identity_text(core, &mut text);
+            assert_eq!(identity.status, NEXUS_OK);
+            assert!(!text.is_null());
+            nexus_string_free(text);
+
+            let mut list = NexusStringList { items: ptr::null_mut(), count: 0 };
+            let caps = nexus_capabilities(core, &mut list);
+            assert_eq!(caps.status, NEXUS_OK);
+            assert_eq!(list.count, 1);
+            let name = CStr::from_ptr(*list.items).to_str().unwrap();
+            assert_eq!(name, "file-transfer");
+            nexus_string_list_free(list);
+
+            let feature = CString::new("clipboard-sync").unwrap();
+            let stub = nexus_call_feature(core, feature.as_ptr());
+            assert_eq!(stub.status, NEXUS_NOT_IMPLEMENTED);
+            assert!(!stub.message.is_null());
+            nexus_string_free(stub.message);
+            nexus_core_destroy(core);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn two_cores_report_discovery_and_progress() {
+        unsafe {
+            let (dir_a, a) = temp("ffi-a");
+            let (dir_b, b) = temp("ffi-b");
+            let mut port = 0u16;
+            assert_eq!(nexus_core_start(b, &mut port).status, NEXUS_OK);
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let seen_cb = Arc::clone(&seen);
+            unsafe extern "C" fn on_event(event: *const NexusEventC, user: *mut c_void) {
+                let seen = &*(user as *const Mutex<Vec<i32>>);
+                seen.lock().unwrap().push((*event).kind);
+            }
+            let user = Arc::as_ptr(&seen_cb) as *mut c_void;
+            nexus_set_event_callback(a, Some(on_event), user);
+            let mut id = NexusUuid { bytes: [0; 16] };
+            let host = CString::new("127.0.0.1").unwrap();
+            assert_eq!(nexus_connect(a, host.as_ptr(), port, &mut id).status, NEXUS_OK);
+            let file = dir_a.join("note.txt");
+            std::fs::write(&file, b"ffi-bytes").unwrap();
+            let path = CString::new(file.to_str().unwrap()).unwrap();
+            let mut sha = ptr::null_mut();
+            let sent = nexus_send_file(a, &id, path.as_ptr(), &mut sha);
+            assert_eq!(sent.status, NEXUS_OK, "{}", CStr::from_ptr(sent.message).to_string_lossy());
+            let saved = std::fs::read(dir_b.join("in").join("note.txt")).unwrap();
+            assert_eq!(saved, b"ffi-bytes");
+            nexus_string_free(sha);
+            let start = std::time::Instant::now();
+            loop {
+                let kinds = seen.lock().unwrap().clone();
+                if kinds.contains(&NEXUS_EVENT_DEVICE_FOUND) && kinds.contains(&NEXUS_EVENT_TRANSFER_PROGRESS) {
+                    break;
+                }
+                if start.elapsed() > std::time::Duration::from_secs(2) {
+                    panic!("events: {kinds:?}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            nexus_set_event_callback(a, None, ptr::null_mut());
+            nexus_core_stop(b);
+            nexus_core_destroy(a);
+            nexus_core_destroy(b);
+            let _ = std::fs::remove_dir_all(dir_a);
+            let _ = std::fs::remove_dir_all(dir_b);
+        }
+    }
+}

@@ -1,0 +1,201 @@
+use crate::capability::Capability;
+use crate::error::NexusError;
+use crate::permissions::PermissionRequirement;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureStatus {
+    Implemented,
+    Prototype,
+    Stub,
+    Unsupported,
+    PlatformSpecific,
+    Future,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureState {
+    Idle,
+    Requested,
+    Active,
+    Completed,
+    Failed,
+}
+
+pub trait Feature {
+    fn name(&self) -> &'static str;
+    fn capability(&self) -> Capability;
+    fn permission(&self) -> PermissionRequirement;
+    fn status(&self) -> FeatureStatus;
+    fn state(&self) -> FeatureState;
+    fn start(&mut self) -> Result<(), NexusError>;
+}
+
+macro_rules! stub {
+    ($ty:ident, $name:expr, $cap:ident, $perm:expr, $status:ident, $err:ident) => {
+        pub struct $ty {
+            state: FeatureState,
+        }
+
+        impl $ty {
+            pub fn new() -> Self {
+                Self { state: FeatureState::Idle }
+            }
+        }
+
+        impl Default for $ty {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl Feature for $ty {
+            fn name(&self) -> &'static str {
+                $name
+            }
+            fn capability(&self) -> Capability {
+                Capability::$cap
+            }
+            fn permission(&self) -> PermissionRequirement {
+                PermissionRequirement {
+                    feature: $name.into(),
+                    permission: $perm.into(),
+                }
+            }
+            fn status(&self) -> FeatureStatus {
+                FeatureStatus::$status
+            }
+            fn state(&self) -> FeatureState {
+                self.state
+            }
+            fn start(&mut self) -> Result<(), NexusError> {
+                self.state = FeatureState::Failed;
+                Err(NexusError::$err)
+            }
+        }
+    };
+}
+
+stub!(ClipboardSync, "clipboard-sync", Clipboard, "clipboard.read", Stub, NotImplemented);
+stub!(ActivityHandoff, "activity-handoff", Handoff, "user-activity", Stub, NotImplemented);
+stub!(RemoteCamera, "remote-camera", Camera, "camera", Stub, NotImplemented);
+stub!(RemoteAudio, "remote-audio", RemoteAudio, "microphone", Stub, NotImplemented);
+stub!(RemoteInput, "remote-input", RemoteInput, "input-monitoring", Stub, NotImplemented);
+stub!(VirtualDisplay, "virtual-display", Display, "screen-capture", Stub, NotImplemented);
+stub!(ScreenMirror, "screen-mirror", ScreenMirroring, "screen-capture", Stub, NotImplemented);
+stub!(MediaStreaming, "media-streaming", MediaStreaming, "media-playback", Stub, NotImplemented);
+stub!(NotificationMirror, "notifications", Notifications, "notifications", Stub, NotImplemented);
+stub!(Calls, "calls", Calls, "microphone", Stub, NotImplemented);
+stub!(Messages, "messages", Messages, "contacts", Stub, NotImplemented);
+stub!(HotspotSharing, "hotspot-sharing", Hotspot, "local-network", Stub, NotImplemented);
+stub!(RemoteCapture, "remote-capture", RemoteCapture, "camera", Stub, NotImplemented);
+stub!(Markup, "markup", Markup, "filesystem.write", Stub, NotImplemented);
+stub!(DeviceContext, "device-context", DeviceContext, "device-info", Stub, NotImplemented);
+stub!(Authentication, "authentication", Authentication, "local-authentication", PlatformSpecific, Unsupported);
+stub!(SecureApproval, "secure-approval", SecureApproval, "local-authentication", Stub, NotImplemented);
+stub!(DeviceControl, "device-control", DeviceControl, "device-admin", Stub, NotImplemented);
+stub!(Presence, "presence", Presence, "local-network", Stub, NotImplemented);
+
+pub struct FileTransferFeature;
+
+impl Feature for FileTransferFeature {
+    fn name(&self) -> &'static str {
+        "file-transfer"
+    }
+    fn capability(&self) -> Capability {
+        Capability::FileTransfer
+    }
+    fn permission(&self) -> PermissionRequirement {
+        PermissionRequirement {
+            feature: "file-transfer".into(),
+            permission: "filesystem.read".into(),
+        }
+    }
+    fn status(&self) -> FeatureStatus {
+        FeatureStatus::Implemented
+    }
+    fn state(&self) -> FeatureState {
+        FeatureState::Idle
+    }
+    fn start(&mut self) -> Result<(), NexusError> {
+        Ok(())
+    }
+}
+
+pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
+    vec![
+        ("file-transfer", FeatureStatus::Implemented, "filesystem.read"),
+        ("clipboard-sync", FeatureStatus::Stub, "clipboard.read"),
+        ("activity-handoff", FeatureStatus::Stub, "user-activity"),
+        ("remote-camera", FeatureStatus::Stub, "camera"),
+        ("remote-audio", FeatureStatus::Stub, "microphone"),
+        ("remote-input", FeatureStatus::Stub, "input-monitoring"),
+        ("virtual-display", FeatureStatus::Stub, "screen-capture"),
+        ("screen-mirror", FeatureStatus::Stub, "screen-capture"),
+        ("media-streaming", FeatureStatus::Stub, "media-playback"),
+        ("notifications", FeatureStatus::Stub, "notifications"),
+        ("calls", FeatureStatus::Stub, "microphone"),
+        ("messages", FeatureStatus::Stub, "contacts"),
+        ("hotspot-sharing", FeatureStatus::Stub, "local-network"),
+        ("remote-capture", FeatureStatus::Stub, "camera"),
+        ("markup", FeatureStatus::Stub, "filesystem.write"),
+        ("device-context", FeatureStatus::Stub, "device-info"),
+        ("authentication", FeatureStatus::PlatformSpecific, "local-authentication"),
+        ("secure-approval", FeatureStatus::Stub, "local-authentication"),
+        ("device-control", FeatureStatus::Stub, "device-admin"),
+        ("presence", FeatureStatus::Stub, "local-network"),
+    ]
+}
+
+pub fn invoke_stub(name: &str) -> Result<(), NexusError> {
+    let mut feature: Box<dyn Feature> = match name {
+        "clipboard-sync" => Box::new(ClipboardSync::new()),
+        "activity-handoff" => Box::new(ActivityHandoff::new()),
+        "remote-camera" => Box::new(RemoteCamera::new()),
+        "remote-audio" => Box::new(RemoteAudio::new()),
+        "remote-input" => Box::new(RemoteInput::new()),
+        "virtual-display" => Box::new(VirtualDisplay::new()),
+        "screen-mirror" => Box::new(ScreenMirror::new()),
+        "media-streaming" => Box::new(MediaStreaming::new()),
+        "notifications" => Box::new(NotificationMirror::new()),
+        "calls" => Box::new(Calls::new()),
+        "messages" => Box::new(Messages::new()),
+        "hotspot-sharing" => Box::new(HotspotSharing::new()),
+        "remote-capture" => Box::new(RemoteCapture::new()),
+        "markup" => Box::new(Markup::new()),
+        "device-context" => Box::new(DeviceContext::new()),
+        "authentication" => Box::new(Authentication::new()),
+        "secure-approval" => Box::new(SecureApproval::new()),
+        "device-control" => Box::new(DeviceControl::new()),
+        "presence" => Box::new(Presence::new()),
+        "file-transfer" => {
+            let mut feature = FileTransferFeature;
+            return feature.start();
+        }
+        _ => return Err(NexusError::InvalidArgument(format!("unknown feature {name}"))),
+    };
+    feature.start()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stubs_do_not_report_success() {
+        for (name, status, _) in feature_catalog() {
+            if status == FeatureStatus::Implemented {
+                continue;
+            }
+            let err = invoke_stub(name).unwrap_err();
+            assert!(matches!(err, NexusError::NotImplemented | NexusError::Unsupported), "{name}");
+        }
+    }
+
+    #[test]
+    fn stub_state_machine_fails_closed() {
+        let mut clip = ClipboardSync::new();
+        assert_eq!(clip.state(), FeatureState::Idle);
+        assert!(clip.start().is_err());
+        assert_eq!(clip.state(), FeatureState::Failed);
+    }
+}
