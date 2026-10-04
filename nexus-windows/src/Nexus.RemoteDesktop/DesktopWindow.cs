@@ -119,7 +119,13 @@ public static class DesktopWindow
                 DispatchMessage(ref message);
             }
 
-            session.Publish();
+            try
+            {
+                session.Publish();
+            }
+            catch (DesktopException)
+            {
+            }
         }
     }
 

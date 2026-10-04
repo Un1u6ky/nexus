@@ -20,16 +20,15 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
     IntPtr duplication;
     IntPtr output1;
     IntPtr swapChain;
-    IntPtr videoDevice;
-    IntPtr videoContext;
-    IntPtr processor;
-    IntPtr processorEnum;
+    IntPtr frame;
+    int frameWidth;
+    int frameHeight;
+    uint frameFormat;
     int captureWidth = 2;
     int captureHeight = 2;
-    int viewWidth = 1280;
-    int viewHeight = 720;
     bool haveFrame;
     bool running;
+    readonly DesktopCursor cursor = new();
 
     public IntPtr Window { get; private set; }
 
@@ -58,9 +57,7 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
 
         context = Com.ImmediateContext(device);
         Com.Protect(device);
-        videoDevice = Com.Query(device, Mf.VideoDevice);
-        videoContext = Com.Query(context, Mf.VideoContext);
-        if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero || output1 == IntPtr.Zero)
+        if (output1 == IntPtr.Zero)
         {
             throw new DesktopException("This PC has no main display to share.");
         }
@@ -72,32 +69,21 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
     public void Attach(IntPtr window)
     {
         Window = window;
-        GetClientRect(window, out var rect);
-        viewWidth = Math.Max(2, rect.Right - rect.Left);
-        viewHeight = Math.Max(2, rect.Bottom - rect.Top);
         var factory = Mf.OpenFactory();
         try
         {
-            swapChain = Com.CreateSwapChain(factory, device, window, (uint)viewWidth, (uint)viewHeight);
+            swapChain = Com.CreateSwapChain(factory, device, window, (uint)captureWidth, (uint)captureHeight);
         }
         finally
         {
             Com.Release(factory);
         }
+
+        SetWindowDisplayAffinity(window, 0x11);
     }
 
     public void Resize(int width, int height)
     {
-        if (width < 2 || height < 2 || swapChain == IntPtr.Zero)
-        {
-            return;
-        }
-
-        viewWidth = width;
-        viewHeight = height;
-        Com.Release(ref processor);
-        Com.Release(ref processorEnum);
-        Com.Resize(swapChain, (uint)width, (uint)height);
     }
 
     public void Publish()
@@ -139,8 +125,12 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
 
             try
             {
-                Render(texture, captureWidth, captureHeight);
-                haveFrame = true;
+                if (!Keep(texture))
+                {
+                    return;
+                }
+
+                cursor.Read(duplication, info);
             }
             finally
             {
@@ -154,18 +144,51 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
                 Com.Release(resource);
             }
 
-            if (acquired)
+            if (acquired && duplication != IntPtr.Zero)
             {
                 Com.ReleaseFrame(duplication);
             }
 
             Marshal.FreeHGlobal(info);
         }
+
+        if (frame != IntPtr.Zero)
+        {
+            Render(frame, captureWidth, captureHeight);
+            haveFrame = true;
+        }
+    }
+
+    bool Keep(IntPtr texture)
+    {
+        if (!Com.TextureSize(texture, out var width, out var height, out var format))
+        {
+            return false;
+        }
+
+        if (frame == IntPtr.Zero || frameWidth != width || frameHeight != height || frameFormat != format)
+        {
+            Com.Release(ref frame);
+            frame = Com.CreateColorTexture(device, width, height, format);
+            frameWidth = width;
+            frameHeight = height;
+            frameFormat = format;
+        }
+
+        if (frame == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        Com.CopyResource(context, frame, texture);
+        captureWidth = width;
+        captureHeight = height;
+        return true;
     }
 
     public void Render(IntPtr texture, int width, int height)
     {
-        if (texture == IntPtr.Zero || swapChain == IntPtr.Zero)
+        if (texture == IntPtr.Zero || swapChain == IntPtr.Zero || width < 2 || height < 2)
         {
             return;
         }
@@ -178,49 +201,17 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
 
         try
         {
-            if (processor == IntPtr.Zero)
-            {
-                var desc = new ContentDesc
-                {
-                    InputFpsNum = 60,
-                    InputFpsDen = 1,
-                    InputWidth = (uint)width,
-                    InputHeight = (uint)height,
-                    OutputFpsNum = 60,
-                    OutputFpsDen = 1,
-                    OutputWidth = (uint)viewWidth,
-                    OutputHeight = (uint)viewHeight,
-                };
-                var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<ContentDesc>());
-                Marshal.StructureToPtr(desc, pointer, false);
-                try
-                {
-                    processorEnum = Com.CreateEnumerator(videoDevice, pointer);
-                    processor = Com.CreateProcessor(videoDevice, processorEnum);
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(pointer);
-                }
-            }
-
-            var input = Com.CreateInputView(videoDevice, texture, processorEnum);
-            var output = Com.CreateOutputView(videoDevice, target, processorEnum);
+            Com.CopyResource(context, target, texture);
             try
             {
-                var source = new DesktopCapture.Rect { Right = width, Bottom = height };
-                var destination = new DesktopCapture.Rect { Right = viewWidth, Bottom = viewHeight };
-                Com.SetRect(videoContext, 30, processor, 0, 1, source);
-                Com.SetRect(videoContext, 31, processor, 0, 1, destination);
-                Com.Blt(videoContext, processor, output, input);
-                Com.Flush(context);
-                Com.Present(swapChain);
+                cursor.Draw(device, context, texture, target, width, height);
             }
-            finally
+            catch (Exception)
             {
-                Com.Release(input);
-                Com.Release(output);
             }
+
+            Com.Flush(context);
+            Com.Present(swapChain);
         }
         finally
         {
@@ -231,12 +222,10 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
     public void Dispose()
     {
         running = false;
+        cursor.Dispose();
         Com.Release(ref duplication);
-        Com.Release(ref processor);
-        Com.Release(ref processorEnum);
+        Com.Release(ref frame);
         Com.Release(ref swapChain);
-        Com.Release(ref videoContext);
-        Com.Release(ref videoDevice);
         Com.Release(ref context);
         Com.Release(ref output1);
         Com.Release(ref device);
@@ -328,21 +317,6 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct ContentDesc
-    {
-        public uint InputFrameFormat;
-        public uint InputFpsNum;
-        public uint InputFpsDen;
-        public uint InputWidth;
-        public uint InputHeight;
-        public uint OutputFpsNum;
-        public uint OutputFpsDen;
-        public uint OutputWidth;
-        public uint OutputHeight;
-        public uint Usage;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     struct MonitorInfo
     {
         public int Size;
@@ -360,5 +334,5 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
     static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
 
     [DllImport("user32.dll")]
-    static extern bool GetClientRect(IntPtr window, out DesktopCapture.Rect rect);
+    static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
 }

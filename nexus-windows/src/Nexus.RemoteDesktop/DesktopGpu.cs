@@ -1703,6 +1703,49 @@ static class Com
 
     public static void ReleaseFrame(IntPtr duplication) => Fn<Hr0>(duplication, 14)(duplication);
 
+    public static void CopyResource(IntPtr context, IntPtr destination, IntPtr source) => Fn<CopyFn>(context, 47)(context, destination, source);
+
+    public static bool TextureSize(IntPtr texture, out int width, out int height, out uint format)
+    {
+        var desc = Marshal.AllocHGlobal(48);
+        try
+        {
+            Fn<ReadDesc>(texture, 10)(texture, desc);
+            width = Marshal.ReadInt32(desc, 0);
+            height = Marshal.ReadInt32(desc, 4);
+            format = (uint)Marshal.ReadInt32(desc, 16);
+            return width > 0 && height > 0 && format != 0;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(desc);
+        }
+    }
+
+    public static IntPtr CreateColorTexture(IntPtr device, int width, int height, uint format)
+    {
+        var desc = new TextureDesc
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = format,
+            SampleCount = 1,
+            BindFlags = 0x28,
+        };
+        var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<TextureDesc>());
+        Marshal.StructureToPtr(desc, pointer, false);
+        try
+        {
+            return Fn<CreateTex>(device, 5)(device, pointer, IntPtr.Zero, out var texture) < 0 ? IntPtr.Zero : texture;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
     public static IntPtr CreateNv12(IntPtr device, int width, int height)
     {
         var desc = new TextureDesc
@@ -2076,10 +2119,12 @@ static class Com
     delegate int SetBool(IntPtr self, int value);
     delegate int EnumOne(IntPtr self, uint index, out IntPtr result);
     delegate int GetDesc(IntPtr self, IntPtr desc);
+    delegate void ReadDesc(IntPtr self, IntPtr desc);
     delegate int Dup(IntPtr self, IntPtr device, out IntPtr duplication);
     delegate int AcquireFn(IntPtr self, uint timeout, IntPtr info, out IntPtr resource);
     delegate int Hr0(IntPtr self);
     delegate int CreateTex(IntPtr self, IntPtr desc, IntPtr initial, out IntPtr texture);
+    delegate void CopyFn(IntPtr self, IntPtr destination, IntPtr source);
     delegate int CreateEnum(IntPtr self, IntPtr desc, out IntPtr enumerator);
     delegate int CreateProc(IntPtr self, IntPtr enumerator, uint rate, out IntPtr processor);
     delegate int CreateView(IntPtr self, IntPtr resource, IntPtr enumerator, IntPtr desc, out IntPtr view);
