@@ -51,6 +51,14 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .padding(12)
 
+            HStack {
+                Spacer()
+                Button("Refresh") { model.refresh() }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+
             Group {
                 switch model.section {
                 case .nearby:
@@ -111,6 +119,7 @@ struct ContentView: View {
             SettingsView(model: model)
         } else if let error = model.startupError {
             ContentUnavailableView("Nexus could not start", systemImage: "exclamationmark.triangle", description: Text(error))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let device = model.selectedDevice {
             DeviceDetailView(
                 device: device,
@@ -123,6 +132,7 @@ struct ContentView: View {
             )
         } else {
             ContentUnavailableView("Nexus", systemImage: "laptopcomputer", description: Text("Select a computer to send files."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -208,34 +218,36 @@ private struct DeviceDetailView: View {
     let drop: ([URL]) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(device.deviceName)
-                    .font(.largeTitle.bold())
-                Text(connectionText)
-                    .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(device.deviceName)
+                        .font(.largeTitle.bold())
+                    Text(connectionText)
+                        .foregroundStyle(.secondary)
+                }
+                if device.canSendFiles {
+                    dropZone
+                    Button("Send files", action: send)
+                        .keyboardShortcut("o", modifiers: .command)
+                } else if device.trust == .blocked {
+                    Text("This device is blocked.")
+                } else {
+                    Text("Nexus can see this computer over Bluetooth, but it has not shared an address yet.")
+                        .foregroundStyle(.secondary)
+                }
+                if let statusMessage {
+                    Text(statusMessage)
+                        .foregroundStyle(.red)
+                }
+                ForEach(transfers) { transfer in
+                    TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) })
+                }
             }
-            if device.canSendFiles {
-                dropZone
-                Button("Send files", action: send)
-                    .keyboardShortcut("o", modifiers: .command)
-            } else if device.trust == .blocked {
-                Text("This device is blocked.")
-            } else {
-                Text("Nexus can see this computer over Bluetooth, but it has not shared an address yet.")
-                    .foregroundStyle(.secondary)
-            }
-            if let statusMessage {
-                Text(statusMessage)
-                    .foregroundStyle(.red)
-            }
-            ForEach(transfers) { transfer in
-                TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) })
-            }
-            Spacer()
+            .padding(28)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var connectionText: String {

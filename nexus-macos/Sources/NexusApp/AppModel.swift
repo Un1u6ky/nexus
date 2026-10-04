@@ -218,7 +218,7 @@ final class AppModel: ObservableObject {
         return values.filter { !$0.phase.isTerminal } + values.filter(\.phase.isTerminal).suffix(4)
     }
 
-    private func refresh() {
+    func refresh() {
         guard let client else { return }
         if let found = try? client.devices() {
             devices = found.map(nearbyDevice)
