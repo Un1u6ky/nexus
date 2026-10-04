@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>Nexus</RootNamespace>
+    <AssemblyName>Nexus.FileTransfer</AssemblyName>
+    <Description>Window models still used by the Nexus file transfer UI.</Description>
+  </PropertyGroup>
+</Project>

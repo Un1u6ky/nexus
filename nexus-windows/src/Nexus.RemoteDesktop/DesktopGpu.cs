@@ -1,0 +1,1963 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+
+namespace Nexus.RemoteDesktop;
+
+public sealed class EncodedFrame
+{
+    public required byte[] Payload { get; init; }
+    public required bool Keyframe { get; init; }
+    public required ushort Width { get; init; }
+    public required ushort Height { get; init; }
+}
+
+public sealed class DesktopCapture : IDisposable
+{
+    readonly object gate = new();
+    IntPtr device;
+    IntPtr context;
+    IntPtr duplication;
+    IntPtr output1;
+    IntPtr videoDevice;
+    IntPtr videoContext;
+    IntPtr processorEnum;
+    IntPtr processor;
+    IntPtr nv12;
+    IntPtr encoder;
+    IntPtr manager;
+    bool asyncEncoder;
+    bool running = true;
+    bool forceKeyframe = true;
+    int framesSinceKey;
+    long lastTicks;
+    long mediaTime;
+    public int Width { get; }
+    public int Height { get; }
+    public DesktopRect Monitor { get; }
+
+    public DesktopCapture()
+    {
+        Mf.Startup();
+        if (!Mf.HasHardware(Mf.EncoderCategory, Mf.Nv12, Mf.Hevc))
+        {
+            throw new DesktopException("This PC has no hardware HEVC encoder.");
+        }
+
+        if (!TryPrimary(out var monitor))
+        {
+            throw new DesktopException("This PC has no main display to share.");
+        }
+
+        Monitor = new DesktopRect(monitor.Left, monitor.Top, monitor.Right - monitor.Left, monitor.Bottom - monitor.Top);
+        (Width, Height) = Scale((int)Monitor.Width, (int)Monitor.Height);
+        device = CreateDevice(monitor);
+        context = Com.ImmediateContext(device);
+        Com.Protect(device);
+        videoDevice = Com.Query(device, Mf.VideoDevice);
+        videoContext = Com.Query(context, Mf.VideoContext);
+        if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+        OpenEncoder();
+        duplication = Duplicate(monitor);
+    }
+
+    public void RequestKeyframe()
+    {
+        lock (gate)
+        {
+            forceKeyframe = true;
+        }
+    }
+
+    public EncodedFrame? Grab(bool sending)
+    {
+        if (!running || duplication == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var info = Marshal.AllocHGlobal(128);
+        var acquired = false;
+        IntPtr resource = IntPtr.Zero;
+        try
+        {
+            var hr = Com.Acquire(duplication, 40, info, out resource);
+            if (hr == unchecked((int)0x887A0027))
+            {
+                return null;
+            }
+
+            if (hr == unchecked((int)0x887A0026))
+            {
+                Com.Release(duplication);
+                duplication = Duplicate(new Rect { Left = (int)Monitor.X, Top = (int)Monitor.Y, Right = (int)(Monitor.X + Monitor.Width), Bottom = (int)(Monitor.Y + Monitor.Height) });
+                return null;
+            }
+
+            if (hr < 0 || resource == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            acquired = true;
+            var now = Environment.TickCount64;
+            var tooSoon = lastTicks != 0 && now - lastTicks < 16;
+            if (!sending || tooSoon)
+            {
+                return null;
+            }
+
+            var texture = Com.Query(resource, Mf.Texture2D);
+            if (texture == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            try
+            {
+                Blit(texture);
+            }
+            finally
+            {
+                Com.Release(texture);
+            }
+
+            bool key;
+            lock (gate)
+            {
+                key = forceKeyframe || framesSinceKey >= 120;
+                forceKeyframe = false;
+            }
+
+            var packed = Encode(key);
+            if (packed is null)
+            {
+                return null;
+            }
+
+            lastTicks = now;
+            lock (gate)
+            {
+                framesSinceKey = key ? 0 : framesSinceKey + 1;
+            }
+
+            return new EncodedFrame
+            {
+                Payload = packed,
+                Keyframe = key,
+                Width = (ushort)Width,
+                Height = (ushort)Height,
+            };
+        }
+        finally
+        {
+            if (resource != IntPtr.Zero)
+            {
+                Com.Release(resource);
+            }
+
+            if (acquired)
+            {
+                Com.ReleaseFrame(duplication);
+            }
+
+            Marshal.FreeHGlobal(info);
+        }
+    }
+
+    public void Dispose()
+    {
+        running = false;
+        Com.Release(ref duplication);
+        Com.Release(ref processor);
+        Com.Release(ref processorEnum);
+        Com.Release(ref nv12);
+        Com.Release(ref encoder);
+        Com.Release(ref manager);
+        Com.Release(ref videoContext);
+        Com.Release(ref videoDevice);
+        Com.Release(ref context);
+        Com.Release(ref output1);
+        Com.Release(ref device);
+    }
+
+    void Blit(IntPtr source)
+    {
+        var desc = new ContentDesc
+        {
+            InputFpsNum = 60,
+            InputFpsDen = 1,
+            InputWidth = (uint)Monitor.Width,
+            InputHeight = (uint)Monitor.Height,
+            OutputFpsNum = 60,
+            OutputFpsDen = 1,
+            OutputWidth = (uint)Width,
+            OutputHeight = (uint)Height,
+        };
+        if (processor == IntPtr.Zero)
+        {
+            var descPointer = Marshal.AllocHGlobal(Marshal.SizeOf<ContentDesc>());
+            Marshal.StructureToPtr(desc, descPointer, false);
+            try
+            {
+                processorEnum = Com.CreateEnumerator(videoDevice, descPointer);
+                processor = Com.CreateProcessor(videoDevice, processorEnum);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(descPointer);
+            }
+
+            nv12 = Com.CreateNv12(device, Width, Height);
+        }
+
+        var input = Com.CreateInputView(videoDevice, source, processorEnum);
+        var output = Com.CreateOutputView(videoDevice, nv12, processorEnum);
+        try
+        {
+            var sourceRect = new Rect { Right = (int)Monitor.Width, Bottom = (int)Monitor.Height };
+            var destRect = new Rect { Right = Width, Bottom = Height };
+            Com.SetRect(videoContext, 30, processor, 0, 1, sourceRect);
+            Com.SetRect(videoContext, 31, processor, 0, 1, destRect);
+            Com.Blt(videoContext, processor, output, input);
+            Com.Flush(context);
+        }
+        finally
+        {
+            Com.Release(input);
+            Com.Release(output);
+        }
+    }
+
+    byte[]? Encode(bool keyframe)
+    {
+        if (!asyncEncoder)
+        {
+            Submit(keyframe);
+            return ReadOutput();
+        }
+
+        if (!WaitEvent(601))
+        {
+            return null;
+        }
+
+        Submit(keyframe);
+        if (!WaitEvent(602))
+        {
+            return null;
+        }
+
+        return ReadOutput();
+    }
+
+    void Submit(bool keyframe)
+    {
+        var buffer = Mf.CreateDxgiBuffer(nv12);
+        var sample = Mf.CreateSample(buffer);
+        Com.Release(buffer);
+        try
+        {
+            Com.SetSampleTime(sample, mediaTime);
+            Com.SetSampleDuration(sample, 166_667);
+            mediaTime += 166_667;
+            if (keyframe)
+            {
+                Com.SetUint32(sample, Mf.CleanPoint, 1);
+                Com.ForceKey(encoder);
+            }
+
+            var hr = Com.ProcessInput(encoder, sample);
+            if (hr < 0)
+            {
+                throw new DesktopException("The hardware encoder could not start.");
+            }
+        }
+        finally
+        {
+            Com.Release(sample);
+        }
+    }
+
+    byte[]? ReadOutput()
+    {
+        var sample = Com.ProcessOutput(encoder);
+        if (sample == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            var contiguous = Com.Contiguous(sample);
+            try
+            {
+                if (!Com.Lock(contiguous, out var pointer, out var length) || length == 0)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    var bytes = new byte[length];
+                    Marshal.Copy(pointer, bytes, 0, (int)length);
+                    return bytes;
+                }
+                finally
+                {
+                    Com.Unlock(contiguous);
+                }
+            }
+            finally
+            {
+                Com.Release(contiguous);
+            }
+        }
+        finally
+        {
+            Com.Release(sample);
+        }
+    }
+
+    void OpenEncoder()
+    {
+        encoder = Mf.ActivateFirst(Mf.EncoderCategory, Mf.Nv12, Mf.Hevc) ?? throw new DesktopException("This PC has no hardware HEVC encoder.");
+        var attributes = Com.Attributes(encoder);
+        asyncEncoder = attributes != IntPtr.Zero && Com.GetUint32(attributes, Mf.Async) == 1;
+        if (asyncEncoder)
+        {
+            Com.SetUint32(attributes, Mf.AsyncUnlock, 1);
+        }
+
+        Com.Release(attributes);
+        manager = Mf.CreateDeviceManager(device);
+        Com.SetManager(encoder, manager);
+        var output = Mf.VideoType(Mf.Hevc, Width, Height, 20_000_000);
+        var input = Mf.VideoType(Mf.Nv12, Width, Height, 0);
+        try
+        {
+            if (Com.SetType(encoder, 16, output) < 0 || Com.SetType(encoder, 15, input) < 0)
+            {
+                throw new DesktopException("The hardware encoder could not start.");
+            }
+        }
+        finally
+        {
+            Com.Release(output);
+            Com.Release(input);
+        }
+
+        Com.ConfigureEncoder(encoder);
+        Com.Message(encoder, 0x10000000, IntPtr.Zero);
+        Com.Message(encoder, 0x10000003, IntPtr.Zero);
+    }
+
+    IntPtr CreateDevice(Rect monitor)
+    {
+        var factory = Mf.OpenFactory();
+        try
+        {
+            for (uint adapterIndex = 0; adapterIndex < 8; adapterIndex++)
+            {
+                var adapter = Com.EnumAdapters(factory, adapterIndex);
+                if (adapter == IntPtr.Zero)
+                {
+                    break;
+                }
+
+                try
+                {
+                    for (uint outputIndex = 0; outputIndex < 8; outputIndex++)
+                    {
+                        var output = Com.EnumOutputs(adapter, outputIndex);
+                        if (output == IntPtr.Zero)
+                        {
+                            break;
+                        }
+
+                        var matched = OutputMatches(output, monitor);
+                        var outputDevice = matched ? Mf.CreateDevice(adapter) : IntPtr.Zero;
+                        if (!matched)
+                        {
+                            Com.Release(output);
+                            continue;
+                        }
+
+                        output1 = Com.Query(output, Mf.Output1);
+                        if (output1 == IntPtr.Zero)
+                        {
+                            throw new DesktopException("This PC has no main display to share.");
+                        }
+                        Com.Release(output);
+                        return outputDevice;
+                    }
+                }
+                finally
+                {
+                    Com.Release(adapter);
+                }
+            }
+        }
+        finally
+        {
+            Com.Release(factory);
+        }
+
+        throw new DesktopException("This PC has no main display to share.");
+    }
+
+    IntPtr Duplicate(Rect monitor)
+    {
+        if (output1 == IntPtr.Zero)
+        {
+            throw new DesktopException("This PC has no main display to share.");
+        }
+
+        return Com.Duplicate(output1, device) ?? throw new DesktopException("This PC has no main display to share.");
+    }
+
+    static bool OutputMatches(IntPtr output, Rect monitor)
+    {
+        var desc = Marshal.AllocHGlobal(128);
+        try
+        {
+            if (Com.OutputDesc(output, desc) < 0)
+            {
+                return false;
+            }
+
+            var left = Marshal.ReadInt32(desc, 64);
+            var top = Marshal.ReadInt32(desc, 68);
+            var right = Marshal.ReadInt32(desc, 72);
+            var bottom = Marshal.ReadInt32(desc, 76);
+            return left == monitor.Left && top == monitor.Top && right == monitor.Right && bottom == monitor.Bottom;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(desc);
+        }
+    }
+
+    static bool TryPrimary(out Rect monitor)
+    {
+        Rect found = default;
+        var ok = false;
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (handle, _, _, _) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(handle, ref info) && (info.Flags & 1) != 0)
+            {
+                found = info.Monitor;
+                ok = true;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+        monitor = found;
+        return ok;
+    }
+
+    public static (int Width, int Height) Scale(int width, int height)
+    {
+        var longSide = Math.Max(width, height);
+        var scale = longSide > 1920 ? 1920.0 / longSide : 1;
+        return (Math.Max(2, (int)Math.Round(width * scale) & ~1), Math.Max(2, (int)Math.Round(height * scale) & ~1));
+    }
+
+    bool WaitEvent(uint expected)
+    {
+        var events = Com.Query(encoder, Mf.EventGenerator);
+        if (events == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            var until = Environment.TickCount64 + 250;
+            while (Environment.TickCount64 < until)
+            {
+                var mediaEvent = Com.GetEvent(events);
+                if (mediaEvent == IntPtr.Zero)
+                {
+                    Thread.Sleep(1);
+                    continue;
+                }
+
+                try
+                {
+                    if (Com.EventType(mediaEvent) == expected)
+                    {
+                        return true;
+                    }
+                }
+                finally
+                {
+                    Com.Release(mediaEvent);
+                }
+            }
+        }
+        finally
+        {
+            Com.Release(events);
+        }
+
+        return false;
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    delegate bool MonitorProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo
+    {
+        public int Size;
+        public Rect Monitor;
+        public Rect Work;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ContentDesc
+    {
+        public uint InputFrameFormat;
+        public uint InputFpsNum;
+        public uint InputFpsDen;
+        public uint InputWidth;
+        public uint InputHeight;
+        public uint OutputFpsNum;
+        public uint OutputFpsDen;
+        public uint OutputWidth;
+        public uint OutputHeight;
+        public uint Usage;
+    }
+}
+
+public sealed class DesktopPicture : IDisposable
+{
+    IntPtr device;
+    IntPtr context;
+    IntPtr swapChain;
+    IntPtr decoder;
+    IntPtr manager;
+    IntPtr videoDevice;
+    IntPtr videoContext;
+    IntPtr processorEnum;
+    IntPtr processor;
+    IntPtr latest;
+    IntPtr hwnd;
+    bool asyncDecoder;
+    bool decoderStarted;
+    int pictureWidth;
+    int pictureHeight;
+    int viewWidth = 1280;
+    int viewHeight = 720;
+    long mediaTime;
+
+    public bool NeedsGpuTexture { get; private set; }
+
+    public static void RequireDecoder()
+    {
+        Mf.Startup();
+        if (!Mf.CanDecodeHevc())
+        {
+            throw new DesktopException("This PC has no hardware HEVC decoder.");
+        }
+    }
+
+    public void Attach(IntPtr window)
+    {
+        if (device != IntPtr.Zero)
+        {
+            return;
+        }
+
+        RequireDecoder();
+        hwnd = window;
+        var factory = Mf.OpenFactory();
+        try
+        {
+            device = Mf.CreatePlaybackDevice();
+            context = Com.ImmediateContext(device);
+            Com.Protect(device);
+            swapChain = Com.CreateSwapChain(factory, device, window, 1280, 720);
+        }
+        finally
+        {
+            Com.Release(factory);
+        }
+
+        videoDevice = Com.Query(device, Mf.VideoDevice);
+        videoContext = Com.Query(context, Mf.VideoContext);
+        if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero)
+        {
+            throw new DesktopException("This PC has no hardware HEVC decoder.");
+        }
+        decoder = Mf.OpenHevcDecoder();
+        if (decoder == IntPtr.Zero)
+        {
+            throw new DesktopException("This PC has no hardware HEVC decoder.");
+        }
+        var attributes = Com.Attributes(decoder);
+        asyncDecoder = attributes != IntPtr.Zero && Com.GetUint32(attributes, Mf.Async) == 1;
+        if (asyncDecoder && attributes != IntPtr.Zero)
+        {
+            Com.SetUint32(attributes, Mf.AsyncUnlock, 1);
+        }
+
+        if (attributes != IntPtr.Zero)
+        {
+            Com.SetUint32(attributes, Mf.BindFlags, 0x208);
+            Com.Release(attributes);
+        }
+
+        manager = Mf.CreateDeviceManager(device);
+        Com.SetManager(decoder, manager);
+    }
+
+    public bool Show(AssembledFrame frame)
+    {
+        if (decoder == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var unpacked = VideoPayload.Unpack(frame.Payload);
+        if (unpacked is null)
+        {
+            return false;
+        }
+
+        if (frame.IsKeyframe && unpacked.Value.Sets.Length > 0)
+        {
+            if (!Prepare(frame.Width, frame.Height))
+            {
+                return false;
+            }
+        }
+
+        var annex = HevcAnnex.Build(unpacked.Value.Sets, unpacked.Value.Sample);
+        if (annex.Length == 0)
+        {
+            return false;
+        }
+
+        var buffer = Mf.CreateMemory(annex);
+        var sample = Mf.CreateSample(buffer);
+        Com.Release(buffer);
+        try
+        {
+            Com.SetSampleTime(sample, mediaTime);
+            Com.SetSampleDuration(sample, 166_667);
+            mediaTime += 166_667;
+            if (frame.IsKeyframe)
+            {
+                Com.SetUint32(sample, Mf.CleanPoint, 1);
+            }
+
+            if (asyncDecoder && !WaitEvent(601))
+            {
+                return false;
+            }
+
+            if (Com.ProcessInput(decoder, sample) < 0)
+            {
+                return false;
+            }
+        }
+        finally
+        {
+            Com.Release(sample);
+        }
+
+        if (asyncDecoder && !WaitEvent(602))
+        {
+            return false;
+        }
+
+        var output = Com.ProcessDecoderOutput(decoder);
+        if (output == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            var texture = TextureOf(output);
+            if (texture == IntPtr.Zero)
+            {
+                NeedsGpuTexture = true;
+                return false;
+            }
+
+            Com.Release(ref latest);
+            latest = texture;
+            pictureWidth = frame.Width == 0 ? pictureWidth : frame.Width;
+            pictureHeight = frame.Height == 0 ? pictureHeight : frame.Height;
+            return Present();
+        }
+        finally
+        {
+            Com.Release(output);
+        }
+    }
+
+    public void Resize(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        viewWidth = width;
+        viewHeight = height;
+        if (swapChain == IntPtr.Zero)
+        {
+            return;
+        }
+
+        Com.Release(ref processor);
+        Com.Release(ref processorEnum);
+        Com.Resize(swapChain, (uint)width, (uint)height);
+        Present();
+    }
+
+    public void Dispose()
+    {
+        Com.Release(ref latest);
+        Com.Release(ref processor);
+        Com.Release(ref processorEnum);
+        Com.Release(ref decoder);
+        Com.Release(ref manager);
+        Com.Release(ref videoContext);
+        Com.Release(ref videoDevice);
+        Com.Release(ref swapChain);
+        Com.Release(ref context);
+        Com.Release(ref device);
+    }
+
+    bool Prepare(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return false;
+        }
+
+        var input = Mf.VideoType(Mf.Hevc, width, height, 0);
+        var output = Mf.VideoType(Mf.Nv12, width, height, 0);
+        try
+        {
+            if (Com.SetType(decoder, 15, input) < 0)
+            {
+                return false;
+            }
+
+            Com.SetType(decoder, 16, output);
+            if (!decoderStarted)
+            {
+                Com.Message(decoder, 0x10000000, IntPtr.Zero);
+                Com.Message(decoder, 0x10000003, IntPtr.Zero);
+                decoderStarted = true;
+            }
+
+            return true;
+        }
+        finally
+        {
+            Com.Release(input);
+            Com.Release(output);
+        }
+    }
+
+    bool Present()
+    {
+        if (latest == IntPtr.Zero || swapChain == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var target = Com.BackBuffer(swapChain);
+        if (target == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (processor == IntPtr.Zero)
+            {
+                var desc = new ContentDesc
+                {
+                    InputFpsNum = 60,
+                    InputFpsDen = 1,
+                    InputWidth = (uint)Math.Max(pictureWidth, 2),
+                    InputHeight = (uint)Math.Max(pictureHeight, 2),
+                    OutputFpsNum = 60,
+                    OutputFpsDen = 1,
+                    OutputWidth = (uint)Math.Max(viewWidth, 2),
+                    OutputHeight = (uint)Math.Max(viewHeight, 2),
+                };
+                var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<ContentDesc>());
+                Marshal.StructureToPtr(desc, pointer, false);
+                try
+                {
+                    processorEnum = Com.CreateEnumerator(videoDevice, pointer);
+                    processor = Com.CreateProcessor(videoDevice, processorEnum);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(pointer);
+                }
+            }
+
+            var input = Com.CreateInputView(videoDevice, latest, processorEnum);
+            var output = Com.CreateOutputView(videoDevice, target, processorEnum);
+            try
+            {
+                var source = new DesktopCapture.Rect { Right = Math.Max(pictureWidth, 2), Bottom = Math.Max(pictureHeight, 2) };
+                var destination = new DesktopCapture.Rect { Right = Math.Max(viewWidth, 2), Bottom = Math.Max(viewHeight, 2) };
+                Com.SetRect(videoContext, 30, processor, 0, 1, source);
+                Com.SetRect(videoContext, 31, processor, 0, 1, destination);
+                Com.Blt(videoContext, processor, output, input);
+                Com.Flush(context);
+                Com.Present(swapChain);
+                return true;
+            }
+            finally
+            {
+                Com.Release(input);
+                Com.Release(output);
+            }
+        }
+        catch (DesktopException)
+        {
+            Com.Release(ref processor);
+            Com.Release(ref processorEnum);
+            return false;
+        }
+        finally
+        {
+            Com.Release(target);
+        }
+    }
+
+    bool WaitEvent(uint expected)
+    {
+        var events = Com.Query(decoder, Mf.EventGenerator);
+        if (events == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            var until = Environment.TickCount64 + 250;
+            while (Environment.TickCount64 < until)
+            {
+                var mediaEvent = Com.GetEvent(events);
+                if (mediaEvent == IntPtr.Zero)
+                {
+                    Thread.Sleep(1);
+                    continue;
+                }
+
+                try
+                {
+                    if (Com.EventType(mediaEvent) == expected)
+                    {
+                        return true;
+                    }
+                }
+                finally
+                {
+                    Com.Release(mediaEvent);
+                }
+            }
+        }
+        finally
+        {
+            Com.Release(events);
+        }
+
+        return false;
+    }
+
+    static IntPtr TextureOf(IntPtr sample)
+    {
+        var buffer = Com.Contiguous(sample);
+        try
+        {
+            var dxgi = Com.Query(buffer, Mf.DxgiBuffer);
+            if (dxgi == IntPtr.Zero)
+            {
+                return IntPtr.Zero;
+            }
+
+            try
+            {
+                return Com.GetResource(dxgi, Mf.Texture2D);
+            }
+            finally
+            {
+                Com.Release(dxgi);
+            }
+        }
+        finally
+        {
+            Com.Release(buffer);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ContentDesc
+    {
+        public uint InputFrameFormat;
+        public uint InputFpsNum;
+        public uint InputFpsDen;
+        public uint InputWidth;
+        public uint InputHeight;
+        public uint OutputFpsNum;
+        public uint OutputFpsDen;
+        public uint OutputWidth;
+        public uint OutputHeight;
+        public uint Usage;
+    }
+}
+
+public static class HevcAnnex
+{
+    static ReadOnlySpan<byte> Start => new byte[] { 0, 0, 0, 1 };
+
+    public static byte[] Build(byte[][] sets, byte[] sample)
+    {
+        var size = 0;
+        foreach (var set in sets)
+        {
+            size += 4 + set.Length;
+        }
+
+        size += sample.Length + 64;
+        var output = new List<byte>(size);
+        foreach (var set in sets)
+        {
+            output.AddRange(Start);
+            output.AddRange(set);
+        }
+
+        if (HasStart(sample))
+        {
+            output.AddRange(sample);
+            return output.ToArray();
+        }
+
+        var offset = 0;
+        var emitted = false;
+        while (offset + 4 <= sample.Length)
+        {
+            var length = BinaryPrimitives.ReadInt32BigEndian(sample.AsSpan(offset));
+            offset += 4;
+            if (length <= 0 || offset + length > sample.Length)
+            {
+                break;
+            }
+
+            output.AddRange(Start);
+            output.AddRange(sample.AsSpan(offset, length));
+            offset += length;
+            emitted = true;
+        }
+
+        if (!emitted && sample.Length > 0)
+        {
+            output.AddRange(Start);
+            output.AddRange(sample);
+        }
+
+        return output.ToArray();
+    }
+
+    public static (byte[][] Sets, byte[] Sample) Split(byte[] bitstream, bool keyframe)
+    {
+        var nals = new List<byte[]>();
+        var index = 0;
+        while (index < bitstream.Length)
+        {
+            var start = FindStart(bitstream, index);
+            if (start < 0)
+            {
+                break;
+            }
+
+            var header = start + (bitstream[start + 2] == 1 ? 3 : 4);
+            var next = FindStart(bitstream, header);
+            var end = next < 0 ? bitstream.Length : next;
+            if (header < end)
+            {
+                nals.Add(bitstream[header..end]);
+            }
+
+            index = end;
+        }
+
+        if (nals.Count == 0)
+        {
+            return (Array.Empty<byte[]>(), bitstream);
+        }
+
+        var sets = new List<byte[]>();
+        var sample = new List<byte>();
+        foreach (var nal in nals)
+        {
+            var kind = (nal[0] >> 1) & 0x3F;
+            if (keyframe && kind is 32 or 33 or 34)
+            {
+                sets.Add(nal);
+            }
+            else
+            {
+                var length = nal.Length;
+                sample.Add((byte)(length >> 24));
+                sample.Add((byte)(length >> 16));
+                sample.Add((byte)(length >> 8));
+                sample.Add((byte)length);
+                sample.AddRange(nal);
+            }
+        }
+
+        return (sets.ToArray(), sample.ToArray());
+    }
+
+    static bool HasStart(byte[] sample) => FindStart(sample, 0) == 0;
+
+    static int FindStart(byte[] data, int from)
+    {
+        for (var index = from; index + 3 < data.Length; index++)
+        {
+            if (data[index] == 0 && data[index + 1] == 0 && (data[index + 2] == 1 || (data[index + 2] == 0 && index + 3 < data.Length && data[index + 3] == 1)))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+}
+
+static class Mf
+{
+    public static readonly Guid EncoderCategory = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
+    public static readonly Guid DecoderCategory = new("d6c02d4b-6833-45b4-971a-05a4b04bab91");
+    public static readonly Guid Video = new("73646976-0000-0010-8000-00AA00389B71");
+    public static readonly Guid Nv12 = new("3231564E-0000-0010-8000-00AA00389B71");
+    public static readonly Guid Hevc = new("43564548-0000-0010-8000-00AA00389B71");
+    public static readonly Guid Major = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
+    public static readonly Guid Subtype = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
+    public static readonly Guid FrameSize = new("1652c33d-d6b2-4012-b834-72030849a37d");
+    public static readonly Guid FrameRate = new("c459a2e8-3d2c-4e44-b132-fee5156c7bb0");
+    public static readonly Guid Bitrate = new("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
+    public static readonly Guid Interlace = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
+    public static readonly Guid LowLatency = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
+    public static readonly Guid Async = new("f81a699a-649a-497d-8c73-29f8fed6ad7a");
+    public static readonly Guid AsyncUnlock = new("e5666d6b-3422-4eb6-a421-da7db1f8e207");
+    public static readonly Guid BindFlags = new("eacf97ad-065c-4408-bee3-fdcbfd128be2");
+    public static readonly Guid CleanPoint = new("9cdf01d8-a0f0-43ba-b077-eaa06cbd728a");
+    public static readonly Guid Transform = new("bf94c121-5b05-4e6f-8000-ba598961414d");
+    public static readonly Guid EventGenerator = new("2CD0BD52-BCD5-4B89-B62C-EADC0C031E7D");
+    public static readonly Guid DxgiBuffer = new("e7174cfa-1c9e-48b1-8866-626226bfc258");
+    public static readonly Guid Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+    public static readonly Guid VideoDevice = new("10EC4D5B-975A-4689-B9E4-D0AAC30FE333");
+    public static readonly Guid VideoContext = new("61F21C45-3C0E-4a74-9CEA-67100D9AD5E4");
+    public static readonly Guid Output1 = new("00cddea8-939b-4b83-a340-a685226666cc");
+    public static readonly Guid Factory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
+    public static readonly Guid SwapChain = new("310d36a0-d2e7-4c0a-aa04-6a9d23b8886a");
+    public static readonly Guid Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
+    public static readonly Guid CodecApi = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
+    public static readonly Guid RateMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
+    public static readonly Guid MeanBitrate = new("f7222374-2144-4815-b550-a37f8e12ee52");
+    public static readonly Guid Gop = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
+    public static readonly Guid ForceKeyframe = new("398c1b98-8353-475a-9ef2-8f265d260345");
+    static bool started;
+
+    public static void Startup()
+    {
+        if (started)
+        {
+            return;
+        }
+
+        CoInitializeEx(IntPtr.Zero, 0);
+        if (MFStartup(0x00020070, 1) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        started = true;
+    }
+
+    public static readonly Guid HevcMain = new("5b11d51b-2f4c-4452-bcc3-09f2a1160cc0");
+    public static readonly Guid HevcMain10 = new("107af0e0-ef1a-4d19-aba8-67a163073d13");
+
+    public static bool CanDecodeHevc()
+    {
+        Startup();
+        if (HasHardware(DecoderCategory, Hevc, Nv12) || HasHardware(DecoderCategory, Hevc, Guid.Empty))
+        {
+            return true;
+        }
+
+        return HasDxvaHevc() && HasListed(DecoderCategory, Hevc, Nv12, 0x3F);
+    }
+
+    public static IntPtr OpenHevcDecoder()
+    {
+        var hardware = ActivateFirst(DecoderCategory, Hevc, Nv12) ?? ActivateFirst(DecoderCategory, Hevc, Guid.Empty);
+        if (hardware is IntPtr ready && ready != IntPtr.Zero)
+        {
+            return ready;
+        }
+
+        if (!HasDxvaHevc())
+        {
+            return IntPtr.Zero;
+        }
+
+        return ActivateFirst(DecoderCategory, Hevc, Nv12, 0x3F) ?? IntPtr.Zero;
+    }
+
+    public static IntPtr CreatePlaybackDevice()
+    {
+        var adapter = FindHevcAdapter();
+        try
+        {
+            return CreateDevice(adapter);
+        }
+        finally
+        {
+            Com.Release(adapter);
+        }
+    }
+
+    public static bool HasHardware(Guid category, Guid input, Guid output)
+    {
+        var activates = Enumerate(category, input, output, out var count);
+        for (var index = 0; index < count; index++)
+        {
+            Com.Release(Marshal.ReadIntPtr(activates, index * IntPtr.Size));
+        }
+
+        if (activates != IntPtr.Zero)
+        {
+            Marshal.FreeCoTaskMem(activates);
+        }
+
+        return count > 0;
+    }
+
+    public static IntPtr? ActivateFirst(Guid category, Guid input, Guid output, uint flags = 0x44)
+    {
+        var activates = Enumerate(category, input, output, out var count, flags);
+        IntPtr? transform = null;
+        for (var index = 0; index < count; index++)
+        {
+            var activate = Marshal.ReadIntPtr(activates, index * IntPtr.Size);
+            if (transform is null)
+            {
+                transform = Com.Activate(activate);
+            }
+
+            Com.Release(activate);
+        }
+
+        if (activates != IntPtr.Zero)
+        {
+            Marshal.FreeCoTaskMem(activates);
+        }
+
+        return transform;
+    }
+
+    public static IntPtr VideoType(Guid subtype, int width, int height, int bitrate)
+    {
+        var type = CreateMediaType();
+        Com.SetGuid(type, Major, Video);
+        Com.SetGuid(type, Subtype, subtype);
+        Com.SetUint64(type, FrameSize, Pack((uint)width, (uint)height));
+        Com.SetUint64(type, FrameRate, Pack(60, 1));
+        Com.SetUint32(type, Interlace, 2);
+        Com.SetUint32(type, LowLatency, 1);
+        if (bitrate > 0)
+        {
+            Com.SetUint32(type, Bitrate, (uint)bitrate);
+        }
+
+        return type;
+    }
+
+    public static IntPtr CreateSample(IntPtr buffer)
+    {
+        if (MFCreateSample(out var sample) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        Com.AddBuffer(sample, buffer);
+        return sample;
+    }
+
+    public static IntPtr CreateMemory(byte[] bytes)
+    {
+        if (MFCreateMemoryBuffer((uint)bytes.Length, out var buffer) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        if (Com.Lock(buffer, out var pointer, out _))
+        {
+            Marshal.Copy(bytes, 0, pointer, bytes.Length);
+            Com.SetLength(buffer, (uint)bytes.Length);
+            Com.Unlock(buffer);
+        }
+
+        return buffer;
+    }
+
+    public static IntPtr CreateDxgiBuffer(IntPtr texture)
+    {
+        var iid = Texture2D;
+        if (MFCreateDXGISurfaceBuffer(ref iid, texture, 0, 0, out var buffer) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        return buffer;
+    }
+
+    public static IntPtr CreateDeviceManager(IntPtr device)
+    {
+        if (MFCreateDXGIDeviceManager(out var token, out var manager) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        Com.ResetDevice(manager, device, token);
+        return manager;
+    }
+
+    public static IntPtr OpenFactory()
+    {
+        var iid = Factory1;
+        if (CreateDXGIFactory1(ref iid, out var factory) < 0)
+        {
+            throw new DesktopException("This PC has no main display to share.");
+        }
+
+        return factory;
+    }
+
+    public static IntPtr CreateDevice(IntPtr adapter)
+    {
+        var levels = new[] { 0xb100, 0xb000 };
+        var flags = 0x20 | 0x800;
+        var hr = D3D11CreateDevice(adapter, adapter == IntPtr.Zero ? 1 : 0, IntPtr.Zero, (uint)flags, levels, (uint)levels.Length, 7, out var device, out _, out var context);
+        if (hr < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        Com.Release(context);
+        return device;
+    }
+
+    static bool HasListed(Guid category, Guid input, Guid output, uint flags)
+    {
+        var activates = Enumerate(category, input, output, out var count, flags);
+        for (var index = 0; index < count; index++)
+        {
+            Com.Release(Marshal.ReadIntPtr(activates, index * IntPtr.Size));
+        }
+
+        if (activates != IntPtr.Zero)
+        {
+            Marshal.FreeCoTaskMem(activates);
+        }
+
+        return count > 0;
+    }
+
+    static bool HasDxvaHevc() => FindHevcAdapter() is var adapter && ReleaseFound(adapter);
+
+    static bool ReleaseFound(IntPtr adapter)
+    {
+        var found = adapter != IntPtr.Zero;
+        Com.Release(adapter);
+        return found;
+    }
+
+    static IntPtr FindHevcAdapter()
+    {
+        var factory = OpenFactory();
+        try
+        {
+            for (uint index = 0; index < 8; index++)
+            {
+                var adapter = Com.EnumAdapters(factory, index);
+                if (adapter == IntPtr.Zero)
+                {
+                    break;
+                }
+
+                if (AdapterDecodesHevc(adapter))
+                {
+                    return adapter;
+                }
+
+                Com.Release(adapter);
+            }
+        }
+        finally
+        {
+            Com.Release(factory);
+        }
+
+        return IntPtr.Zero;
+    }
+
+    static bool AdapterDecodesHevc(IntPtr adapter)
+    {
+        var levels = new[] { 0xb100, 0xb000 };
+        var hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x820, levels, (uint)levels.Length, 7, out var device, out _, out var context);
+        Com.Release(context);
+        if (hr < 0 || device == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var video = Com.Query(device, VideoDevice);
+        Com.Release(device);
+        if (video == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            var count = Com.DecoderProfileCount(video);
+            for (uint index = 0; index < count && index < 64; index++)
+            {
+                var profile = Com.DecoderProfile(video, index);
+                if (profile == HevcMain || profile == HevcMain10)
+                {
+                    return true;
+                }
+            }
+        }
+        finally
+        {
+            Com.Release(video);
+        }
+
+        return false;
+    }
+
+    static IntPtr Enumerate(Guid category, Guid input, Guid output, out int count, uint flags = 0x44)
+    {
+        IntPtr inputPointer = IntPtr.Zero;
+        IntPtr outputPointer = IntPtr.Zero;
+        if (input != Guid.Empty)
+        {
+            inputPointer = TypeInfo(Video, input);
+        }
+
+        if (output != Guid.Empty)
+        {
+            outputPointer = TypeInfo(Video, output);
+        }
+
+        try
+        {
+            if (MFTEnumEx(ref category, flags, inputPointer, outputPointer, out var activates, out var found) < 0)
+            {
+                count = 0;
+                return IntPtr.Zero;
+            }
+
+            count = (int)found;
+            return activates;
+        }
+        finally
+        {
+            if (inputPointer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(inputPointer);
+            }
+
+            if (outputPointer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(outputPointer);
+            }
+        }
+    }
+
+    static IntPtr TypeInfo(Guid major, Guid subtype)
+    {
+        var pointer = Marshal.AllocHGlobal(32);
+        Marshal.StructureToPtr(major, pointer, false);
+        Marshal.StructureToPtr(subtype, pointer + 16, false);
+        return pointer;
+    }
+
+    static IntPtr CreateMediaType()
+    {
+        if (MFCreateMediaType(out var type) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        return type;
+    }
+
+    static ulong Pack(uint high, uint low) => ((ulong)high << 32) | low;
+
+    [DllImport("ole32.dll")]
+    static extern int CoInitializeEx(IntPtr reserved, uint coinit);
+
+    [DllImport("mfplat.dll")]
+    static extern int MFStartup(uint version, uint flags);
+
+    [DllImport("mfplat.dll")]
+    static extern int MFTEnumEx(ref Guid category, uint flags, IntPtr input, IntPtr output, out IntPtr activates, out uint count);
+
+    [DllImport("mfplat.dll")]
+    static extern int MFCreateMediaType(out IntPtr type);
+
+    [DllImport("mfplat.dll")]
+    static extern int MFCreateSample(out IntPtr sample);
+
+    [DllImport("mfplat.dll")]
+    static extern int MFCreateMemoryBuffer(uint max, out IntPtr buffer);
+
+    [DllImport("mfplat.dll")]
+    static extern int MFCreateDXGISurfaceBuffer(ref Guid iid, IntPtr surface, uint subresource, int bottomUp, out IntPtr buffer);
+
+    [DllImport("mfplat.dll")]
+    static extern int MFCreateDXGIDeviceManager(out uint token, out IntPtr manager);
+
+    [DllImport("dxgi.dll")]
+    static extern int CreateDXGIFactory1(ref Guid iid, out IntPtr factory);
+
+    [DllImport("d3d11.dll")]
+    static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, int[] levels, uint levelCount, uint sdk, out IntPtr device, out int chosen, out IntPtr context);
+}
+
+static class Com
+{
+    public static IntPtr Query(IntPtr com, Guid iid)
+    {
+        if (com == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        var hr = Fn<Qi>(com, 0)(com, ref iid, out var result);
+        return hr < 0 ? IntPtr.Zero : result;
+    }
+
+    public static void Release(IntPtr com)
+    {
+        if (com != IntPtr.Zero)
+        {
+            Fn<Rel>(com, 2)(com);
+        }
+    }
+
+    public static void Release(ref IntPtr com)
+    {
+        Release(com);
+        com = IntPtr.Zero;
+    }
+
+    public static IntPtr ImmediateContext(IntPtr device)
+    {
+        Fn<GetOne>(device, 40)(device, out var context);
+        return context;
+    }
+
+    public static void Protect(IntPtr device)
+    {
+        var multithread = Query(device, new Guid("9B7E4E00-342C-4106-A19F-4F2704F689F0"));
+        if (multithread != IntPtr.Zero)
+        {
+            Fn<SetBool>(multithread, 5)(multithread, 1);
+            Release(multithread);
+        }
+    }
+
+    public static IntPtr EnumAdapters(IntPtr factory, uint index)
+    {
+        return Fn<EnumOne>(factory, 7)(factory, index, out var adapter) < 0 ? IntPtr.Zero : adapter;
+    }
+
+    public static IntPtr EnumOutputs(IntPtr adapter, uint index)
+    {
+        return Fn<EnumOne>(adapter, 7)(adapter, index, out var output) < 0 ? IntPtr.Zero : output;
+    }
+
+    public static int OutputDesc(IntPtr output, IntPtr desc) => Fn<GetDesc>(output, 7)(output, desc);
+
+    public static IntPtr? Duplicate(IntPtr output1, IntPtr device)
+    {
+        return Fn<Dup>(output1, 22)(output1, device, out var duplication) < 0 ? null : duplication;
+    }
+
+    public static int Acquire(IntPtr duplication, uint timeout, IntPtr info, out IntPtr resource)
+        => Fn<AcquireFn>(duplication, 8)(duplication, timeout, info, out resource);
+
+    public static void ReleaseFrame(IntPtr duplication) => Fn<Hr0>(duplication, 14)(duplication);
+
+    public static IntPtr CreateNv12(IntPtr device, int width, int height)
+    {
+        var desc = new TextureDesc
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = 103,
+            SampleCount = 1,
+            BindFlags = 0x28,
+        };
+        var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<TextureDesc>());
+        Marshal.StructureToPtr(desc, pointer, false);
+        try
+        {
+            if (Fn<CreateTex>(device, 5)(device, pointer, IntPtr.Zero, out var texture) < 0)
+            {
+                throw new DesktopException("The hardware encoder could not start.");
+            }
+
+            return texture;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
+    public static IntPtr CreateEnumerator(IntPtr videoDevice, IntPtr desc)
+    {
+        if (Fn<CreateEnum>(videoDevice, 10)(videoDevice, desc, out var enumerator) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        return enumerator;
+    }
+
+    public static IntPtr CreateProcessor(IntPtr videoDevice, IntPtr enumerator)
+    {
+        if (Fn<CreateProc>(videoDevice, 4)(videoDevice, enumerator, 0, out var processor) < 0)
+        {
+            throw new DesktopException("The hardware encoder could not start.");
+        }
+
+        return processor;
+    }
+
+    public static IntPtr CreateInputView(IntPtr videoDevice, IntPtr texture, IntPtr enumerator)
+    {
+        var desc = new byte[20];
+        var pointer = Marshal.AllocHGlobal(20);
+        Marshal.Copy(desc, 0, pointer, 20);
+        try
+        {
+            if (Fn<CreateView>(videoDevice, 8)(videoDevice, texture, enumerator, pointer, out var view) < 0)
+            {
+                throw new DesktopException("The hardware encoder could not start.");
+            }
+
+            return view;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
+    public static IntPtr CreateOutputView(IntPtr videoDevice, IntPtr texture, IntPtr enumerator)
+    {
+        var pointer = Marshal.AllocHGlobal(16);
+        for (var index = 0; index < 16; index++)
+        {
+            Marshal.WriteByte(pointer, index, 0);
+        }
+
+        try
+        {
+            if (Fn<CreateView>(videoDevice, 9)(videoDevice, texture, enumerator, pointer, out var view) < 0)
+            {
+                throw new DesktopException("The hardware encoder could not start.");
+            }
+
+            return view;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
+    public static void SetRect(IntPtr videoContext, int slot, IntPtr processor, uint stream, int enable, DesktopCapture.Rect rect)
+    {
+        var pointer = Marshal.AllocHGlobal(16);
+        Marshal.StructureToPtr(rect, pointer, false);
+        try
+        {
+            Fn<SetRectFn>(videoContext, slot)(videoContext, processor, stream, enable, pointer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
+    public static void Blt(IntPtr videoContext, IntPtr processor, IntPtr output, IntPtr input)
+    {
+        var stream = Marshal.AllocHGlobal(72);
+        for (var index = 0; index < 72; index++)
+        {
+            Marshal.WriteByte(stream, index, 0);
+        }
+
+        Marshal.WriteInt32(stream, 0, 1);
+        Marshal.WriteIntPtr(stream, 32, input);
+        try
+        {
+            Fn<BltFn>(videoContext, 53)(videoContext, processor, output, 0, 1, stream);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(stream);
+        }
+    }
+
+    public static void Flush(IntPtr context) => Fn<Hr0>(context, 111)(context);
+
+    public static IntPtr Attributes(IntPtr transform)
+    {
+        return Fn<GetOne>(transform, 8)(transform, out var attributes) < 0 ? IntPtr.Zero : attributes;
+    }
+
+    public static int GetUint32(IntPtr attributes, Guid key)
+    {
+        return Fn<GetU32>(attributes, 7)(attributes, ref key, out var value) < 0 ? 0 : (int)value;
+    }
+
+    public static void SetUint32(IntPtr attributes, Guid key, uint value) => Fn<SetU32>(attributes, 21)(attributes, ref key, value);
+
+    public static void SetUint64(IntPtr attributes, Guid key, ulong value) => Fn<SetU64>(attributes, 22)(attributes, ref key, value);
+
+    public static void SetGuid(IntPtr attributes, Guid key, Guid value) => Fn<SetGuidFn>(attributes, 24)(attributes, ref key, ref value);
+
+    public static void SetManager(IntPtr transform, IntPtr manager) => Fn<MessageFn>(transform, 23)(transform, 2, manager);
+
+    public static void Message(IntPtr transform, int message, IntPtr param) => Fn<MessageFn>(transform, 23)(transform, message, param);
+
+    public static int SetType(IntPtr transform, int slot, IntPtr type) => Fn<SetTypeFn>(transform, slot)(transform, 0, type, 0);
+
+    public static int ProcessInput(IntPtr transform, IntPtr sample) => Fn<ProcessIn>(transform, 24)(transform, 0, sample, 0);
+
+    public static IntPtr ProcessOutput(IntPtr transform) => ReadOutput(transform, out _);
+
+    public static IntPtr ProcessDecoderOutput(IntPtr transform)
+    {
+        var sample = ReadOutput(transform, out var hr);
+        if (sample != IntPtr.Zero || hr != unchecked((int)0xC00D6D61))
+        {
+            return sample;
+        }
+
+        var type = Fn<GetAvailable>(transform, 14)(transform, 0, 0, out var mediaType) < 0 ? IntPtr.Zero : mediaType;
+        if (type == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        SetType(transform, 16, type);
+        Release(type);
+        return ReadOutput(transform, out _);
+    }
+
+    static IntPtr ReadOutput(IntPtr transform, out int hr)
+    {
+        var data = Marshal.AllocHGlobal(32);
+        for (var index = 0; index < 32; index++)
+        {
+            Marshal.WriteByte(data, index, 0);
+        }
+
+        try
+        {
+            hr = Fn<ProcessOut>(transform, 25)(transform, 0, 1, data, out _);
+            return hr < 0 ? IntPtr.Zero : Marshal.ReadIntPtr(data, 8);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(data);
+        }
+    }
+
+    public static uint DecoderProfileCount(IntPtr video) => Fn<ProfileCount>(video, 11)(video);
+
+    public static Guid DecoderProfile(IntPtr video, uint index)
+    {
+        Fn<ProfileAt>(video, 12)(video, index, out var profile);
+        return profile;
+    }
+
+    public static void AddBuffer(IntPtr sample, IntPtr buffer) => Fn<AddBuf>(sample, 42)(sample, buffer);
+
+    public static void SetSampleTime(IntPtr sample, long time) => Fn<SetLong>(sample, 36)(sample, time);
+
+    public static void SetSampleDuration(IntPtr sample, long duration) => Fn<SetLong>(sample, 38)(sample, duration);
+
+    public static IntPtr Contiguous(IntPtr sample)
+    {
+        if (Fn<GetOne>(sample, 41)(sample, out var buffer) < 0)
+        {
+            return IntPtr.Zero;
+        }
+
+        return buffer;
+    }
+
+    public static bool Lock(IntPtr buffer, out IntPtr pointer, out uint length)
+    {
+        var hr = Fn<LockFn>(buffer, 3)(buffer, out pointer, IntPtr.Zero, out length);
+        return hr >= 0;
+    }
+
+    public static void Unlock(IntPtr buffer) => Fn<Hr0>(buffer, 4)(buffer);
+
+    public static void SetLength(IntPtr buffer, uint length) => Fn<SetLen>(buffer, 6)(buffer, length);
+
+    public static IntPtr? Activate(IntPtr activate)
+    {
+        var iid = Mf.Transform;
+        return Fn<ActivateFn>(activate, 33)(activate, ref iid, out var transform) < 0 ? null : transform;
+    }
+
+    public static void ConfigureEncoder(IntPtr transform)
+    {
+        var codec = Query(transform, Mf.CodecApi);
+        if (codec == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            SetVariant(codec, Mf.RateMode, 19, 0);
+            SetVariant(codec, Mf.MeanBitrate, 19, 20_000_000);
+            SetVariant(codec, Mf.Gop, 19, 120);
+        }
+        finally
+        {
+            Release(codec);
+        }
+    }
+
+    public static void ForceKey(IntPtr transform)
+    {
+        var codec = Query(transform, Mf.CodecApi);
+        if (codec == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            SetVariant(codec, Mf.ForceKeyframe, 11, -1);
+        }
+        finally
+        {
+            Release(codec);
+        }
+    }
+
+    public static IntPtr GetEvent(IntPtr generator)
+    {
+        return Fn<GetEventFn>(generator, 3)(generator, 1, out var mediaEvent) < 0 ? IntPtr.Zero : mediaEvent;
+    }
+
+    public static uint EventType(IntPtr mediaEvent)
+    {
+        Fn<GetTypeFn>(mediaEvent, 33)(mediaEvent, out var type);
+        return type;
+    }
+
+    public static IntPtr GetResource(IntPtr dxgi, Guid iid)
+    {
+        return Fn<GetRes>(dxgi, 3)(dxgi, ref iid, out var resource) < 0 ? IntPtr.Zero : resource;
+    }
+
+    public static void ResetDevice(IntPtr manager, IntPtr device, uint token) => Fn<ResetFn>(manager, 7)(manager, device, token);
+
+    public static IntPtr CreateSwapChain(IntPtr factory, IntPtr device, IntPtr window, uint width, uint height)
+    {
+        var desc = new SwapDesc
+        {
+            Width = width,
+            Height = height,
+            RefreshNum = 60,
+            RefreshDen = 1,
+            Format = 87,
+            SampleCount = 1,
+            BufferUsage = 32,
+            BufferCount = 2,
+            Window = window,
+            Windowed = 1,
+        };
+        var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<SwapDesc>());
+        Marshal.StructureToPtr(desc, pointer, false);
+        try
+        {
+            if (Fn<CreateSwap>(factory, 10)(factory, device, pointer, out var chain) < 0)
+            {
+                throw new DesktopException("This PC has no hardware HEVC decoder.");
+            }
+
+            return chain;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
+    public static IntPtr BackBuffer(IntPtr chain)
+    {
+        var iid = Mf.Texture2D;
+        return Fn<GetBufferFn>(chain, 9)(chain, 0, ref iid, out var texture) < 0 ? IntPtr.Zero : texture;
+    }
+
+    public static void Present(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 0, 0);
+
+    public static void Resize(IntPtr chain, uint width, uint height) => Fn<ResizeFn>(chain, 13)(chain, 0, width, height, 0, 0);
+
+    static void SetVariant(IntPtr codec, Guid key, ushort kind, int value)
+    {
+        var variant = Marshal.AllocHGlobal(24);
+        for (var index = 0; index < 24; index++)
+        {
+            Marshal.WriteByte(variant, index, 0);
+        }
+
+        Marshal.WriteInt16(variant, 0, (short)kind);
+        Marshal.WriteInt32(variant, 8, value);
+        try
+        {
+            Fn<SetValueFn>(codec, 9)(codec, ref key, variant);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(variant);
+        }
+    }
+
+    static T Fn<T>(IntPtr com, int slot) where T : Delegate
+        => Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(com), slot * IntPtr.Size));
+
+    delegate int Qi(IntPtr self, ref Guid iid, out IntPtr result);
+    delegate uint Rel(IntPtr self);
+    delegate int GetOne(IntPtr self, out IntPtr result);
+    delegate int SetBool(IntPtr self, int value);
+    delegate int EnumOne(IntPtr self, uint index, out IntPtr result);
+    delegate int GetDesc(IntPtr self, IntPtr desc);
+    delegate int Dup(IntPtr self, IntPtr device, out IntPtr duplication);
+    delegate int AcquireFn(IntPtr self, uint timeout, IntPtr info, out IntPtr resource);
+    delegate int Hr0(IntPtr self);
+    delegate int CreateTex(IntPtr self, IntPtr desc, IntPtr initial, out IntPtr texture);
+    delegate int CreateEnum(IntPtr self, IntPtr desc, out IntPtr enumerator);
+    delegate int CreateProc(IntPtr self, IntPtr enumerator, uint rate, out IntPtr processor);
+    delegate int CreateView(IntPtr self, IntPtr resource, IntPtr enumerator, IntPtr desc, out IntPtr view);
+    delegate int SetRectFn(IntPtr self, IntPtr processor, uint stream, int enable, IntPtr rect);
+    delegate int BltFn(IntPtr self, IntPtr processor, IntPtr output, uint frame, uint count, IntPtr streams);
+    delegate int GetU32(IntPtr self, ref Guid key, out uint value);
+    delegate int SetU32(IntPtr self, ref Guid key, uint value);
+    delegate int SetU64(IntPtr self, ref Guid key, ulong value);
+    delegate int SetGuidFn(IntPtr self, ref Guid key, ref Guid value);
+    delegate int MessageFn(IntPtr self, int message, IntPtr param);
+    delegate int SetTypeFn(IntPtr self, uint stream, IntPtr type, uint flags);
+    delegate int ProcessIn(IntPtr self, uint stream, IntPtr sample, uint flags);
+    delegate int ProcessOut(IntPtr self, uint flags, uint count, IntPtr buffers, out uint status);
+    delegate int GetStreamType(IntPtr self, uint stream, out IntPtr type);
+    delegate int GetAvailable(IntPtr self, uint stream, uint index, out IntPtr type);
+    delegate uint ProfileCount(IntPtr self);
+    delegate int ProfileAt(IntPtr self, uint index, out Guid profile);
+    delegate int AddBuf(IntPtr self, IntPtr buffer);
+    delegate int SetLong(IntPtr self, long value);
+    delegate int LockFn(IntPtr self, out IntPtr data, IntPtr max, out uint current);
+    delegate int SetLen(IntPtr self, uint length);
+    delegate int ActivateFn(IntPtr self, ref Guid iid, out IntPtr obj);
+    delegate int GetEventFn(IntPtr self, uint flags, out IntPtr mediaEvent);
+    delegate int GetTypeFn(IntPtr self, out uint type);
+    delegate int GetRes(IntPtr self, ref Guid iid, out IntPtr resource);
+    delegate int ResetFn(IntPtr self, IntPtr device, uint token);
+    delegate int CreateSwap(IntPtr self, IntPtr device, IntPtr desc, out IntPtr chain);
+    delegate int GetBufferFn(IntPtr self, uint index, ref Guid iid, out IntPtr texture);
+    delegate int PresentFn(IntPtr self, uint sync, uint flags);
+    delegate int ResizeFn(IntPtr self, uint count, uint width, uint height, uint format, uint flags);
+    delegate int SetValueFn(IntPtr self, ref Guid key, IntPtr variant);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct TextureDesc
+    {
+        public uint Width;
+        public uint Height;
+        public uint MipLevels;
+        public uint ArraySize;
+        public uint Format;
+        public uint SampleCount;
+        public uint SampleQuality;
+        public uint Usage;
+        public uint BindFlags;
+        public uint CpuAccess;
+        public uint MiscFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SwapDesc
+    {
+        public uint Width;
+        public uint Height;
+        public uint RefreshNum;
+        public uint RefreshDen;
+        public uint Format;
+        public uint Scanline;
+        public uint Scaling;
+        public uint SampleCount;
+        public uint SampleQuality;
+        public uint BufferUsage;
+        public uint BufferCount;
+        public IntPtr Window;
+        public int Windowed;
+        public uint SwapEffect;
+        public uint Flags;
+    }
+}

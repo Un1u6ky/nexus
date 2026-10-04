@@ -18,14 +18,20 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="12">
-                <Image x:Name="Logo" Width="44" Height="44" />
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="Nexus" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock Text="Nearby devices" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Image x:Name="Logo" Width="44" Height="44" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Nexus" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="SectionCaption" Text="File transfer" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="FileModeButton" Content="File transfer" Click="ShowFiles" />
+                    <Button x:Name="DesktopModeButton" Content="Remote desktop" Click="ShowDesktop" />
                 </StackPanel>
             </StackPanel>
-            <StackPanel Grid.Row="1" Spacing="8">
+            <StackPanel x:Name="FileNav" Grid.Row="1" Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button x:Name="NearbyButton" Content="Nearby" Click="ShowNearby" />
                     <Button x:Name="TrustedButton" Content="Trusted" Click="ShowTrusted" />
@@ -54,12 +60,19 @@
             <ListView x:Name="DeviceList" Grid.Row="2" SelectionChanged="DeviceSelected" />
             <ListView x:Name="TrustedList" Grid.Row="2" Visibility="Collapsed" />
             <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" SelectionMode="None" />
+            <ListView x:Name="DesktopList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DesktopSelected" />
             <TextBlock x:Name="SettingsHint" Grid.Row="2" Visibility="Collapsed" TextWrapping="WrapWholeWords" Text="Computers on this network, and computers that share an address over Bluetooth, connect by themselves." />
-            <StackPanel Grid.Row="3" Spacing="8">
+            <StackPanel x:Name="FileLocal" Grid.Row="3" Spacing="8">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBox x:Name="NameBox" />
                 <Button Content="Save name" Click="SaveName" />
                 <TextBlock x:Name="NetworkText" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <StackPanel x:Name="DesktopLocal" Grid.Row="3" Spacing="8" Visibility="Collapsed">
+                <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="DesktopStatus" TextWrapping="WrapWholeWords" />
+                <Button x:Name="ShareButton" Content="Share screen" Click="ShareScreen" />
+                <Button x:Name="StopShareButton" Content="Stop sharing" Click="StopSharing" Visibility="Collapsed" />
             </StackPanel>
         </Grid>
 
@@ -150,6 +163,17 @@
                 </Grid.RowDefinitions>
                 <TextBlock Text="Log" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" />
                 <ListView x:Name="LogView" Grid.Row="1" SelectionMode="None" />
+            </Grid>
+            <Grid x:Name="DesktopDetail" Visibility="Collapsed">
+                <StackPanel x:Name="DesktopEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                    <TextBlock Text="Remote desktop" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Select a computer that is sharing its screen." HorizontalAlignment="Center" />
+                </StackPanel>
+                <StackPanel x:Name="DesktopPeerPanel" Visibility="Collapsed" Spacing="12">
+                    <TextBlock x:Name="DesktopPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="DesktopPeerHost" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <Button x:Name="ViewButton" Content="View desktop" Click="ViewDesktop" Style="{StaticResource AccentButtonStyle}" />
+                </StackPanel>
             </Grid>
             <StackPanel x:Name="TrustedDetail" Visibility="Collapsed" Spacing="12">
                 <TextBlock Text="Trusted devices" Style="{StaticResource TitleTextBlockStyle}" />

@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
-    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
-    <RootNamespace>Nexus</RootNamespace>
-    <AssemblyName>Nexus.Core</AssemblyName>
-    <Description>Platform-independent Nexus protocol and the Windows session runtime.</Description>
-  </PropertyGroup>
-</Project>

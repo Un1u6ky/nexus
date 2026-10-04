@@ -33,6 +33,7 @@ public sealed class SessionModel : IDisposable
     public string StatusMessage { get; private set; } = "";
     public string NetworkStatus { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
+    public Guid LocalId { get; private set; }
     public string RelayAddress { get; private set; } = "";
     public string RelayStatus { get; private set; } = "Relay is off.";
     public int HostedRelayPort { get; private set; }
@@ -89,6 +90,7 @@ public sealed class SessionModel : IDisposable
             client = core;
             var identity = core.Identity();
             DeviceName = identity.Name;
+            LocalId = identity.Id;
             try
             {
                 ApplyRelay(data);

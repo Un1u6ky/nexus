@@ -14,6 +14,10 @@
     <ApplicationIcon>Assets\Nexus.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OutputPath>..\..\app\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <AppendPlatformToOutputPath>false</AppendPlatformToOutputPath>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="Assets\Nexus.png">
@@ -32,7 +36,8 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj" />
+    <ProjectReference Include="..\Nexus.FileTransfer\Nexus.FileTransfer.csproj" />
+    <ProjectReference Include="..\Nexus.RemoteDesktop\Nexus.RemoteDesktop.csproj" />
     <ProjectReference Include="..\Nexus.FFI\Nexus.FFI.csproj" />
   </ItemGroup>
 </Project>

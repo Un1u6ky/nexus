@@ -7,6 +7,7 @@ using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;
+using Nexus.RemoteDesktop;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -17,10 +18,14 @@ namespace Nexus.App;
 public sealed partial class MainWindow : Window
 {
     private readonly SessionModel model;
+    private readonly DesktopController desktop = new();
     private readonly NexusTray? tray;
     private bool exitRequested;
     private int shownLogLines;
     private string section = "nearby";
+    private string mode = "files";
+    private Guid? selectedDesktop;
+    private bool desktopHelloOpen;
 
     public MainWindow()
     {
@@ -47,13 +52,17 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             tray?.Dispose();
+            desktop.Dispose();
             model.Dispose();
         };
         model.Changed += Render;
         model.PromptAsync = ShowPairingAsync;
         model.IncomingAsync = ShowIncomingAsync;
+        desktop.Changed += () => DispatcherQueue.TryEnqueue(Render);
+        desktop.Hello += name => DispatcherQueue.TryEnqueue(() => _ = ShowDesktopHelloAsync(name));
         DeviceList.ItemTemplate = DeviceTemplate();
         TrustedList.ItemTemplate = TrustedTemplate();
+        DesktopList.ItemTemplate = DesktopTemplate();
         Activated += StartOnce;
     }
 
@@ -61,6 +70,7 @@ public sealed partial class MainWindow : Window
     {
         Activated -= StartOnce;
         await model.StartAsync();
+        desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
         Render();
     }
 
@@ -109,12 +119,23 @@ public sealed partial class MainWindow : Window
         }
 
         var device = model.Selected;
-        var showDevice = section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
-        EmptyState.Visibility = section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
+        var files = mode == "files";
+        var showDevice = files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
+        EmptyState.Visibility = files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
-        TrustedDetail.Visibility = section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
-        LogDetail.Visibility = section == "log" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsDetail.Visibility = section == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        TrustedDetail.Visibility = files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
+        LogDetail.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsDetail.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        DeviceList.Visibility = files && section == "nearby" ? Visibility.Visible : Visibility.Collapsed;
+        TrustedList.Visibility = files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
+        LogList.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsHint.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        FileNav.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+        FileLocal.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+        DesktopList.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+        DesktopLocal.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+        DesktopDetail.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+        RenderDesktop();
         if (section == "settings")
         {
             if (RelayPortBox.FocusState == FocusState.Unfocused)
@@ -176,7 +197,7 @@ public sealed partial class MainWindow : Window
             row.Cancel.Visibility = transfer.Phase.IsTerminal() ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        var showProgress = section == "nearby" && model.Transfers.Count > 0;
+        var showProgress = mode == "files" && section == "nearby" && model.Transfers.Count > 0;
         ProgressPanel.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -494,6 +515,115 @@ public sealed partial class MainWindow : Window
                 <StackPanel Padding="4">
                     <TextBlock Text="{Binding DeviceName}" TextWrapping="WrapWholeWords" />
                     <TextBlock Text="{Binding State}" Opacity="0.7" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+            </DataTemplate>
+            """;
+        return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
+    }
+
+    private void RenderDesktop()
+    {
+        SectionCaption.Text = mode == "files" ? "File transfer" : "Remote desktop";
+        if (!ReferenceEquals(DesktopList.ItemsSource, desktop.Peers))
+        {
+            DesktopList.ItemsSource = desktop.Peers;
+        }
+
+        DesktopStatus.Text = desktop.Status;
+        ShareButton.Visibility = desktop.Sharing ? Visibility.Collapsed : Visibility.Visible;
+        StopShareButton.Visibility = desktop.Sharing ? Visibility.Visible : Visibility.Collapsed;
+        var peer = desktop.Peers.FirstOrDefault(item => item.Id == selectedDesktop);
+        DesktopEmpty.Visibility = mode == "desktop" && peer is null ? Visibility.Visible : Visibility.Collapsed;
+        DesktopPeerPanel.Visibility = mode == "desktop" && peer is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (peer is not null)
+        {
+            DesktopPeerName.Text = peer.Name;
+            DesktopPeerHost.Text = $"On the local network · {peer.Host}";
+            ViewButton.IsEnabled = !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
+        }
+    }
+
+    private void ShowFiles(object sender, RoutedEventArgs e)
+    {
+        mode = "files";
+        Render();
+    }
+
+    private void ShowDesktop(object sender, RoutedEventArgs e)
+    {
+        mode = "desktop";
+        Render();
+    }
+
+    private void ShareScreen(object sender, RoutedEventArgs e)
+    {
+        var name = string.IsNullOrWhiteSpace(model.DeviceName) ? Environment.MachineName : model.DeviceName;
+        desktop.Share(model.LocalId, name);
+    }
+
+    private void StopSharing(object sender, RoutedEventArgs e) => desktop.StopSharing();
+
+    private void DesktopSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (DesktopList.SelectedItem is DesktopPeer peer)
+        {
+            selectedDesktop = peer.Id;
+        }
+
+        Render();
+    }
+
+    private void ViewDesktop(object sender, RoutedEventArgs e)
+    {
+        var peer = desktop.Peers.FirstOrDefault(item => item.Id == selectedDesktop);
+        if (peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0)
+        {
+            desktop.View(peer);
+        }
+    }
+
+    private async Task ShowDesktopHelloAsync(string name)
+    {
+        if (desktopHelloOpen)
+        {
+            return;
+        }
+
+        desktopHelloOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = $"{name} wants to view this screen",
+                Content = "Allow this only if you recognize the computer. It will see the main screen and control the pointer.",
+                PrimaryButtonText = "Allow",
+                CloseButtonText = "Reject",
+                XamlRoot = Content.XamlRoot,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                desktop.Allow();
+            }
+            else
+            {
+                desktop.Reject();
+            }
+        }
+        finally
+        {
+            desktopHelloOpen = false;
+        }
+    }
+
+    private static DataTemplate DesktopTemplate()
+    {
+        var xaml = """
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                <StackPanel Padding="4">
+                    <TextBlock Text="{Binding Name}" TextWrapping="WrapWholeWords" />
+                    <TextBlock Text="{Binding Host}" Opacity="0.7" TextWrapping="WrapWholeWords" />
                 </StackPanel>
             </DataTemplate>
             """;

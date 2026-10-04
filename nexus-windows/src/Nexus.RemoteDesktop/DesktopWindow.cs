@@ -1,0 +1,226 @@
+using System.Runtime.InteropServices;
+
+namespace Nexus.RemoteDesktop;
+
+public static class DesktopWindow
+{
+    const uint WmDestroy = 0x0002;
+    const uint WmSize = 0x0005;
+    const uint WmClose = 0x0010;
+    const uint WmKeyDown = 0x0100;
+    const uint WmKeyUp = 0x0101;
+    const uint WmSysKeyDown = 0x0104;
+    const uint WmSysKeyUp = 0x0105;
+    const uint WmMouseMove = 0x0200;
+    const uint WmLButtonDown = 0x0201;
+    const uint WmLButtonUp = 0x0202;
+    const uint WmRButtonDown = 0x0204;
+    const uint WmRButtonUp = 0x0205;
+    const uint WmMouseWheel = 0x020A;
+    const uint WmQuit = 0x0012;
+    static bool registered;
+    static WndProc? proc;
+    static DesktopViewer? active;
+
+    public static void Show(DesktopViewer viewer, string title)
+    {
+        var ready = new ManualResetEventSlim(false);
+        var thread = new Thread(() => Run(viewer, title, ready))
+        {
+            IsBackground = true,
+            Name = "nexus-desktop-view",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait(TimeSpan.FromSeconds(2));
+    }
+
+    static void Run(DesktopViewer viewer, string title, ManualResetEventSlim ready)
+    {
+        proc ??= WindowProc;
+        if (!registered)
+        {
+            var windowClass = new WndClass
+            {
+                Size = (uint)Marshal.SizeOf<WndClass>(),
+                Proc = Marshal.GetFunctionPointerForDelegate(proc),
+                Instance = GetModuleHandle(null),
+                Cursor = LoadCursor(IntPtr.Zero, new IntPtr(32512)),
+                ClassName = "NexusRemoteDesktop",
+            };
+            RegisterClassEx(ref windowClass);
+            registered = true;
+        }
+
+        active = viewer;
+        var hwnd = CreateWindowEx(0, "NexusRemoteDesktop", title, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+        viewer.Attach(hwnd);
+        ShowWindow(hwnd, 5);
+        ready.Set();
+        while (true)
+        {
+            while (PeekMessage(out var message, IntPtr.Zero, 0, 0, 1))
+            {
+                if (message.Message == WmQuit)
+                {
+                    viewer.Close();
+                    if (ReferenceEquals(active, viewer))
+                    {
+                        active = null;
+                    }
+
+                    return;
+                }
+
+                TranslateMessage(ref message);
+                DispatchMessage(ref message);
+            }
+
+            viewer.Pump();
+        }
+    }
+
+    static IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        var viewer = active;
+        if (viewer is null)
+        {
+            return DefWindowProc(hwnd, message, wParam, lParam);
+        }
+
+        switch (message)
+        {
+            case WmMouseMove:
+                Point(hwnd, lParam, out var x, out var y, out var width, out var height);
+                viewer.Move(x, y, width, height);
+                return IntPtr.Zero;
+            case WmLButtonDown:
+            case WmLButtonUp:
+            case WmRButtonDown:
+            case WmRButtonUp:
+                Point(hwnd, lParam, out x, out y, out width, out height);
+                var button = message is WmRButtonDown or WmRButtonUp ? (byte)1 : (byte)0;
+                var down = message is WmLButtonDown or WmRButtonDown;
+                viewer.Button(button, down, x, y, width, height);
+                return IntPtr.Zero;
+            case WmMouseWheel:
+                var delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+                viewer.Scroll(delta);
+                return IntPtr.Zero;
+            case WmKeyDown:
+            case WmKeyUp:
+            case WmSysKeyDown:
+            case WmSysKeyUp:
+                var virtualKey = (ushort)(wParam.ToInt64() & 0xFFFF);
+                if (MacKeys.TryVirtualKeyToMac(virtualKey, out var mac))
+                {
+                    viewer.Key(mac, message is WmKeyDown or WmSysKeyDown);
+                }
+
+                return IntPtr.Zero;
+            case WmSize:
+                viewer.Resize(Lo(lParam), Hi(lParam));
+                return IntPtr.Zero;
+            case WmClose:
+                DestroyWindow(hwnd);
+                return IntPtr.Zero;
+            case WmDestroy:
+                PostQuitMessage(0);
+                return IntPtr.Zero;
+        }
+
+        return DefWindowProc(hwnd, message, wParam, lParam);
+    }
+
+    static void Point(IntPtr hwnd, IntPtr lParam, out int x, out int y, out int width, out int height)
+    {
+        x = (short)(lParam.ToInt64() & 0xFFFF);
+        y = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+        GetClientRect(hwnd, out var rect);
+        width = Math.Max(1, rect.Right - rect.Left);
+        height = Math.Max(1, rect.Bottom - rect.Top);
+    }
+
+    static int Lo(IntPtr value) => (short)(value.ToInt64() & 0xFFFF);
+    static int Hi(IntPtr value) => (short)((value.ToInt64() >> 16) & 0xFFFF);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WndClass
+    {
+        public uint Size;
+        public uint Style;
+        public IntPtr Proc;
+        public int ClassExtra;
+        public int WindowExtra;
+        public IntPtr Instance;
+        public IntPtr Icon;
+        public IntPtr Cursor;
+        public IntPtr Background;
+        public string? Menu;
+        public string ClassName;
+        public IntPtr IconSmall;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Msg
+    {
+        public IntPtr Hwnd;
+        public uint Message;
+        public IntPtr WParam;
+        public IntPtr LParam;
+        public uint Time;
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern ushort RegisterClassEx(ref WndClass windowClass);
+
+    [DllImport("user32.dll")]
+    static extern bool PeekMessage(out Msg message, IntPtr hwnd, uint min, uint max, uint remove);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateWindowEx(uint ex, string className, string windowName, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern int GetMessage(out Msg message, IntPtr hwnd, uint min, uint max);
+
+    [DllImport("user32.dll")]
+    static extern bool TranslateMessage(ref Msg message);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr DispatchMessage(ref Msg message);
+
+    [DllImport("user32.dll")]
+    static extern void PostQuitMessage(int code);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr LoadCursor(IntPtr instance, IntPtr cursor);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr GetModuleHandle(string? name);
+}

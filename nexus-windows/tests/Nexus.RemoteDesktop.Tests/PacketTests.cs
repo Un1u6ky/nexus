@@ -1,0 +1,85 @@
+using Nexus.RemoteDesktop;
+using Xunit;
+
+namespace Nexus.RemoteDesktop.Tests;
+
+public class PacketTests
+{
+    [Fact]
+    public void NewerCompleteFrameReplacesUnfinishedOne()
+    {
+        var replaced = new FrameAssembler();
+        var first = new DesktopPacket
+        {
+            Kind = DesktopPacketKind.Video,
+            Session = 1,
+            FrameId = 1,
+            FragmentIndex = 0,
+            FragmentCount = 2,
+            Width = 10,
+            Height = 10,
+            Payload = "old"u8.ToArray(),
+        };
+        Assert.Null(replaced.Ingest(first));
+        AssembledFrame? shown = null;
+        foreach (var packet in DesktopPacket.VideoPackets(1, 2, 2, 8, 8, false, "new"u8.ToArray()))
+        {
+            shown = replaced.Ingest(packet) ?? shown;
+        }
+
+        Assert.Equal(2u, shown?.Id);
+        Assert.Equal("new"u8.ToArray(), shown?.Payload);
+    }
+
+    [Fact]
+    public void LateFragmentDoesNotBecomeThePicture()
+    {
+        var replaced = new FrameAssembler();
+        replaced.Ingest(new DesktopPacket
+        {
+            Kind = DesktopPacketKind.Video,
+            Session = 1,
+            FrameId = 1,
+            FragmentIndex = 0,
+            FragmentCount = 2,
+            Payload = "old"u8.ToArray(),
+        });
+        foreach (var packet in DesktopPacket.VideoPackets(1, 2, 2, 8, 8, false, "new"u8.ToArray()))
+        {
+            replaced.Ingest(packet);
+        }
+
+        var late = new DesktopPacket
+        {
+            Kind = DesktopPacketKind.Video,
+            Session = 1,
+            FrameId = 1,
+            FragmentIndex = 1,
+            FragmentCount = 2,
+            Payload = "late"u8.ToArray(),
+        };
+        Assert.Null(replaced.Ingest(late));
+        Assert.Null(replaced.CurrentFrameId);
+    }
+
+    [Fact]
+    public void VideoPayloadRoundTrip()
+    {
+        var packed = VideoPayload.Pack(new byte[][] { new byte[] { 1, 2, 3 }, new byte[] { 9 } }, "sample"u8.ToArray());
+        var unpacked = VideoPayload.Unpack(packed);
+        Assert.NotNull(unpacked);
+        Assert.Equal(new byte[][] { new byte[] { 1, 2, 3 }, new byte[] { 9 } }, unpacked.Value.Sets);
+        Assert.Equal("sample"u8.ToArray(), unpacked.Value.Sample);
+    }
+
+    [Fact]
+    public void PointerMapsWindowPointThroughFrameOntoMonitor()
+    {
+        var point = DesktopPointer.FramePosition(100, 50, 200, 100, 1920, 1080);
+        Assert.Equal((ushort)960, point.X);
+        Assert.Equal((ushort)540, point.Y);
+        var display = DesktopPointer.DisplayPosition(960, 540, 1920, 1080, new DesktopRect(0, 0, 1000, 500));
+        Assert.Equal(500, display.X);
+        Assert.Equal(250, display.Y);
+    }
+}
