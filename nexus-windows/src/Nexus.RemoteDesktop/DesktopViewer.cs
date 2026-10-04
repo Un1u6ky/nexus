@@ -13,6 +13,8 @@ public sealed class DesktopViewer : IDisposable
     int frameWidth;
     int frameHeight;
     bool running;
+    bool accepted;
+    long nextHello;
 
     public event Action<string>? Status;
     public event Action? Picture;
@@ -31,6 +33,8 @@ public sealed class DesktopViewer : IDisposable
         socket = opened;
         host = new IPEndPoint(address, port);
         running = true;
+        accepted = false;
+        nextHello = Environment.TickCount64;
         opened.Send(new DesktopPacket { Kind = DesktopPacketKind.Hello }, host);
     }
 
@@ -43,6 +47,12 @@ public sealed class DesktopViewer : IDisposable
         if (!running || socket is null)
         {
             return;
+        }
+
+        if (!accepted && Environment.TickCount64 >= nextHello)
+        {
+            Send(new DesktopPacket { Kind = DesktopPacketKind.Hello });
+            nextHello = Environment.TickCount64 + 500;
         }
 
         var buffer = new byte[2048];
@@ -119,6 +129,7 @@ public sealed class DesktopViewer : IDisposable
         switch (packet.Kind)
         {
             case DesktopPacketKind.Accept:
+                accepted = true;
                 Status?.Invoke("Connected.");
                 break;
             case DesktopPacketKind.Reject:

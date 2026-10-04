@@ -21,6 +21,20 @@ public static class DesktopWindow
     static bool registered;
     static WndProc? proc;
     static DesktopViewer? active;
+    static ScreenMirror? local;
+
+    public static void ShowLocal(ScreenMirror session, string title)
+    {
+        var ready = new ManualResetEventSlim(false);
+        var thread = new Thread(() => RunLocal(session, title, ready))
+        {
+            IsBackground = true,
+            Name = "nexus-screen",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait(TimeSpan.FromSeconds(2));
+    }
 
     public static void Show(DesktopViewer viewer, string title)
     {
@@ -37,21 +51,7 @@ public static class DesktopWindow
 
     static void Run(DesktopViewer viewer, string title, ManualResetEventSlim ready)
     {
-        proc ??= WindowProc;
-        if (!registered)
-        {
-            var windowClass = new WndClass
-            {
-                Size = (uint)Marshal.SizeOf<WndClass>(),
-                Proc = Marshal.GetFunctionPointerForDelegate(proc),
-                Instance = GetModuleHandle(null),
-                Cursor = LoadCursor(IntPtr.Zero, new IntPtr(32512)),
-                ClassName = "NexusRemoteDesktop",
-            };
-            RegisterClassEx(ref windowClass);
-            registered = true;
-        }
-
+        EnsureWindowClass();
         active = viewer;
         var hwnd = CreateWindowEx(0, "NexusRemoteDesktop", title, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
         viewer.Attach(hwnd);
@@ -80,8 +80,94 @@ public static class DesktopWindow
         }
     }
 
+    static void RunLocal(ScreenMirror session, string title, ManualResetEventSlim ready)
+    {
+        EnsureWindowClass();
+        active = null;
+        local = session;
+        var hwnd = CreateWindowEx(0, "NexusRemoteDesktop", title, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+        try
+        {
+            session.Attach(hwnd);
+        }
+        catch (DesktopException)
+        {
+            local = null;
+            session.Dispose();
+            ready.Set();
+            return;
+        }
+
+        ShowWindow(hwnd, 5);
+        ready.Set();
+        while (true)
+        {
+            while (PeekMessage(out var message, IntPtr.Zero, 0, 0, 1))
+            {
+                if (message.Message == WmQuit)
+                {
+                    session.Dispose();
+                    if (ReferenceEquals(local, session))
+                    {
+                        local = null;
+                    }
+
+                    return;
+                }
+
+                TranslateMessage(ref message);
+                DispatchMessage(ref message);
+            }
+
+            session.Publish();
+        }
+    }
+
+    static void EnsureWindowClass()
+    {
+        proc ??= WindowProc;
+        if (registered)
+        {
+            return;
+        }
+
+        var windowClass = new WndClass
+        {
+            Size = (uint)Marshal.SizeOf<WndClass>(),
+            Proc = Marshal.GetFunctionPointerForDelegate(proc),
+            Instance = GetModuleHandle(null),
+            Cursor = LoadCursor(IntPtr.Zero, new IntPtr(32512)),
+            ClassName = "NexusRemoteDesktop",
+        };
+        RegisterClassEx(ref windowClass);
+        registered = true;
+    }
+
     static IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
+        if (local is ScreenMirror session && hwnd == session.Window)
+        {
+            if (message == WmSize)
+            {
+                session.Resize(Math.Max(Lo(lParam), 2), Math.Max(Hi(lParam), 2));
+                return IntPtr.Zero;
+            }
+
+            if (message == WmClose)
+            {
+                DestroyWindow(hwnd);
+                return IntPtr.Zero;
+            }
+
+            if (message == WmDestroy)
+            {
+                PostQuitMessage(0);
+                return IntPtr.Zero;
+            }
+
+            return DefWindowProc(hwnd, message, wParam, lParam);
+        }
+
         var viewer = active;
         if (viewer is null)
         {

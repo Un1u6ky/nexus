@@ -161,7 +161,7 @@ final class DesktopViewer {
             return
         }
         var flags = VTDecodeInfoFlags()
-        let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: [._EnableAsynchronousDecompression], frameRefcon: nil, infoFlagsOut: &flags)
+        let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: [], frameRefcon: nil, infoFlagsOut: &flags)
         if status != noErr { requestKeyframe() }
     }
 

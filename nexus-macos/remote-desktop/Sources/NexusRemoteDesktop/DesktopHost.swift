@@ -16,11 +16,17 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var forceKeyframe = true
     private var encoding = false
     private var compression: VTCompressionSession?
+    private var transfer: VTPixelTransferSession?
+    private var pixelPool: CVPixelBufferPool?
     private var stream: SCStream?
     private var running = false
     private var receiveThread: Thread?
     private var captureWidth = 0
     private var captureHeight = 0
+    private var latestImage: CVPixelBuffer?
+    private var pendingEncode = false
+    private var sentSets = false
+    private var frameClock: Int64 = 0
     private var lastMouse: UInt32 = 0
     private var appliedInput: Set<UInt32> = []
     private var knownPeers: [DesktopPeer] = []
@@ -59,6 +65,11 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             VTCompressionSessionInvalidate(compression)
         }
         compression = nil
+        if let transfer {
+            VTPixelTransferSessionInvalidate(transfer)
+        }
+        transfer = nil
+        pixelPool = nil
         socket.close()
         lock.lock()
         destination = nil
@@ -72,11 +83,13 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         destination = pending
         pending = nil
         forceKeyframe = true
+        pendingEncode = true
         let session = sessionID
         lock.unlock()
         if let address {
             socket.send(DesktopPacket(kind: .accept, session: session), to: address)
         }
+        encodeLatest(becauseNewFrame: false)
     }
 
     func reject() {
@@ -91,35 +104,67 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sampleBuffer.isValid, let image = sampleBuffer.imageBuffer else { return }
+        guard type == .screen, sampleBuffer.isValid else { return }
+        if let image = sampleBuffer.imageBuffer {
+            lock.lock()
+            latestImage = image
+            lock.unlock()
+            encodeLatest(becauseNewFrame: true)
+        } else {
+            encodeLatest(becauseNewFrame: false)
+        }
+    }
+
+    private func encodeLatest(becauseNewFrame: Bool) {
         lock.lock()
-        let busy = encoding || destination == nil || compression == nil
-        if !busy { encoding = true }
-        let key = forceKeyframe
-        if key { forceKeyframe = false }
+        let pending = pendingEncode
+        guard becauseNewFrame || pending else {
+            lock.unlock()
+            return
+        }
+        let image = latestImage
+        let session = compression
+        let ready = image != nil && session != nil && !encoding && destination != nil
+        if ready {
+            encoding = true
+            pendingEncode = false
+        }
+        let key = forceKeyframe || !sentSets
+        if ready && key { forceKeyframe = false }
+        let time = CMTime(value: frameClock, timescale: 60)
+        if ready { frameClock += 1 }
         lock.unlock()
-        guard !busy else { return }
+        guard ready, let image, let session else { return }
+        let picture = compatibleFrame(image) ?? image
         var flags = VTEncodeInfoFlags()
         let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(
-            compression!,
-            imageBuffer: image,
-            presentationTimeStamp: sampleBuffer.presentationTimeStamp,
-            duration: sampleBuffer.duration,
+            session,
+            imageBuffer: picture,
+            presentationTimeStamp: time,
+            duration: CMTime(value: 1, timescale: 60),
             frameProperties: properties,
             infoFlagsOut: &flags,
             outputHandler: { [weak self] status, _, sample in
-            defer {
-                self?.lock.lock()
-                self?.encoding = false
-                self?.lock.unlock()
-            }
-            guard status == noErr, let sample else { return }
-            self?.send(sample)
-        })
+                defer {
+                    self?.lock.lock()
+                    self?.encoding = false
+                    self?.lock.unlock()
+                }
+                guard status == noErr, let sample else {
+                    self?.lock.lock()
+                    self?.forceKeyframe = true
+                    self?.pendingEncode = true
+                    self?.lock.unlock()
+                    return
+                }
+                self?.send(sample)
+            })
         if status != noErr {
             lock.lock()
             encoding = false
+            forceKeyframe = true
+            pendingEncode = true
             lock.unlock()
         }
     }
@@ -132,11 +177,12 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
             throw DesktopError.noDisplay
         }
-        let bounds = CGDisplayBounds(mainID)
-        let longSide = max(bounds.width, bounds.height)
+        let pixelWidth = CGFloat(CGDisplayPixelsWide(mainID))
+        let pixelHeight = CGFloat(CGDisplayPixelsHigh(mainID))
+        let longSide = max(pixelWidth, pixelHeight)
         let scale = longSide > 1920 ? 1920 / longSide : 1
-        var width = Int((bounds.width * scale).rounded()) & ~1
-        var height = Int((bounds.height * scale).rounded()) & ~1
+        var width = Int((pixelWidth * scale).rounded()) & ~1
+        var height = Int((pixelHeight * scale).rounded()) & ~1
         width = max(width, 2)
         height = max(height, 2)
         captureWidth = width
@@ -144,10 +190,14 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let configuration = SCStreamConfiguration()
         configuration.width = width
         configuration.height = height
+        configuration.scalesToFit = true
+        configuration.preservesAspectRatio = true
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        configuration.queueDepth = 1
+        configuration.queueDepth = 8
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        configuration.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         configuration.showsCursor = true
+        configuration.streamName = "Nexus"
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "nexus-desktop-capture"))
@@ -160,13 +210,19 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private func openEncoder(width: Int, height: Int) throws {
         var session: VTCompressionSession?
         let spec = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: kCFBooleanTrue] as CFDictionary
+        let imageBufferAttributes = [
+            kCVPixelBufferPixelFormatTypeKey: NSNumber(value: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+            kCVPixelBufferWidthKey: width,
+            kCVPixelBufferHeightKey: height,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ] as CFDictionary
         let status = VTCompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             width: Int32(width),
             height: Int32(height),
             codecType: kCMVideoCodecType_HEVC,
             encoderSpecification: spec,
-            imageBufferAttributes: nil,
+            imageBufferAttributes: imageBufferAttributes,
             compressedDataAllocator: nil,
             outputCallback: nil,
             refcon: nil,
@@ -179,20 +235,40 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: 20_000_000))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: 60))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: 120))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [2_500_000, 1] as CFArray)
         VTCompressionSessionPrepareToEncodeFrames(session)
+        pixelPool = VTCompressionSessionGetPixelBufferPool(session)
+        var pixelTransfer: VTPixelTransferSession?
+        if VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &pixelTransfer) == noErr {
+            transfer = pixelTransfer
+        }
         compression = session
+    }
+
+    private func compatibleFrame(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        guard let pixelPool, let transfer else { return nil }
+        var destination: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelPool, &destination) == kCVReturnSuccess, let destination else { return nil }
+        guard VTPixelTransferSessionTransferImage(transfer, from: source, to: destination) == noErr else { return nil }
+        return destination
     }
 
     private func send(_ sample: CMSampleBuffer) {
         guard let block = CMSampleBufferGetDataBuffer(sample) else { return }
-        var total = 0
-        var lengthAt = 0
-        var pointer: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &lengthAt, totalLengthOut: &total, dataPointerOut: &pointer) == kCMBlockBufferNoErr,
-              let pointer, lengthAt == total else { return }
+        let total = CMBlockBufferGetDataLength(block)
+        guard total > 0 else { return }
+        var bytes = Data(count: total)
+        let copied = bytes.withUnsafeMutableBytes { raw -> OSStatus in
+            guard let base = raw.baseAddress else { return -1 }
+            return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: total, destination: base)
+        }
+        guard copied == kCMBlockBufferNoErr else { return }
         let keyframe = sample.isSync
         let sets = keyframe ? parameterSets(sample) : []
+        if !sets.isEmpty {
+            lock.lock()
+            sentSets = true
+            lock.unlock()
+        }
         let prefix = VideoPayload.pack(parameterSets: sets, sample: Data())
         lock.lock()
         let address = destination
@@ -203,47 +279,14 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let height = UInt16(clamping: captureHeight)
         lock.unlock()
         guard let address else { return }
-        sendFrame(prefix: prefix, sample: UnsafeRawPointer(pointer), sampleLength: total, keyframe: keyframe, session: session, frameID: id, width: width, height: height, to: address)
-    }
-
-    private func sendFrame(prefix: Data, sample: UnsafeRawPointer, sampleLength: Int, keyframe: Bool, session: UInt32, frameID: UInt32, width: UInt16, height: UInt16, to address: sockaddr_in) {
-        let total = prefix.count + sampleLength
-        let count = max(1, (total + DesktopPacket.maxPayload - 1) / DesktopPacket.maxPayload)
-        var prefixOffset = 0
-        var sampleOffset = 0
-        for index in 0..<count {
-            var room = DesktopPacket.maxPayload
-            var vectors: [iovec] = []
-            var header = [UInt8](repeating: 0, count: DesktopPacket.headerSize)
-            let packet = DesktopPacket(
-                kind: .video,
-                flags: keyframe ? DesktopPacket.keyframeFlag : 0,
-                session: session,
-                frameID: frameID,
-                fragmentIndex: UInt16(index),
-                fragmentCount: UInt16(count),
-                timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)),
-                width: width,
-                height: height
-            )
-            packet.writeHeader(into: &header)
-            prefix.withUnsafeBytes { prefixBytes in
-                header.withUnsafeMutableBytes { raw in
-                    vectors.append(iovec(iov_base: UnsafeMutableRawPointer(mutating: raw.baseAddress), iov_len: raw.count))
-                    if prefixOffset < prefix.count, let base = prefixBytes.baseAddress {
-                        let take = min(room, prefix.count - prefixOffset)
-                        vectors.append(iovec(iov_base: UnsafeMutableRawPointer(mutating: base.advanced(by: prefixOffset)), iov_len: take))
-                        prefixOffset += take
-                        room -= take
-                    }
-                    if room > 0, sampleOffset < sampleLength {
-                        let take = min(room, sampleLength - sampleOffset)
-                        vectors.append(iovec(iov_base: UnsafeMutableRawPointer(mutating: sample.advanced(by: sampleOffset)), iov_len: take))
-                        sampleOffset += take
-                    }
-                    socket.sendVectors(vectors, to: address)
-                }
-            }
+        var payload = Data()
+        payload.reserveCapacity(prefix.count + bytes.count)
+        payload.append(prefix)
+        payload.append(bytes)
+        let packets = DesktopPacket.videoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: keyframe && !sets.isEmpty, payload: payload)
+        for (index, packet) in packets.enumerated() {
+            socket.send(packet, to: address)
+            if index % 8 == 7 { usleep(100) }
         }
     }
 
@@ -269,6 +312,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             lock.lock()
             let busy = destination != nil
             let name: String
+            let fresh = pending == nil
             if !busy {
                 pending = address
                 name = knownPeers.first { $0.host == DesktopSocket.host(address) }?.name ?? "A Mac"
@@ -280,13 +324,15 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             lock.unlock()
             if busy {
                 socket.send(DesktopPacket(kind: .reject, session: session), to: address)
-            } else {
+            } else if fresh {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
             }
         case .requestKeyframe:
             lock.lock()
             forceKeyframe = true
+            pendingEncode = true
             lock.unlock()
+            encodeLatest(becauseNewFrame: false)
         case .mouseMove:
             guard newer(packet.frameID, than: lastMouse) else { return }
             lastMouse = packet.frameID
@@ -353,9 +399,15 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
 private extension CMSampleBuffer {
     var isSync: Bool {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(self, createIfNecessary: false) as? [[CFString: Any]],
-              let first = attachments.first else { return true }
-        if let notSync = first[kCMSampleAttachmentKey_NotSync] as? Bool { return !notSync }
+        if attachmentFlag(kCMSampleAttachmentKey_NotSync) == true { return false }
+        if attachmentFlag(kCMSampleAttachmentKey_DependsOnOthers) == true { return false }
         return true
+    }
+
+    func attachmentFlag(_ key: CFString) -> Bool? {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(self, createIfNecessary: false), CFArrayGetCount(attachments) > 0 else { return nil }
+        let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFDictionary.self)
+        guard let raw = CFDictionaryGetValue(dictionary, Unmanaged.passUnretained(key).toOpaque()) else { return nil }
+        return CFBooleanGetValue(unsafeBitCast(raw, to: CFBoolean.self))
     }
 }

@@ -77,6 +77,10 @@ struct RemoteDesktopView: View {
                     desktop.share(id: identity.id, name: identity.name)
                 }
             }
+            Button("Show this screen") {
+                DesktopWindow.show(controller: desktop, title: "This screen")
+                desktop.preview(excluding: DesktopWindow.screenWindowID)
+            }
         }
         .padding(12)
     }
@@ -111,13 +115,19 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private weak var controller: DesktopController?
 
-    static func show(controller: DesktopController) {
-        shared.open(controller)
+    static var screenWindowID: UInt32? {
+        guard let number = shared.window?.windowNumber, number > 0 else { return nil }
+        return UInt32(number)
     }
 
-    private func open(_ controller: DesktopController) {
+    static func show(controller: DesktopController, title: String = "Remote desktop") {
+        shared.open(controller, title: title)
+    }
+
+    private func open(_ controller: DesktopController, title: String) {
         self.controller = controller
         if let window {
+            window.title = title
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -129,7 +139,7 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Remote desktop"
+        window.title = title
         window.contentView = host
         window.isReleasedWhenClosed = false
         window.delegate = self

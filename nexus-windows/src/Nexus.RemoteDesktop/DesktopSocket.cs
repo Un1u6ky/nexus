@@ -9,8 +9,8 @@ public sealed class DesktopSocket : IDisposable
 
     public DesktopSocket()
     {
-        socket.SendBufferSize = 1 << 20;
-        socket.ReceiveBufferSize = 1 << 20;
+        socket.SendBufferSize = 8 << 20;
+        socket.ReceiveBufferSize = 8 << 20;
     }
 
     public ushort Bind()
@@ -19,7 +19,22 @@ public sealed class DesktopSocket : IDisposable
         return (ushort)((IPEndPoint)socket.LocalEndPoint!).Port;
     }
 
-    public void Send(DesktopPacket packet, IPEndPoint remote) => socket.SendTo(packet.Encode(), remote);
+    public void Send(DesktopPacket packet, IPEndPoint remote)
+    {
+        var bytes = packet.Encode();
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            try
+            {
+                socket.SendTo(bytes, remote);
+                return;
+            }
+            catch (SocketException error) when (attempt < 7 && error.SocketErrorCode is SocketError.NoBufferSpaceAvailable or SocketError.WouldBlock)
+            {
+                Thread.Sleep(1);
+            }
+        }
+    }
 
     public bool TryReceive(byte[] buffer, out DesktopPacket? packet, out IPEndPoint? remote)
     {

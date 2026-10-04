@@ -113,6 +113,23 @@ public sealed class DesktopController : IDisposable
         Changed?.Invoke();
     }
 
+    public void Preview()
+    {
+        try
+        {
+            var session = new ScreenMirror();
+            session.Open();
+            DesktopWindow.ShowLocal(session, "This screen");
+            Status = "Showing this screen.";
+        }
+        catch (Exception exception)
+        {
+            Status = exception is DesktopException desktopException ? desktopException.Message : "This PC has no main display to share.";
+        }
+
+        Changed?.Invoke();
+    }
+
     public void View(DesktopPeer peer)
     {
         viewer?.Close();

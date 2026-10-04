@@ -15,6 +15,9 @@ public final class DesktopController: ObservableObject {
     private var host: DesktopHost?
     private var hostSocket: DesktopSocket?
     private let viewer = DesktopViewer()
+    private let mirror = DesktopMirror()
+    private let mirrorFrames = FrameStore()
+    private var mirroring = false
     private var selfID: UUID?
 
     public init() {
@@ -106,13 +109,40 @@ public final class DesktopController: ObservableObject {
         }
     }
 
+    public func preview(excluding windowID: UInt32?) {
+        viewing = false
+        mirroring = true
+        status = "Showing this screen."
+        let frames = mirrorFrames
+        mirror.onFrame = { image in
+            frames.store(image, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
+        }
+        Task { [self] in
+            do {
+                try await mirror.start(excluding: windowID)
+            } catch {
+                status = error.localizedDescription
+                mirroring = false
+            }
+        }
+    }
+
     public func closeView() {
+        let wasMirroring = mirroring
+        mirror.stop()
+        mirroring = false
         viewer.close()
         viewing = false
+        if wasMirroring, !sharing {
+            status = "Screen sharing is off."
+        }
     }
 
     public func latestFrame() -> (CVPixelBuffer, Int, Int)? {
-        viewer.frames.load()
+        if mirroring, let frame = mirrorFrames.load() {
+            return frame
+        }
+        return viewer.frames.load()
     }
 
     public func movePointer(viewX: CGFloat, viewY: CGFloat, viewWidth: CGFloat, viewHeight: CGFloat) {

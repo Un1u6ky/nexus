@@ -28,6 +28,7 @@ public sealed class DesktopCapture : IDisposable
     bool asyncEncoder;
     bool running = true;
     bool forceKeyframe = true;
+    bool haveFrame;
     int framesSinceKey;
     long lastTicks;
     long mediaTime;
@@ -86,7 +87,7 @@ public sealed class DesktopCapture : IDisposable
             var hr = Com.Acquire(duplication, 40, info, out resource);
             if (hr == unchecked((int)0x887A0027))
             {
-                return null;
+                return EncodeHeld(sending);
             }
 
             if (hr == unchecked((int)0x887A0026))
@@ -102,54 +103,38 @@ public sealed class DesktopCapture : IDisposable
             }
 
             acquired = true;
-            var now = Environment.TickCount64;
-            var tooSoon = lastTicks != 0 && now - lastTicks < 16;
-            if (!sending || tooSoon)
-            {
-                return null;
-            }
-
             var texture = Com.Query(resource, Mf.Texture2D);
-            if (texture == IntPtr.Zero)
+            if (texture != IntPtr.Zero)
+            {
+                try
+                {
+                    Blit(texture);
+                    haveFrame = true;
+                }
+                finally
+                {
+                    Com.Release(texture);
+                }
+            }
+
+            if (!sending || !haveFrame)
             {
                 return null;
             }
 
-            try
-            {
-                Blit(texture);
-            }
-            finally
-            {
-                Com.Release(texture);
-            }
-
+            var now = Environment.TickCount64;
             bool key;
             lock (gate)
             {
                 key = forceKeyframe || framesSinceKey >= 120;
-                forceKeyframe = false;
             }
 
-            var packed = Encode(key);
-            if (packed is null)
+            if (lastTicks != 0 && now - lastTicks < 16 && !key)
             {
                 return null;
             }
 
-            lastTicks = now;
-            lock (gate)
-            {
-                framesSinceKey = key ? 0 : framesSinceKey + 1;
-            }
-
-            return new EncodedFrame
-            {
-                Payload = packed,
-                Keyframe = key,
-                Width = (ushort)Width,
-                Height = (ushort)Height,
-            };
+            return FinishEncode(key, now);
         }
         finally
         {
@@ -165,6 +150,60 @@ public sealed class DesktopCapture : IDisposable
 
             Marshal.FreeHGlobal(info);
         }
+    }
+
+    EncodedFrame? EncodeHeld(bool sending)
+    {
+        if (!sending || !haveFrame || nv12 == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        bool key;
+        lock (gate)
+        {
+            key = forceKeyframe;
+        }
+
+        if (!key)
+        {
+            return null;
+        }
+
+        return FinishEncode(true, Environment.TickCount64);
+    }
+
+    EncodedFrame? FinishEncode(bool key, long now)
+    {
+        lock (gate)
+        {
+            forceKeyframe = false;
+        }
+
+        var packed = Encode(key);
+        if (packed is null)
+        {
+            lock (gate)
+            {
+                forceKeyframe = true;
+            }
+
+            return null;
+        }
+
+        lastTicks = now;
+        lock (gate)
+        {
+            framesSinceKey = key ? 0 : framesSinceKey + 1;
+        }
+
+        return new EncodedFrame
+        {
+            Payload = packed,
+            Keyframe = key,
+            Width = (ushort)Width,
+            Height = (ushort)Height,
+        };
     }
 
     public void Dispose()
@@ -646,13 +685,13 @@ public sealed class DesktopPicture : IDisposable
 
         if (frame.IsKeyframe && unpacked.Value.Sets.Length > 0)
         {
-            if (!Prepare(frame.Width, frame.Height))
+            if (!Prepare(frame.Width, frame.Height, unpacked.Value.Sets))
             {
                 return false;
             }
         }
 
-        var annex = HevcAnnex.Build(unpacked.Value.Sets, unpacked.Value.Sample);
+        var annex = HevcAnnex.LengthPrefixed(unpacked.Value.Sets, unpacked.Value.Sample);
         if (annex.Length == 0)
         {
             return false;
@@ -752,14 +791,25 @@ public sealed class DesktopPicture : IDisposable
         Com.Release(ref device);
     }
 
-    bool Prepare(int width, int height)
+    bool prepared;
+
+    bool Prepare(int width, int height, byte[][] sets)
     {
         if (width <= 0 || height <= 0)
         {
             return false;
         }
 
+        if (prepared)
+        {
+            return true;
+        }
+
         var input = Mf.VideoType(Mf.Hevc, width, height, 0);
+        if (sets.Length > 0)
+        {
+            Com.SetBlob(input, Mf.SequenceHeader, HevcAnnex.Configuration(sets));
+        }
         var output = Mf.VideoType(Mf.Nv12, width, height, 0);
         try
         {
@@ -776,6 +826,7 @@ public sealed class DesktopPicture : IDisposable
                 decoderStarted = true;
             }
 
+            prepared = true;
             return true;
         }
         finally
@@ -944,6 +995,28 @@ public static class HevcAnnex
 {
     static ReadOnlySpan<byte> Start => new byte[] { 0, 0, 0, 1 };
 
+    public static byte[] LengthPrefixed(byte[][] sets, byte[] sample)
+    {
+        var size = sample.Length;
+        foreach (var set in sets)
+        {
+            size += 4 + set.Length;
+        }
+
+        var output = new byte[size];
+        var offset = 0;
+        foreach (var set in sets)
+        {
+            BinaryPrimitives.WriteInt32BigEndian(output.AsSpan(offset), set.Length);
+            offset += 4;
+            set.AsSpan().CopyTo(output.AsSpan(offset));
+            offset += set.Length;
+        }
+
+        sample.CopyTo(output.AsSpan(offset));
+        return output;
+    }
+
     public static byte[] Build(byte[][] sets, byte[] sample)
     {
         var size = 0;
@@ -1017,7 +1090,7 @@ public static class HevcAnnex
 
         if (nals.Count == 0)
         {
-            return (Array.Empty<byte[]>(), bitstream);
+            return ParseLengths(bitstream, keyframe);
         }
 
         var sets = new List<byte[]>();
@@ -1038,6 +1111,105 @@ public static class HevcAnnex
                 sample.Add((byte)length);
                 sample.AddRange(nal);
             }
+        }
+
+        return (sets.ToArray(), sample.ToArray());
+    }
+
+    public static byte[] Configuration(byte[][] sets)
+    {
+        var profile = new byte[12];
+        profile[0] = 1;
+        profile[1] = 0x60;
+        profile[11] = 123;
+        foreach (var set in sets)
+        {
+            if (set.Length >= 14 && ((set[0] >> 1) & 0x3F) == 33)
+            {
+                Buffer.BlockCopy(set, 2, profile, 0, 12);
+                break;
+            }
+        }
+
+        var output = new List<byte>(64 + sets.Sum(set => set.Length + 4));
+        output.Add(1);
+        output.AddRange(profile);
+        output.Add(0xF0);
+        output.Add(0x00);
+        output.Add(0xFC);
+        output.Add(0xFD);
+        output.Add(0xF8);
+        output.Add(0xF8);
+        output.Add(0);
+        output.Add(0);
+        output.Add(0x0F);
+        var grouped = new Dictionary<byte, List<byte[]>>();
+        foreach (var set in sets)
+        {
+            if (set.Length == 0)
+            {
+                continue;
+            }
+
+            var kind = (byte)((set[0] >> 1) & 0x3F);
+            if (!grouped.TryGetValue(kind, out var list))
+            {
+                list = new List<byte[]>();
+                grouped[kind] = list;
+            }
+
+            list.Add(set);
+        }
+
+        output.Add((byte)grouped.Count);
+        foreach (var pair in grouped)
+        {
+            output.Add((byte)(0x80 | pair.Key));
+            output.Add((byte)(pair.Value.Count >> 8));
+            output.Add((byte)pair.Value.Count);
+            foreach (var nal in pair.Value)
+            {
+                output.Add((byte)(nal.Length >> 8));
+                output.Add((byte)nal.Length);
+                output.AddRange(nal);
+            }
+        }
+
+        return output.ToArray();
+    }
+
+    static (byte[][] Sets, byte[] Sample) ParseLengths(byte[] bitstream, bool keyframe)
+    {
+        var sets = new List<byte[]>();
+        var sample = new List<byte>();
+        var offset = 0;
+        var found = false;
+        while (offset + 4 <= bitstream.Length)
+        {
+            var length = BinaryPrimitives.ReadInt32BigEndian(bitstream.AsSpan(offset));
+            if (length <= 0 || offset + 4 + length > bitstream.Length)
+            {
+                break;
+            }
+
+            var nal = bitstream.AsSpan(offset + 4, length).ToArray();
+            found = true;
+            var kind = (nal[0] >> 1) & 0x3F;
+            if (keyframe && kind is 32 or 33 or 34)
+            {
+                sets.Add(nal);
+            }
+            else
+            {
+                sample.AddRange(bitstream.AsSpan(offset, 4 + length));
+            }
+
+            offset += 4 + length;
+        }
+
+        if (!found)
+        {
+            return (Array.Empty<byte[]>(), bitstream);
         }
 
         return (sets.ToArray(), sample.ToArray());
@@ -1077,6 +1249,7 @@ static class Mf
     public static readonly Guid AsyncUnlock = new("e5666d6b-3422-4eb6-a421-da7db1f8e207");
     public static readonly Guid BindFlags = new("eacf97ad-065c-4408-bee3-fdcbfd128be2");
     public static readonly Guid CleanPoint = new("9cdf01d8-a0f0-43ba-b077-eaa06cbd728a");
+    public static readonly Guid SequenceHeader = new("3c036de7-3ad0-4c9e-9216-ee7dce4a5c6b");
     public static readonly Guid Transform = new("bf94c121-5b05-4e6f-8000-ba598961414d");
     public static readonly Guid EventGenerator = new("2CD0BD52-BCD5-4B89-B62C-EADC0C031E7D");
     public static readonly Guid DxgiBuffer = new("e7174cfa-1c9e-48b1-8866-626226bfc258");
@@ -1670,6 +1843,20 @@ static class Com
 
     public static void SetUint32(IntPtr attributes, Guid key, uint value) => Fn<SetU32>(attributes, 21)(attributes, ref key, value);
 
+    public static void SetBlob(IntPtr attributes, Guid key, byte[] bytes)
+    {
+        var pointer = Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            Marshal.Copy(bytes, 0, pointer, bytes.Length);
+            Fn<SetBlobFn>(attributes, 26)(attributes, ref key, pointer, (uint)bytes.Length);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
+    }
+
     public static void SetUint64(IntPtr attributes, Guid key, ulong value) => Fn<SetU64>(attributes, 22)(attributes, ref key, value);
 
     public static void SetGuid(IntPtr attributes, Guid key, Guid value) => Fn<SetGuidFn>(attributes, 24)(attributes, ref key, ref value);
@@ -1900,6 +2087,7 @@ static class Com
     delegate int BltFn(IntPtr self, IntPtr processor, IntPtr output, uint frame, uint count, IntPtr streams);
     delegate int GetU32(IntPtr self, ref Guid key, out uint value);
     delegate int SetU32(IntPtr self, ref Guid key, uint value);
+    delegate int SetBlobFn(IntPtr self, ref Guid key, IntPtr buffer, uint size);
     delegate int SetU64(IntPtr self, ref Guid key, ulong value);
     delegate int SetGuidFn(IntPtr self, ref Guid key, ref Guid value);
     delegate int MessageFn(IntPtr self, int message, IntPtr param);

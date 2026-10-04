@@ -563,6 +563,8 @@ public sealed partial class MainWindow : Window
 
     private void StopSharing(object sender, RoutedEventArgs e) => desktop.StopSharing();
 
+    private void ShowThisScreen(object sender, RoutedEventArgs e) => desktop.Preview();
+
     private void DesktopSelected(object sender, SelectionChangedEventArgs e)
     {
         if (DesktopList.SelectedItem is DesktopPeer peer)

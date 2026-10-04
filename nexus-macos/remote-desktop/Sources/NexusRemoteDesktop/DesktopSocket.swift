@@ -9,7 +9,7 @@ final class DesktopSocket {
         if fd < 0 { throw DesktopError.socket("The UDP socket could not be opened.") }
         var reuse: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout.size(ofValue: reuse)))
-        var buffer = 1 << 20
+        var buffer = 8 << 20
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, socklen_t(MemoryLayout.size(ofValue: buffer)))
         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, socklen_t(MemoryLayout.size(ofValue: buffer)))
     }
@@ -37,10 +37,16 @@ final class DesktopSocket {
     }
 
     func send(_ packet: DesktopPacket, to address: sockaddr_in) {
+        var address = address
+        if address.sin_len == 0 { address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size) }
         let bytes = packet.encode()
         bytes.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
-            sendVectors([iovec(iov_base: UnsafeMutableRawPointer(mutating: base), iov_len: raw.count)], to: address)
+            _ = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { rawAddress in
+                    Darwin.sendto(fd, base, raw.count, 0, rawAddress, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
         }
     }
 
@@ -54,7 +60,14 @@ final class DesktopSocket {
             vectors.withUnsafeMutableBufferPointer { buffer in
                 message.msg_iov = buffer.baseAddress
                 message.msg_iovlen = Int32(buffer.count)
-                _ = sendmsg(fd, &message, 0)
+                var attempt = 0
+                while true {
+                    if sendmsg(fd, &message, 0) >= 0 || attempt == 8 { break }
+                    let error = errno
+                    if error != EAGAIN && error != EWOULDBLOCK && error != ENOBUFS { break }
+                    attempt += 1
+                    usleep(250)
+                }
             }
         }
     }
