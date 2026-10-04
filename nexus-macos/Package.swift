@@ -15,19 +15,19 @@ let linkNexus: [LinkerSetting] = [
 
 // Release builds of this package turn on -enable-testing for every target.
 // Command Line Tools otherwise compiles the check runner with testability and
-// then refuses the release NearbyDropCore module ("built without -enable-testing").
+// then refuses the release NexusCore module ("built without -enable-testing").
 let settings: [SwiftSetting] = [
     .swiftLanguageMode(.v5),
     .unsafeFlags(["-enable-testing"], .when(configuration: .release)),
 ]
 
 let package = Package(
-    name: "MacAirDrop",
+    name: "Nexus",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "Nexus", targets: ["NearbyDrop"]),
-        .executable(name: "nearbydrop-cli", targets: ["nearbydrop-cli"]),
-        .executable(name: "nearbydrop-tests", targets: ["nearbydrop-tests"]),
+        .executable(name: "Nexus", targets: ["Nexus"]),
+        .executable(name: "nexus-cli", targets: ["nexus-cli"]),
+        .executable(name: "nexus-tests", targets: ["nexus-tests"]),
         .executable(name: "nexus-bridge-tests", targets: ["nexus-bridge-tests"]),
     ],
     targets: [
@@ -40,28 +40,28 @@ let package = Package(
             linkerSettings: linkNexus
         ),
         .target(
-            name: "NearbyDropCore",
-            path: "Sources/NearbyDropCore",
+            name: "NexusCore",
+            path: "Sources/NexusCore",
             swiftSettings: settings
         ),
         .executableTarget(
-            name: "NearbyDrop",
-            dependencies: ["NearbyDropCore", "NexusFFI"],
-            path: "Sources/NearbyDropApp",
+            name: "Nexus",
+            dependencies: ["NexusCore", "NexusFFI"],
+            path: "Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus
         ),
         .executableTarget(
-            name: "nearbydrop-cli",
+            name: "nexus-cli",
             dependencies: ["NexusFFI"],
-            path: "Sources/NearbyDropCLI",
+            path: "Sources/NexusCLI",
             swiftSettings: settings,
             linkerSettings: linkNexus
         ),
         .executableTarget(
-            name: "nearbydrop-tests",
-            dependencies: ["NearbyDropCore"],
-            path: "Tests/NearbyDropCoreTests",
+            name: "nexus-tests",
+            dependencies: ["NexusCore"],
+            path: "Tests/NexusCoreTests",
             swiftSettings: settings
         ),
         .executableTarget(

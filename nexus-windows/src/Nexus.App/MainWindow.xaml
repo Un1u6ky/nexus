@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Nexus.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Nexus">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Grid Grid.Column="0" Padding="16" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <Image x:Name="Logo" Width="44" Height="44" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Nexus" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock Text="Nearby devices" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="NearbyButton" Content="Nearby" Click="ShowNearby" />
+                <Button x:Name="TrustedButton" Content="Trusted" Click="ShowTrusted" />
+                <Button x:Name="LogButton" Content="Log" Click="ShowLog" />
+            </StackPanel>
+            <ListView x:Name="DeviceList" Grid.Row="2" SelectionChanged="DeviceSelected" />
+            <ListView x:Name="TrustedList" Grid.Row="2" Visibility="Collapsed" />
+            <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" />
+            <StackPanel Grid.Row="3" Spacing="8">
+                <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBox x:Name="NameBox" />
+                <Button Content="Save name" Click="SaveName" />
+                <TextBlock x:Name="NetworkText" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <Grid x:Name="Detail" Grid.Column="1" Padding="28" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+            <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                <TextBlock Text="Nearby devices" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                <TextBlock Text="Select a computer to send files." HorizontalAlignment="Center" />
+            </StackPanel>
+            <StackPanel x:Name="DeviceState" Visibility="Collapsed" Spacing="16">
+                <TextBlock x:Name="PeerName" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock x:Name="PeerDetail" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="SendButton" Content="Send files" Click="SendFiles" Style="{StaticResource AccentButtonStyle}" />
+                    <Button Content="Save folder" Click="ChooseFolder" />
+                    <Button Content="Block" Click="BlockSelected" />
+                </StackPanel>
+                <TextBlock Text="Drop files here" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" Spacing="8">
+                    <TextBlock x:Name="FileNameText" />
+                    <ProgressBar x:Name="Progress" Maximum="100" />
+                    <TextBlock x:Name="BytesText" />
+                    <TextBlock x:Name="SpeedText" />
+                    <TextBlock x:Name="EtaText" />
+                    <TextBlock x:Name="StatusText" />
+                    <Button Content="Cancel" Click="CancelTransfer" />
+                </StackPanel>
+                <TextBlock x:Name="ErrorText" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" />
+            </StackPanel>
+            <StackPanel x:Name="TrustedDetail" Visibility="Collapsed" Spacing="12">
+                <TextBlock Text="Trusted devices" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock Text="Trust follows the key, not the display name." Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button Content="Remove selected" Click="RemoveTrusted" />
+                <Button Content="Block selected" Click="BlockTrusted" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

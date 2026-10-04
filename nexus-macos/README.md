@@ -8,7 +8,7 @@ macOS client inside [Nexus](../README.md). This is not AirDrop and not an Apple 
 
 ## Русский
 
-Nearby Drop ищет компьютеры рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую. Аккаунт, облако и сервер для этой передачи не нужны.
+Nexus ищет компьютеры рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую. Аккаунт, облако и сервер для этой передачи не нужны.
 
 Файл уходит только если оба компьютера в одной сети: домашний Wi‑Fi или один роутер. Через интернет и из другой сети передача не работает. Bluetooth только замечает, что устройство близко. Сами байты идут по TCP с TLS 1.3.
 
@@ -32,16 +32,16 @@ cd ..
 cargo build -p nexus-ffi --release
 cd nexus-macos
 swift run Nexus
-swift run nearbydrop-tests
+swift run nexus-tests
 swift run nexus-bridge-tests
 swift build -c release
 ./Scripts/package-app.sh
 open ./dist/Nexus.app
 ```
 
-При первом запуске macOS спросит локальную сеть и Bluetooth. Связка ключей «Вход» может спросить пароль входа в Mac: приложение читает свой ключ устройства. Это пароль пользователя, не отдельный ключ Nearby Drop. «Разрешать всегда» запоминает разрешение.
+При первом запуске macOS спросит локальную сеть и Bluetooth. Связка ключей «Вход» может спросить пароль входа в Mac: приложение читает свой ключ устройства. Это пароль пользователя, не отдельный ключ Nexus. «Разрешать всегда» запоминает разрешение.
 
-Сборка без App Sandbox, с ad-hoc подписью. Так Bonjour и входящий TCP работают без платного профиля разработчика. Файл `App/NearbyDrop-Sandboxed.entitlements` оставлен на будущее и в сборку не входит.
+Сборка без App Sandbox, с ad-hoc подписью. Так Bonjour и входящий TCP работают без платного профиля разработчика. Файл `App/Nexus-Sandboxed.entitlements` оставлен на будущее и в сборку не входит.
 
 ### Проверка без второго Mac
 
@@ -50,15 +50,15 @@ open ./dist/Nexus.app
 Без окна, с автоматическим приёмом:
 
 ```bash
-swift run nearbydrop-cli listen --dir ~/Downloads
-swift run nearbydrop-cli send --host 127.0.0.1 --port <port> ~/some-file
+swift run nexus-cli listen --dir ~/Downloads
+swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file
 ```
 
 В приложении то же самое делается кнопками Allow и Decline. Смотрите отпечаток ключа в диалоге, прежде чем разрешать устройство.
 
 ## English
 
-Nearby Drop finds computers nearby and on the local network, remembers them by key rather than by name, and transfers files directly. No account, cloud, or server is required for that transfer.
+Nexus finds computers nearby and on the local network, remembers them by key rather than by name, and transfers files directly. No account, cloud, or server is required for that transfer.
 
 A file moves only when both computers share one network: a home Wi‑Fi or the same router. It does not cross the internet or another network. Bluetooth only notices that a device is close. The bytes travel over TCP with TLS 1.3.
 
@@ -82,16 +82,16 @@ cd ..
 cargo build -p nexus-ffi --release
 cd nexus-macos
 swift run Nexus
-swift run nearbydrop-tests
+swift run nexus-tests
 swift run nexus-bridge-tests
 swift build -c release
 ./Scripts/package-app.sh
 open ./dist/Nexus.app
 ```
 
-On first launch macOS asks for Local Network and Bluetooth. The login keychain may ask for the Mac login password, because the app reads its own device key. That is the user password, not a separate Nearby Drop secret. “Always Allow” remembers the choice.
+On first launch macOS asks for Local Network and Bluetooth. The login keychain may ask for the Mac login password, because the app reads its own device key. That is the user password, not a separate Nexus secret. “Always Allow” remembers the choice.
 
-The build is not sandboxed and is signed ad hoc. Bonjour and inbound TCP then work without a paid developer profile. `App/NearbyDrop-Sandboxed.entitlements` is kept for later and is not used by this build.
+The build is not sandboxed and is signed ad hoc. Bonjour and inbound TCP then work without a paid developer profile. `App/Nexus-Sandboxed.entitlements` is kept for later and is not used by this build.
 
 ### Checking without a second Mac
 
@@ -100,8 +100,8 @@ The build is not sandboxed and is signed ad hoc. Bonjour and inbound TCP then wo
 Without the window, pairing and incoming files are accepted automatically:
 
 ```bash
-swift run nearbydrop-cli listen --dir ~/Downloads
-swift run nearbydrop-cli send --host 127.0.0.1 --port <port> ~/some-file
+swift run nexus-cli listen --dir ~/Downloads
+swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file
 ```
 
 In the app the same step is Allow and Decline. Read the key fingerprint in the dialog before trusting a device.

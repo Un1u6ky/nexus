@@ -1,4 +1,4 @@
-# Nearby Drop protocol version 1 (NX01, retired)
+# Nexus protocol version 1 (NX01, retired)
 
 The macOS app speaks NXS1 through Nexus Core. This file is the retired NX01 protocol, kept for the existing protocol tests. The app does not send NX01. nexus-windows still uses NX01.
 
@@ -10,7 +10,7 @@ The protocol carries discovery metadata and file bytes directly between two devi
 
 ### Local network
 
-DNS-SD service type: `_nearbydrop._tcp`
+DNS-SD service type: `_nexus._tcp`
 
 The SRV record carries the TCP port. TXT keys:
 

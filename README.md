@@ -73,7 +73,7 @@ swift run Nexus
 Тесты ядра протокола `NX01`, которые остались в клиенте, и мост к ядру:
 
 ```bash
-swift run nearbydrop-tests
+swift run nexus-tests
 swift run nexus-bridge-tests
 ```
 
@@ -93,9 +93,9 @@ open ./dist/Nexus.app
 
 ```powershell
 cd nexus-windows
-dotnet test NearbyDrop.sln
-dotnet build src\NearbyDrop.App\NearbyDrop.App.csproj
-dotnet run --project src\NearbyDrop.App\NearbyDrop.App.csproj
+dotnet test Nexus.sln
+dotnet build src\Nexus.App\Nexus.App.csproj
+dotnet run --project src\Nexus.App\Nexus.App.csproj
 ```
 
 Подробности, брандмауэр и CLI: [nexus-windows/README.md](nexus-windows/README.md).
@@ -164,7 +164,7 @@ swift run Nexus
 The leftover `NX01` protocol tests and the core bridge:
 
 ```bash
-swift run nearbydrop-tests
+swift run nexus-tests
 swift run nexus-bridge-tests
 ```
 
@@ -184,9 +184,9 @@ Windows 11 x64 and the .NET SDK 8. The client uses the installed Windows App Run
 
 ```powershell
 cd nexus-windows
-dotnet test NearbyDrop.sln
-dotnet build src\NearbyDrop.App\NearbyDrop.App.csproj
-dotnet run --project src\NearbyDrop.App\NearbyDrop.App.csproj
+dotnet test Nexus.sln
+dotnet build src\Nexus.App\Nexus.App.csproj
+dotnet run --project src\Nexus.App\Nexus.App.csproj
 ```
 
 Firewall notes and the CLI: [nexus-windows/README.md](nexus-windows/README.md).
