@@ -32,6 +32,6 @@ Implemented только у передачи файлов и у сессии, о
 | Device control | Stub | device-control | device-admin | — | future | future | future | future | future |
 | Presence | Stub | presence | local-network | — | future | future | future | future | future |
 
-Транспорты `Bluetooth`, `P2P` и trait `Relay` по-прежнему возвращают `Unsupported`: по Bluetooth байты файла не идут. Если у устройства нет LAN-адреса, ядро склеивает два TCP-сокета через `nexus relay`. Внутри сокета остаётся TLS 1.3 и NXS1, реле файл не читает. Это не STUN/TURN и не облачный аккаунт. В протоколе нет пароля Wi-Fi, обхода системной аутентификации и видеокодека.
+Транспорты `Bluetooth`, `P2P` и trait `Relay` по-прежнему возвращают `Unsupported`: по Bluetooth байты файла не идут. Каждое устройство само поднимает локальное реле и кладёт свой адрес в объявление Bluetooth. Если прямой порт недоступен, второе устройство набирает этот адрес и ядро склеивает два TCP-сокета. Внутри сокета остаётся TLS 1.3 и NXS1, реле файл не читает. Отдельный `nexus relay` или `NEXUS_RELAY` остаётся для случая, когда устройства не видят адреса друг друга. Это не STUN/TURN и не облачный аккаунт. Папка уходит одним переносом с относительными путями, несколько переносов идут параллельно. В протоколе нет пароля Wi-Fi, обхода системной аутентификации и видеокодека.
 
 Состояния заглушки: `Idle` → вызов → `Failed` и ошибка `NotImplemented` или `Unsupported`. Состояния передачи файла: `Pending`, `Connecting`, `Transferring`, `Completed`, `Cancelled`, `Failed`.

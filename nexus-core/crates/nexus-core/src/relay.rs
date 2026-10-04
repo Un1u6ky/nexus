@@ -17,7 +17,11 @@ const DIAL: u8 = 2;
 
 pub async fn listen(addr: SocketAddr, stop: Arc<AtomicBool>) -> Result<(), String> {
     let listener = TcpListener::bind(addr).await.map_err(|e| e.to_string())?;
-    let waiting = std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::<Uuid, TcpStream>::new()));
+    listen_on(listener, stop).await
+}
+
+pub async fn listen_on(listener: TcpListener, stop: Arc<AtomicBool>) -> Result<(), String> {
+    let waiting = std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::<Uuid, std::collections::VecDeque<TcpStream>>::new()));
     loop {
         if stop.load(Ordering::Relaxed) {
             return Ok(());
@@ -39,17 +43,17 @@ pub async fn listen(addr: SocketAddr, stop: Arc<AtomicBool>) -> Result<(), Strin
 
 async fn handle(
     mut socket: TcpStream,
-    waiting: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<Uuid, TcpStream>>>,
+    waiting: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<Uuid, std::collections::VecDeque<TcpStream>>>>,
 ) -> Result<(), String> {
     let (op, id) = read_header(&mut socket).await?;
     match op {
         REGISTER => {
             socket.write_all(&[0]).await.map_err(|e| e.to_string())?;
-            waiting.lock().await.insert(id, socket);
+            waiting.lock().await.entry(id).or_default().push_back(socket);
             Ok(())
         }
         DIAL => {
-            let peer = waiting.lock().await.remove(&id);
+            let peer = waiting.lock().await.get_mut(&id).and_then(|queue| queue.pop_front());
             if let Some(peer) = peer {
                 socket.write_all(&[0]).await.map_err(|e| e.to_string())?;
                 splice(socket, peer).await;

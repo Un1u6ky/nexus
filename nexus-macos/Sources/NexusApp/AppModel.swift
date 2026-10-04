@@ -79,10 +79,10 @@ final class AppModel: ObservableObject {
             }
             applyRelay(dataDirectory)
             let radio = BluetoothNearby()
-            radio.onNearby = { [weak client] id, name, platform in
-                try? client?.noteNearby(id: id, name: name, platform: platform, fingerprint: "")
+            radio.onNearby = { [weak client] sighting in
+                try? client?.noteNearbyAt(id: sighting.id, name: sighting.name, platform: sighting.platform, fingerprint: "", hosts: sighting.hosts, listenPort: sighting.listenPort, relayPort: sighting.relayPort)
             }
-            radio.start(id: identity.id, name: identity.name)
+            radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort, relayPort: client.relayPort)
             self.radio = radio
             refresh()
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -99,31 +99,32 @@ final class AppModel: ObservableObject {
         guard let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }) else { return }
         guard device.canSendFiles else { return }
         statusMessage = nil
-        let client = client
         let deviceId = device.deviceId
-        Task.detached {
-            do {
-                guard let client else { return }
-                let peer = try client.connectDevice(deviceId)
-                for url in urls {
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let deviceName = device.deviceName
+        for url in urls {
+            let client = client
+            Task.detached {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    guard let client else { return }
                     await MainActor.run {
                         self.pendingFileNames.append(url.lastPathComponent)
-                        self.peerNames[device.deviceId] = device.deviceName
+                        self.peerNames[deviceId] = deviceName
                     }
+                    let peer = try client.connectDevice(deviceId)
                     _ = try client.sendFile(path: url.path, to: peer)
+                    await MainActor.run { self.refresh() }
+                } catch {
+                    let message = (error as? NexusError)?.userMessage ?? "The file could not be sent."
+                    await MainActor.run { self.statusMessage = message }
                 }
-                await MainActor.run { self.refresh() }
-            } catch {
-                let message = (error as? NexusError)?.userMessage ?? "The file could not be sent."
-                await MainActor.run { self.statusMessage = message }
             }
         }
     }
 
     func cancel(_ transferId: UUID) {
-        client?.cancelTransfer()
+        client?.cancelTransfer(transferId)
         if var snapshot = transfers[transferId] {
             snapshot.phase = .cancelled
             snapshot.statusText = "Cancelled"
@@ -194,8 +195,9 @@ final class AppModel: ObservableObject {
         devices.first { $0.deviceId == selectedID }
     }
 
-    var activeTransfer: TransferSnapshot? {
-        transfers.values.first { !$0.phase.isTerminal } ?? transfers.values.max { $0.bytesDone < $1.bytesDone }
+    var visibleTransfers: [TransferSnapshot] {
+        let values = Array(transfers.values)
+        return values.filter { !$0.phase.isTerminal } + values.filter(\.phase.isTerminal).suffix(4)
     }
 
     private func refresh() {
@@ -239,7 +241,10 @@ final class AppModel: ObservableObject {
         case .transferProgress(let progress):
             let existing = transfers[progress.id]
             let file: String
-            if let known = fileNames[progress.id] {
+            if !progress.fileName.isEmpty {
+                file = progress.fileName
+                fileNames[progress.id] = file
+            } else if let known = fileNames[progress.id] {
                 file = known
             } else if !pendingFileNames.isEmpty {
                 file = pendingFileNames.removeFirst()

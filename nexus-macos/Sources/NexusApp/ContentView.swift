@@ -24,7 +24,7 @@ struct ContentView: View {
                 chooseFolder: { model.choosingFolder = true }
             )
         }
-        .fileImporter(isPresented: $model.importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $model.importing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 model.send(urls: urls)
             }
@@ -99,7 +99,7 @@ struct ContentView: View {
         } else if let device = model.selectedDevice {
             DeviceDetailView(
                 device: device,
-                transfer: model.activeTransfer,
+                transfers: model.visibleTransfers,
                 dropTargeted: $model.dropTargeted,
                 statusMessage: model.statusMessage,
                 send: { model.importing = true },
@@ -148,7 +148,7 @@ private struct DeviceRow: View {
 
 private struct DeviceDetailView: View {
     let device: NearbyDevice
-    let transfer: TransferSnapshot?
+    let transfers: [TransferSnapshot]
     @Binding var dropTargeted: Bool
     let statusMessage: String?
     let send: () -> Void
@@ -167,18 +167,17 @@ private struct DeviceDetailView: View {
                 dropZone
                 Button("Send files", action: send)
                     .keyboardShortcut("o", modifiers: .command)
-                    .disabled(transfer?.phase.isTerminal == false)
             } else if device.trust == .blocked {
                 Text("This device is blocked.")
             } else {
-                Text("A shared local network is required to send files. Bluetooth is only used to notice nearby computers.")
+                Text("Nexus can see this computer over Bluetooth, but it has not shared an address yet.")
                     .foregroundStyle(.secondary)
             }
             if let statusMessage {
                 Text(statusMessage)
                     .foregroundStyle(.red)
             }
-            if let transfer {
+            ForEach(transfers) { transfer in
                 TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) })
             }
             Spacer()
@@ -205,20 +204,29 @@ private struct DeviceDetailView: View {
             .overlay {
                 VStack(spacing: 6) {
                     Image(systemName: "arrow.down.doc")
-                    Text("Drop files to send")
+                    Text("Drop files or a folder")
                 }
                 .foregroundStyle(.secondary)
             }
-            .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            .onDrop(of: [.fileURL, .folder], isTargeted: $dropTargeted) { providers in
                 load(providers)
             }
     }
 
     private func load(_ providers: [NSItemProvider]) -> Bool {
-        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-        guard !fileProviders.isEmpty else { return false }
-        for provider in fileProviders {
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { item, _ in
+        var accepted = false
+        for provider in providers {
+            let type: String?
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                type = UTType.fileURL.identifier
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.folder.identifier) {
+                type = UTType.folder.identifier
+            } else {
+                type = nil
+            }
+            guard let type else { continue }
+            accepted = true
+            provider.loadItem(forTypeIdentifier: type) { item, _ in
                 let url: URL?
                 if let urlItem = item as? URL {
                     url = urlItem
@@ -234,7 +242,7 @@ private struct DeviceDetailView: View {
                 }
             }
         }
-        return true
+        return accepted
     }
 }
 

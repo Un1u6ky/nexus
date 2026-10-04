@@ -1,3 +1,5 @@
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
@@ -153,28 +155,69 @@ sealed class BluetoothNearby : IDisposable
 
     bool TryNote(byte[] data, string localName)
     {
+        if (data.Length >= 23 && data[0] == 2 && data[1] is >= 1 and <= 5)
+        {
+            var count = data[22];
+            var body = 23 + count * 4;
+            if (count <= 8 && data.Length >= body)
+            {
+                var id = Guid.Parse(Convert.ToHexString(data.AsSpan(2, 16)));
+                if (id == deviceId)
+                {
+                    return true;
+                }
+
+                var hosts = new List<string>();
+                for (var index = 0; index < count; index++)
+                {
+                    var base = 23 + index * 4;
+                    hosts.Add($"{data[base]}.{data[base + 1]}.{data[base + 2]}.{data[base + 3]}");
+                }
+
+                var name = data.Length > body
+                    ? System.Text.Encoding.UTF8.GetString(data, body, data.Length - body)
+                    : localName;
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    name = "Nexus";
+                }
+
+                var listen = (ushort)((data[18] << 8) | data[19]);
+                var relay = (ushort)((data[20] << 8) | data[21]);
+                try
+                {
+                    client.NoteNearbyAt(id, name, PlatformName(data[1]), "", string.Join(",", hosts), listen, relay);
+                }
+                catch (NexusException)
+                {
+                }
+
+                return true;
+            }
+        }
+
         if (data.Length < 17)
         {
             return false;
         }
 
-        var id = Guid.Parse(Convert.ToHexString(data.AsSpan(1, 16)));
-        if (id == deviceId)
+        var legacyId = Guid.Parse(Convert.ToHexString(data.AsSpan(1, 16)));
+        if (legacyId == deviceId)
         {
             return true;
         }
 
-        var name = data.Length > 17
+        var legacyName = data.Length > 17
             ? System.Text.Encoding.UTF8.GetString(data, 17, data.Length - 17)
             : localName;
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(legacyName))
         {
-            name = "Nexus";
+            legacyName = "Nexus";
         }
 
         try
         {
-            client.NoteNearby(id, name, PlatformName(data[0]), "");
+            client.NoteNearby(legacyId, legacyName, PlatformName(data[0]), "");
         }
         catch (NexusException)
         {
@@ -186,11 +229,61 @@ sealed class BluetoothNearby : IDisposable
     byte[] Payload()
     {
         var name = System.Text.Encoding.UTF8.GetBytes(deviceName);
-        var payload = new byte[17 + name.Length];
-        payload[0] = Platform;
-        Convert.FromHexString(deviceId.ToString("N")).CopyTo(payload, 1);
-        name.CopyTo(payload, 17);
+        var ips = LocalIPv4();
+        var payload = new byte[23 + ips.Count * 4 + name.Length];
+        payload[0] = 2;
+        payload[1] = Platform;
+        Convert.FromHexString(deviceId.ToString("N")).CopyTo(payload, 2);
+        var listen = client.ListeningPort;
+        var relay = client.RelayPort();
+        payload[18] = (byte)(listen >> 8);
+        payload[19] = (byte)listen;
+        payload[20] = (byte)(relay >> 8);
+        payload[21] = (byte)relay;
+        payload[22] = (byte)ips.Count;
+        var offset = 23;
+        foreach (var ip in ips)
+        {
+            ip.CopyTo(payload, offset);
+            offset += 4;
+        }
+
+        name.CopyTo(payload, offset);
         return payload;
+    }
+
+    static List<byte[]> LocalIPv4()
+    {
+        var found = new List<byte[]>();
+        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up || adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+            {
+                continue;
+            }
+
+            foreach (var address in adapter.GetIPProperties().UnicastAddresses)
+            {
+                if (address.Address.AddressFamily != AddressFamily.InterNetwork)
+                {
+                    continue;
+                }
+
+                var bytes = address.Address.GetAddressBytes();
+                if (bytes.Length != 4 || bytes[0] == 127 || bytes.All(item => item == 0))
+                {
+                    continue;
+                }
+
+                found.Add(bytes);
+                if (found.Count == 8)
+                {
+                    return found;
+                }
+            }
+        }
+
+        return found;
     }
 
     static IBuffer Bytes(byte[] value) => CryptographicBuffer.CreateFromByteArray(value);

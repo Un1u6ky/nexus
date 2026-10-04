@@ -9,7 +9,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const CHUNK: usize = 64 * 1024;
-pub const MAX_FILES: u32 = 64;
+pub const MAX_FILES: u32 = 8192;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TransferError {
@@ -86,6 +86,109 @@ pub fn hash_file(path: &Path) -> Result<(u64, String), TransferError> {
         total += n as u64;
     }
     Ok((total, hex::encode(hasher.finalize())))
+}
+
+pub struct OutgoingItem {
+    pub relative: String,
+    pub path: PathBuf,
+    pub directory: bool,
+}
+
+pub fn collect_tree(path: &Path) -> Result<Vec<OutgoingItem>, TransferError> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| TransferError::Io(e.to_string()))?;
+    if meta.file_type().is_symlink() {
+        return Err(TransferError::BadName);
+    }
+    if meta.is_file() {
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+        return Ok(vec![OutgoingItem {
+            relative: name.to_string(),
+            path: path.to_path_buf(),
+            directory: false,
+        }]);
+    }
+    if !meta.is_dir() {
+        return Err(TransferError::BadName);
+    }
+    let root = path.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("folder");
+    let mut items = Vec::new();
+    walk_dir(path, root, &mut items)?;
+    if items.len() > MAX_FILES as usize {
+        return Err(TransferError::Io("too many files".into()));
+    }
+    Ok(items)
+}
+
+fn walk_dir(dir: &Path, relative: &str, items: &mut Vec<OutgoingItem>) -> Result<(), TransferError> {
+    items.push(OutgoingItem {
+        relative: relative.to_string(),
+        path: dir.to_path_buf(),
+        directory: true,
+    });
+    let mut children: Vec<_> = std::fs::read_dir(dir).map_err(|e| TransferError::Io(e.to_string()))?.collect();
+    children.sort_by_key(|entry| entry.as_ref().ok().map(|e| e.file_name()));
+    for entry in children {
+        let entry = entry.map_err(|e| TransferError::Io(e.to_string()))?;
+        let file_type = entry.file_type().map_err(|e| TransferError::Io(e.to_string()))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_str().ok_or(TransferError::BadName)?;
+        if name.contains('\0') || name == "." || name == ".." {
+            return Err(TransferError::BadName);
+        }
+        let child = format!("{relative}/{name}");
+        if file_type.is_dir() {
+            walk_dir(&entry.path(), &child, items)?;
+        } else if file_type.is_file() {
+            items.push(OutgoingItem {
+                relative: child,
+                path: entry.path(),
+                directory: false,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub fn bundle_hash(parts: &[String]) -> String {
+    if parts.len() == 1 {
+        return parts[0].clone();
+    }
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(part.as_bytes());
+        hasher.update(b"\n");
+    }
+    hex::encode(hasher.finalize())
+}
+
+pub fn sanitize_relative(name: &str, directory: &Path) -> Result<PathBuf, TransferError> {
+    if name.is_empty() || name.len() > 1024 || name.chars().any(|c| c.is_control() || c == '\0') {
+        return Err(TransferError::BadName);
+    }
+    let mut dest = directory.to_path_buf();
+    let mut parts = 0u32;
+    for raw in name.split(['/', '\\']) {
+        if raw.is_empty() || raw == "." {
+            continue;
+        }
+        if raw == ".." {
+            return Err(TransferError::BadName);
+        }
+        let stem = Path::new(raw).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "LPT1", "LPT2"];
+        if reserved.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
+            return Err(TransferError::BadName);
+        }
+        dest.push(raw);
+        parts += 1;
+    }
+    if parts == 0 {
+        return Err(TransferError::BadName);
+    }
+    Ok(dest)
 }
 
 pub fn sanitize_filename(name: &str, directory: &Path) -> Result<PathBuf, TransferError> {
@@ -200,6 +303,9 @@ mod tests {
         assert!(sanitize_filename("..\\file", dir).is_err());
         assert!(sanitize_filename("CON", dir).is_err());
         assert!(sanitize_filename("ok.txt", dir).is_ok());
+        assert!(sanitize_relative("../secret", dir).is_err());
+        assert!(sanitize_relative("Album/../secret", dir).is_err());
+        assert_eq!(sanitize_relative("Album/a.txt", dir).unwrap(), dir.join("Album").join("a.txt"));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,9 @@ use nexus_protocol::{
     FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
-use nexus_transfer::{hash_file, partial_path, sanitize_filename, unique_path, ChunkWriter, CHUNK, MAX_FILES};
+use nexus_transfer::{
+    bundle_hash, collect_tree, hash_file, partial_path, sanitize_relative, unique_path, ChunkWriter, CHUNK, MAX_FILES,
+};
 use nexus_transport::{read_frame, TlsLink, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -39,8 +42,9 @@ pub struct Shared {
     pub file_wait: Arc<Mutex<std::collections::HashMap<Uuid, oneshot::Sender<bool>>>>,
     pub peers: Arc<Mutex<std::collections::HashMap<Uuid, PeerInfo>>>,
     pub cancel: Arc<AtomicBool>,
+    pub cancelled: Arc<Mutex<HashSet<Uuid>>>,
+    pub presence: Arc<Mutex<HashMap<Uuid, u32>>>,
     pub break_link: Arc<AtomicBool>,
-    pub active: Arc<Mutex<Option<Uuid>>>,
     pub advertised: Arc<Mutex<Vec<Capability>>>,
 }
 
@@ -78,13 +82,14 @@ pub async fn client_session(
         }
     };
     remember(&shared, &peer, &host, port);
+    retain(&shared, peer.info.device_id);
     let _ = ready.send(Ok(peer.info.device_id));
     loop {
         tokio::select! {
             command = commands.recv() => {
                 match command {
                     Some(Command::SendFile { path, ack }) => {
-                        let result = send_files(&mut link, &shared, &peer, &path).await;
+                        let result = send_path(&mut link, &shared, &peer, &path).await;
                         let broken = matches!(&result, Err(NexusError::Io(message)) if message.contains("connection closed"));
                         let _ = ack.send(result);
                         if broken {
@@ -110,8 +115,7 @@ pub async fn client_session(
             }
         }
     }
-    shared.peers.lock().expect("peers").remove(&peer.info.device_id);
-    (shared.emit)(NexusEvent::DeviceLost { device_id: peer.info.device_id });
+    release(&shared, peer.info.device_id);
 }
 
 pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Shared>) {
@@ -123,6 +127,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
         }
     };
     remember(&shared, &peer, "incoming", 0);
+    retain(&shared, peer.info.device_id);
     loop {
         match recv(&mut link).await {
             Ok(message) => {
@@ -136,15 +141,66 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
             }
         }
     }
-    shared.peers.lock().expect("peers").remove(&peer.info.device_id);
-    (shared.emit)(NexusEvent::DeviceLost { device_id: peer.info.device_id });
+    release(&shared, peer.info.device_id);
+}
+
+pub async fn transfer_session(
+    mut link: TlsLink,
+    tls_fp: [u8; 32],
+    shared: Arc<Shared>,
+    host: String,
+    port: u16,
+    path: PathBuf,
+) -> Result<String, NexusError> {
+    let peer = handshake(&mut link, tls_fp, &shared, true).await?;
+    remember(&shared, &peer, &host, port);
+    retain(&shared, peer.info.device_id);
+    let result = send_path(&mut link, &shared, &peer, &path).await;
+    release(&shared, peer.info.device_id);
+    result
+}
+
+fn retain(shared: &Shared, id: Uuid) {
+    *shared.presence.lock().expect("presence").entry(id).or_insert(0) += 1;
+}
+
+fn release(shared: &Shared, id: Uuid) {
+    let mut presence = shared.presence.lock().expect("presence");
+    let left = presence.get_mut(&id).map(|count| {
+        *count = count.saturating_sub(1);
+        *count
+    }).unwrap_or(0);
+    if left == 0 {
+        presence.remove(&id);
+        drop(presence);
+        shared.peers.lock().expect("peers").remove(&id);
+        (shared.emit)(NexusEvent::DeviceLost { device_id: id });
+    }
 }
 
 fn remember(shared: &Shared, peer: &VerifiedPeer, host: &str, port: u16) {
+    let mut map = shared.peers.lock().expect("peers");
+    if let Some(existing) = map.get_mut(&peer.info.device_id) {
+        existing.name = peer.info.name.clone();
+        existing.platform = peer.info.platform.clone();
+        existing.fingerprint = peer.info.fingerprint.clone();
+        existing.capabilities = peer.info.capabilities.clone();
+        existing.common = peer.info.common.clone();
+        if !host.is_empty() && host != "incoming" {
+            existing.host = host.to_string();
+            existing.port = port;
+        }
+        return;
+    }
     let mut info = peer.info.clone();
-    info.host = host.to_string();
-    info.port = port;
-    shared.peers.lock().expect("peers").insert(info.device_id, info);
+    if host.is_empty() || host == "incoming" {
+        info.host.clear();
+        info.port = 0;
+    } else {
+        info.host = host.to_string();
+        info.port = port;
+    }
+    map.insert(info.device_id, info);
 }
 
 async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool) -> Result<VerifiedPeer, NexusError> {
@@ -356,6 +412,8 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
             host: String::new(),
             port: 0,
             bluetooth: false,
+            relay_host: String::new(),
+            relay_port: 0,
         },
         public_key,
     })
@@ -403,119 +461,122 @@ async fn ping(link: &mut TlsLink) -> Result<(), NexusError> {
     }
 }
 
-async fn send_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<String, NexusError> {
+async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<String, NexusError> {
     if !peer.info.common.iter().any(|c| c == "file-transfer") {
         return Err(NexusError::Unsupported);
     }
-    let (size, hash) = hash_file(path).map_err(|e| NexusError::Io(e.to_string()))?;
-    if size > MAX_FILE_BYTES {
-        return Err(NexusError::InvalidArgument("file is too large".into()));
+    let items = collect_tree(path).map_err(|e| NexusError::Io(e.to_string()))?;
+    if items.is_empty() || items.len() > MAX_FILES as usize {
+        return Err(NexusError::InvalidArgument("nothing to send".into()));
+    }
+    let mut sizes = Vec::with_capacity(items.len());
+    let mut hashes = Vec::with_capacity(items.len());
+    let mut total = 0u64;
+    for item in &items {
+        if item.directory {
+            sizes.push(0);
+            hashes.push(String::new());
+            continue;
+        }
+        let (size, hash) = hash_file(&item.path).map_err(|e| NexusError::Io(e.to_string()))?;
+        total = total.saturating_add(size);
+        if total > MAX_FILE_BYTES {
+            return Err(NexusError::InvalidArgument("file is too large".into()));
+        }
+        sizes.push(size);
+        hashes.push(hash);
     }
     let transfer_id = Uuid::new_v4();
-    {
-        let mut active = shared.active.lock().expect("active");
-        if active.is_some() {
-            return Err(NexusError::InvalidArgument("a transfer is already active".into()));
-        }
-        *active = Some(transfer_id);
-    }
-    shared.cancel.store(false, Ordering::Relaxed);
-    let result = send_one(link, shared, path, transfer_id, size, &hash).await;
-    *shared.active.lock().expect("active") = None;
-    result
-}
-
-async fn send_one(link: &mut TlsLink, shared: &Shared, path: &Path, transfer_id: Uuid, size: u64, hash: &str) -> Result<String, NexusError> {
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+    let seal = bundle_hash(&hashes);
     send_msg(
         link,
         ProtocolMessage::FileTransferRequest(FileTransferRequestBody {
             transfer_id,
-            file_count: 1,
-            total_bytes: size,
+            file_count: items.len() as u32,
+            total_bytes: total,
         }),
     )
     .await?;
-    send_msg(
-        link,
-        ProtocolMessage::FileMetadata(FileMetadataBody {
-            transfer_id,
-            file_index: 0,
-            filename: name.to_string(),
-            size,
-            mime_type: "application/octet-stream".into(),
-            sha256: hash.to_string(),
-        }),
-    )
-    .await?;
+    for (index, item) in items.iter().enumerate() {
+        send_msg(
+            link,
+            ProtocolMessage::FileMetadata(FileMetadataBody {
+                transfer_id,
+                file_index: index as u32,
+                filename: item.relative.clone(),
+                size: sizes[index],
+                mime_type: if item.directory { "inode/directory".into() } else { "application/octet-stream".into() },
+                sha256: hashes[index].clone(),
+            }),
+        )
+        .await?;
+    }
     match recv(link).await? {
         ProtocolMessage::FileTransferAccept(_) => {}
         ProtocolMessage::FileTransferReject(_) => return Err(NexusError::Rejected),
         _ => return Err(NexusError::Protocol("expected accept".into())),
     }
-    (shared.emit)(NexusEvent::TransferStarted { transfer_id });
+    let label = items.first().map(|item| item.relative.split('/').next().unwrap_or(&item.relative).to_string()).unwrap_or_else(|| "File".into());
+    (shared.emit)(NexusEvent::TransferStarted { transfer_id, name: label.clone() });
     let pace = std::time::Instant::now();
-    let mut file = File::open(path).map_err(|e| NexusError::Io(e.to_string()))?;
-    let mut offset = 0u64;
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        if shared.break_link.swap(false, Ordering::Relaxed) {
-            return Err(NexusError::Io("connection closed".into()));
+    (shared.emit)(NexusEvent::TransferProgress {
+        transfer_id,
+        name: label.clone(),
+        bytes_done: 0,
+        bytes_total: total,
+        speed_bps: 0,
+        eta_ms: if total == 0 { 0 } else { -1 },
+    });
+    let mut done = 0u64;
+    for (index, item) in items.iter().enumerate() {
+        if item.directory {
+            continue;
         }
-        if shared.cancel.load(Ordering::Relaxed) {
-            send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: hash.into() })).await?;
-            let _ = recv(link).await;
-            (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
-            return Err(NexusError::Cancelled);
+        if stop_requested(shared, transfer_id) {
+            return cancel_send(link, shared, transfer_id, &seal).await;
         }
-        let n = file.read(&mut buf).map_err(|e| NexusError::Io(e.to_string()))?;
-        if n == 0 {
-            break;
-        }
-        send_msg(
-            link,
-            ProtocolMessage::FileChunk(FileChunk {
+        let mut file = File::open(&item.path).map_err(|e| NexusError::Io(e.to_string()))?;
+        let mut offset = 0u64;
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            if shared.break_link.swap(false, Ordering::Relaxed) {
+                return Err(NexusError::Io("connection closed".into()));
+            }
+            if stop_requested(shared, transfer_id) {
+                return cancel_send(link, shared, transfer_id, &seal).await;
+            }
+            let n = file.read(&mut buf).map_err(|e| NexusError::Io(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            send_msg(
+                link,
+                ProtocolMessage::FileChunk(FileChunk {
+                    transfer_id,
+                    file_index: index as u32,
+                    offset,
+                    data: buf[..n].to_vec(),
+                }),
+            )
+            .await?;
+            offset += n as u64;
+            done += n as u64;
+            let (speed_bps, eta_ms) = pace_of(pace, done, total);
+            (shared.emit)(NexusEvent::TransferProgress {
                 transfer_id,
-                file_index: 0,
-                offset,
-                data: buf[..n].to_vec(),
-            }),
-        )
-        .await?;
-        offset += n as u64;
-        let (speed_bps, eta_ms) = pace_of(pace, offset, size);
-        (shared.emit)(NexusEvent::TransferProgress {
-            transfer_id,
-            bytes_done: offset,
-            bytes_total: size,
-            speed_bps,
-            eta_ms,
-        });
-        if shared.cancel.load(Ordering::Relaxed) {
-            send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: hash.into() })).await?;
-            let _ = recv(link).await;
-            (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
-            return Err(NexusError::Cancelled);
-        }
-        if shared.break_link.swap(false, Ordering::Relaxed) {
-            return Err(NexusError::Io("connection closed".into()));
+                name: label.clone(),
+                bytes_done: done,
+                bytes_total: total,
+                speed_bps,
+                eta_ms,
+            });
         }
     }
-    send_msg(
-        link,
-        ProtocolMessage::FileTransferComplete(FileTransferCompleteBody {
-            transfer_id,
-            sha256: hash.to_string(),
-        }),
-    )
-    .await?;
+    send_msg(link, ProtocolMessage::FileTransferComplete(FileTransferCompleteBody { transfer_id, sha256: seal.clone() })).await?;
     match recv(link).await? {
-        ProtocolMessage::FileTransferComplete(body) if body.sha256.eq_ignore_ascii_case(hash) => {
-            (shared.emit)(NexusEvent::TransferCompleted {
-                transfer_id,
-                sha256: hash.to_string(),
-            });
-            Ok(hash.to_string())
+        ProtocolMessage::FileTransferComplete(body) if body.sha256.eq_ignore_ascii_case(&seal) => {
+            (shared.emit)(NexusEvent::TransferCompleted { transfer_id, sha256: seal.clone() });
+            Ok(seal)
         }
         ProtocolMessage::Error(body) => {
             (shared.emit)(NexusEvent::TransferFailed { transfer_id, message: body.message.clone() });
@@ -523,6 +584,17 @@ async fn send_one(link: &mut TlsLink, shared: &Shared, path: &Path, transfer_id:
         }
         _ => Err(NexusError::Protocol("expected complete".into())),
     }
+}
+
+fn stop_requested(shared: &Shared, id: Uuid) -> bool {
+    shared.cancel.load(Ordering::Relaxed) || shared.cancelled.lock().expect("cancelled").contains(&id)
+}
+
+async fn cancel_send(link: &mut TlsLink, shared: &Shared, transfer_id: Uuid, seal: &str) -> Result<String, NexusError> {
+    send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: seal.into() })).await?;
+    let _ = recv(link).await;
+    (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
+    Err(NexusError::Cancelled)
 }
 
 async fn receive_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, request: FileTransferRequestBody) -> Result<(), NexusError> {
@@ -540,16 +612,7 @@ async fn receive_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer,
     if request.file_count == 0 || request.file_count > MAX_FILES || request.total_bytes > MAX_FILE_BYTES {
         return Err(NexusError::InvalidArgument("transfer limits".into()));
     }
-    {
-        let mut active = shared.active.lock().expect("active");
-        if active.is_some() {
-            return Err(NexusError::InvalidArgument("a transfer is already active".into()));
-        }
-        *active = Some(request.transfer_id);
-    }
-    let result = receive_one(link, shared, request, peer.info.device_id).await;
-    *shared.active.lock().expect("active") = None;
-    result
+    receive_one(link, shared, request, peer.info.device_id).await
 }
 
 async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferRequestBody, peer_id: Uuid) -> Result<(), NexusError> {
@@ -596,27 +659,39 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
         }),
     )
     .await?;
-    (shared.emit)(NexusEvent::TransferStarted { transfer_id: request.transfer_id });
+    let label = metas.first().map(|meta| meta.filename.split(['/', '\\']).next().unwrap_or(&meta.filename).to_string()).unwrap_or_else(|| "File".into());
+    (shared.emit)(NexusEvent::TransferStarted { transfer_id: request.transfer_id, name: label.clone() });
     let save_dir = shared.save_dir.lock().expect("save").clone();
     let pace = std::time::Instant::now();
     fs::create_dir_all(&save_dir).map_err(|e| NexusError::Io(e.to_string()))?;
-    let mut partials = Vec::new();
-    let mut writers = Vec::new();
+    let mut partials: Vec<Option<PathBuf>> = Vec::new();
+    let mut writers: Vec<Option<ChunkWriter>> = Vec::new();
     for meta in &metas {
+        if meta.mime_type == "inode/directory" {
+            let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+            fs::create_dir_all(&dest).map_err(|e| NexusError::Io(e.to_string()))?;
+            writers.push(None);
+            partials.push(None);
+            continue;
+        }
         let partial = partial_path(&save_dir, request.transfer_id, meta.file_index);
-        writers.push(ChunkWriter::create(&partial, meta.size).map_err(|e| NexusError::Io(e.to_string()))?);
-        partials.push(partial);
+        writers.push(Some(ChunkWriter::create(&partial, meta.size).map_err(|e| NexusError::Io(e.to_string()))?));
+        partials.push(Some(partial));
     }
     let outcome = async {
         loop {
             match recv(link).await? {
                 ProtocolMessage::FileChunk(chunk) => {
-                    let writer = writers.get_mut(chunk.file_index as usize).ok_or_else(|| NexusError::Protocol("bad file index".into()))?;
+                    let writer = writers
+                        .get_mut(chunk.file_index as usize)
+                        .and_then(|slot| slot.as_mut())
+                        .ok_or_else(|| NexusError::Protocol("bad file index".into()))?;
                     writer.write(chunk.offset, &chunk.data).map_err(|e| NexusError::Io(e.to_string()))?;
-                    let done = writers.iter().map(|w| w.written).sum();
+                    let done: u64 = writers.iter().filter_map(|slot| slot.as_ref().map(|w| w.written)).sum();
                     let (speed_bps, eta_ms) = pace_of(pace, done, request.total_bytes);
                     (shared.emit)(NexusEvent::TransferProgress {
                         transfer_id: request.transfer_id,
+                        name: label.clone(),
                         bytes_done: done,
                         bytes_total: request.total_bytes,
                         speed_bps,
@@ -624,20 +699,30 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
                     });
                 }
                 ProtocolMessage::FileTransferComplete(body) => {
-                    if metas.len() != 1 {
-                        return Err(NexusError::Protocol("multi-file complete".into()));
+                    let mut seals = Vec::with_capacity(metas.len());
+                    for (index, meta) in metas.iter().enumerate() {
+                        if meta.mime_type == "inode/directory" {
+                            seals.push(meta.sha256.clone());
+                            continue;
+                        }
+                        let hex = writers[index]
+                            .take()
+                            .ok_or_else(|| NexusError::Protocol("missing file".into()))?
+                            .finish(&meta.sha256)
+                            .map_err(|_| NexusError::HashMismatch)?;
+                        let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+                        if let Some(parent) = dest.parent() {
+                            fs::create_dir_all(parent).map_err(|e| NexusError::Io(e.to_string()))?;
+                        }
+                        let dest = unique_path(dest);
+                        let partial = partials[index].as_ref().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                        fs::rename(partial, &dest).map_err(|e| NexusError::Io(e.to_string()))?;
+                        seals.push(hex);
                     }
-                    let hex = writers
-                        .pop()
-                        .unwrap()
-                        .finish(&metas[0].sha256)
-                        .map_err(|_| NexusError::HashMismatch)?;
+                    let hex = bundle_hash(&seals);
                     if !body.sha256.eq_ignore_ascii_case(&hex) {
                         return Err(NexusError::HashMismatch);
                     }
-                    let dest = sanitize_filename(&metas[0].filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
-                    let dest = unique_path(dest);
-                    fs::rename(&partials[0], &dest).map_err(|e| NexusError::Io(e.to_string()))?;
                     partials.clear();
                     send_msg(
                         link,
@@ -671,7 +756,7 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
     }
     .await;
     if outcome.is_err() {
-        for path in &partials {
+        for path in partials.iter().flatten() {
             let _ = fs::remove_file(path);
         }
         if let Err(err) = &outcome {

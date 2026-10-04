@@ -44,9 +44,11 @@ pub enum NexusEvent {
     },
     TransferStarted {
         transfer_id: Uuid,
+        name: String,
     },
     TransferProgress {
         transfer_id: Uuid,
+        name: String,
         bytes_done: u64,
         bytes_total: u64,
         speed_bps: u64,

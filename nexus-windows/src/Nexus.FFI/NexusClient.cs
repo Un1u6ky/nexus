@@ -211,10 +211,17 @@ public sealed class NexusClient : IDisposable
         Check(NexusNative.SetRelay(Handle, address));
     }
 
+    public ushort RelayPort() => NexusNative.RelayPort(Handle);
+
     public void NoteNearby(Guid id, string name, string platform, string fingerprint)
     {
+        NoteNearbyAt(id, name, platform, fingerprint, "", 0, 0);
+    }
+
+    public void NoteNearbyAt(Guid id, string name, string platform, string fingerprint, string hosts, ushort listenPort, ushort relayPort)
+    {
         var device = NexusNative.WriteUuid(id);
-        Check(NexusNative.NoteNearby(Handle, ref device, name, platform, fingerprint));
+        Check(NexusNative.NoteNearbyAt(Handle, ref device, name, platform, fingerprint, hosts, listenPort, relayPort));
     }
 
     public Guid ConnectDevice(Guid id)
@@ -240,6 +247,12 @@ public sealed class NexusClient : IDisposable
     }
 
     public void Cancel() => NexusNative.Cancel(Handle);
+
+    public void CancelTransfer(Guid id)
+    {
+        var transfer = NexusNative.WriteUuid(id);
+        NexusNative.CancelTransfer(Handle, ref transfer);
+    }
 
     public void DecidePairing(Guid device, bool accept)
     {
@@ -541,6 +554,12 @@ static class NexusNative
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_note_nearby")]
     public static extern Result NoteNearby(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_relay_port")]
+    public static extern ushort RelayPort(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_note_nearby_at")]
+    public static extern Result NoteNearbyAt(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint, [MarshalAs(UnmanagedType.LPUTF8Str)] string hosts, ushort listenPort, ushort relayPort);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_connect_device")]
     public static extern Result ConnectDevice(IntPtr core, ref Uuid device, ref Uuid peer);
 
@@ -552,6 +571,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_cancel")]
     public static extern void Cancel(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_cancel_transfer")]
+    public static extern void CancelTransfer(IntPtr core, ref Uuid transfer);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_decide_pairing")]
     public static extern Result DecidePairing(IntPtr core, ref Uuid device, int accept);

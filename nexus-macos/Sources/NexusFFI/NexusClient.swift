@@ -209,12 +209,22 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
+    public var relayPort: UInt16 {
+        nexus_relay_port(core)
+    }
+
     public func noteNearby(id: UUID, name: String, platform: String, fingerprint: String) throws {
+        try noteNearbyAt(id: id, name: name, platform: platform, fingerprint: fingerprint, hosts: "", listenPort: 0, relayPort: 0)
+    }
+
+    public func noteNearbyAt(id: UUID, name: String, platform: String, fingerprint: String, hosts: String, listenPort: UInt16, relayPort: UInt16) throws {
         var device = NexusUuid(bytes: id.uuid)
         try name.withCString { name in
             try platform.withCString { platform in
                 try fingerprint.withCString { fingerprint in
-                    try check(nexus_note_nearby(core, &device, name, platform, fingerprint))
+                    try hosts.withCString { hosts in
+                        try check(nexus_note_nearby_at(core, &device, name, platform, fingerprint, hosts, listenPort, relayPort))
+                    }
                 }
             }
         }
@@ -246,6 +256,11 @@ public final class NexusClient: @unchecked Sendable {
 
     public func cancelTransfer() {
         nexus_cancel(core)
+    }
+
+    public func cancelTransfer(_ id: UUID) {
+        var transfer = NexusUuid(bytes: id.uuid)
+        nexus_cancel_transfer(core, &transfer)
     }
 
     public func decidePairing(device: UUID, accept: Bool) throws {

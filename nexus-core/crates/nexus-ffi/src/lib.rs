@@ -182,8 +182,8 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::DeviceFound { device_id, name, platform } => {
             (*device_id, Uuid::nil(), name.clone(), platform.clone(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
         }
-        NexusEvent::TransferProgress { transfer_id, bytes_done, bytes_total, speed_bps, eta_ms } => {
-            (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), String::new(), *bytes_done, *bytes_total, *speed_bps, *eta_ms)
+        NexusEvent::TransferProgress { transfer_id, name, bytes_done, bytes_total, speed_bps, eta_ms } => {
+            (Uuid::nil(), *transfer_id, name.clone(), String::new(), String::new(), String::new(), String::new(), *bytes_done, *bytes_total, *speed_bps, *eta_ms)
         }
         NexusEvent::TransferCompleted { transfer_id, sha256 } => {
             (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), sha256.clone(), String::new(), 0, 0, 0, -1)
@@ -626,6 +626,63 @@ pub unsafe extern "C" fn nexus_connect_device(core: *mut NexusCore, device: *con
             ok()
         }
         Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_relay_port(core: *const NexusCore) -> u16 {
+    if core.is_null() {
+        return 0;
+    }
+    (*core).node.relay_port()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_note_nearby_at(
+    core: *mut NexusCore,
+    device: *const NexusUuid,
+    name: *const c_char,
+    platform: *const c_char,
+    fingerprint: *const c_char,
+    hosts: *const c_char,
+    listen_port: u16,
+    relay_port: u16,
+) -> NexusResult {
+    if core.is_null() || device.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let name = match c_str(name) {
+        Ok(value) => value.to_string(),
+        Err(err) => return fail(err),
+    };
+    let platform = match c_str(platform) {
+        Ok(value) => value.to_string(),
+        Err(err) => return fail(err),
+    };
+    let fingerprint = if fingerprint.is_null() {
+        String::new()
+    } else {
+        match c_str(fingerprint) {
+            Ok(value) => value.to_string(),
+            Err(err) => return fail(err),
+        }
+    };
+    let hosts = if hosts.is_null() {
+        String::new()
+    } else {
+        match c_str(hosts) {
+            Ok(value) => value.to_string(),
+            Err(err) => return fail(err),
+        }
+    };
+    (*core).node.note_nearby_at(uuid_from(&*device), &name, &platform, &fingerprint, &hosts, listen_port, relay_port);
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_cancel_transfer(core: *mut NexusCore, transfer: *const NexusUuid) {
+    if !core.is_null() && !transfer.is_null() {
+        (*core).node.cancel_transfer(uuid_from(&*transfer));
     }
 }
 

@@ -120,6 +120,9 @@ NexusResult nexus_set_save_dir(NexusCore *core, const char *path);
 NexusResult nexus_set_relay(NexusCore *core, const char *addr);
 NexusResult nexus_note_nearby(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint);
 NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, NexusUuid *out_id);
+uint16_t nexus_relay_port(const NexusCore *core);
+NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port, uint16_t relay_port);
+void nexus_cancel_transfer(NexusCore *core, const NexusUuid *transfer);
 
 #ifdef __cplusplus
 }

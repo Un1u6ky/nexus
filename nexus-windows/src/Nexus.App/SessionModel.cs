@@ -31,7 +31,9 @@ public sealed class SessionModel : IDisposable
     public string StatusMessage { get; private set; } = "";
     public string NetworkStatus { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
-    public TransferSnapshot? ActiveTransfer { get; private set; }
+    readonly Dictionary<Guid, TransferSnapshot> transfers = new();
+    public TransferSnapshot? ActiveTransfer => transfers.Values.FirstOrDefault(item => !item.Phase.IsTerminal()) ?? transfers.Values.LastOrDefault();
+    public IReadOnlyList<TransferSnapshot> Transfers => transfers.Values.ToList();
     public event Action? Changed;
     public NearbyDevice? Selected => selected;
     public Func<PairingPrompt, Task<bool>>? PromptAsync { get; set; }
@@ -140,38 +142,47 @@ public sealed class SessionModel : IDisposable
 
         var core = client;
         var device = selected;
-        return Task.Run(() =>
+        foreach (var file in files)
         {
-            try
-            {
-                var peer = core.ConnectDevice(device.DeviceId);
-                foreach (var file in files)
-                {
-                    lock (gate)
-                    {
-                        pendingNames.Enqueue(Path.GetFileName(file));
-                    }
+            var path = file;
+            _ = Task.Run(() => SendOne(core, device, path));
+        }
 
-                    core.SendFile(file, peer);
-                }
+        return Task.CompletedTask;
+    }
 
-                dispatcher.TryEnqueue(Refresh);
-            }
-            catch (Exception exception)
+    void SendOne(NexusClient core, NearbyDevice device, string path)
+    {
+        try
+        {
+            lock (gate)
             {
-                var message = exception is NexusException nexus ? nexus.UserMessage : "The file could not be sent.";
-                dispatcher.TryEnqueue(() =>
-                {
-                    StatusMessage = message;
-                    Changed?.Invoke();
-                });
+                pendingNames.Enqueue(Path.GetFileName(path));
             }
-        });
+
+            var peer = core.ConnectDevice(device.DeviceId);
+            core.SendFile(path, peer);
+            dispatcher.TryEnqueue(Refresh);
+        }
+        catch (Exception exception)
+        {
+            var message = exception is NexusException nexus ? nexus.UserMessage : "The file could not be sent.";
+            dispatcher.TryEnqueue(() =>
+            {
+                StatusMessage = message;
+                Changed?.Invoke();
+            });
+        }
     }
 
     public void CancelTransfer()
     {
         client?.Cancel();
+    }
+
+    public void CancelTransfer(Guid id)
+    {
+        client?.CancelTransfer(id);
     }
 
     public void RemoveTrusted(Guid deviceId)
@@ -266,7 +277,7 @@ public sealed class SessionModel : IDisposable
                 Remember(incoming.TransferId, incoming.FileName);
                 dispatcher.TryEnqueue(() =>
                 {
-                    ActiveTransfer = Snapshot(incoming.TransferId, incoming.FileName, 0, (long)incoming.Bytes, 0, null, TransferPhase.WaitingForAcceptance, "Waiting", TransferDirection.Incoming);
+                    transfers[incoming.TransferId] = Snapshot(incoming.TransferId, incoming.FileName, 0, (long)incoming.Bytes, 0, null, TransferPhase.WaitingForAcceptance, "Waiting", TransferDirection.Incoming);
                     Changed?.Invoke();
                 });
                 var decision = AskIncomingAsync(new IncomingOffer
@@ -292,10 +303,11 @@ public sealed class SessionModel : IDisposable
 
                 break;
             case NexusEvent.Progress progress:
-                var file = NameFor(progress.Transfer.Id);
+                var file = NameFor(progress.Transfer.Id, progress.Transfer.FileName);
                 dispatcher.TryEnqueue(() =>
                 {
-                    ActiveTransfer = Snapshot(
+                    var direction = transfers.TryGetValue(progress.Transfer.Id, out var current) ? current.Direction : TransferDirection.Outgoing;
+                    transfers[progress.Transfer.Id] = Snapshot(
                         progress.Transfer.Id,
                         file,
                         (long)progress.Transfer.BytesDone,
@@ -303,8 +315,8 @@ public sealed class SessionModel : IDisposable
                         progress.Transfer.SpeedBytesPerSecond,
                         progress.Transfer.EtaMilliseconds >= 0 ? progress.Transfer.EtaMilliseconds / 1000d : null,
                         TransferPhase.Transferring,
-                        "Sending",
-                        ActiveTransfer?.Direction ?? TransferDirection.Outgoing);
+                        direction == TransferDirection.Incoming ? "Receiving" : "Sending",
+                        direction);
                     Changed?.Invoke();
                 });
                 break;
@@ -328,7 +340,7 @@ public sealed class SessionModel : IDisposable
 
     void Finish(Guid id, TransferPhase phase, string status)
     {
-        if (ActiveTransfer is { } transfer && transfer.Id == id)
+        if (transfers.TryGetValue(id, out var transfer))
         {
             transfer.Phase = phase;
             transfer.StatusText = status;
@@ -336,8 +348,6 @@ public sealed class SessionModel : IDisposable
             {
                 transfer.BytesDone = transfer.BytesTotal;
             }
-
-            ActiveTransfer = transfer;
         }
 
         StatusMessage = phase == TransferPhase.Failed ? status : "";
@@ -353,10 +363,16 @@ public sealed class SessionModel : IDisposable
         }
     }
 
-    string NameFor(Guid id)
+    string NameFor(Guid id, string advertised)
     {
         lock (gate)
         {
+            if (!string.IsNullOrEmpty(advertised))
+            {
+                fileNames[id] = advertised;
+                return advertised;
+            }
+
             if (fileNames.TryGetValue(id, out var known) && known.Length > 0)
             {
                 return known;
@@ -370,7 +386,7 @@ public sealed class SessionModel : IDisposable
             }
         }
 
-        return ActiveTransfer?.FileName ?? "File";
+        return "File";
     }
 
     void Refresh()

@@ -66,20 +66,29 @@ public sealed partial class MainWindow : Window
         {
             PeerName.Text = device.DeviceName;
             PeerDetail.Text = Subtitle(device);
-            SendButton.IsEnabled = device.CanSendFiles && model.ActiveTransfer?.Phase.IsTerminal() != false;
+            SendButton.IsEnabled = device.CanSendFiles;
+            SendFolderButton.IsEnabled = device.CanSendFiles;
         }
 
-        var transfer = model.ActiveTransfer;
-        var showProgress = transfer is not null && !string.IsNullOrEmpty(transfer.FileName);
-        ProgressPanel.Visibility = showProgress && section == "nearby" ? Visibility.Visible : Visibility.Collapsed;
-        if (transfer is not null)
+        ProgressPanel.Children.Clear();
+        var showProgress = section == "nearby" && model.Transfers.Count > 0;
+        ProgressPanel.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var transfer in model.Transfers)
         {
-            FileNameText.Text = transfer.FileName;
-            Progress.Value = transfer.Fraction * 100;
-            BytesText.Text = $"{ByteFormat.Format(transfer.BytesDone)} / {ByteFormat.Format(transfer.BytesTotal)}";
-            SpeedText.Text = $"Speed: {ByteFormat.FormatSpeed(transfer.SpeedBytesPerSecond)}";
-            EtaText.Text = $"ETA: {ByteFormat.FormatEta(transfer.EtaSeconds)}";
-            StatusText.Text = transfer.StatusText;
+            var row = new StackPanel { Spacing = 4 };
+            row.Children.Add(new TextBlock { Text = transfer.FileName });
+            row.Children.Add(new ProgressBar { Maximum = 100, Value = transfer.Fraction * 100 });
+            row.Children.Add(new TextBlock { Text = $"{ByteFormat.Format(transfer.BytesDone)} / {ByteFormat.Format(transfer.BytesTotal)}" });
+            row.Children.Add(new TextBlock { Text = $"Speed: {ByteFormat.FormatSpeed(transfer.SpeedBytesPerSecond)}    ETA: {ByteFormat.FormatEta(transfer.EtaSeconds)}" });
+            row.Children.Add(new TextBlock { Text = transfer.StatusText });
+            if (!transfer.Phase.IsTerminal())
+            {
+                var cancel = new Button { Content = "Cancel", Tag = transfer.Id };
+                cancel.Click += CancelOne;
+                row.Children.Add(cancel);
+            }
+
+            ProgressPanel.Children.Add(row);
         }
 
         ErrorText.Text = string.IsNullOrEmpty(model.StatusMessage) ? model.StartupError : model.StatusMessage;
@@ -132,10 +141,22 @@ public sealed partial class MainWindow : Window
         }
 
         var items = await e.DataView.GetStorageItemsAsync();
-        var paths = items.OfType<StorageFile>().Select(file => file.Path).ToArray();
+        var paths = items.Select(item => item.Path).Where(path => !string.IsNullOrEmpty(path)).ToArray();
         if (paths.Length > 0)
         {
             await model.SendAsync(paths);
+        }
+    }
+
+    private async void SendFolder(object sender, RoutedEventArgs e)
+    {
+        var picker = new FolderPicker();
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is not null)
+        {
+            await model.SendAsync(new[] { folder.Path });
         }
     }
 
@@ -151,7 +172,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void CancelTransfer(object sender, RoutedEventArgs e) => model.CancelTransfer();
+    private void CancelOne(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid id })
+        {
+            model.CancelTransfer(id);
+        }
+    }
 
     private void BlockSelected(object sender, RoutedEventArgs e)
     {
