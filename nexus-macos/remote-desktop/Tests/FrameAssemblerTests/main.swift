@@ -1,0 +1,52 @@
+import CoreGraphics
+import Foundation
+import NexusRemoteDesktop
+
+func check(_ condition: Bool, _ message: String) {
+    if !condition {
+        fputs(message + "\n", stderr)
+        exit(1)
+    }
+}
+
+let payload = Data("frame-two-payload".utf8)
+let packets = DesktopPacket.videoPackets(session: 7, frameID: 2, timestamp: 20, width: 320, height: 180, keyframe: true, payload: payload)
+check(packets.count >= 1, "a frame produces at least one packet")
+var assembler = FrameAssembler()
+var assembled: AssembledFrame?
+for packet in packets {
+    assembled = assembler.ingest(packet)
+}
+check(assembled?.payload == payload, "fragments rejoin into the original frame")
+check(assembled?.isKeyframe == true, "the keyframe flag survives")
+check(assembled?.width == 320 && assembled?.height == 180, "frame size survives")
+
+var replaced = FrameAssembler()
+let first = DesktopPacket(kind: .video, session: 1, frameID: 1, fragmentIndex: 0, fragmentCount: 2, width: 10, height: 10, payload: Data("old".utf8))
+check(replaced.ingest(first) == nil, "an unfinished frame is not shown")
+let second = DesktopPacket.videoPackets(session: 1, frameID: 2, timestamp: 2, width: 8, height: 8, keyframe: false, payload: Data("new".utf8))
+var shown: AssembledFrame?
+for packet in second {
+    shown = replaced.ingest(packet) ?? shown
+}
+check(shown?.id == 2 && shown?.payload == Data("new".utf8), "a newer complete frame replaces an older unfinished one")
+
+let late = DesktopPacket(kind: .video, session: 1, frameID: 1, fragmentIndex: 1, fragmentCount: 2, payload: Data("late".utf8))
+check(replaced.ingest(late) == nil, "a late fragment does not become the picture")
+check(replaced.currentFrameID == nil, "the late fragment does not reopen the old frame")
+
+let packed = VideoPayload.pack(parameterSets: [Data([1, 2, 3]), Data([9])], sample: Data("sample".utf8))
+let unpacked = VideoPayload.unpack(packed)
+check(unpacked?.sets == [Data([1, 2, 3]), Data([9])], "parameter sets round-trip")
+check(unpacked?.sample == Data("sample".utf8), "the sample follows the parameter sets")
+
+let point = DesktopPointer.framePosition(viewX: 100, viewY: 50, viewWidth: 200, viewHeight: 100, frameWidth: 1920, frameHeight: 1080)
+check(point.x == 960 && point.y == 540, "view coordinates map into the captured frame")
+let display = DesktopPointer.displayPosition(frameX: 960, frameY: 540, frameWidth: 1920, frameHeight: 1080, display: CGRect(x: 0, y: 0, width: 1000, height: 500))
+check(display.x == 500 && display.y == 250, "frame coordinates map onto the main display")
+
+let round = DesktopPacket(kind: .hello, session: 3, payload: Data([1, 2, 3, 4])).encode()
+let decoded = DesktopPacket.decode(round)
+check(decoded?.kind == .hello && decoded?.session == 3 && decoded?.payload == Data([1, 2, 3, 4]), "a packet survives the wire header")
+
+print("remote desktop packet tests passed")

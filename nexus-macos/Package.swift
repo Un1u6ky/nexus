@@ -29,47 +29,69 @@ let package = Package(
         .executable(name: "nexus-cli", targets: ["nexus-cli"]),
         .executable(name: "nexus-tests", targets: ["nexus-tests"]),
         .executable(name: "nexus-bridge-tests", targets: ["nexus-bridge-tests"]),
+        .executable(name: "nexus-rd-tests", targets: ["nexus-rd-tests"]),
     ],
     targets: [
-        .systemLibrary(name: "CNexus", path: "Sources/CNexus"),
+        .systemLibrary(name: "CNexus", path: "file-transfer/Sources/CNexus"),
         .target(
             name: "NexusFFI",
             dependencies: ["CNexus"],
-            path: "Sources/NexusFFI",
+            path: "file-transfer/Sources/NexusFFI",
             swiftSettings: settings,
             linkerSettings: linkNexus
         ),
         .target(
             name: "NexusCore",
-            path: "Sources/NexusCore",
+            path: "file-transfer/Sources/NexusCore",
             swiftSettings: settings
+        ),
+        .target(
+            name: "NexusRemoteDesktop",
+            path: "remote-desktop/Sources/NexusRemoteDesktop",
+            swiftSettings: settings,
+            linkerSettings: [
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("VideoToolbox"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedFramework("AppKit"),
+                .linkedFramework("CoreGraphics"),
+            ]
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI"],
-            path: "Sources/NexusApp",
+            dependencies: ["NexusCore", "NexusFFI", "NexusRemoteDesktop"],
+            path: "file-transfer/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]
         ),
         .executableTarget(
             name: "nexus-cli",
             dependencies: ["NexusFFI"],
-            path: "Sources/NexusCLI",
+            path: "file-transfer/Sources/NexusCLI",
             swiftSettings: settings,
             linkerSettings: linkNexus
         ),
         .executableTarget(
             name: "nexus-tests",
             dependencies: ["NexusCore"],
-            path: "Tests/NexusCoreTests",
+            path: "file-transfer/Tests/NexusCoreTests",
             swiftSettings: settings
         ),
         .executableTarget(
             name: "nexus-bridge-tests",
             dependencies: ["NexusFFI"],
-            path: "Tests/NexusBridgeTests",
+            path: "file-transfer/Tests/NexusBridgeTests",
             swiftSettings: settings,
             linkerSettings: linkNexus
+        ),
+        .executableTarget(
+            name: "nexus-rd-tests",
+            dependencies: ["NexusRemoteDesktop"],
+            path: "remote-desktop/Tests/FrameAssemblerTests",
+            swiftSettings: settings
         ),
     ]
 )

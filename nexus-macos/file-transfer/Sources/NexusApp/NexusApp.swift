@@ -1,14 +1,16 @@
 import AppKit
+import NexusRemoteDesktop
 import SwiftUI
 
 @main
 struct NexusMain: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let model = AppModel()
+    private let desktop = DesktopController()
 
     var body: some Scene {
         WindowGroup("Nexus", id: "main") {
-            ContentView(model: model)
+            ContentView(model: model, desktop: desktop)
                 .frame(minWidth: 820, minHeight: 520)
                 .background(WindowOpenBridge())
                 .background(WindowCloseGuard())

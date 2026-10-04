@@ -4,6 +4,13 @@ import NexusCore
 import NexusFFI
 import SwiftUI
 
+enum AppArea: String, CaseIterable, Identifiable {
+    case fileTransfer = "File transfer"
+    case remoteDesktop = "Remote desktop"
+
+    var id: String { rawValue }
+}
+
 enum SidebarSection: String, CaseIterable, Identifiable {
     case nearby = "Nearby"
     case trusted = "Trusted"
@@ -31,6 +38,7 @@ final class AppModel: ObservableObject {
     @Published var deviceName = ""
     @Published var nameDraft = ""
     @Published var section: SidebarSection = .nearby
+    @Published var area: AppArea = .fileTransfer
     @Published var importing = false
     @Published var choosingFolder = false
     @Published var dropTargeted = false
@@ -56,6 +64,11 @@ final class AppModel: ObservableObject {
             saveDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Downloads")
         }
+    }
+
+    func localIdentity() -> (id: UUID, name: String)? {
+        guard let client, let identity = try? client.identity() else { return nil }
+        return (identity.id, identity.name)
     }
 
     func start() {
@@ -231,7 +244,9 @@ final class AppModel: ObservableObject {
                 TrustedDeviceRecord(
                     deviceId: record.id,
                     deviceName: record.name,
-                    platform: DevicePlatform(rawValue: devices.first { $0.deviceId == record.id }?.platform.rawValue ?? "macos") ?? .macos,
+                    platform: DevicePlatform(rawValue: record.platform)
+                        ?? devices.first { $0.deviceId == record.id }?.platform
+                        ?? .macos,
                     publicKeyFingerprint: hexData(record.fingerprint),
                     certificateFingerprint: Data(),
                     state: TrustState(rawValue: record.state.rawValue) ?? .unknown

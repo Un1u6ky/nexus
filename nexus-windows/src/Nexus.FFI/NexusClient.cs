@@ -176,15 +176,15 @@ public sealed class NexusClient : IDisposable
         }
     }
 
-    public IReadOnlyList<(Guid Id, string Name, string Fingerprint, NexusTrust Trust)> Trusted()
+    public IReadOnlyList<(Guid Id, string Name, string Fingerprint, NexusTrust Trust, string Platform)> Trusted()
     {
         var text = Take(NexusNative.Trusted(Handle, out var pointer), pointer);
         if (string.IsNullOrEmpty(text))
         {
-            return Array.Empty<(Guid, string, string, NexusTrust)>();
+            return Array.Empty<(Guid, string, string, NexusTrust, string)>();
         }
 
-        var rows = new List<(Guid, string, string, NexusTrust)>();
+        var rows = new List<(Guid, string, string, NexusTrust, string)>();
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = line.Split('\t');
@@ -199,7 +199,8 @@ public sealed class NexusClient : IDisposable
                 "blocked" => NexusTrust.Blocked,
                 _ => NexusTrust.Unknown,
             };
-            rows.Add((id, parts[1], parts[2], trust));
+            var platform = parts.Length >= 5 ? parts[4] : "";
+            rows.Add((id, parts[1], parts[2], trust, platform));
         }
 
         return rows;

@@ -27,10 +27,15 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Nexus finds computers on your local network and sends files directly to them.</string>
+	<string>Nexus finds computers on your local network to send files and view a shared screen.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Nexus captures the main screen to show it to a Mac you approve on this network.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>Nexus uses input control so the Mac viewing the screen can move the pointer and type.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nexus._tcp</string>
+		<string>_nexusrd._udp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Nexus uses Bluetooth to detect computers that are close to this Mac.</string>

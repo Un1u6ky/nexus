@@ -1,18 +1,26 @@
 import NexusCore
+import NexusRemoteDesktop
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var desktop: DesktopController
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 300)
-                .frame(maxHeight: .infinity, alignment: .top)
-            Divider()
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        VStack(spacing: 0) {
+            Picker("Area", selection: $model.area) {
+                ForEach(AppArea.allCases) { area in
+                    Text(area.rawValue).tag(area)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding([.top, .horizontal], 12)
+            if model.area == .fileTransfer {
+                fileTransfer
+            } else {
+                RemoteDesktopView(model: model, desktop: desktop)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { model.start() }
@@ -38,6 +46,17 @@ struct ContentView: View {
                 _ = url.startAccessingSecurityScopedResource()
                 model.chooseSaveDirectory(url)
             }
+        }
+    }
+
+    private var fileTransfer: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 300)
+                .frame(maxHeight: .infinity, alignment: .top)
+            Divider()
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 

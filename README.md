@@ -82,7 +82,7 @@ swift run nexus-bridge-tests
 ```bash
 swift build -c release
 ./Scripts/package-app.sh
-open ./dist/Nexus.app
+open ./App/Nexus.app
 ```
 
 При первом запуске разрешите локальную сеть. Файлы по умолчанию сохраняются в «Загрузки». Подробности: [nexus-macos/README.md](nexus-macos/README.md).
@@ -179,7 +179,7 @@ A `.app` bundle:
 ```bash
 swift build -c release
 ./Scripts/package-app.sh
-open ./dist/Nexus.app
+open ./App/Nexus.app
 ```
 
 Allow Local Network on first launch. Files go to Downloads unless you pick another folder. Details: [nexus-macos/README.md](nexus-macos/README.md).

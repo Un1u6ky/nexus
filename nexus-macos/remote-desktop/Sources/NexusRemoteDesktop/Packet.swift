@@ -1,0 +1,255 @@
+import Foundation
+
+public enum DesktopPacketKind: UInt8 {
+    case video = 1
+    case requestKeyframe = 2
+    case mouseMove = 3
+    case mouseButton = 4
+    case key = 5
+    case hello = 6
+    case accept = 7
+    case reject = 8
+    case scroll = 9
+}
+
+public struct DesktopPacket {
+    public static let magic = [UInt8]("NXRD".utf8)
+    public static let version: UInt8 = 1
+    public static let headerSize = 28
+    public static let maxPayload = 1400
+    public static let keyframeFlag: UInt16 = 1
+
+    public var kind: DesktopPacketKind
+    public var flags: UInt16
+    public var session: UInt32
+    public var frameID: UInt32
+    public var fragmentIndex: UInt16
+    public var fragmentCount: UInt16
+    public var timestamp: UInt32
+    public var width: UInt16
+    public var height: UInt16
+    public var payload: Data
+
+    public init(
+        kind: DesktopPacketKind,
+        flags: UInt16 = 0,
+        session: UInt32 = 0,
+        frameID: UInt32 = 0,
+        fragmentIndex: UInt16 = 0,
+        fragmentCount: UInt16 = 1,
+        timestamp: UInt32 = 0,
+        width: UInt16 = 0,
+        height: UInt16 = 0,
+        payload: Data = Data()
+    ) {
+        self.kind = kind
+        self.flags = flags
+        self.session = session
+        self.frameID = frameID
+        self.fragmentIndex = fragmentIndex
+        self.fragmentCount = fragmentCount
+        self.timestamp = timestamp
+        self.width = width
+        self.height = height
+        self.payload = payload
+    }
+
+    public var isKeyframe: Bool { flags & Self.keyframeFlag != 0 }
+
+    public func encode() -> Data {
+        var bytes = [UInt8](repeating: 0, count: Self.headerSize + payload.count)
+        writeHeader(into: &bytes)
+        bytes.replaceSubrange(Self.headerSize..., with: payload)
+        return Data(bytes)
+    }
+
+    public func writeHeader(into bytes: inout [UInt8]) {
+        bytes.replaceSubrange(0..<4, with: Self.magic)
+        bytes[4] = Self.version
+        bytes[5] = kind.rawValue
+        write(flags, at: 6, into: &bytes)
+        write(session, at: 8, into: &bytes)
+        write(frameID, at: 12, into: &bytes)
+        write(fragmentIndex, at: 16, into: &bytes)
+        write(fragmentCount, at: 18, into: &bytes)
+        write(timestamp, at: 20, into: &bytes)
+        write(width, at: 24, into: &bytes)
+        write(height, at: 26, into: &bytes)
+    }
+
+    public static func decode(_ data: Data) -> DesktopPacket? {
+        guard data.count >= headerSize else { return nil }
+        let bytes = [UInt8](data)
+        guard bytes.prefix(4).elementsEqual(magic), bytes[4] == version else { return nil }
+        guard let kind = DesktopPacketKind(rawValue: bytes[5]) else { return nil }
+        return DesktopPacket(
+            kind: kind,
+            flags: readU16(bytes, 6),
+            session: readU32(bytes, 8),
+            frameID: readU32(bytes, 12),
+            fragmentIndex: readU16(bytes, 16),
+            fragmentCount: readU16(bytes, 18),
+            timestamp: readU32(bytes, 20),
+            width: readU16(bytes, 24),
+            height: readU16(bytes, 26),
+            payload: data.dropFirst(headerSize)
+        )
+    }
+
+    public static func videoPackets(
+        session: UInt32,
+        frameID: UInt32,
+        timestamp: UInt32,
+        width: UInt16,
+        height: UInt16,
+        keyframe: Bool,
+        payload: Data
+    ) -> [DesktopPacket] {
+        let chunks = max(1, (payload.count + maxPayload - 1) / maxPayload)
+        let safeCount = UInt16(min(chunks, Int(UInt16.max)))
+        var packets: [DesktopPacket] = []
+        packets.reserveCapacity(Int(safeCount))
+        var offset = 0
+        for index in 0..<safeCount {
+            let end = min(offset + maxPayload, payload.count)
+            let slice = offset < payload.count ? payload.subdata(in: offset..<end) : Data()
+            packets.append(DesktopPacket(
+                kind: .video,
+                flags: keyframe ? keyframeFlag : 0,
+                session: session,
+                frameID: frameID,
+                fragmentIndex: index,
+                fragmentCount: safeCount,
+                timestamp: timestamp,
+                width: width,
+                height: height,
+                payload: slice
+            ))
+            offset = end
+        }
+        return packets
+    }
+}
+
+public struct AssembledFrame: Equatable {
+    public var id: UInt32
+    public var isKeyframe: Bool
+    public var width: UInt16
+    public var height: UInt16
+    public var timestamp: UInt32
+    public var payload: Data
+}
+
+public struct FrameAssembler {
+    private var active = false
+    private var sawFrame = false
+    private var latestID: UInt32 = 0
+    private var frameID: UInt32 = 0
+    private var count: UInt16 = 0
+    private var got: [Bool] = []
+    private var parts: [Data] = []
+    private var received = 0
+    private var isKeyframe = false
+    private var width: UInt16 = 0
+    private var height: UInt16 = 0
+    private var timestamp: UInt32 = 0
+
+    public init() {}
+
+    public var currentFrameID: UInt32? { active ? frameID : nil }
+    public private(set) var replacedUnfinishedFrame = false
+
+    public mutating func ingest(_ packet: DesktopPacket) -> AssembledFrame? {
+        guard packet.kind == .video, packet.fragmentCount > 0, packet.fragmentCount <= 4096, packet.fragmentIndex < packet.fragmentCount else {
+            return nil
+        }
+        replacedUnfinishedFrame = false
+        if !sawFrame || newer(packet.frameID, than: latestID) {
+            replacedUnfinishedFrame = active
+            begin(packet)
+            sawFrame = true
+            latestID = packet.frameID
+        } else if !active || packet.frameID != frameID || packet.fragmentCount != count {
+            return nil
+        }
+        let index = Int(packet.fragmentIndex)
+        if !got[index] {
+            got[index] = true
+            parts[index] = packet.payload
+            received += 1
+        }
+        if packet.isKeyframe { isKeyframe = true }
+        if packet.width != 0 { width = packet.width }
+        if packet.height != 0 { height = packet.height }
+        timestamp = packet.timestamp
+        guard received == Int(count) else { return nil }
+        var payload = Data()
+        for part in parts { payload.append(part) }
+        let frame = AssembledFrame(id: frameID, isKeyframe: isKeyframe, width: width, height: height, timestamp: timestamp, payload: payload)
+        active = false
+        return frame
+    }
+
+    private mutating func begin(_ packet: DesktopPacket) {
+        active = true
+        frameID = packet.frameID
+        count = packet.fragmentCount
+        got = Array(repeating: false, count: Int(packet.fragmentCount))
+        parts = Array(repeating: Data(), count: Int(packet.fragmentCount))
+        received = 0
+        isKeyframe = packet.isKeyframe
+        width = packet.width
+        height = packet.height
+        timestamp = packet.timestamp
+    }
+}
+
+public enum VideoPayload {
+    public static func pack(parameterSets: [Data], sample: Data) -> Data {
+        var data = Data([UInt8(min(parameterSets.count, 255))])
+        for set in parameterSets.prefix(255) {
+            var length = UInt16(min(set.count, Int(UInt16.max))).bigEndian
+            data.append(Data(bytes: &length, count: 2))
+            data.append(set.prefix(Int(UInt16.max)))
+        }
+        data.append(sample)
+        return data
+    }
+
+    public static func unpack(_ data: Data) -> (sets: [Data], sample: Data)? {
+        guard let count = data.first else { return nil }
+        var offset = 1
+        var sets: [Data] = []
+        let bytes = [UInt8](data)
+        for _ in 0..<count {
+            guard offset + 2 <= bytes.count else { return nil }
+            let length = Int(readU16(bytes, offset))
+            offset += 2
+            guard offset + length <= bytes.count else { return nil }
+            sets.append(data.subdata(in: offset..<(offset + length)))
+            offset += length
+        }
+        return (sets, data.dropFirst(offset))
+    }
+}
+
+func newer(_ incoming: UInt32, than current: UInt32) -> Bool {
+    Int32(bitPattern: incoming &- current) > 0
+}
+
+private func write<T: FixedWidthInteger>(_ value: T, at offset: Int, into bytes: inout [UInt8]) {
+    var big = value.bigEndian
+    withUnsafeBytes(of: &big) { raw in
+        for (index, byte) in raw.enumerated() {
+            bytes[offset + index] = byte
+        }
+    }
+}
+
+func readU16(_ bytes: [UInt8], _ offset: Int) -> UInt16 {
+    (UInt16(bytes[offset]) << 8) | UInt16(bytes[offset + 1])
+}
+
+func readU32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+    (UInt32(bytes[offset]) << 24) | (UInt32(bytes[offset + 1]) << 16) | (UInt32(bytes[offset + 2]) << 8) | UInt32(bytes[offset + 3])
+}

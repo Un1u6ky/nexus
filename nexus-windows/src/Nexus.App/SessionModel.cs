@@ -667,7 +667,9 @@ public sealed class SessionModel : IDisposable
                 {
                     DeviceId = record.Id,
                     DeviceName = record.Name,
-                    Platform = match?.Platform ?? DevicePlatform.Windows,
+                    Platform = DevicePlatforms.TryFromWire(record.Platform, out var stored)
+                        ? stored
+                        : match?.Platform ?? DevicePlatform.Windows,
                     PublicKeyFingerprint = DecodeHex(record.Fingerprint),
                     CertificateFingerprint = Array.Empty<byte>(),
                     State = record.Trust switch
@@ -717,7 +719,7 @@ public sealed class SessionModel : IDisposable
         return true;
     }
 
-    bool SameTrusted(IReadOnlyList<(Guid Id, string Name, string Fingerprint, NexusTrust Trust)> trusted)
+    bool SameTrusted(IReadOnlyList<(Guid Id, string Name, string Fingerprint, NexusTrust Trust, string Platform)> trusted)
     {
         if (Trusted.Count != trusted.Count)
         {
@@ -726,7 +728,8 @@ public sealed class SessionModel : IDisposable
 
         for (var index = 0; index < trusted.Count; index++)
         {
-            if (Trusted[index].DeviceId != trusted[index].Id || Trusted[index].DeviceName != trusted[index].Name || Trusted[index].State != MapTrust(trusted[index].Trust))
+            var platformChanged = trusted[index].Platform.Length > 0 && Trusted[index].Platform.ToWire() != trusted[index].Platform;
+            if (Trusted[index].DeviceId != trusted[index].Id || Trusted[index].DeviceName != trusted[index].Name || Trusted[index].State != MapTrust(trusted[index].Trust) || platformChanged)
             {
                 return false;
             }

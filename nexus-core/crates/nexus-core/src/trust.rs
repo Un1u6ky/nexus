@@ -30,6 +30,8 @@ pub struct TrustRecord {
     pub name: String,
     pub state: TrustState,
     pub session_expires_unix: Option<i64>,
+    #[serde(default)]
+    pub platform: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -97,13 +99,16 @@ impl TrustStore {
         Ok(())
     }
 
-    pub fn trust(&mut self, device_id: Uuid, fingerprint: String, name: String) {
+    pub fn trust(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str) {
         let previous = self.records.get(&device_id);
         if previous.map(|r| r.public_key_fingerprint.as_str()) == Some(fingerprint.as_str()) {
             if let Some(record) = self.records.get_mut(&device_id) {
                 record.name = name;
                 record.state = TrustState::Trusted;
                 record.session_expires_unix = Some(now_unix() + 86_400);
+                if !platform.is_empty() {
+                    record.platform = platform.to_string();
+                }
                 return;
             }
         }
@@ -115,11 +120,29 @@ impl TrustStore {
                 name,
                 state: TrustState::Trusted,
                 session_expires_unix: Some(now_unix() + 86_400),
+                platform: platform.to_string(),
             },
         );
     }
 
-    pub fn block(&mut self, device_id: Uuid, fingerprint: String, name: String) {
+    /// Fills a platform that was missing when the device was first trusted.
+    pub fn remember_platform(&mut self, device_id: Uuid, platform: &str) -> bool {
+        if platform.is_empty() {
+            return false;
+        }
+        let Some(record) = self.records.get_mut(&device_id) else {
+            return false;
+        };
+        if !record.platform.is_empty() {
+            return false;
+        }
+        record.platform = platform.to_string();
+        true
+    }
+
+    pub fn block(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str) {
+        let kept = self.records.get(&device_id).map(|record| record.platform.clone()).unwrap_or_default();
+        let platform = if platform.is_empty() { kept } else { platform.to_string() };
         self.records.insert(
             device_id,
             TrustRecord {
@@ -128,6 +151,7 @@ impl TrustStore {
                 name,
                 state: TrustState::Blocked,
                 session_expires_unix: None,
+                platform,
             },
         );
     }
@@ -153,10 +177,11 @@ mod tests {
     fn name_change_keeps_trust_and_key_change_does_not() {
         let mut store = TrustStore::default();
         let id = Uuid::new_v4();
-        store.trust(id, "aa".into(), "old".into());
+        store.trust(id, "aa".into(), "old".into(), "windows");
         assert_eq!(store.evaluate(id, "aa"), TrustDecision::Trusted);
-        store.trust(id, "aa".into(), "renamed".into());
+        store.trust(id, "aa".into(), "renamed".into(), "");
         assert_eq!(store.list()[0].name, "renamed");
+        assert_eq!(store.list()[0].platform, "windows");
         assert_eq!(store.evaluate(id, "aa"), TrustDecision::Trusted);
         assert_eq!(store.evaluate(id, "bb"), TrustDecision::Unknown);
     }
@@ -172,7 +197,7 @@ mod tests {
     fn blocked_peer_stays_blocked() {
         let mut store = TrustStore::default();
         let id = Uuid::new_v4();
-        store.block(id, "aa".into(), "nope".into());
+        store.block(id, "aa".into(), "nope".into(), "windows");
         assert_eq!(store.evaluate(id, "aa"), TrustDecision::Blocked);
     }
 }

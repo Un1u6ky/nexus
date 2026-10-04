@@ -191,7 +191,7 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
-    public func trusted() throws -> [(id: UUID, name: String, fingerprint: String, state: NexusTrust)] {
+    public func trusted() throws -> [(id: UUID, name: String, fingerprint: String, state: NexusTrust, platform: String)] {
         var text: UnsafeMutablePointer<CChar>?
         try check(nexus_trusted_text(core, &text))
         let value = take(text)
@@ -199,7 +199,8 @@ public final class NexusClient: @unchecked Sendable {
         return value.split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard parts.count >= 4, let id = UUID(uuidString: parts[0]) else { return nil }
-            return (id, parts[1], parts[2], NexusTrust(rawValue: parts[3]) ?? .unknown)
+            let platform = parts.count >= 5 ? parts[4] : ""
+            return (id, parts[1], parts[2], NexusTrust(rawValue: parts[3]) ?? .unknown, platform)
         }
     }
 

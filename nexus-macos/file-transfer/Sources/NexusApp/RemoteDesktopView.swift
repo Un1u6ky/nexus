@@ -1,0 +1,146 @@
+import AppKit
+import NexusRemoteDesktop
+import SwiftUI
+
+struct RemoteDesktopView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var desktop: DesktopController
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 300)
+                .frame(maxHeight: .infinity, alignment: .top)
+            Divider()
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .task {
+            desktop.browse(selfID: model.localIdentity()?.id)
+        }
+        .sheet(item: $desktop.incoming) { request in
+            VStack(alignment: .leading, spacing: 16) {
+                Text("\(request.name) wants to view this screen")
+                    .font(.title2.bold())
+                Text("Allow this only if you recognize the computer. It will see the main screen and control the pointer.")
+                HStack {
+                    Spacer()
+                    Button("Reject", role: .cancel) { desktop.reject() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Allow") { desktop.allow() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(24)
+            .frame(width: 440)
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            List(selection: $desktop.selectedPeer) {
+                if desktop.peers.isEmpty {
+                    ContentUnavailableView(
+                        "No screens yet",
+                        systemImage: "display",
+                        description: Text("A Mac that is sharing its screen on this network shows up here.")
+                    )
+                } else {
+                    ForEach(desktop.peers) { peer in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(peer.name)
+                            Text(peer.host)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .tag(peer.id)
+                    }
+                }
+            }
+            thisMac
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var thisMac: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("This Mac")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(desktop.status)
+                .font(.callout)
+            if desktop.sharing {
+                Button("Stop sharing") { desktop.stopSharing() }
+            } else {
+                Button("Share screen") {
+                    guard let identity = model.localIdentity() else { return }
+                    desktop.share(id: identity.id, name: identity.name)
+                }
+            }
+        }
+        .padding(12)
+    }
+
+    private var detail: some View {
+        Group {
+            if let peer = desktop.peers.first(where: { $0.id == desktop.selectedPeer }) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(peer.name)
+                        .font(.largeTitle.bold())
+                    Text("On the local network · \(peer.host)")
+                        .foregroundStyle(.secondary)
+                    Button("View desktop") {
+                        desktop.view(peer)
+                        DesktopWindow.show(controller: desktop)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    Spacer()
+                }
+                .padding(28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ContentUnavailableView("Remote desktop", systemImage: "display", description: Text("Select a Mac that is sharing its screen."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+final class DesktopWindow: NSObject, NSWindowDelegate {
+    static let shared = DesktopWindow()
+    private var window: NSWindow?
+    private weak var controller: DesktopController?
+
+    static func show(controller: DesktopController) {
+        shared.open(controller)
+    }
+
+    private func open(_ controller: DesktopController) {
+        self.controller = controller
+        if let window {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let host = NSHostingView(rootView: DesktopScreen(controller: controller))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Remote desktop"
+        window.contentView = host
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        self.window = window
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        controller?.closeView()
+        window = nil
+    }
+}

@@ -464,7 +464,10 @@ pub unsafe extern "C" fn nexus_trusted_text(core: *mut NexusCore, out_text: *mut
             nexus_core::TrustState::Trusted => "trusted",
             nexus_core::TrustState::Blocked => "blocked",
         };
-        lines.push(format!("{}\t{}\t{}\t{state}", record.device_id, record.name, record.public_key_fingerprint));
+        lines.push(format!(
+            "{}\t{}\t{}\t{state}\t{}",
+            record.device_id, record.name, record.public_key_fingerprint, record.platform
+        ));
     }
     *out_text = cstring(&lines.join("\n")).into_raw();
     ok()

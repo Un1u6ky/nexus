@@ -674,24 +674,16 @@ impl NexusNode {
     }
 
     pub fn block(&self, device_id: Uuid) -> Result<(), NexusError> {
-        let fingerprint = self
+        let (fingerprint, name, platform) = self
             .inner
             .peers
             .lock()
             .expect("peers")
             .get(&device_id)
-            .map(|p| p.fingerprint.clone())
-            .unwrap_or_default();
-        let name = self
-            .inner
-            .peers
-            .lock()
-            .expect("peers")
-            .get(&device_id)
-            .map(|p| p.name.clone())
+            .map(|peer| (peer.fingerprint.clone(), peer.name.clone(), peer.platform.clone()))
             .unwrap_or_default();
         let mut trust = self.inner.trust.lock().expect("trust");
-        trust.block(device_id, fingerprint, name);
+        trust.block(device_id, fingerprint, name, &platform);
         trust.save(&self.inner.trust_path)?;
         drop(trust);
         self.inner.emit(NexusEvent::TrustChanged {
@@ -787,6 +779,9 @@ impl NexusNode {
             for peer in peers {
                 if let Some(existing) = found.iter_mut().find(|item| item.device_id == peer.device_id) {
                     existing.lan = true;
+                    if existing.platform.is_empty() && !peer.platform.is_empty() {
+                        existing.platform = peer.platform.clone();
+                    }
                     if !peer.host.is_empty() {
                         existing.host = peer.host;
                         existing.port = peer.port;
@@ -841,6 +836,9 @@ impl NexusNode {
             }
             if let Some(existing) = found.iter_mut().find(|item| item.device_id == id) {
                 existing.bluetooth = true;
+                if existing.platform.is_empty() && !platform.is_empty() {
+                    existing.platform = platform.clone();
+                }
                 if existing.host.is_empty() {
                     if let Some(host) = hosts.first() {
                         existing.host = host.clone();
@@ -879,6 +877,16 @@ impl NexusNode {
             });
         }
         found.retain(|peer| peer.device_id != myself);
+        let mut trust = self.inner.trust.lock().expect("trust");
+        let mut changed = false;
+        for peer in &found {
+            if trust.remember_platform(peer.device_id, &peer.platform) {
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = trust.save(&self.inner.trust_path);
+        }
         Ok(found)
     }
 

@@ -1,0 +1,203 @@
+import CoreMedia
+import CoreVideo
+import Foundation
+import VideoToolbox
+
+final class FrameStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer: CVPixelBuffer?
+    private var width = 0
+    private var height = 0
+
+    func store(_ buffer: CVPixelBuffer, width: Int, height: Int) {
+        lock.lock()
+        self.buffer = buffer
+        self.width = width
+        self.height = height
+        lock.unlock()
+    }
+
+    func load() -> (CVPixelBuffer, Int, Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let buffer else { return nil }
+        return (buffer, width, height)
+    }
+}
+
+final class DesktopViewer {
+    let frames = FrameStore()
+    var onPicture: (() -> Void)?
+    var onStatus: ((String) -> Void)?
+    private var socket: DesktopSocket?
+    private var host: sockaddr_in?
+    private var running = false
+    private var assembler = FrameAssembler()
+    private var format: CMVideoFormatDescription?
+    private var decompression: VTDecompressionSession?
+    private var inputSequence: UInt32 = 0
+    private var frameWidth = 0
+    private var frameHeight = 0
+    private let lock = NSLock()
+
+    func open(host: String, port: UInt16) throws {
+        let socket = try DesktopSocket()
+        _ = try socket.bind()
+        guard let address = DesktopSocket.address(host: host, port: port) else {
+            throw DesktopError.socket("The computer address could not be used.")
+        }
+        self.socket = socket
+        self.host = address
+        running = true
+        socket.send(DesktopPacket(kind: .hello, payload: Data()), to: address)
+        let thread = Thread { [weak self] in
+            while let self, self.running {
+                guard let (packet, _) = socket.receive() else { continue }
+                self.receive(packet)
+            }
+        }
+        thread.name = "nexus-desktop-view"
+        thread.start()
+    }
+
+    func close() {
+        running = false
+        if let decompression {
+            VTDecompressionSessionInvalidate(decompression)
+        }
+        decompression = nil
+        socket?.close()
+        socket = nil
+    }
+
+    func move(viewX: CGFloat, viewY: CGFloat, viewWidth: CGFloat, viewHeight: CGFloat) {
+        let point = DesktopPointer.framePosition(viewX: viewX, viewY: viewY, viewWidth: viewWidth, viewHeight: viewHeight, frameWidth: frameWidth, frameHeight: frameHeight)
+        send(DesktopPacket(kind: .mouseMove, frameID: nextSequence(), width: point.x, height: point.y))
+    }
+
+    func button(_ button: UInt8, down: Bool, viewX: CGFloat, viewY: CGFloat, viewWidth: CGFloat, viewHeight: CGFloat) {
+        let point = DesktopPointer.framePosition(viewX: viewX, viewY: viewY, viewWidth: viewWidth, viewHeight: viewHeight, frameWidth: frameWidth, frameHeight: frameHeight)
+        send(DesktopPacket(kind: .mouseButton, frameID: nextSequence(), width: point.x, height: point.y, payload: Data([button, down ? 1 : 0])))
+    }
+
+    func key(_ code: UInt16, down: Bool) {
+        var big = code.bigEndian
+        var payload = Data(bytes: &big, count: 2)
+        payload.append(down ? 1 : 0)
+        send(DesktopPacket(kind: .key, frameID: nextSequence(), payload: payload))
+    }
+
+    func scroll(_ delta: Int16) {
+        var big = UInt16(bitPattern: delta).bigEndian
+        send(DesktopPacket(kind: .scroll, frameID: nextSequence(), payload: Data(bytes: &big, count: 2)))
+    }
+
+    private func nextSequence() -> UInt32 {
+        lock.lock()
+        inputSequence &+= 1
+        let value = inputSequence
+        lock.unlock()
+        return value
+    }
+
+    private func send(_ packet: DesktopPacket) {
+        guard let socket, let host else { return }
+        socket.send(packet, to: host)
+    }
+
+    private func receive(_ packet: DesktopPacket) {
+        switch packet.kind {
+        case .accept:
+            DispatchQueue.main.async { [weak self] in self?.onStatus?("Connected.") }
+        case .reject:
+            DispatchQueue.main.async { [weak self] in self?.onStatus?("The other Mac declined the screen.") }
+        case .video:
+            if let frame = assembler.ingest(packet) {
+                if frame.width != 0 { frameWidth = Int(frame.width) }
+                if frame.height != 0 { frameHeight = Int(frame.height) }
+                if assembler.replacedUnfinishedFrame, !frame.isKeyframe { requestKeyframe() }
+                decode(frame)
+            }
+        default:
+            break
+        }
+    }
+
+    private func requestKeyframe() {
+        send(DesktopPacket(kind: .requestKeyframe))
+    }
+
+    private func decode(_ frame: AssembledFrame) {
+        guard let unpacked = VideoPayload.unpack(frame.payload) else {
+            requestKeyframe()
+            return
+        }
+        if frame.isKeyframe, !unpacked.sets.isEmpty {
+            guard prepare(sets: unpacked.sets) else {
+                requestKeyframe()
+                return
+            }
+        }
+        guard let format, let decompression else {
+            requestKeyframe()
+            return
+        }
+        let sample = unpacked.sample
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: sample.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: sample.count, flags: 0, blockBufferOut: &block) == kCMBlockBufferNoErr, let block else {
+            requestKeyframe()
+            return
+        }
+        sample.withUnsafeBytes { raw in
+            if let base = raw.baseAddress {
+                CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: sample.count)
+            }
+        }
+        var size = sample.count
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: CMTimeValue(frame.timestamp), timescale: 1000), decodeTimeStamp: .invalid)
+        var buffer: CMSampleBuffer?
+        guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &buffer) == noErr, let buffer else {
+            requestKeyframe()
+            return
+        }
+        var flags = VTDecodeInfoFlags()
+        let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: [._EnableAsynchronousDecompression], frameRefcon: nil, infoFlagsOut: &flags)
+        if status != noErr { requestKeyframe() }
+    }
+
+    private func prepare(sets: [Data]) -> Bool {
+        let storage = sets.map { $0 as NSData }
+        var pointers = storage.map { UnsafePointer<UInt8>($0.bytes.assumingMemoryBound(to: UInt8.self)) }
+        var sizes = storage.map(\.length)
+        guard pointers.count == sets.count else { return false }
+        var created: CMVideoFormatDescription?
+        let status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: kCFAllocatorDefault, parameterSetCount: pointers.count, parameterSetPointers: &pointers, parameterSetSizes: &sizes, nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &created)
+        guard status == noErr, let created else { return false }
+        format = created
+        if let decompression {
+            VTDecompressionSessionInvalidate(decompression)
+        }
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferMetalCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        var callback = VTDecompressionOutputCallbackRecord(
+            decompressionOutputCallback: { refcon, _, status, _, image, _, _ in
+                guard status == noErr, let image, let refcon else { return }
+                let viewer = Unmanaged<DesktopViewer>.fromOpaque(refcon).takeUnretainedValue()
+                let width = CVPixelBufferGetWidth(image)
+                let height = CVPixelBufferGetHeight(image)
+                viewer.frames.store(image, width: width, height: height)
+                DispatchQueue.main.async { viewer.onPicture?() }
+            },
+            decompressionOutputRefCon: Unmanaged.passUnretained(self).toOpaque()
+        )
+        var session: VTDecompressionSession?
+        let createdSession = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: created, decoderSpecification: nil, imageBufferAttributes: attributes as CFDictionary, outputCallback: &callback, decompressionSessionOut: &session)
+        guard createdSession == noErr, let session else { return false }
+        VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        decompression = session
+        return true
+    }
+}

@@ -1,5 +1,5 @@
 .build/
-dist/
+App/Nexus.app/
 .DS_Store
 *.keychain
 *.keychain-db

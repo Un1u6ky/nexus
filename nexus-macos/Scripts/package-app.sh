@@ -7,7 +7,7 @@ ICONS="$ROOT/assets/macos"
 
 swift build -c release
 BIN_DIR="$(swift build -c release --show-bin-path)"
-APP="dist/Nexus.app"
+APP="App/Nexus.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Nexus" "$APP/Contents/MacOS/Nexus"

@@ -2,9 +2,9 @@
 
 [Русский](#русский) · [English](#english)
 
-Клиент macOS внутри [Nexus](../README.md). Это не AirDrop и не протокол Apple. Окно говорит с Rust-ядром по `NXS1`. Старый контракт `NX01` лежит в [Protocol/PROTOCOL.md](Protocol/PROTOCOL.md) и остаётся только для прежних тестов.
+Клиент macOS внутри [Nexus](../README.md). Это не AirDrop и не протокол Apple. Окно говорит с Rust-ядром по `NXS1`.
 
-macOS client inside [Nexus](../README.md). This is not AirDrop and not an Apple protocol. The window talks to the Rust core over `NXS1`. The old `NX01` contract is in [Protocol/PROTOCOL.md](Protocol/PROTOCOL.md) and is kept only for the existing tests.
+macOS client inside [Nexus](../README.md). This is not AirDrop and not an Apple protocol. The window talks to the Rust core over `NXS1`.
 
 ## Русский
 
@@ -36,7 +36,7 @@ swift run nexus-tests
 swift run nexus-bridge-tests
 swift build -c release
 ./Scripts/package-app.sh
-open ./dist/Nexus.app
+open ./App/Nexus.app
 ```
 
 При первом запуске macOS спросит локальную сеть и Bluetooth. Связка ключей «Вход» может спросить пароль входа в Mac: приложение читает свой ключ устройства. Это пароль пользователя, не отдельный ключ Nexus. «Разрешать всегда» запоминает разрешение.
@@ -86,7 +86,7 @@ swift run nexus-tests
 swift run nexus-bridge-tests
 swift build -c release
 ./Scripts/package-app.sh
-open ./dist/Nexus.app
+open ./App/Nexus.app
 ```
 
 On first launch macOS asks for Local Network and Bluetooth. The login keychain may ask for the Mac login password, because the app reads its own device key. That is the user password, not a separate Nexus secret. “Always Allow” remembers the choice.

@@ -327,7 +327,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
 
 fn store_trust(shared: &Shared, peer: &VerifiedPeer) {
     let mut trust = shared.trust.lock().expect("trust");
-    trust.trust(peer.info.device_id, peer.info.fingerprint.clone(), peer.info.name.clone());
+    trust.trust(peer.info.device_id, peer.info.fingerprint.clone(), peer.info.name.clone(), &peer.info.platform);
     let _ = trust.save(&shared.trust_path);
     drop(trust);
     (shared.emit)(NexusEvent::TrustChanged {
