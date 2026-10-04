@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
@@ -58,6 +58,7 @@ pub struct PeerInfo {
     pub common: Vec<String>,
     pub host: String,
     pub port: u16,
+    pub endpoints: Vec<String>,
     pub bluetooth: bool,
     pub relay_host: String,
     pub relay_port: u16,
@@ -236,6 +237,7 @@ impl NexusNode {
             Ok::<u16, NexusError>(port)
         })?;
         self.inner.port.store(port, Ordering::Relaxed);
+        self.spawn_local_relay();
         if !self.inner.config.loopback_only {
             let mut discovery = LocalNetworkDiscovery::new();
             discovery.start().map_err(|e| NexusError::Io(e.to_string()))?;
@@ -244,19 +246,20 @@ impl NexusNode {
             let caps = capability_names(&self.inner.advertised.lock().expect("caps")).join(",");
             let fingerprint = self.inner.identity.public_key_fingerprint();
             let platform = self.inner.identity.platform.as_str();
+            let rport = self.relay_port().to_string();
             let txt = [
                 ("id", id.as_str()),
                 ("name", name.as_str()),
                 ("caps", caps.as_str()),
                 ("fp", fingerprint.as_str()),
                 ("platform", platform),
+                ("rport", rport.as_str()),
             ];
             discovery
                 .advertise(&id, port, &txt)
                 .map_err(|e| NexusError::Io(e.to_string()))?;
             *self.inner.discovery.lock().expect("discovery") = Some(discovery);
         }
-        self.spawn_local_relay();
         self.spawn_relay();
         Ok(port)
     }
@@ -290,9 +293,7 @@ impl NexusNode {
     }
 
     pub fn connect(&self, host: &str, port: u16) -> Result<Uuid, NexusError> {
-        let addr: SocketAddr = format!("{host}:{port}")
-            .parse()
-            .map_err(|e: std::net::AddrParseError| NexusError::InvalidArgument(e.to_string()))?;
+        let addr = parse_socket(host, port)?;
         let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
         let host = host.to_string();
@@ -311,31 +312,61 @@ impl NexusNode {
 
     pub fn connect_device(&self, id: Uuid) -> Result<Uuid, NexusError> {
         let peer = self.discover()?.into_iter().find(|peer| peer.device_id == id);
-        if let Some(peer) = &peer {
-            if !peer.host.is_empty() && peer.port != 0 {
-                if let Ok(connected) = self.connect(&peer.host, peer.port) {
-                    return Ok(connected);
-                }
-            }
-            if !peer.relay_host.is_empty() && peer.relay_port != 0 {
-                if let Ok(connected) = self.connect_relay_addr(&peer.relay_host, peer.relay_port, id) {
-                    return Ok(connected);
+        let Some(peer) = peer else {
+            return self.connect_configured_relay(id);
+        };
+        let mut endpoints = peer.endpoints.clone();
+        if endpoints.is_empty() && !peer.host.is_empty() {
+            endpoints.push(peer.host.clone());
+        }
+        let mut failure = None;
+        if peer.port != 0 {
+            for host in endpoints.iter().filter(|host| !host.is_empty()) {
+                match self.connect(host, peer.port) {
+                    Ok(connected) => return Ok(connected),
+                    Err(err) => failure = Some(err),
                 }
             }
         }
+        let mut relays = Vec::new();
+        if !peer.relay_host.is_empty() && peer.relay_port != 0 {
+            relays.push(peer.relay_host.clone());
+        }
+        for host in &endpoints {
+            if !host.is_empty() && peer.relay_port != 0 && !relays.iter().any(|item| item == host) {
+                relays.push(host.clone());
+            }
+        }
+        if peer.relay_port != 0 {
+            for host in &relays {
+                match self.connect_relay_addr(host, peer.relay_port, id) {
+                    Ok(connected) => return Ok(connected),
+                    Err(err) => failure = Some(err),
+                }
+            }
+        }
+        if let Some(err) = failure {
+            return Err(err);
+        }
+        self.connect_configured_relay(id)
+    }
+
+    fn connect_configured_relay(&self, id: Uuid) -> Result<Uuid, NexusError> {
         let addr = self
             .inner
             .relay
             .lock()
             .expect("relay")
-            .ok_or_else(|| NexusError::InvalidArgument("A relay address is required to reach this device.".into()))?;
+            .ok_or_else(|| {
+                NexusError::InvalidArgument(
+                    "This computer is not on the same network, and no relay is set. Put the same relay host:port in NEXUS_RELAY on both sides, or join the same LAN.".into(),
+                )
+            })?;
         self.connect_relay_addr(&addr.ip().to_string(), addr.port(), id)
     }
 
     fn connect_relay_addr(&self, host: &str, port: u16, peer: Uuid) -> Result<Uuid, NexusError> {
-        let addr: SocketAddr = format!("{host}:{port}")
-            .parse()
-            .map_err(|_: std::net::AddrParseError| NexusError::InvalidArgument("bad relay address".into()))?;
+        let addr = parse_socket(host, port)?;
         let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
         let connected = self.runtime.block_on(async move {
@@ -493,9 +524,7 @@ impl NexusNode {
     }
 
     fn send_direct(&self, host: &str, port: u16, path: &Path) -> Result<String, NexusError> {
-        let addr: SocketAddr = format!("{host}:{port}")
-            .parse()
-            .map_err(|_: std::net::AddrParseError| NexusError::InvalidArgument("bad address".into()))?;
+        let addr = parse_socket(host, port)?;
         let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
         let path = path.to_path_buf();
@@ -508,9 +537,7 @@ impl NexusNode {
     }
 
     fn send_through_relay(&self, host: &str, port: u16, peer: Uuid, path: &Path) -> Result<String, NexusError> {
-        let addr: SocketAddr = format!("{host}:{port}")
-            .parse()
-            .map_err(|_: std::net::AddrParseError| NexusError::InvalidArgument("bad relay address".into()))?;
+        let addr = parse_socket(host, port)?;
         let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
         let path = path.to_path_buf();
@@ -708,9 +735,14 @@ impl NexusNode {
             let peers = discovery.poll().map_err(|e| NexusError::Io(e.to_string()))?;
             for peer in peers {
                 if let Some(existing) = found.iter_mut().find(|item| item.device_id == peer.device_id) {
-                    if existing.host.is_empty() && !peer.host.is_empty() {
+                    if !peer.host.is_empty() {
                         existing.host = peer.host;
                         existing.port = peer.port;
+                        existing.endpoints = peer.endpoints.clone();
+                        if peer.relay_port != 0 {
+                            existing.relay_host = existing.host.clone();
+                            existing.relay_port = peer.relay_port;
+                        }
                     }
                     continue;
                 }
@@ -721,11 +753,12 @@ impl NexusNode {
                     fingerprint: peer.fingerprint,
                     capabilities: peer.capabilities,
                     common: Vec::new(),
-                    host: peer.host,
+                    host: peer.host.clone(),
                     port: peer.port,
+                    endpoints: peer.endpoints,
                     bluetooth: false,
-                    relay_host: String::new(),
-                    relay_port: 0,
+                    relay_host: if peer.relay_port == 0 { String::new() } else { peer.host },
+                    relay_port: peer.relay_port,
                 });
             }
         }
@@ -759,9 +792,12 @@ impl NexusNode {
                     if let Some(host) = hosts.first() {
                         existing.host = host.clone();
                         existing.port = port;
+                        existing.endpoints = hosts.clone();
                         existing.relay_host = host.clone();
                         existing.relay_port = relay_port;
                     }
+                } else if existing.endpoints.is_empty() {
+                    existing.endpoints = hosts.clone();
                 }
                 if existing.name.is_empty() {
                     existing.name = name;
@@ -778,6 +814,7 @@ impl NexusNode {
                 common: Vec::new(),
                 host: host.clone(),
                 port,
+                endpoints: hosts.clone(),
                 bluetooth: true,
                 relay_host: host,
                 relay_port,
@@ -811,6 +848,24 @@ impl Drop for NexusNode {
     }
 }
 
+fn parse_socket(host: &str, port: u16) -> Result<SocketAddr, NexusError> {
+    let host = host.trim().trim_matches(|c| c == '[' || c == ']');
+    if host.is_empty() {
+        return Err(NexusError::InvalidArgument("bad address".into()));
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Ok(SocketAddr::new(ip, port));
+    }
+    (host, port)
+        .to_socket_addrs()
+        .map_err(|e| NexusError::Io(e.to_string()))?
+        .find(|addr| addr.is_ipv4())
+        .or_else(|| {
+            (host, port).to_socket_addrs().ok().and_then(|mut addrs| addrs.next())
+        })
+        .ok_or_else(|| NexusError::InvalidArgument(format!("bad address {host}")))
+}
+
 fn material_of(identity: &Identity) -> TlsMaterial {
     TlsMaterial {
         cert_der: identity.certificate_der.clone(),
@@ -831,6 +886,13 @@ mod tests {
         config.auto_accept_files = auto;
         config.save_dir = dir.join("in");
         NexusNode::open(config).unwrap()
+    }
+
+    #[test]
+    fn ipv6_literal_keeps_the_port() {
+        let addr = parse_socket("2001:db8::1", 9).unwrap();
+        assert_eq!(addr.port(), 9);
+        assert!(addr.is_ipv6());
     }
 
     #[test]

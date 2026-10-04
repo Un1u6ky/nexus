@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
@@ -20,7 +21,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(980, 640));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1120, 760));
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "Nexus.ico");
         if (File.Exists(icon))
         {
@@ -50,48 +51,127 @@ public sealed partial class MainWindow : Window
         Render();
     }
 
+    private readonly Dictionary<Guid, ProgressRow> progressRows = new();
+
     private void Render()
     {
-        NameBox.Text = model.DeviceName;
-        NetworkText.Text = string.IsNullOrEmpty(model.StartupError) ? model.NetworkStatus : model.StartupError;
-        DeviceList.ItemsSource = model.Devices;
-        TrustedList.ItemsSource = model.Trusted;
-        LogList.ItemsSource = model.Lines;
+        if (NameBox.FocusState == FocusState.Unfocused && NameBox.Text != model.DeviceName)
+        {
+            NameBox.Text = model.DeviceName;
+        }
+
+        var network = string.IsNullOrEmpty(model.StartupError)
+            ? model.NetworkStatus
+            : model.NetworkStatus + "\n" + model.StartupError;
+        if (NetworkText.Text != network)
+        {
+            NetworkText.Text = network;
+        }
+
+        if (!ReferenceEquals(DeviceList.ItemsSource, model.Devices))
+        {
+            DeviceList.ItemsSource = model.Devices;
+        }
+
+        if (!ReferenceEquals(TrustedList.ItemsSource, model.Trusted))
+        {
+            TrustedList.ItemsSource = model.Trusted;
+        }
+
+        if (!ReferenceEquals(LogList.ItemsSource, model.Lines))
+        {
+            LogList.ItemsSource = model.Lines;
+        }
+
         var device = model.Selected;
         var showDevice = section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
         TrustedDetail.Visibility = section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
-        if (device is not null)
+        if (device is not null && showDevice)
         {
+            if (DeviceList.SelectedItem != device)
+            {
+                DeviceList.SelectedItem = device;
+            }
+
             PeerName.Text = device.DeviceName;
             PeerDetail.Text = Subtitle(device);
             SendButton.IsEnabled = device.CanSendFiles;
             SendFolderButton.IsEnabled = device.CanSendFiles;
         }
 
-        ProgressPanel.Children.Clear();
-        var showProgress = section == "nearby" && model.Transfers.Count > 0;
-        ProgressPanel.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var transfer in model.Transfers)
-        {
-            var row = new StackPanel { Spacing = 4 };
-            row.Children.Add(new TextBlock { Text = transfer.FileName });
-            row.Children.Add(new ProgressBar { Maximum = 100, Value = transfer.Fraction * 100 });
-            row.Children.Add(new TextBlock { Text = $"{ByteFormat.Format(transfer.BytesDone)} / {ByteFormat.Format(transfer.BytesTotal)}" });
-            row.Children.Add(new TextBlock { Text = $"Speed: {ByteFormat.FormatSpeed(transfer.SpeedBytesPerSecond)}    ETA: {ByteFormat.FormatEta(transfer.EtaSeconds)}" });
-            row.Children.Add(new TextBlock { Text = transfer.StatusText });
-            if (!transfer.Phase.IsTerminal())
-            {
-                var cancel = new Button { Content = "Cancel", Tag = transfer.Id };
-                cancel.Click += CancelOne;
-                row.Children.Add(cancel);
-            }
+        SyncProgress();
+        ErrorText.Text = string.IsNullOrEmpty(model.StatusMessage) ? model.StartupError : model.StatusMessage;
+    }
 
-            ProgressPanel.Children.Add(row);
+    private void SyncProgress()
+    {
+        var live = model.Transfers.Select(transfer => transfer.Id).ToHashSet();
+        foreach (var id in progressRows.Keys.Where(id => !live.Contains(id)).ToArray())
+        {
+            ProgressPanel.Children.Remove(progressRows[id].Panel);
+            progressRows.Remove(id);
         }
 
-        ErrorText.Text = string.IsNullOrEmpty(model.StatusMessage) ? model.StartupError : model.StatusMessage;
+        foreach (var transfer in model.Transfers)
+        {
+            if (!progressRows.TryGetValue(transfer.Id, out var row))
+            {
+                row = ProgressRow.Create(transfer.Id, CancelOne);
+                progressRows[transfer.Id] = row;
+                ProgressPanel.Children.Add(row.Panel);
+            }
+
+            row.Name.Text = transfer.FileName;
+            row.Bar.Value = transfer.Fraction * 100;
+            row.Bytes.Text = $"{ByteFormat.Format(transfer.BytesDone)} / {ByteFormat.Format(transfer.BytesTotal)}";
+            row.Speed.Text = $"Speed: {ByteFormat.FormatSpeed(transfer.SpeedBytesPerSecond)}    ETA: {ByteFormat.FormatEta(transfer.EtaSeconds)}";
+            row.Status.Text = transfer.StatusText;
+            row.Cancel.Visibility = transfer.Phase.IsTerminal() ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        var showProgress = section == "nearby" && model.Transfers.Count > 0;
+        ProgressPanel.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private sealed class ProgressRow
+    {
+        public required StackPanel Panel { get; init; }
+        public required TextBlock Name { get; init; }
+        public required ProgressBar Bar { get; init; }
+        public required TextBlock Bytes { get; init; }
+        public required TextBlock Speed { get; init; }
+        public required TextBlock Status { get; init; }
+        public required Button Cancel { get; init; }
+
+        public static ProgressRow Create(Guid id, RoutedEventHandler cancel)
+        {
+            var name = new TextBlock();
+            var bar = new ProgressBar { Maximum = 100 };
+            var bytes = new TextBlock();
+            var speed = new TextBlock();
+            var status = new TextBlock();
+            var button = new Button { Content = "Cancel", Tag = id };
+            button.Click += cancel;
+            var panel = new StackPanel { Spacing = 4 };
+            panel.Children.Add(name);
+            panel.Children.Add(bar);
+            panel.Children.Add(bytes);
+            panel.Children.Add(speed);
+            panel.Children.Add(status);
+            panel.Children.Add(button);
+            return new ProgressRow
+            {
+                Panel = panel,
+                Name = name,
+                Bar = bar,
+                Bytes = bytes,
+                Speed = speed,
+                Status = status,
+                Cancel = button,
+            };
+        }
     }
 
     private void ShowNearby(object sender, RoutedEventArgs e) => Show("nearby");
@@ -128,9 +208,50 @@ public sealed partial class MainWindow : Window
         await model.SendAsync(files.Select(file => file.Path).ToArray());
     }
 
+    private void RefreshDevices(object sender, RoutedEventArgs e) => model.Refresh();
+
+    private bool splitting;
+
+    private void SplitterPressed(object sender, PointerRoutedEventArgs e)
+    {
+        splitting = true;
+        Splitter.CapturePointer(e.Pointer);
+    }
+
+    private void SplitterMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!splitting)
+        {
+            return;
+        }
+
+        var width = e.GetCurrentPoint(Root).Position.X;
+        SideColumn.Width = new GridLength(Math.Clamp(width, 240, 640));
+    }
+
+    private void SplitterReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!splitting)
+        {
+            return;
+        }
+
+        splitting = false;
+        Splitter.ReleasePointerCapture(e.Pointer);
+    }
+
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.AcceptedOperation = e.DataView.Contains(StandardDataFormats.StorageItems)
+            ? DataPackageOperation.Copy
+            : DataPackageOperation.None;
+        e.Handled = true;
+        DropFill.Opacity = e.AcceptedOperation == DataPackageOperation.Copy ? 0.14 : 0;
+    }
+
+    private void OnDragLeave(object sender, DragEventArgs e)
+    {
+        DropFill.Opacity = 0;
     }
 
     private async void OnDrop(object sender, DragEventArgs e)
@@ -142,6 +263,7 @@ public sealed partial class MainWindow : Window
 
         var items = await e.DataView.GetStorageItemsAsync();
         var paths = items.Select(item => item.Path).Where(path => !string.IsNullOrEmpty(path)).ToArray();
+        DropFill.Opacity = 0;
         if (paths.Length > 0)
         {
             await model.SendAsync(paths);
@@ -244,6 +366,7 @@ public sealed partial class MainWindow : Window
         var parts = new List<string> { device.Platform.ToWire() };
         if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add("LAN");
         if (device.Transports.Contains(TransportKind.Bluetooth)) parts.Add("BLE");
+        if (device.Lan?.Host is { Length: > 0 } host && device.Lan.Port is int port and > 0) parts.Add($"{host}:{port}");
         if (device.Trust == TrustState.Trusted) parts.Add("Trusted");
         if (device.Trust == TrustState.Blocked) parts.Add("Blocked");
         return string.Join(" · ", parts);
@@ -254,8 +377,8 @@ public sealed partial class MainWindow : Window
         var xaml = """
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
                 <StackPanel Padding="4">
-                    <TextBlock Text="{Binding DeviceName}" />
-                    <TextBlock Text="{Binding Summary}" Opacity="0.7" />
+                    <TextBlock Text="{Binding DeviceName}" TextWrapping="WrapWholeWords" />
+                    <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="WrapWholeWords" />
                 </StackPanel>
             </DataTemplate>
             """;
@@ -267,8 +390,8 @@ public sealed partial class MainWindow : Window
         var xaml = """
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
                 <StackPanel Padding="4">
-                    <TextBlock Text="{Binding DeviceName}" />
-                    <TextBlock Text="{Binding State}" Opacity="0.7" />
+                    <TextBlock Text="{Binding DeviceName}" TextWrapping="WrapWholeWords" />
+                    <TextBlock Text="{Binding State}" Opacity="0.7" TextWrapping="WrapWholeWords" />
                 </StackPanel>
             </DataTemplate>
             """;

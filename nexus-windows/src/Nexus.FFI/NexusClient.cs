@@ -145,7 +145,7 @@ public sealed class NexusClient : IDisposable
             }
 
             var size = Marshal.SizeOf<NexusNative.Peer>();
-            for (var index = 0; index < list.count; index++)
+            for (var index = 0; index < (int)list.count; index++)
             {
                 var peer = Marshal.PtrToStructure<NexusNative.Peer>(list.items + index * size);
                 devices.Add(new NexusDevice

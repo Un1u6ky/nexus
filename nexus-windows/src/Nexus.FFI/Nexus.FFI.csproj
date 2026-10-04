@@ -6,4 +6,7 @@
     <RootNamespace>Nexus</RootNamespace>
     <AssemblyName>Nexus.FFI</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)..\..\..\target\x86_64-pc-windows-msvc\release\nexus_ffi.dll" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\target\x86_64-pc-windows-msvc\release\nexus_ffi.dll')" Link="nexus_ffi.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

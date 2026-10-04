@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Nexus;
+using Xunit;
 
 namespace Nexus.BridgeTests;
 

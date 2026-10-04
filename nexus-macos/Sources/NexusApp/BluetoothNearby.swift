@@ -25,6 +25,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var listenPort: UInt16 = 0
     private var relayPort: UInt16 = 0
     private var seen: [UUID: CBPeripheral] = [:]
+    private var advertisedFallback = false
 
     func start(id: UUID, name: String, listenPort: UInt16, relayPort: UInt16) {
         deviceId = id
@@ -42,7 +43,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central.state == .poweredOn else { return }
-        central.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
@@ -51,10 +52,16 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, let sighting = Self.parse(data, fallbackName: advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name) {
-            onNearby?(sighting)
-            return
+        let fallback = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
+        if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data {
+            let bytes = [UInt8](data)
+            if bytes.count >= 2, bytes[0] == 0x58, bytes[1] == 0x4E, let sighting = Self.parse(data, fallbackName: fallback) {
+                onNearby?(sighting)
+                return
+            }
         }
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        guard services.contains(Self.service) else { return }
         guard seen[peripheral.identifier] == nil else { return }
         seen[peripheral.identifier] = peripheral
         peripheral.delegate = self
@@ -91,6 +98,31 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         guard let peripheralManager, peripheralManager.state == .poweredOn else { return }
         peripheralManager.stopAdvertising()
         peripheralManager.removeAllServices()
+        let payload = presencePayload()
+        let characteristic = CBMutableCharacteristic(type: Self.info, properties: [.read], value: payload, permissions: [.readable])
+        let service = CBMutableService(type: Self.service, primary: true)
+        service.characteristics = [characteristic]
+        peripheralManager.add(service)
+        var manufacturer = Data([0x58, 0x4E])
+        manufacturer.append(payload)
+        peripheralManager.startAdvertising([
+            CBAdvertisementDataManufacturerDataKey: manufacturer,
+            CBAdvertisementDataServiceUUIDsKey: [Self.service],
+        ])
+    }
+
+    func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
+        guard error != nil, !advertisedFallback else { return }
+        advertisedFallback = true
+        guard let peripheralManager else { return }
+        peripheralManager.stopAdvertising()
+        peripheralManager.startAdvertising([
+            CBAdvertisementDataServiceUUIDsKey: [Self.service],
+            CBAdvertisementDataLocalNameKey: deviceName,
+        ])
+    }
+
+    private func presencePayload() -> Data {
         let addresses = Self.ipv4Addresses()
         var payload = Data([2, 1])
         payload.append(contentsOf: withUnsafeBytes(of: deviceId.uuid) { Array($0) })
@@ -103,18 +135,14 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             payload.append(address)
         }
         payload.append(contentsOf: Data(deviceName.utf8))
-        let characteristic = CBMutableCharacteristic(type: Self.info, properties: [.read], value: payload, permissions: [.readable])
-        let service = CBMutableService(type: Self.service, primary: true)
-        service.characteristics = [characteristic]
-        peripheralManager.add(service)
-        peripheralManager.startAdvertising([
-            CBAdvertisementDataLocalNameKey: deviceName,
-            CBAdvertisementDataServiceUUIDsKey: [Self.service],
-        ])
+        return payload
     }
 
     private static func parse(_ data: Data, fallbackName: String?) -> NearbyAdvertisement? {
-        let bytes = [UInt8](data)
+        var bytes = [UInt8](data)
+        if bytes.count >= 2, bytes[0] == 0x58, bytes[1] == 0x4E {
+            bytes.removeFirst(2)
+        }
         if bytes.count >= 23, bytes[0] == 2, (1...5).contains(bytes[1]) {
             let count = Int(bytes[22])
             let body = 23 + count * 4

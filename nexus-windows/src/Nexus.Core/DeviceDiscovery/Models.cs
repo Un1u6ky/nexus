@@ -60,7 +60,6 @@ public sealed class NearbyDevice
             }
 
             parts.Add(Online ? "Online" : "Offline");
-            parts.Add(DeviceId.ToString());
             return string.Join(" · ", parts);
         }
     }

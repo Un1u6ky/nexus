@@ -2,6 +2,7 @@ using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;
+using Nexus.Session;
 using System.Collections.ObjectModel;
 
 namespace Nexus.App;
@@ -31,7 +32,9 @@ public sealed class SessionModel : IDisposable
     public string StatusMessage { get; private set; } = "";
     public string NetworkStatus { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
+    readonly HashSet<Guid> cancelRequested = new();
     readonly Dictionary<Guid, TransferSnapshot> transfers = new();
+    long lastProgressUi;
     public TransferSnapshot? ActiveTransfer => transfers.Values.FirstOrDefault(item => !item.Phase.IsTerminal()) ?? transfers.Values.LastOrDefault();
     public IReadOnlyList<TransferSnapshot> Transfers => transfers.Values.ToList();
     public event Action? Changed;
@@ -62,6 +65,8 @@ public sealed class SessionModel : IDisposable
 
     public Task StartAsync()
     {
+        DeviceName = Environment.MachineName;
+        NetworkStatus = NetworkProfile.Describe();
         try
         {
             var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus");
@@ -84,23 +89,44 @@ public sealed class SessionModel : IDisposable
             {
                 StatusMessage = exception.UserMessage;
             }
-            NetworkStatus = relayReady ? $"Listening on port {port}. Off-network files use the relay." : $"Listening on port {port}";
+            var listening = relayReady
+                ? $"Listening on port {port}. Off-network files use the relay."
+                : $"Listening on port {port}.";
+            NetworkStatus = $"{NetworkProfile.Describe()} {listening}";
             radio = new BluetoothNearby(core);
+            radio.OnDiagnostic = Note;
             radio.Start(identity.Id, identity.Name);
             Refresh();
             _ = PollAsync();
         }
         catch (Exception exception)
         {
-            StartupError = exception is NexusException nexus ? nexus.UserMessage : "Nexus could not start.";
+            StartupError = exception switch
+            {
+                NexusException nexus => nexus.UserMessage,
+                DllNotFoundException => "Nexus could not start. nexus_ffi.dll is not next to the app.",
+                _ => "Nexus could not start.",
+            };
         }
 
         Changed?.Invoke();
         return Task.CompletedTask;
     }
 
+    bool updating;
+
     public void Select(NearbyDevice? device)
     {
+        if (updating)
+        {
+            return;
+        }
+
+        if (selected?.DeviceId == device?.DeviceId)
+        {
+            return;
+        }
+
         selected = device;
         Changed?.Invoke();
     }
@@ -182,7 +208,15 @@ public sealed class SessionModel : IDisposable
 
     public void CancelTransfer(Guid id)
     {
+        cancelRequested.Add(id);
         client?.CancelTransfer(id);
+        if (transfers.TryGetValue(id, out var transfer))
+        {
+            transfer.Phase = TransferPhase.Cancelled;
+            transfer.StatusText = "Cancelled";
+        }
+
+        Changed?.Invoke();
     }
 
     public void RemoveTrusted(Guid deviceId)
@@ -285,7 +319,7 @@ public sealed class SessionModel : IDisposable
                     TransferId = incoming.TransferId,
                     PeerName = peerNames.GetValueOrDefault(incoming.PeerId, "Device"),
                     PeerId = incoming.PeerId,
-                    Files = new[] { new IncomingFile { Filename = incoming.FileName, Size = (long)incoming.Bytes, MimeType = "application/octet-stream" } },
+                    Files = new[] { new IncomingFile { Index = 0, Filename = incoming.FileName, Size = (long)incoming.Bytes, MimeType = "application/octet-stream" } },
                 }).GetAwaiter().GetResult();
                 if (!string.IsNullOrWhiteSpace(decision.Directory))
                 {
@@ -303,9 +337,19 @@ public sealed class SessionModel : IDisposable
 
                 break;
             case NexusEvent.Progress progress:
+                if (cancelRequested.Contains(progress.Transfer.Id))
+                {
+                    break;
+                }
+
                 var file = NameFor(progress.Transfer.Id, progress.Transfer.FileName);
                 dispatcher.TryEnqueue(() =>
                 {
+                    if (cancelRequested.Contains(progress.Transfer.Id))
+                    {
+                        return;
+                    }
+
                     var direction = transfers.TryGetValue(progress.Transfer.Id, out var current) ? current.Direction : TransferDirection.Outgoing;
                     transfers[progress.Transfer.Id] = Snapshot(
                         progress.Transfer.Id,
@@ -317,6 +361,13 @@ public sealed class SessionModel : IDisposable
                         TransferPhase.Transferring,
                         direction == TransferDirection.Incoming ? "Receiving" : "Sending",
                         direction);
+                    var now = Environment.TickCount64;
+                    if (now - lastProgressUi < 150)
+                    {
+                        return;
+                    }
+
+                    lastProgressUi = now;
                     Changed?.Invoke();
                 });
                 break;
@@ -389,7 +440,7 @@ public sealed class SessionModel : IDisposable
         return "File";
     }
 
-    void Refresh()
+    public void Refresh()
     {
         if (client is null)
         {
@@ -399,7 +450,14 @@ public sealed class SessionModel : IDisposable
         try
         {
             var selectedId = selected?.DeviceId;
-            var found = client.Devices().Select(Map).ToArray();
+            var found = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
+            var trusted = client.Trusted().OrderBy(record => record.Id).ToArray();
+            if (SameDevices(found) && SameTrusted(trusted))
+            {
+                return;
+            }
+
+            updating = true;
             Devices.Clear();
             foreach (var device in found)
             {
@@ -409,7 +467,7 @@ public sealed class SessionModel : IDisposable
 
             selected = found.FirstOrDefault(device => device.DeviceId == selectedId);
             Trusted.Clear();
-            foreach (var record in client.Trusted())
+            foreach (var record in trusted)
             {
                 var match = found.FirstOrDefault(device => device.DeviceId == record.Id);
                 Trusted.Add(new TrustedDeviceRecord
@@ -432,9 +490,64 @@ public sealed class SessionModel : IDisposable
         {
             StatusMessage = exception.UserMessage;
         }
+        finally
+        {
+            updating = false;
+        }
 
         Changed?.Invoke();
     }
+
+    bool SameDevices(IReadOnlyList<NearbyDevice> found)
+    {
+        if (Devices.Count != found.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < found.Count; index++)
+        {
+            var current = Devices[index];
+            var next = found[index];
+            if (current.DeviceId != next.DeviceId
+                || current.DeviceName != next.DeviceName
+                || current.Summary != next.Summary
+                || current.Lan?.Host != next.Lan?.Host
+                || current.Lan?.Port != next.Lan?.Port
+                || current.Trust != next.Trust
+                || current.Online != next.Online)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool SameTrusted(IReadOnlyList<(Guid Id, string Name, string Fingerprint, NexusTrust Trust)> trusted)
+    {
+        if (Trusted.Count != trusted.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < trusted.Count; index++)
+        {
+            if (Trusted[index].DeviceId != trusted[index].Id || Trusted[index].DeviceName != trusted[index].Name || Trusted[index].State != MapTrust(trusted[index].Trust))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static TrustState MapTrust(NexusTrust trust) => trust switch
+    {
+        NexusTrust.Trusted => TrustState.Trusted,
+        NexusTrust.Blocked => TrustState.Blocked,
+        _ => TrustState.Unknown,
+    };
 
     NearbyDevice Map(NexusDevice device)
     {
@@ -478,6 +591,17 @@ public sealed class SessionModel : IDisposable
             TunnelReady = relayReady,
         };
     }
+
+    void Note(string message) => dispatcher.TryEnqueue(() =>
+    {
+        Lines.Add(message);
+        while (Lines.Count > 200)
+        {
+            Lines.RemoveAt(0);
+        }
+
+        Changed?.Invoke();
+    });
 
     void Post(string message) => dispatcher.TryEnqueue(() =>
     {

@@ -1,7 +1,7 @@
 //! Discovery providers. BLE is a platform concern: this crate only defines the slot and returns Unsupported.
 
 use std::collections::BTreeMap;
-use std::net::UdpSocket;
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
 use thiserror::Error;
 use uuid::Uuid;
@@ -25,6 +25,8 @@ pub struct DiscoveredPeer {
     pub platform: String,
     pub host: String,
     pub port: u16,
+    pub endpoints: Vec<String>,
+    pub relay_port: u16,
     pub fingerprint: String,
     pub capabilities: Vec<String>,
     pub source: DiscoverySource,
@@ -158,22 +160,57 @@ fn peer_from_info(info: &mdns_sd::ServiceInfo) -> Option<DiscoveredPeer> {
         .get("caps")
         .map(|p| p.val_str().split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect())
         .unwrap_or_default();
-    let host = info
-        .get_addresses()
-        .iter()
-        .next()
-        .map(|a| a.to_string())
-        .unwrap_or_else(|| "127.0.0.1".into());
+    let endpoints = rank_addresses(info.get_addresses().iter().copied());
+    let host = endpoints.first().cloned().unwrap_or_default();
+    let relay_port = props.get("rport").and_then(|p| p.val_str().parse().ok()).unwrap_or(0);
     Some(DiscoveredPeer {
         device_id,
         name,
         platform,
         host,
+        endpoints,
+        relay_port,
         fingerprint,
         port: info.get_port(),
         capabilities: caps,
         source: DiscoverySource::LocalNetwork,
     })
+}
+
+/// Prefer an IPv4 address on the same subnet as this computer. A HashSet of
+/// mDNS addresses is unordered, so the first one is often an unreachable IPv6.
+pub fn rank_addresses(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
+    let mine = local_ipv4().parse::<Ipv4Addr>().ok().filter(|ip| !ip.is_loopback());
+    rank_with(addresses, mine)
+}
+
+fn rank_with(addresses: impl IntoIterator<Item = IpAddr>, mine: Option<Ipv4Addr>) -> Vec<String> {
+    let mut ips: Vec<IpAddr> = addresses.into_iter().filter(|ip| !ip.is_unspecified()).collect();
+    ips.sort_by_key(|ip| address_rank(*ip, mine));
+    ips.dedup();
+    if ips.iter().any(|ip| !ip.is_loopback()) {
+        ips.retain(|ip| !ip.is_loopback());
+    }
+    ips.into_iter().map(|ip| ip.to_string()).collect()
+}
+
+fn address_rank(ip: IpAddr, mine: Option<Ipv4Addr>) -> u8 {
+    match ip {
+        IpAddr::V4(v4) if v4.is_loopback() => 90,
+        IpAddr::V4(v4) if v4.is_link_local() => 70,
+        IpAddr::V4(v4) if mine.is_some_and(|local| same_subnet(v4, local)) => 0,
+        IpAddr::V4(v4) if v4.is_private() => 15,
+        IpAddr::V4(_) => 30,
+        IpAddr::V6(v6) if v6.is_loopback() => 95,
+        IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80 => 80,
+        IpAddr::V6(_) => 40,
+    }
+}
+
+fn same_subnet(left: Ipv4Addr, right: Ipv4Addr) -> bool {
+    let left = u32::from(left);
+    let right = u32::from(right);
+    (left & 0xffff_ff00) == (right & 0xffff_ff00)
 }
 
 pub fn local_ipv4() -> String {
@@ -216,6 +253,8 @@ mod tests {
                 platform: String::new(),
                 host: "1".into(),
                 port: 1,
+                endpoints: vec!["1".into()],
+                relay_port: 0,
                 fingerprint: String::new(),
                 capabilities: vec![],
                 source: DiscoverySource::Bluetooth,
@@ -229,6 +268,8 @@ mod tests {
                 platform: "macos".into(),
                 host: "2".into(),
                 port: 2,
+                endpoints: vec!["2".into()],
+                relay_port: 0,
                 fingerprint: "aa".into(),
                 capabilities: vec!["file-transfer".into()],
                 source: DiscoverySource::LocalNetwork,
@@ -236,5 +277,18 @@ mod tests {
         );
         assert_eq!(map.len(), 1);
         assert_eq!(map[&id].name, "b");
+    }
+
+    #[test]
+    fn same_subnet_outranks_other_addresses() {
+        let mine = "192.168.2.36".parse().unwrap();
+        let lan: IpAddr = "192.168.2.52".parse().unwrap();
+        let other: IpAddr = "10.1.1.1".parse().unwrap();
+        let v6: IpAddr = "2001:db8::1".parse().unwrap();
+        assert!(address_rank(lan, Some(mine)) < address_rank(other, Some(mine)));
+        assert!(address_rank(other, Some(mine)) < address_rank(v6, Some(mine)));
+        let ranked = rank_with([v6, other, lan, "127.0.0.1".parse().unwrap()], Some(mine));
+        assert_eq!(ranked.first().map(String::as_str), Some("192.168.2.52"));
+        assert!(!ranked.iter().any(|host| host == "127.0.0.1"));
     }
 }

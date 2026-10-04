@@ -18,10 +18,15 @@ sealed class BluetoothNearby : IDisposable
 
     readonly NexusClient client;
     readonly HashSet<ulong> reading = new();
+    readonly Dictionary<ulong, DateTimeOffset> lastGatt = new();
     BluetoothLEAdvertisementWatcher? watcher;
+    BluetoothLEAdvertisementPublisher? publisher;
     GattServiceProvider? provider;
     Guid deviceId;
     string deviceName = "Nexus";
+    bool reported;
+
+    public Action<string>? OnDiagnostic { get; set; }
 
     public BluetoothNearby(NexusClient client)
     {
@@ -34,7 +39,16 @@ sealed class BluetoothNearby : IDisposable
         deviceName = name;
         watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
         watcher.Received += OnReceived;
-        watcher.Start();
+        try
+        {
+            watcher.Start();
+        }
+        catch (Exception exception)
+        {
+            Report($"Bluetooth scan failed: {exception.Message}");
+        }
+
+        PublishBeacon(extended: true);
         _ = PublishAsync();
     }
 
@@ -42,15 +56,109 @@ sealed class BluetoothNearby : IDisposable
     {
         deviceId = id;
         deviceName = name;
+        PublishBeacon(extended: true);
         _ = PublishAsync();
     }
 
     public void Dispose()
     {
         watcher?.Stop();
+        publisher?.Stop();
         provider?.StopAdvertising();
         watcher = null;
+        publisher = null;
         provider = null;
+    }
+
+    void PublishBeacon(bool extended)
+    {
+        try
+        {
+            publisher?.Stop();
+            var next = new BluetoothLEAdvertisementPublisher();
+            if (extended && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            {
+                next.UseExtendedAdvertisement = true;
+            }
+
+            var payload = extended ? Payload() : CompactPayload();
+            next.Advertisement.ManufacturerData.Add(new BluetoothLEManufacturerData
+            {
+                CompanyId = CompanyId,
+                Data = Bytes(payload),
+            });
+            if (extended)
+            {
+                AddServiceUuid(next.Advertisement);
+            }
+
+            next.StatusChanged += (_, args) =>
+            {
+                if (args.Status != BluetoothLEAdvertisementPublisherStatus.Aborted)
+                {
+                    return;
+                }
+
+                if (extended)
+                {
+                    PublishBeacon(extended: false);
+                    return;
+                }
+
+                Report($"Bluetooth advertise stopped ({args.Error}).");
+            };
+            next.Start();
+            publisher = next;
+        }
+        catch (Exception exception)
+        {
+            if (extended)
+            {
+                PublishBeacon(extended: false);
+                return;
+            }
+
+            Report($"Bluetooth advertise failed: {exception.Message}");
+        }
+    }
+
+    static void AddServiceUuid(BluetoothLEAdvertisement advertisement)
+    {
+        try
+        {
+            var writer = new DataWriter();
+            writer.WriteBytes(ServiceId.ToByteArray());
+            advertisement.DataSections.Add(new BluetoothLEAdvertisementDataSection(0x07, writer.DetachBuffer()));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    byte[] CompactPayload()
+    {
+        var payload = new byte[23];
+        payload[0] = 2;
+        payload[1] = Platform;
+        Convert.FromHexString(deviceId.ToString("N")).CopyTo(payload, 2);
+        var listen = client.ListeningPort;
+        var relay = client.RelayPort();
+        payload[18] = (byte)(listen >> 8);
+        payload[19] = (byte)listen;
+        payload[20] = (byte)(relay >> 8);
+        payload[21] = (byte)relay;
+        return payload;
+    }
+
+    void Report(string message)
+    {
+        if (reported)
+        {
+            return;
+        }
+
+        reported = true;
+        OnDiagnostic?.Invoke(message);
     }
 
     async Task PublishAsync()
@@ -73,8 +181,9 @@ sealed class BluetoothNearby : IDisposable
             });
             provider = created.ServiceProvider;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            Report($"Bluetooth service failed: {exception.Message}");
         }
     }
 
@@ -94,9 +203,19 @@ sealed class BluetoothNearby : IDisposable
             }
         }
 
-        if (!args.Advertisement.ServiceUuids.Contains(ServiceId))
+        if (!AdvertisesService(args))
         {
             return;
+        }
+
+        lock (lastGatt)
+        {
+            if (lastGatt.TryGetValue(args.BluetoothAddress, out var seen) && DateTimeOffset.UtcNow - seen < TimeSpan.FromSeconds(4))
+            {
+                return;
+            }
+
+            lastGatt[args.BluetoothAddress] = DateTimeOffset.UtcNow;
         }
 
         lock (reading)
@@ -170,8 +289,8 @@ sealed class BluetoothNearby : IDisposable
                 var hosts = new List<string>();
                 for (var index = 0; index < count; index++)
                 {
-                    var base = 23 + index * 4;
-                    hosts.Add($"{data[base]}.{data[base + 1]}.{data[base + 2]}.{data[base + 3]}");
+                    var offset = 23 + index * 4;
+                    hosts.Add($"{data[offset]}.{data[offset + 1]}.{data[offset + 2]}.{data[offset + 3]}");
                 }
 
                 var name = data.Length > body
@@ -284,6 +403,33 @@ sealed class BluetoothNearby : IDisposable
         }
 
         return found;
+    }
+
+    static bool AdvertisesService(BluetoothLEAdvertisementReceivedEventArgs args)
+    {
+        if (args.Advertisement.ServiceUuids.Contains(ServiceId))
+        {
+            return true;
+        }
+
+        foreach (var section in args.Advertisement.DataSections)
+        {
+            if (section.DataType is not (0x06 or 0x07))
+            {
+                continue;
+            }
+
+            CryptographicBuffer.CopyToByteArray(section.Data, out byte[] bytes);
+            for (var index = 0; index + 16 <= bytes.Length; index += 16)
+            {
+                if (new Guid(bytes.AsSpan(index, 16)) == ServiceId)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     static IBuffer Bytes(byte[] value) => CryptographicBuffer.CreateFromByteArray(value);
