@@ -60,7 +60,7 @@ struct ContentView: View {
                 case .log:
                     DebugLogView(model: model)
                 case .settings:
-                    Text("Choose a port and start a relay, or enter the address of a relay that is already running.")
+                    Text("Computers on this network, and computers that share an address over Bluetooth, connect by themselves.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(16)
@@ -135,7 +135,7 @@ private struct SettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Settings")
                     .font(.largeTitle.bold())
-                Text("One computer listens on a port. The other enters that computer's address. Both then exchange the file through the relay.")
+                Text("Nexus reads the other computer's address from the local network or from Bluetooth. Type an address here only when the two computers cannot see each other and both already know a relay they can reach.")
                     .foregroundStyle(.secondary)
                 Text("Relay on this computer")
                     .font(.title3.bold())

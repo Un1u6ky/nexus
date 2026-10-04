@@ -379,12 +379,6 @@ impl NexusNode {
                 }
             }
         }
-        if !peer.lan {
-            if let Some(err) = failure {
-                return Err(err);
-            }
-            return self.connect_configured_relay(id);
-        }
         let mut relays = Vec::new();
         if !peer.relay_host.is_empty() && peer.relay_port != 0 {
             relays.push(peer.relay_host.clone());
@@ -402,10 +396,10 @@ impl NexusNode {
                 }
             }
         }
-        if let Some(err) = failure {
-            return Err(err);
+        match self.connect_configured_relay(id) {
+            Ok(connected) => Ok(connected),
+            Err(err) => Err(failure.unwrap_or(err)),
         }
-        self.connect_configured_relay(id)
     }
 
     fn connect_configured_relay(&self, id: Uuid) -> Result<Uuid, NexusError> {
@@ -858,6 +852,10 @@ impl NexusNode {
                 } else if existing.endpoints.is_empty() {
                     existing.endpoints = hosts.clone();
                 }
+                if existing.relay_port == 0 && relay_port != 0 {
+                    existing.relay_host = hosts.first().cloned().unwrap_or_else(|| existing.host.clone());
+                    existing.relay_port = relay_port;
+                }
                 if existing.name.is_empty() {
                     existing.name = name;
                 }
@@ -1193,17 +1191,18 @@ mod tests {
     }
 
     #[test]
-    fn bluetooth_sight_does_not_dial_the_embedded_relay() {
+    fn bluetooth_sight_uses_the_advertised_relay() {
         let server = temp_node("near-s", true);
         server.start().unwrap();
         let relay = server.relay_port();
         assert_ne!(relay, 0);
         let client = temp_node("near-c", true);
         client.note_nearby_at(server.identity().device_id, "near-s", "test", "", "127.0.0.1", 1, relay);
-        let err = client.connect_device(server.identity().device_id).unwrap_err();
-        assert!(matches!(err, NexusError::Io(_)), "{err}");
-        let listed = client.discover().unwrap();
-        assert!(listed.iter().any(|peer| peer.device_id == server.identity().device_id && peer.bluetooth && !peer.lan));
+        let file = client.inner.config.data_dir.join("via.txt");
+        std::fs::write(&file, b"from-bluetooth").unwrap();
+        let id = client.connect_device(server.identity().device_id).unwrap();
+        client.send_file(id, &file).unwrap();
+        assert_eq!(std::fs::read(server.inner.config.save_dir.join("via.txt")).unwrap(), b"from-bluetooth");
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }

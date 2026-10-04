@@ -54,7 +54,7 @@
             <ListView x:Name="DeviceList" Grid.Row="2" SelectionChanged="DeviceSelected" />
             <ListView x:Name="TrustedList" Grid.Row="2" Visibility="Collapsed" />
             <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" SelectionMode="None" />
-            <TextBlock x:Name="SettingsHint" Grid.Row="2" Visibility="Collapsed" TextWrapping="WrapWholeWords" Text="Start a relay on this computer, or enter the address of a relay that is already running." />
+            <TextBlock x:Name="SettingsHint" Grid.Row="2" Visibility="Collapsed" TextWrapping="WrapWholeWords" Text="Computers on this network, and computers that share an address over Bluetooth, connect by themselves." />
             <StackPanel Grid.Row="3" Spacing="8">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBox x:Name="NameBox" />
@@ -129,7 +129,7 @@
             <ScrollViewer x:Name="SettingsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
                     <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="One computer listens on a port. The other enters that computer's address. Both then exchange the file through the relay." />
+                    <TextBlock TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Nexus reads the other computer's address from the local network or from Bluetooth. Type an address here only when the two computers cannot see each other and both already know a relay they can reach." />
                     <TextBlock Text="Relay on this computer" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <TextBox x:Name="RelayPortBox" Width="140" HorizontalAlignment="Left" PlaceholderText="7878" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
