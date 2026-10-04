@@ -1,6 +1,8 @@
+import CoreImage
 import CoreMedia
 import CoreVideo
 import Foundation
+import ImageIO
 import ScreenCaptureKit
 import VideoToolbox
 
@@ -27,6 +29,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var pendingEncode = false
     private var sentSets = false
     private var frameClock: Int64 = 0
+    private var sendingPicture = false
+    private var lastPicture: TimeInterval = 0
+    private let pictures = CIContext(options: [.cacheIntermediates: false])
     private var lastMouse: UInt32 = 0
     private var appliedInput: Set<UInt32> = []
     private var knownPeers: [DesktopPeer] = []
@@ -123,49 +128,40 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             return
         }
         let image = latestImage
-        let session = compression
-        let ready = image != nil && session != nil && !encoding && destination != nil
+        let address = destination
+        let now = Date().timeIntervalSince1970
+        let due = pending || now - lastPicture >= 0.1
+        let ready = image != nil && address != nil && !sendingPicture && due
         if ready {
-            encoding = true
+            sendingPicture = true
             pendingEncode = false
+            lastPicture = now
         }
-        let key = forceKeyframe || !sentSets
-        if ready && key { forceKeyframe = false }
-        let time = CMTime(value: frameClock, timescale: 60)
-        if ready { frameClock += 1 }
+        let session = sessionID
+        let width = captureWidth
+        let height = captureHeight
         lock.unlock()
-        guard ready, let image, let session else { return }
-        let picture = compatibleFrame(image) ?? image
-        var flags = VTEncodeInfoFlags()
-        let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
-        let status = VTCompressionSessionEncodeFrame(
-            session,
-            imageBuffer: picture,
-            presentationTimeStamp: time,
-            duration: CMTime(value: 1, timescale: 60),
-            frameProperties: properties,
-            infoFlagsOut: &flags,
-            outputHandler: { [weak self] status, _, sample in
-                defer {
-                    self?.lock.lock()
-                    self?.encoding = false
-                    self?.lock.unlock()
-                }
-                guard status == noErr, let sample else {
-                    self?.lock.lock()
-                    self?.forceKeyframe = true
-                    self?.pendingEncode = true
-                    self?.lock.unlock()
-                    return
-                }
-                self?.send(sample)
-            })
-        if status != noErr {
+        guard ready, let image, let address else { return }
+        defer {
             lock.lock()
-            encoding = false
-            forceKeyframe = true
+            sendingPicture = false
+            lock.unlock()
+        }
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let jpeg = pictures.jpegRepresentation(of: CIImage(cvPixelBuffer: image), colorSpace: colorSpace, options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.55]) else {
+            lock.lock()
             pendingEncode = true
             lock.unlock()
+            return
+        }
+        lock.lock()
+        let id = frameID
+        frameID &+= 1
+        lock.unlock()
+        let packets = DesktopPacket.videoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: UInt16(clamping: width), height: UInt16(clamping: height), keyframe: false, picture: true, payload: jpeg)
+        for (index, packet) in packets.enumerated() {
+            socket.send(packet, to: address)
+            if index % 8 == 7 { usleep(100) }
         }
     }
 
@@ -180,7 +176,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let pixelWidth = CGFloat(CGDisplayPixelsWide(mainID))
         let pixelHeight = CGFloat(CGDisplayPixelsHigh(mainID))
         let longSide = max(pixelWidth, pixelHeight)
-        let scale = longSide > 1920 ? 1920 / longSide : 1
+        let scale = longSide > 1280 ? 1280 / longSide : 1
         var width = Int((pixelWidth * scale).rounded()) & ~1
         var height = Int((pixelHeight * scale).rounded()) & ~1
         width = max(width, 2)
@@ -192,10 +188,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.height = height
         configuration.scalesToFit = true
         configuration.preservesAspectRatio = true
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        configuration.queueDepth = 8
-        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        configuration.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 10)
+        configuration.queueDepth = 5
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.showsCursor = true
         configuration.streamName = "Nexus"
         let filter = SCContentFilter(display: display, excludingWindows: [])
@@ -203,7 +199,6 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "nexus-desktop-capture"))
         try await stream.startCapture()
         self.stream = stream
-        try openEncoder(width: width, height: height)
         sessionID = UInt32.random(in: 1...UInt32.max)
     }
 

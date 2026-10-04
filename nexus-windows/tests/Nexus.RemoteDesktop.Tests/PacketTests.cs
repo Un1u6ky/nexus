@@ -63,6 +63,23 @@ public class PacketTests
     }
 
     [Fact]
+    public void PictureFlagSurvivesReassembly()
+    {
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };
+        var assembler = new FrameAssembler();
+        AssembledFrame? frame = null;
+        foreach (var packet in DesktopPacket.VideoPackets(4, 9, 30, 16, 16, false, jpeg, picture: true))
+        {
+            frame = assembler.Ingest(packet) ?? frame;
+        }
+
+        Assert.NotNull(frame);
+        Assert.True(frame!.IsPicture);
+        Assert.False(frame.IsKeyframe);
+        Assert.Equal(jpeg, frame.Payload);
+    }
+
+    [Fact]
     public void VideoPayloadRoundTrip()
     {
         var packed = VideoPayload.Pack(new byte[][] { new byte[] { 1, 2, 3 }, new byte[] { 9 } }, "sample"u8.ToArray());

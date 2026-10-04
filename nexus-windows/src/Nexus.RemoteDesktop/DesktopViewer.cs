@@ -22,7 +22,6 @@ public sealed class DesktopViewer : IDisposable
     public void Open(string hostAddress, ushort port)
     {
         Close();
-        DesktopPicture.RequireDecoder();
         if (!IPAddress.TryParse(hostAddress, out var address))
         {
             throw new DesktopException("The computer address could not be used.");
@@ -149,6 +148,16 @@ public sealed class DesktopViewer : IDisposable
                 var frame = assembler.Ingest(packet);
                 if (frame is null)
                 {
+                    return;
+                }
+
+                if (frame.IsPicture)
+                {
+                    if (picture.ShowJpeg(frame.Payload))
+                    {
+                        Picture?.Invoke();
+                    }
+
                     return;
                 }
 

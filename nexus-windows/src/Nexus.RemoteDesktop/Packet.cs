@@ -20,6 +20,7 @@ public sealed class DesktopPacket
     public const int HeaderSize = 28;
     public const int MaxPayload = 1400;
     public const ushort KeyframeFlag = 1;
+    public const ushort PictureFlag = 2;
     public static ReadOnlySpan<byte> Magic => "NXRD"u8;
 
     public DesktopPacketKind Kind { get; init; }
@@ -34,6 +35,7 @@ public sealed class DesktopPacket
     public byte[] Payload { get; init; } = Array.Empty<byte>();
 
     public bool IsKeyframe => (Flags & KeyframeFlag) != 0;
+    public bool IsPicture => (Flags & PictureFlag) != 0;
 
     public byte[] Encode()
     {
@@ -85,11 +87,12 @@ public sealed class DesktopPacket
         };
     }
 
-    public static DesktopPacket[] VideoPackets(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload)
+    public static DesktopPacket[] VideoPackets(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload, bool picture = false)
     {
         var chunks = Math.Max(1, (payload.Length + MaxPayload - 1) / MaxPayload);
         var safeCount = (ushort)Math.Min(chunks, ushort.MaxValue);
         var packets = new DesktopPacket[safeCount];
+        var flags = (ushort)((keyframe ? KeyframeFlag : 0) | (picture ? PictureFlag : 0));
         var offset = 0;
         for (var index = 0; index < safeCount; index++)
         {
@@ -98,7 +101,7 @@ public sealed class DesktopPacket
             packets[index] = new DesktopPacket
             {
                 Kind = DesktopPacketKind.Video,
-                Flags = keyframe ? KeyframeFlag : (ushort)0,
+                Flags = flags,
                 Session = session,
                 FrameId = frameId,
                 FragmentIndex = (ushort)index,
@@ -119,6 +122,7 @@ public sealed class AssembledFrame
 {
     public required uint Id { get; init; }
     public required bool IsKeyframe { get; init; }
+    public bool IsPicture { get; init; }
     public required ushort Width { get; init; }
     public required ushort Height { get; init; }
     public required uint Timestamp { get; init; }
@@ -136,6 +140,7 @@ public struct FrameAssembler
     byte[][] parts = Array.Empty<byte[]>();
     int received;
     bool isKeyframe;
+    bool isPicture;
     ushort width;
     ushort height;
     uint timestamp;
@@ -180,6 +185,11 @@ public struct FrameAssembler
             isKeyframe = true;
         }
 
+        if (packet.IsPicture)
+        {
+            isPicture = true;
+        }
+
         if (packet.Width != 0)
         {
             width = packet.Width;
@@ -209,6 +219,7 @@ public struct FrameAssembler
         {
             Id = frameId,
             IsKeyframe = isKeyframe,
+            IsPicture = isPicture,
             Width = width,
             Height = height,
             Timestamp = timestamp,
@@ -230,6 +241,7 @@ public struct FrameAssembler
 
         received = 0;
         isKeyframe = packet.IsKeyframe;
+        isPicture = packet.IsPicture;
         width = packet.Width;
         height = packet.Height;
         timestamp = packet.Timestamp;

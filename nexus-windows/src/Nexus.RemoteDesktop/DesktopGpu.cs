@@ -607,6 +607,9 @@ public sealed class DesktopPicture : IDisposable
     int pictureHeight;
     int viewWidth = 1280;
     int viewHeight = 720;
+    int chainWidth = 1280;
+    int chainHeight = 720;
+    bool showingJpeg;
     long mediaTime;
 
     public bool NeedsGpuTexture { get; private set; }
@@ -627,7 +630,7 @@ public sealed class DesktopPicture : IDisposable
             return;
         }
 
-        RequireDecoder();
+        Mf.Startup();
         hwnd = window;
         var factory = Mf.OpenFactory();
         try
@@ -644,14 +647,10 @@ public sealed class DesktopPicture : IDisposable
 
         videoDevice = Com.Query(device, Mf.VideoDevice);
         videoContext = Com.Query(context, Mf.VideoContext);
-        if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero)
-        {
-            throw new DesktopException("This PC has no hardware HEVC decoder.");
-        }
-        decoder = Mf.OpenHevcDecoder();
+        decoder = videoDevice == IntPtr.Zero ? IntPtr.Zero : Mf.OpenHevcDecoder();
         if (decoder == IntPtr.Zero)
         {
-            throw new DesktopException("This PC has no hardware HEVC decoder.");
+            return;
         }
         var attributes = Com.Attributes(decoder);
         asyncDecoder = attributes != IntPtr.Zero && Com.GetUint32(attributes, Mf.Async) == 1;
@@ -747,6 +746,7 @@ public sealed class DesktopPicture : IDisposable
 
             Com.Release(ref latest);
             latest = texture;
+            showingJpeg = false;
             pictureWidth = frame.Width == 0 ? pictureWidth : frame.Width;
             pictureHeight = frame.Height == 0 ? pictureHeight : frame.Height;
             return Present();
@@ -754,6 +754,54 @@ public sealed class DesktopPicture : IDisposable
         finally
         {
             Com.Release(output);
+        }
+    }
+
+    public bool ShowJpeg(byte[] jpeg)
+    {
+        if (device == IntPtr.Zero || swapChain == IntPtr.Zero || !JpegFrame.Decode(jpeg, out var pixels, out var width, out var height))
+        {
+            return false;
+        }
+
+        if (latest == IntPtr.Zero || !showingJpeg || pictureWidth != width || pictureHeight != height)
+        {
+            Com.Release(ref latest);
+            latest = Com.CreateColorTexture(device, width, height, 87);
+            showingJpeg = true;
+        }
+
+        if (latest == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        pictureWidth = width;
+        pictureHeight = height;
+        if (chainWidth != width || chainHeight != height)
+        {
+            Com.Resize(swapChain, (uint)width, (uint)height);
+            chainWidth = width;
+            chainHeight = height;
+        }
+
+        Com.UpdateTexture(context, latest, pixels, (uint)(width * 4));
+        var target = Com.BackBuffer(swapChain);
+        if (target == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            Com.CopyResource(context, target, latest);
+            Com.Flush(context);
+            Com.Present(swapChain);
+            return true;
+        }
+        finally
+        {
+            Com.Release(target);
         }
     }
 
@@ -766,7 +814,7 @@ public sealed class DesktopPicture : IDisposable
 
         viewWidth = width;
         viewHeight = height;
-        if (swapChain == IntPtr.Zero)
+        if (showingJpeg || swapChain == IntPtr.Zero)
         {
             return;
         }
@@ -1705,6 +1753,19 @@ static class Com
 
     public static void CopyResource(IntPtr context, IntPtr destination, IntPtr source) => Fn<CopyFn>(context, 47)(context, destination, source);
 
+    public static void UpdateTexture(IntPtr context, IntPtr texture, byte[] pixels, uint rowPitch)
+    {
+        var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        try
+        {
+            Fn<UpdateFn>(context, 48)(context, texture, 0, IntPtr.Zero, pinned.AddrOfPinnedObject(), rowPitch, 0);
+        }
+        finally
+        {
+            pinned.Free();
+        }
+    }
+
     public static bool TextureSize(IntPtr texture, out int width, out int height, out uint format)
     {
         var desc = Marshal.AllocHGlobal(48);
@@ -2125,6 +2186,7 @@ static class Com
     delegate int Hr0(IntPtr self);
     delegate int CreateTex(IntPtr self, IntPtr desc, IntPtr initial, out IntPtr texture);
     delegate void CopyFn(IntPtr self, IntPtr destination, IntPtr source);
+    delegate void UpdateFn(IntPtr self, IntPtr resource, uint subresource, IntPtr box, IntPtr data, uint rowPitch, uint depthPitch);
     delegate int CreateEnum(IntPtr self, IntPtr desc, out IntPtr enumerator);
     delegate int CreateProc(IntPtr self, IntPtr enumerator, uint rate, out IntPtr processor);
     delegate int CreateView(IntPtr self, IntPtr resource, IntPtr enumerator, IntPtr desc, out IntPtr view);

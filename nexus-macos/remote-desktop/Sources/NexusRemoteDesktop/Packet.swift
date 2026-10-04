@@ -18,6 +18,7 @@ public struct DesktopPacket {
     public static let headerSize = 28
     public static let maxPayload = 1400
     public static let keyframeFlag: UInt16 = 1
+    public static let pictureFlag: UInt16 = 2
 
     public var kind: DesktopPacketKind
     public var flags: UInt16
@@ -55,6 +56,7 @@ public struct DesktopPacket {
     }
 
     public var isKeyframe: Bool { flags & Self.keyframeFlag != 0 }
+    public var isPicture: Bool { flags & Self.pictureFlag != 0 }
 
     public func encode() -> Data {
         var bytes = [UInt8](repeating: 0, count: Self.headerSize + payload.count)
@@ -103,19 +105,23 @@ public struct DesktopPacket {
         width: UInt16,
         height: UInt16,
         keyframe: Bool,
+        picture: Bool = false,
         payload: Data
     ) -> [DesktopPacket] {
         let chunks = max(1, (payload.count + maxPayload - 1) / maxPayload)
         let safeCount = UInt16(min(chunks, Int(UInt16.max)))
         var packets: [DesktopPacket] = []
         packets.reserveCapacity(Int(safeCount))
+        var flags: UInt16 = 0
+        if keyframe { flags |= keyframeFlag }
+        if picture { flags |= pictureFlag }
         var offset = 0
         for index in 0..<safeCount {
             let end = min(offset + maxPayload, payload.count)
             let slice = offset < payload.count ? payload.subdata(in: offset..<end) : Data()
             packets.append(DesktopPacket(
                 kind: .video,
-                flags: keyframe ? keyframeFlag : 0,
+                flags: flags,
                 session: session,
                 frameID: frameID,
                 fragmentIndex: index,
@@ -134,6 +140,7 @@ public struct DesktopPacket {
 public struct AssembledFrame: Equatable {
     public var id: UInt32
     public var isKeyframe: Bool
+    public var isPicture: Bool = false
     public var width: UInt16
     public var height: UInt16
     public var timestamp: UInt32
@@ -150,6 +157,7 @@ public struct FrameAssembler {
     private var parts: [Data] = []
     private var received = 0
     private var isKeyframe = false
+    private var isPicture = false
     private var width: UInt16 = 0
     private var height: UInt16 = 0
     private var timestamp: UInt32 = 0
@@ -179,13 +187,14 @@ public struct FrameAssembler {
             received += 1
         }
         if packet.isKeyframe { isKeyframe = true }
+        if packet.isPicture { isPicture = true }
         if packet.width != 0 { width = packet.width }
         if packet.height != 0 { height = packet.height }
         timestamp = packet.timestamp
         guard received == Int(count) else { return nil }
         var payload = Data()
         for part in parts { payload.append(part) }
-        let frame = AssembledFrame(id: frameID, isKeyframe: isKeyframe, width: width, height: height, timestamp: timestamp, payload: payload)
+        let frame = AssembledFrame(id: frameID, isKeyframe: isKeyframe, isPicture: isPicture, width: width, height: height, timestamp: timestamp, payload: payload)
         active = false
         return frame
     }
@@ -198,6 +207,7 @@ public struct FrameAssembler {
         parts = Array(repeating: Data(), count: Int(packet.fragmentCount))
         received = 0
         isKeyframe = packet.isKeyframe
+        isPicture = packet.isPicture
         width = packet.width
         height = packet.height
         timestamp = packet.timestamp
