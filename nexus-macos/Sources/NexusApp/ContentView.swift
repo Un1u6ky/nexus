@@ -59,6 +59,12 @@ struct ContentView: View {
                     TrustedDevicesView(model: model)
                 case .log:
                     DebugLogView(model: model)
+                case .settings:
+                    Text("Choose a port and start a relay, or enter the address of a relay that is already running.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -101,7 +107,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let error = model.startupError {
+        if model.section == .settings {
+            SettingsView(model: model)
+        } else if let error = model.startupError {
             ContentUnavailableView("Nexus could not start", systemImage: "exclamationmark.triangle", description: Text(error))
         } else if let device = model.selectedDevice {
             DeviceDetailView(
@@ -116,6 +124,43 @@ struct ContentView: View {
         } else {
             ContentUnavailableView("Nexus", systemImage: "laptopcomputer", description: Text("Select a computer to send files."))
         }
+    }
+}
+
+private struct SettingsView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Settings")
+                    .font(.largeTitle.bold())
+                Text("One computer listens on a port. The other enters that computer's address. Both then exchange the file through the relay.")
+                    .foregroundStyle(.secondary)
+                Text("Relay on this computer")
+                    .font(.title3.bold())
+                TextField("7878", text: $model.relayPortDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 140)
+                HStack {
+                    Button("Start relay") { model.startHostedRelay() }
+                        .keyboardShortcut(.defaultAction)
+                    Button("Stop relay") { model.stopHostedRelay() }
+                }
+                Text(model.relayStatus)
+                Text("Use a relay")
+                    .font(.title3.bold())
+                TextField("192.168.2.36:7878", text: $model.relayAddressDraft)
+                    .textFieldStyle(.roundedBorder)
+                Button("Save address") { model.saveRelayAddress() }
+                Text("Leave the address empty and save to stop using a relay. Starting a relay on this computer already points this computer at itself.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(28)
+            .frame(maxWidth: 560, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

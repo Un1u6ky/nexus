@@ -211,6 +211,17 @@ public sealed class NexusClient : IDisposable
         Check(NexusNative.SetRelay(Handle, address));
     }
 
+    public ushort HostRelay(ushort port)
+    {
+        ushort actual = 0;
+        Check(NexusNative.HostRelay(Handle, port, ref actual));
+        return actual;
+    }
+
+    public void StopHostedRelay() => Check(NexusNative.StopHostedRelay(Handle));
+
+    public ushort HostedRelayPort() => NexusNative.HostedRelayPort(Handle);
+
     public ushort RelayPort() => NexusNative.RelayPort(Handle);
 
     public void NoteNearby(Guid id, string name, string platform, string fingerprint)
@@ -550,6 +561,15 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_relay")]
     public static extern Result SetRelay(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string address);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_host_relay")]
+    public static extern Result HostRelay(IntPtr core, ushort port, ref ushort actual);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_stop_hosted_relay")]
+    public static extern Result StopHostedRelay(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_hosted_relay_port")]
+    public static extern ushort HostedRelayPort(IntPtr core);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_note_nearby")]
     public static extern Result NoteNearby(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint);

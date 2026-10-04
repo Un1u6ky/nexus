@@ -2,7 +2,7 @@ using Microsoft.UI.Xaml;
 
 namespace Nexus.App;
 
-public partial class App : Application
+public partial class App : Microsoft.UI.Xaml.Application
 {
     private Window? window;
 

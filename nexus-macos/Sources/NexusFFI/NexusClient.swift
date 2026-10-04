@@ -209,6 +209,20 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
+    public func hostRelay(_ port: UInt16) throws -> UInt16 {
+        var actual: UInt16 = 0
+        try check(nexus_host_relay(core, port, &actual))
+        return actual
+    }
+
+    public func stopHostedRelay() throws {
+        try check(nexus_stop_hosted_relay(core))
+    }
+
+    public var hostedRelayPort: UInt16 {
+        nexus_hosted_relay_port(core)
+    }
+
     public var relayPort: UInt16 {
         nexus_relay_port(core)
     }

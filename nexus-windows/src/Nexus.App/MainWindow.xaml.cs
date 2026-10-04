@@ -1,3 +1,4 @@
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -16,6 +17,9 @@ namespace Nexus.App;
 public sealed partial class MainWindow : Window
 {
     private readonly SessionModel model;
+    private readonly NexusTray? tray;
+    private bool exitRequested;
+    private int shownLogLines;
     private string section = "nearby";
 
     public MainWindow()
@@ -35,7 +39,16 @@ public sealed partial class MainWindow : Window
         }
 
         model = new SessionModel(DispatcherQueue);
-        Closed += (_, _) => model.Dispose();
+        var logTemplate = LogTemplate();
+        LogList.ItemTemplate = logTemplate;
+        LogView.ItemTemplate = logTemplate;
+        tray = NexusTray.TryCreate(icon, ShowFromTray, ExitFromTray);
+        AppWindow.Closing += HideToTray;
+        Closed += (_, _) =>
+        {
+            tray?.Dispose();
+            model.Dispose();
+        };
         model.Changed += Render;
         model.PromptAsync = ShowPairingAsync;
         model.IncomingAsync = ShowIncomingAsync;
@@ -81,6 +94,18 @@ public sealed partial class MainWindow : Window
         if (!ReferenceEquals(LogList.ItemsSource, model.Lines))
         {
             LogList.ItemsSource = model.Lines;
+            LogView.ItemsSource = model.Lines;
+        }
+
+        if (model.Lines.Count != shownLogLines)
+        {
+            shownLogLines = model.Lines.Count;
+            if (shownLogLines > 0)
+            {
+                var last = model.Lines[shownLogLines - 1];
+                LogList.ScrollIntoView(last);
+                LogView.ScrollIntoView(last);
+            }
         }
 
         var device = model.Selected;
@@ -88,6 +113,26 @@ public sealed partial class MainWindow : Window
         EmptyState.Visibility = section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
         TrustedDetail.Visibility = section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
+        LogDetail.Visibility = section == "log" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsDetail.Visibility = section == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        if (section == "settings")
+        {
+            if (RelayPortBox.FocusState == FocusState.Unfocused)
+            {
+                var port = model.HostedRelayPort > 0 ? model.HostedRelayPort.ToString() : "7878";
+                if (RelayPortBox.Text != port)
+                {
+                    RelayPortBox.Text = port;
+                }
+            }
+
+            if (RelayAddressBox.FocusState == FocusState.Unfocused && RelayAddressBox.Text != model.RelayAddress)
+            {
+                RelayAddressBox.Text = model.RelayAddress;
+            }
+
+            RelayHostText.Text = model.RelayStatus;
+        }
         if (device is not null && showDevice)
         {
             if (DeviceList.SelectedItem != device)
@@ -174,6 +219,35 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void HideToTray(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (exitRequested || tray is null)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        sender.Hide();
+    }
+
+    private void ShowFromTray()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            AppWindow.Show();
+            Activate();
+        });
+    }
+
+    private void ExitFromTray()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            exitRequested = true;
+            Close();
+        });
+    }
+
     private void ShowNearby(object sender, RoutedEventArgs e) => Show("nearby");
     private void ShowTrusted(object sender, RoutedEventArgs e) => Show("trusted");
     private void ShowLog(object sender, RoutedEventArgs e) => Show("log");
@@ -184,8 +258,26 @@ public sealed partial class MainWindow : Window
         DeviceList.Visibility = next == "nearby" ? Visibility.Visible : Visibility.Collapsed;
         TrustedList.Visibility = next == "trusted" ? Visibility.Visible : Visibility.Collapsed;
         LogList.Visibility = next == "log" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsHint.Visibility = next == "settings" ? Visibility.Visible : Visibility.Collapsed;
         Render();
     }
+
+    private void ShowSettings(object sender, RoutedEventArgs e) => Show("settings");
+
+    private void StartRelay(object sender, RoutedEventArgs e)
+    {
+        if (!ushort.TryParse(RelayPortBox.Text.Trim(), out var port) || port == 0)
+        {
+            RelayHostText.Text = "Enter a port from 1 to 65535.";
+            return;
+        }
+
+        model.StartHostedRelay(port);
+    }
+
+    private void StopRelay(object sender, RoutedEventArgs e) => model.StopHostedRelay();
+
+    private void SaveRelayAddress(object sender, RoutedEventArgs e) => model.SaveRelay(RelayAddressBox.Text);
 
     private void DeviceSelected(object sender, SelectionChangedEventArgs e)
     {
@@ -370,6 +462,16 @@ public sealed partial class MainWindow : Window
         if (device.Trust == TrustState.Trusted) parts.Add("Trusted");
         if (device.Trust == TrustState.Blocked) parts.Add("Blocked");
         return string.Join(" · ", parts);
+    }
+
+    private static DataTemplate LogTemplate()
+    {
+        var xaml = """
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                <TextBlock Text="{Binding}" TextWrapping="WrapWholeWords" FontFamily="Consolas" />
+            </DataTemplate>
+            """;
+        return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
     }
 
     private static DataTemplate DeviceTemplate()

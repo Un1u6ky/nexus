@@ -1,4 +1,5 @@
 using Nexus.DeviceDiscovery;
+using Nexus.LocalNetworkDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;
@@ -32,8 +33,13 @@ public sealed class SessionModel : IDisposable
     public string StatusMessage { get; private set; } = "";
     public string NetworkStatus { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
+    public string RelayAddress { get; private set; } = "";
+    public string RelayStatus { get; private set; } = "Relay is off.";
+    public int HostedRelayPort { get; private set; }
+    string? dataDirectory;
     readonly HashSet<Guid> cancelRequested = new();
     readonly HashSet<Guid> loggedTransfer = new();
+    readonly HashSet<Guid> seenDevices = new();
     readonly Dictionary<Guid, TransferSnapshot> transfers = new();
     long lastProgressUi;
     public TransferSnapshot? ActiveTransfer => transfers.Values.FirstOrDefault(item => !item.Phase.IsTerminal()) ?? transfers.Values.LastOrDefault();
@@ -76,6 +82,7 @@ public sealed class SessionModel : IDisposable
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
                 : saveDirectory;
             Directory.CreateDirectory(save);
+            dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
             core.Event += OnEvent;
             var port = core.Start();
@@ -94,6 +101,7 @@ public sealed class SessionModel : IDisposable
                 ? $"Listening on port {port}. Off-network files use the relay."
                 : $"Listening on port {port}.";
             NetworkStatus = $"{NetworkProfile.Describe()} {listening}";
+            Note(listening);
             radio = new BluetoothNearby(core);
             radio.OnDiagnostic = Note;
             radio.Start(identity.Id, identity.Name);
@@ -199,9 +207,20 @@ public sealed class SessionModel : IDisposable
             }
 
             var message = exception is NexusException failed ? failed.UserMessage : "The file could not be sent.";
+            var fileName = Path.GetFileName(path);
+            Note(message);
             dispatcher.TryEnqueue(() =>
             {
                 StatusMessage = message;
+                foreach (var transfer in transfers.Values)
+                {
+                    if (transfer.FileName == fileName && !transfer.Phase.IsTerminal())
+                    {
+                        transfer.Phase = TransferPhase.Failed;
+                        transfer.StatusText = message;
+                    }
+                }
+
                 Changed?.Invoke();
             });
         }
@@ -275,19 +294,128 @@ public sealed class SessionModel : IDisposable
         }
     }
 
+    public void StartHostedRelay(ushort port)
+    {
+        if (client is null || dataDirectory is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var actual = client.HostRelay(port);
+            HostedRelayPort = actual;
+            var share = LanAddress.Select()?.ToString() ?? "this computer";
+            RelayAddress = $"127.0.0.1:{actual}";
+            RelayStatus = $"Relay is listening on port {actual}. Other computers use {share}:{actual}.";
+            File.WriteAllText(Path.Combine(dataDirectory, "relay-listen.txt"), actual.ToString());
+            File.WriteAllText(Path.Combine(dataDirectory, "relay.txt"), RelayAddress);
+            relayReady = true;
+            Note(RelayStatus);
+        }
+        catch (NexusException exception)
+        {
+            RelayStatus = exception.UserMessage;
+            StatusMessage = exception.UserMessage;
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void StopHostedRelay()
+    {
+        if (client is null || dataDirectory is null)
+        {
+            return;
+        }
+
+        try
+        {
+            client.StopHostedRelay();
+            HostedRelayPort = 0;
+            RelayAddress = "";
+            RelayStatus = "Relay is off.";
+            relayReady = false;
+            var listen = Path.Combine(dataDirectory, "relay-listen.txt");
+            if (File.Exists(listen))
+            {
+                File.Delete(listen);
+            }
+
+            Note(RelayStatus);
+        }
+        catch (NexusException exception)
+        {
+            RelayStatus = exception.UserMessage;
+            StatusMessage = exception.UserMessage;
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void SaveRelay(string address)
+    {
+        if (client is null || dataDirectory is null)
+        {
+            return;
+        }
+
+        var text = address.Trim();
+        try
+        {
+            client.SetRelay(text);
+            RelayAddress = text;
+            relayReady = text.Length > 0;
+            File.WriteAllText(Path.Combine(dataDirectory, "relay.txt"), text);
+            RelayStatus = text.Length == 0
+                ? "This computer is not using a relay."
+                : $"This computer uses {text}.";
+            Note(RelayStatus);
+        }
+        catch (NexusException exception)
+        {
+            RelayStatus = exception.UserMessage;
+            StatusMessage = exception.UserMessage;
+        }
+
+        Changed?.Invoke();
+    }
+
     void ApplyRelay(string dataDirectory)
     {
+        var listenFile = Path.Combine(dataDirectory, "relay-listen.txt");
+        var listenText = File.Exists(listenFile) ? File.ReadAllText(listenFile).Trim() : "";
+        if (ushort.TryParse(listenText, out var listenPort) && listenPort != 0 && client is not null)
+        {
+            try
+            {
+                var actual = client.HostRelay(listenPort);
+                HostedRelayPort = actual;
+                var share = LanAddress.Select()?.ToString() ?? "this computer";
+                RelayAddress = $"127.0.0.1:{actual}";
+                RelayStatus = $"Relay is listening on port {actual}. Other computers use {share}:{actual}.";
+                relayReady = true;
+            }
+            catch (NexusException exception)
+            {
+                RelayStatus = exception.UserMessage;
+                StatusMessage = exception.UserMessage;
+            }
+        }
+
         var fromEnv = Environment.GetEnvironmentVariable("NEXUS_RELAY");
         var file = Path.Combine(dataDirectory, "relay.txt");
         var fromFile = File.Exists(file) ? File.ReadAllText(file) : null;
         var text = (fromEnv ?? fromFile)?.Trim() ?? "";
-        if (text.Length == 0 || client is null)
+        if (text.Length == 0 || client is null || text == RelayAddress)
         {
             return;
         }
 
         client.SetRelay(text);
+        RelayAddress = text;
         relayReady = true;
+        RelayStatus = $"This computer uses {text}.";
     }
 
     void OnEvent(NexusEvent ev)
@@ -378,6 +506,11 @@ public sealed class SessionModel : IDisposable
                         return;
                     }
 
+                    if (transfers.TryGetValue(progress.Transfer.Id, out var existing) && existing.Phase.IsTerminal())
+                    {
+                        return;
+                    }
+
                     var direction = transfers.TryGetValue(progress.Transfer.Id, out var current) ? current.Direction : TransferDirection.Outgoing;
                     transfers[progress.Transfer.Id] = Snapshot(
                         progress.Transfer.Id,
@@ -418,7 +551,18 @@ public sealed class SessionModel : IDisposable
                 dispatcher.TryEnqueue(() => Finish(cancelled.TransferId, TransferPhase.Cancelled, "Cancelled"));
                 break;
             case NexusEvent.Error error when error.Message.Length > 0:
-                Post(error.Message);
+                Note(error.Message);
+                var text = error.Message;
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (transfers.Values.Any(item => !item.Phase.IsTerminal()) && IsSideDisconnect(text))
+                    {
+                        return;
+                    }
+
+                    StatusMessage = text;
+                    Changed?.Invoke();
+                });
                 break;
             default:
                 dispatcher.TryEnqueue(Refresh);
@@ -489,6 +633,7 @@ public sealed class SessionModel : IDisposable
             var selectedId = selected?.DeviceId;
             var found = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
             var trusted = client.Trusted().OrderBy(record => record.Id).ToArray();
+            Track(found);
             if (SameDevices(found) && SameTrusted(trusted))
             {
                 return;
@@ -629,26 +774,47 @@ public sealed class SessionModel : IDisposable
         };
     }
 
-    void Note(string message) => dispatcher.TryEnqueue(() =>
+    void Track(IReadOnlyList<NearbyDevice> found)
     {
-        Lines.Add(message);
+        foreach (var device in found)
+        {
+            if (seenDevices.Add(device.DeviceId))
+            {
+                Note($"Found {device.DeviceName} · {device.Summary}");
+            }
+        }
+
+        foreach (var id in seenDevices.Where(id => found.All(device => device.DeviceId != id)).ToArray())
+        {
+            seenDevices.Remove(id);
+            Note($"Lost {peerNames.GetValueOrDefault(id, "device")}");
+        }
+    }
+
+    static bool IsSideDisconnect(string message) =>
+        message.Contains("os error 10054", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("os error 10053", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("forcibly closed", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("connection reset", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("разорвал", StringComparison.OrdinalIgnoreCase);
+
+    void Note(string message) => Append(message, false);
+
+    void Post(string message) => Append(message, true);
+
+    void Append(string message, bool status) => dispatcher.TryEnqueue(() =>
+    {
+        Lines.Add($"{DateTime.Now:HH:mm:ss}  {message}");
         while (Lines.Count > 200)
         {
             Lines.RemoveAt(0);
         }
 
-        Changed?.Invoke();
-    });
-
-    void Post(string message) => dispatcher.TryEnqueue(() =>
-    {
-        Lines.Add(message);
-        while (Lines.Count > 200)
+        if (status)
         {
-            Lines.RemoveAt(0);
+            StatusMessage = message;
         }
 
-        StatusMessage = message;
         Changed?.Invoke();
     });
 

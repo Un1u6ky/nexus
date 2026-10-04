@@ -416,6 +416,7 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
             port: 0,
             endpoints: Vec::new(),
             bluetooth: false,
+            lan: false,
             relay_host: String::new(),
             relay_port: 0,
         },

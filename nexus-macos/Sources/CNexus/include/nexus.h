@@ -118,6 +118,9 @@ NexusResult nexus_decide_transfer(NexusCore *core, const NexusUuid *transfer, in
 NexusResult nexus_rename(NexusCore *core, const char *name);
 NexusResult nexus_set_save_dir(NexusCore *core, const char *path);
 NexusResult nexus_set_relay(NexusCore *core, const char *addr);
+NexusResult nexus_host_relay(NexusCore *core, uint16_t port, uint16_t *out_port);
+NexusResult nexus_stop_hosted_relay(NexusCore *core);
+uint16_t nexus_hosted_relay_port(const NexusCore *core);
 NexusResult nexus_note_nearby(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint);
 NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, NexusUuid *out_id);
 uint16_t nexus_relay_port(const NexusCore *core);

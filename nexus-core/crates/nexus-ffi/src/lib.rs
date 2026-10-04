@@ -630,6 +630,37 @@ pub unsafe extern "C" fn nexus_connect_device(core: *mut NexusCore, device: *con
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nexus_host_relay(core: *mut NexusCore, port: u16, out_port: *mut u16) -> NexusResult {
+    if core.is_null() || out_port.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    match (*core).node.host_relay(port) {
+        Ok(actual) => {
+            *out_port = actual;
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_stop_hosted_relay(core: *mut NexusCore) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    (*core).node.stop_hosted_relay();
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_hosted_relay_port(core: *const NexusCore) -> u16 {
+    if core.is_null() {
+        return 0;
+    }
+    (*core).node.hosted_relay_port()
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nexus_relay_port(core: *const NexusCore) -> u16 {
     if core.is_null() {
         return 0;
