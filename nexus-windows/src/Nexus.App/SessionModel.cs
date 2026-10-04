@@ -306,11 +306,16 @@ public sealed class SessionModel : IDisposable
             var actual = client.HostRelay(port);
             HostedRelayPort = actual;
             var share = LanAddress.Select()?.ToString() ?? "this computer";
-            RelayAddress = $"127.0.0.1:{actual}";
+            RelayAddress = "";
             RelayStatus = $"Relay is listening on port {actual}. Other computers use {share}:{actual}.";
             File.WriteAllText(Path.Combine(dataDirectory, "relay-listen.txt"), actual.ToString());
-            File.WriteAllText(Path.Combine(dataDirectory, "relay.txt"), RelayAddress);
-            relayReady = true;
+            var savedRelay = Path.Combine(dataDirectory, "relay.txt");
+            if (File.Exists(savedRelay) && File.ReadAllText(savedRelay).Trim().StartsWith("127.0.0.1:", StringComparison.Ordinal))
+            {
+                File.Delete(savedRelay);
+            }
+
+            relayReady = false;
             Note(RelayStatus);
         }
         catch (NexusException exception)
@@ -340,6 +345,12 @@ public sealed class SessionModel : IDisposable
             if (File.Exists(listen))
             {
                 File.Delete(listen);
+            }
+
+            var savedRelay = Path.Combine(dataDirectory, "relay.txt");
+            if (File.Exists(savedRelay) && File.ReadAllText(savedRelay).Trim().StartsWith("127.0.0.1:", StringComparison.Ordinal))
+            {
+                File.Delete(savedRelay);
             }
 
             Note(RelayStatus);
@@ -392,9 +403,9 @@ public sealed class SessionModel : IDisposable
                 var actual = client.HostRelay(listenPort);
                 HostedRelayPort = actual;
                 var share = LanAddress.Select()?.ToString() ?? "this computer";
-                RelayAddress = $"127.0.0.1:{actual}";
+                RelayAddress = "";
                 RelayStatus = $"Relay is listening on port {actual}. Other computers use {share}:{actual}.";
-                relayReady = true;
+                relayReady = false;
             }
             catch (NexusException exception)
             {
@@ -407,7 +418,7 @@ public sealed class SessionModel : IDisposable
         var file = Path.Combine(dataDirectory, "relay.txt");
         var fromFile = File.Exists(file) ? File.ReadAllText(file) : null;
         var text = (fromEnv ?? fromFile)?.Trim() ?? "";
-        if (text.Length == 0 || client is null || text == RelayAddress)
+        if (text.Length == 0 || text.StartsWith("127.0.0.1:", StringComparison.Ordinal) || client is null || text == RelayAddress)
         {
             return;
         }

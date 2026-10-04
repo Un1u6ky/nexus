@@ -381,11 +381,14 @@ final class AppModel: ObservableObject {
             let actual = try client?.hostRelay(port) ?? 0
             hostedRelayPort = actual
             relayPortDraft = String(actual)
-            relayAddressDraft = "127.0.0.1:\(actual)"
+            relayAddressDraft = ""
             relayStatus = "Relay is listening on port \(actual). Other computers use \(primaryIPv4()):\(actual)."
-            relayReady = true
+            relayReady = false
             try? String(actual).write(to: dataDirectory.appendingPathComponent("relay-listen.txt"), atomically: true, encoding: .utf8)
-            try? relayAddressDraft.write(to: dataDirectory.appendingPathComponent("relay.txt"), atomically: true, encoding: .utf8)
+            let savedRelay = dataDirectory.appendingPathComponent("relay.txt")
+            if (try? String(contentsOf: savedRelay, encoding: .utf8))?.hasPrefix("127.0.0.1:") == true {
+                try? FileManager.default.removeItem(at: savedRelay)
+            }
         } catch {
             relayStatus = (error as? NexusError)?.userMessage ?? "The relay could not start."
         }
@@ -399,6 +402,10 @@ final class AppModel: ObservableObject {
             relayStatus = "Relay is off."
             relayReady = false
             try? FileManager.default.removeItem(at: dataDirectory.appendingPathComponent("relay-listen.txt"))
+            let savedRelay = dataDirectory.appendingPathComponent("relay.txt")
+            if (try? String(contentsOf: savedRelay, encoding: .utf8))?.hasPrefix("127.0.0.1:") == true {
+                try? FileManager.default.removeItem(at: savedRelay)
+            }
         } catch {
             relayStatus = (error as? NexusError)?.userMessage ?? "The relay could not stop."
         }
@@ -428,7 +435,7 @@ final class AppModel: ObservableObject {
         let fromEnv = ProcessInfo.processInfo.environment["NEXUS_RELAY"]
         let file = try? String(contentsOf: dataDirectory.appendingPathComponent("relay.txt"), encoding: .utf8)
         let text = (fromEnv ?? file)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !text.isEmpty, text != relayAddressDraft else { return }
+        guard !text.isEmpty, !text.hasPrefix("127.0.0.1:"), text != relayAddressDraft else { return }
         do {
             try client?.setRelay(text)
             relayAddressDraft = text
