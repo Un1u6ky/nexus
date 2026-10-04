@@ -136,6 +136,23 @@ impl TlsLink {
         }
     }
 
+    /// `Ok(None)` means the idle time passed and no complete frame arrived.
+    /// Bytes already read stay in the buffer, so a later read continues the same frame.
+    pub async fn read_frame_for(&mut self, idle: std::time::Duration) -> Result<Option<Frame>, TransportError> {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            if let Some(frame) = self.reader.next_frame()? {
+                return Ok(Some(frame));
+            }
+            match tokio::time::timeout(idle, self.read(&mut buf)).await {
+                Err(_) => return Ok(None),
+                Ok(Err(err)) => return Err(err),
+                Ok(Ok(0)) => return Err(TransportError::Io("connection closed".into())),
+                Ok(Ok(n)) => self.reader.push(&buf[..n]),
+            }
+        }
+    }
+
     async fn write_all(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
         match &mut self.role {
             Role::Client(stream) => stream.write_all(bytes).await.map_err(|e| TransportError::Io(e.to_string()))?,

@@ -6,11 +6,15 @@ struct ContentView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             sidebar
-        } detail: {
+                .frame(width: 300)
+                .frame(maxHeight: .infinity, alignment: .top)
+            Divider()
             detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { model.start() }
         .sheet(item: $model.pairingPrompt) { prompt in
             PairingSheet(prompt: prompt, allow: model.allowPairing, reject: model.rejectPairing)
@@ -47,17 +51,21 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .padding(12)
 
-            switch model.section {
-            case .nearby:
-                deviceList
-            case .trusted:
-                TrustedDevicesView(model: model)
-            case .log:
-                DebugLogView(model: model)
+            Group {
+                switch model.section {
+                case .nearby:
+                    deviceList
+                case .trusted:
+                    TrustedDevicesView(model: model)
+                case .log:
+                    DebugLogView(model: model)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             thisMac
         }
-        .navigationSplitViewColumnWidth(min: 240, ideal: 280)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var deviceList: some View {
@@ -75,7 +83,6 @@ struct ContentView: View {
                 }
             }
         }
-        .navigationTitle("Nexus")
     }
 
     private var thisMac: some View {
@@ -267,12 +274,13 @@ private struct TransferProgressView: View {
                     Text("· \(etaText(eta))")
                 }
                 Spacer()
-                if !snapshot.phase.isTerminal {
-                    Button("Cancel", action: cancel)
-                }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
+            if !snapshot.phase.isTerminal {
+                Button("Cancel", action: cancel)
+                    .buttonStyle(.bordered)
+            }
         }
         .padding(16)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
@@ -383,15 +391,22 @@ struct DebugLogView: View {
             .padding(.horizontal, 12)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        if model.logs.isEmpty {
+                            Text("Events from discovery, pairing, and transfers show up here.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
                         ForEach(Array(model.logs.enumerated()), id: \.offset) { index, line in
                             Text(line)
                                 .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .id(index)
                         }
                     }
                     .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
                 }
                 .onChange(of: model.logs.count) { _, _ in
                     if let last = model.logs.indices.last {

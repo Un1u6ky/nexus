@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     @Published var incomingOffer: IncomingOffer?
     @Published var trusted: [TrustedDeviceRecord] = []
     @Published var logs: [String] = []
+    private var stoppedTransfers: Set<UUID> = []
+    private var loggedProgress: [UUID: Date] = [:]
     @Published var startupError: String?
     @Published var statusMessage: String?
     @Published var verboseLogs = false
@@ -70,6 +72,11 @@ final class AppModel: ObservableObject {
                     self?.apply(event)
                 }
             }
+            AppLog.shared.onAppend = { [weak self] line in
+                Task { @MainActor in
+                    self?.record(line)
+                }
+            }
             try client.start()
             self.client = client
             let identity = try client.identity()
@@ -117,6 +124,7 @@ final class AppModel: ObservableObject {
                     await MainActor.run { self.refresh() }
                 } catch {
                     let message = (error as? NexusError)?.userMessage ?? "The file could not be sent."
+                    if message == "cancelled" { return }
                     await MainActor.run { self.statusMessage = message }
                 }
             }
@@ -124,12 +132,14 @@ final class AppModel: ObservableObject {
     }
 
     func cancel(_ transferId: UUID) {
+        stoppedTransfers.insert(transferId)
         client?.cancelTransfer(transferId)
-        if var snapshot = transfers[transferId] {
-            snapshot.phase = .cancelled
-            snapshot.statusText = "Cancelled"
-            transfers[transferId] = snapshot
+        if incomingOffer?.transferId == transferId {
+            incomingOffer = nil
+            try? client?.decideTransfer(id: transferId, accept: false)
         }
+        update(transferId, phase: .cancelled, status: "Cancelled")
+        record("[TRANSFER] cancelled")
     }
 
     func allowPairing() {
@@ -224,13 +234,25 @@ final class AppModel: ObservableObject {
 
     private func apply(_ event: NexusEventModel) {
         switch event {
-        case .deviceFound, .deviceLost, .pairingCompleted, .trustChanged:
+        case .deviceFound(_, let name, let platform):
+            record("[DISCOVERY] \(name) · \(platform)")
+            refresh()
+        case .deviceLost(let id):
+            record("[DISCOVERY] \(peerNames[id] ?? "A device") left")
+            refresh()
+        case .pairingCompleted(let id):
+            record("[PAIRING] \(peerNames[id] ?? "Device") connected")
+            refresh()
+        case .trustChanged(let id, let state):
+            record("[PAIRING] \(peerNames[id] ?? "Device") is \(state)")
             refresh()
         case .pairingRequested(let id, let name, let platform, let fingerprint):
+            record("[PAIRING] \(name) wants to connect")
             pairingPrompt = PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint)
         case .transferRequested(let peer, let transfer, let fileName, let bytes):
             fileNames[transfer] = fileName
             peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? "Device"
+            record("[TRANSFER] incoming \(fileName)")
             incomingOffer = IncomingOffer(
                 transferId: transfer,
                 peerName: peerNames[peer] ?? "Device",
@@ -239,6 +261,9 @@ final class AppModel: ObservableObject {
             )
             transfers[transfer] = snapshot(id: transfer, peer: peerNames[peer] ?? "", file: fileName, done: 0, total: bytes, speed: 0, eta: nil, phase: .waitingForAcceptance, status: "Waiting", direction: .incoming)
         case .transferProgress(let progress):
+            if stoppedTransfers.contains(progress.id) || transfers[progress.id]?.phase.isTerminal == true {
+                return
+            }
             let existing = transfers[progress.id]
             let file: String
             if !progress.fileName.isEmpty {
@@ -266,20 +291,49 @@ final class AppModel: ObservableObject {
                 status: direction == .incoming ? "Receiving" : "Sending",
                 direction: direction
             )
+            let now = Date()
+            let interval = verboseLogs ? 1.0 : 5.0
+            if loggedProgress[progress.id].map({ now.timeIntervalSince($0) >= interval }) ?? true {
+                loggedProgress[progress.id] = now
+                let verb = direction == .incoming ? "Receiving" : "Sending"
+                record("[TRANSFER] \(verb) \(file) · \(ByteFormat.format(Int64(progress.bytesDone))) / \(ByteFormat.format(Int64(progress.bytesTotal)))")
+            }
         case .transferCompleted(let id, _):
+            if stoppedTransfers.contains(id) { return }
+            record("[TRANSFER] completed \(fileNames[id] ?? "file")")
             update(id, phase: .completed, status: "Completed")
             refresh()
         case .transferFailed(let id, let message):
+            if stoppedTransfers.contains(id) {
+                update(id, phase: .cancelled, status: "Cancelled")
+                return
+            }
+            record("[ERROR] \(message)")
             update(id, phase: .failed, status: message)
             statusMessage = message
         case .transferCancelled(let id):
+            stoppedTransfers.insert(id)
+            record("[TRANSFER] cancelled \(fileNames[id] ?? "file")")
             update(id, phase: .cancelled, status: "Cancelled")
         case .error(let message):
             if !message.isEmpty {
-                logs.append(message)
+                record("[ERROR] \(message)")
             }
         case .other:
             break
+        }
+    }
+
+    private static let logClock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    private func record(_ line: String) {
+        logs.append("\(Self.logClock.string(from: Date()))  \(line)")
+        if logs.count > 400 {
+            logs.removeFirst(logs.count - 400)
         }
     }
 

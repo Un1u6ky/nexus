@@ -129,14 +129,17 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     remember(&shared, &peer, "incoming", 0);
     retain(&shared, peer.info.device_id);
     loop {
-        match recv(&mut link).await {
+        match recv_idle(&mut link).await {
             Ok(message) => {
                 if handle_server_message(&mut link, &shared, &peer, message).await.is_err() {
                     break;
                 }
             }
             Err(err) => {
-                (shared.emit)(NexusEvent::Error { message: err.to_string() });
+                let text = err.to_string();
+                if text != "timeout" && !text.contains("connection closed") {
+                    (shared.emit)(NexusEvent::Error { message: text });
+                }
                 break;
             }
         }
@@ -536,6 +539,9 @@ async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pat
         if stop_requested(shared, transfer_id) {
             return cancel_send(link, shared, transfer_id, &seal).await;
         }
+        if peer_cancelled(link, shared, transfer_id).await? {
+            return Err(NexusError::Cancelled);
+        }
         let mut file = File::open(&item.path).map_err(|e| NexusError::Io(e.to_string()))?;
         let mut offset = 0u64;
         let mut buf = vec![0u8; CHUNK];
@@ -545,6 +551,9 @@ async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pat
             }
             if stop_requested(shared, transfer_id) {
                 return cancel_send(link, shared, transfer_id, &seal).await;
+            }
+            if peer_cancelled(link, shared, transfer_id).await? {
+                return Err(NexusError::Cancelled);
             }
             let n = file.read(&mut buf).map_err(|e| NexusError::Io(e.to_string()))?;
             if n == 0 {
@@ -591,9 +600,27 @@ fn stop_requested(shared: &Shared, id: Uuid) -> bool {
     shared.cancel.load(Ordering::Relaxed) || shared.cancelled.lock().expect("cancelled").contains(&id)
 }
 
-async fn cancel_send(link: &mut TlsLink, shared: &Shared, transfer_id: Uuid, seal: &str) -> Result<String, NexusError> {
-    send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: seal.into() })).await?;
-    let _ = recv(link).await;
+async fn peer_cancelled(link: &mut TlsLink, shared: &Shared, transfer_id: Uuid) -> Result<bool, NexusError> {
+    match recv_for(link, Duration::from_millis(0)).await? {
+        Some(ProtocolMessage::FileTransferCancel(_)) => {
+            (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
+            Ok(true)
+        }
+        Some(_) => Err(NexusError::Protocol("unexpected transfer frame".into())),
+        None => Ok(false),
+    }
+}
+
+async fn cancel_send(link: &mut TlsLink, shared: &Shared, transfer_id: Uuid, _seal: &str) -> Result<String, NexusError> {
+    let _ = send_msg(
+        link,
+        ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
+            transfer_id,
+            sha256: String::new(),
+        }),
+    )
+    .await;
+    let _ = recv_for(link, Duration::from_millis(400)).await;
     (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
     Err(NexusError::Cancelled)
 }
@@ -632,15 +659,37 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
         bytes: request.total_bytes,
     });
     let accept = if shared.auto_accept_files {
-        true
+        !stop_requested(shared, request.transfer_id)
     } else {
         let (tx, rx) = oneshot::channel();
         shared.file_wait.lock().expect("files").insert(request.transfer_id, tx);
-        match tokio::time::timeout(Duration::from_secs(120), rx).await {
-            Ok(Ok(value)) => value,
-            _ => false,
+        let mut rx = rx;
+        let started = std::time::Instant::now();
+        loop {
+            if stop_requested(shared, request.transfer_id) {
+                break false;
+            }
+            if started.elapsed() > Duration::from_secs(120) {
+                break false;
+            }
+            tokio::select! {
+                result = &mut rx => break result.unwrap_or(false),
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+            }
         }
     };
+    if stop_requested(shared, request.transfer_id) {
+        let _ = send_msg(
+            link,
+            ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
+                transfer_id: request.transfer_id,
+                sha256: String::new(),
+            }),
+        )
+        .await;
+        (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
+        return Err(NexusError::Cancelled);
+    }
     if !accept {
         send_msg(
             link,
@@ -680,8 +729,33 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
         partials.push(Some(partial));
     }
     let outcome = async {
+        let mut quiet = std::time::Instant::now();
         loop {
-            match recv(link).await? {
+            if stop_requested(shared, request.transfer_id) {
+                let _ = send_msg(
+                    link,
+                    ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
+                        transfer_id: request.transfer_id,
+                        sha256: String::new(),
+                    }),
+                )
+                .await;
+                (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
+                return Err(NexusError::Cancelled);
+            }
+            let incoming = match recv_for(link, Duration::from_millis(200)).await? {
+                Some(message) => {
+                    quiet = std::time::Instant::now();
+                    message
+                }
+                None => {
+                    if quiet.elapsed() > Duration::from_secs(30) {
+                        return Err(NexusError::Timeout);
+                    }
+                    continue;
+                }
+            };
+            match incoming {
                 ProtocolMessage::FileChunk(chunk) => {
                     let writer = writers
                         .get_mut(chunk.file_index as usize)
@@ -780,6 +854,13 @@ async fn send_msg(link: &mut TlsLink, message: ProtocolMessage) -> Result<(), Ne
 async fn recv(link: &mut TlsLink) -> Result<ProtocolMessage, NexusError> {
     let frame = read_frame(link).await.map_err(|e| NexusError::Io(e.to_string()))?;
     decode_message(&frame).map_err(|e| NexusError::Protocol(e.to_string()))
+}
+
+async fn recv_for(link: &mut TlsLink, idle: Duration) -> Result<Option<ProtocolMessage>, NexusError> {
+    match link.read_frame_for(idle).await.map_err(|e| NexusError::Io(e.to_string()))? {
+        Some(frame) => decode_message(&frame).map(Some).map_err(|e| NexusError::Protocol(e.to_string())),
+        None => Ok(None),
+    }
 }
 
 async fn recv_idle(link: &mut TlsLink) -> Result<ProtocolMessage, NexusError> {

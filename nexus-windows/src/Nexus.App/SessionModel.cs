@@ -33,6 +33,7 @@ public sealed class SessionModel : IDisposable
     public string NetworkStatus { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
     readonly HashSet<Guid> cancelRequested = new();
+    readonly HashSet<Guid> loggedTransfer = new();
     readonly Dictionary<Guid, TransferSnapshot> transfers = new();
     long lastProgressUi;
     public TransferSnapshot? ActiveTransfer => transfers.Values.FirstOrDefault(item => !item.Phase.IsTerminal()) ?? transfers.Values.LastOrDefault();
@@ -192,7 +193,12 @@ public sealed class SessionModel : IDisposable
         }
         catch (Exception exception)
         {
-            var message = exception is NexusException nexus ? nexus.UserMessage : "The file could not be sent.";
+            if (exception is NexusException nexus && nexus.UserMessage.Equals("cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var message = exception is NexusException failed ? failed.UserMessage : "The file could not be sent.";
             dispatcher.TryEnqueue(() =>
             {
                 StatusMessage = message;
@@ -288,7 +294,24 @@ public sealed class SessionModel : IDisposable
     {
         switch (ev)
         {
+            case NexusEvent.DeviceFound found:
+                Note($"[DISCOVERY] {found.Name} · {found.Platform}");
+                dispatcher.TryEnqueue(Refresh);
+                break;
+            case NexusEvent.DeviceLost:
+                Note("[DISCOVERY] a device left");
+                dispatcher.TryEnqueue(Refresh);
+                break;
+            case NexusEvent.PairingCompleted:
+                Note("[PAIRING] connected");
+                dispatcher.TryEnqueue(Refresh);
+                break;
+            case NexusEvent.TrustChanged trust:
+                Note($"[PAIRING] trust {trust.State}");
+                dispatcher.TryEnqueue(Refresh);
+                break;
             case NexusEvent.PairingRequested pairing:
+                Note($"[PAIRING] {pairing.Name} wants to connect");
                 var accepted = AskPairingAsync(new PairingPrompt
                 {
                     DeviceId = pairing.Id,
@@ -309,6 +332,7 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.TransferRequested incoming:
                 Remember(incoming.TransferId, incoming.FileName);
+                Note($"[TRANSFER] incoming {incoming.FileName}");
                 dispatcher.TryEnqueue(() =>
                 {
                     transfers[incoming.TransferId] = Snapshot(incoming.TransferId, incoming.FileName, 0, (long)incoming.Bytes, 0, null, TransferPhase.WaitingForAcceptance, "Waiting", TransferDirection.Incoming);
@@ -343,6 +367,10 @@ public sealed class SessionModel : IDisposable
                 }
 
                 var file = NameFor(progress.Transfer.Id, progress.Transfer.FileName);
+                if (loggedTransfer.Add(progress.Transfer.Id))
+                {
+                    Note($"[TRANSFER] {file}");
+                }
                 dispatcher.TryEnqueue(() =>
                 {
                     if (cancelRequested.Contains(progress.Transfer.Id))
@@ -372,12 +400,21 @@ public sealed class SessionModel : IDisposable
                 });
                 break;
             case NexusEvent.Completed completed:
+                Note("[TRANSFER] completed");
                 dispatcher.TryEnqueue(() => Finish(completed.TransferId, TransferPhase.Completed, "Completed"));
                 break;
             case NexusEvent.Failed failed:
+                if (cancelRequested.Contains(failed.TransferId))
+                {
+                    dispatcher.TryEnqueue(() => Finish(failed.TransferId, TransferPhase.Cancelled, "Cancelled"));
+                    break;
+                }
+
+                Note($"[ERROR] {failed.Message}");
                 dispatcher.TryEnqueue(() => Finish(failed.TransferId, TransferPhase.Failed, failed.Message));
                 break;
             case NexusEvent.Cancelled cancelled:
+                Note("[TRANSFER] cancelled");
                 dispatcher.TryEnqueue(() => Finish(cancelled.TransferId, TransferPhase.Cancelled, "Cancelled"));
                 break;
             case NexusEvent.Error error when error.Message.Length > 0:

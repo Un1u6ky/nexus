@@ -952,6 +952,29 @@ mod tests {
     }
 
     #[test]
+    fn receiver_cancel_stops_the_transfer() {
+        let server = temp_node("recv-cancel", true);
+        let port = server.start().unwrap();
+        let client = temp_node("send-cancel", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("blob.bin");
+        std::fs::write(&file, vec![9u8; 256 * 1024]).unwrap();
+        let cancelled = Arc::clone(&server.inner.cancelled);
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::TransferProgress { transfer_id, bytes_done, .. } = event {
+                if bytes_done > 0 {
+                    cancelled.lock().expect("cancelled").insert(transfer_id);
+                }
+            }
+        })));
+        assert!(client.send_file(id, &file).is_err());
+        let left = std::fs::read_dir(&server.inner.config.save_dir).map(|rd| rd.count()).unwrap_or(0);
+        assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
     fn dropped_link_deletes_the_partial() {
         let server = temp_node("drop-s", true);
         let port = server.start().unwrap();
