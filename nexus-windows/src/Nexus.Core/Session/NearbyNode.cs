@@ -12,6 +12,8 @@ using Nexus.Transport;
 
 namespace Nexus.Session;
 
+// Deprecated. The WinUI app and the CLI talk to Nexus Core over NXS1.
+// This type stays so the older protocol tests still compile. Do not call it from the app.
 public sealed class NearbyNode : IAsyncDisposable
 {
     private readonly IdentityStore store;

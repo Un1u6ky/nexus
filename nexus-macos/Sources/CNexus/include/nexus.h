@@ -77,6 +77,7 @@ typedef struct NexusPeer {
     char *capabilities;
     int32_t trust;
     int32_t online;
+    int32_t bluetooth;
 } NexusPeer;
 
 typedef struct NexusPeerList {
@@ -92,6 +93,7 @@ NexusCore *nexus_core_create(
     int auto_accept_files,
     int loopback_only);
 void nexus_core_destroy(NexusCore *core);
+NexusResult nexus_set_listen_port(NexusCore *core, uint16_t port);
 NexusResult nexus_core_start(NexusCore *core, uint16_t *out_port);
 NexusResult nexus_core_stop(NexusCore *core);
 uint16_t nexus_core_listening_port(const NexusCore *core);
@@ -115,6 +117,9 @@ void nexus_peer_list_free(NexusPeerList list);
 NexusResult nexus_decide_transfer(NexusCore *core, const NexusUuid *transfer, int accept);
 NexusResult nexus_rename(NexusCore *core, const char *name);
 NexusResult nexus_set_save_dir(NexusCore *core, const char *path);
+NexusResult nexus_set_relay(NexusCore *core, const char *addr);
+NexusResult nexus_note_nearby(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint);
+NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, NexusUuid *out_id);
 
 #ifdef __cplusplus
 }

@@ -10,7 +10,7 @@ Implemented только у передачи файлов и у сессии, о
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Сессия, pairing, trust | Implemented | — | — | TCP + TLS | да | да | future | future | future |
 | Обнаружение LAN | Implemented | — | local-network | mDNS `_nexus._tcp` | да | да | future | future | future |
-| Обнаружение BLE | Unsupported | — | bluetooth | платформа | future | future | future | future | future |
+| Обнаружение BLE | PlatformSpecific | — | bluetooth | радио платформы, список в ядре | да | да | future | future | future |
 | File transfer | Implemented | file-transfer | filesystem.read | TCP + TLS | да | да | future | future | future |
 | Clipboard sync | Stub | clipboard | clipboard.read | — | future | future | future | future | future |
 | Activity handoff | Stub | handoff | user-activity | — | future | future | future | future | future |
@@ -32,6 +32,6 @@ Implemented только у передачи файлов и у сессии, о
 | Device control | Stub | device-control | device-admin | — | future | future | future | future | future |
 | Presence | Stub | presence | local-network | — | future | future | future | future | future |
 
-Транспорты `Bluetooth`, `P2P` и `Relay` реализуют общий trait и возвращают `Unsupported`. В протоколе нет пароля Wi-Fi, обхода системной аутентификации, облака, STUN/TURN и видеокодека.
+Транспорты `Bluetooth`, `P2P` и trait `Relay` по-прежнему возвращают `Unsupported`: по Bluetooth байты файла не идут. Если у устройства нет LAN-адреса, ядро склеивает два TCP-сокета через `nexus relay`. Внутри сокета остаётся TLS 1.3 и NXS1, реле файл не читает. Это не STUN/TURN и не облачный аккаунт. В протоколе нет пароля Wi-Fi, обхода системной аутентификации и видеокодека.
 
 Состояния заглушки: `Idle` → вызов → `Failed` и ошибка `NotImplemented` или `Unsupported`. Состояния передачи файла: `Pending`, `Connecting`, `Transferring`, `Completed`, `Cancelled`, `Failed`.

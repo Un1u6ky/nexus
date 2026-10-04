@@ -34,6 +34,7 @@ public sealed partial class MainWindow : Window
         }
 
         model = new SessionModel(DispatcherQueue);
+        Closed += (_, _) => model.Dispose();
         model.Changed += Render;
         model.PromptAsync = ShowPairingAsync;
         model.IncomingAsync = ShowIncomingAsync;

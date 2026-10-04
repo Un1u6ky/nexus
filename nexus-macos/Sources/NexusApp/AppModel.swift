@@ -32,6 +32,8 @@ final class AppModel: ObservableObject {
     @Published var dropTargeted = false
 
     private var client: NexusClient?
+    private var radio: BluetoothNearby?
+    private var relayReady = false
     private var pollTimer: Timer?
     private var fileNames: [UUID: String] = [:]
     private var pendingFileNames: [String] = []
@@ -75,6 +77,13 @@ final class AppModel: ObservableObject {
             if nameDraft.isEmpty {
                 nameDraft = deviceName
             }
+            applyRelay(dataDirectory)
+            let radio = BluetoothNearby()
+            radio.onNearby = { [weak client] id, name, platform in
+                try? client?.noteNearby(id: id, name: name, platform: platform, fingerprint: "")
+            }
+            radio.start(id: identity.id, name: identity.name)
+            self.radio = radio
             refresh()
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in
@@ -88,13 +97,14 @@ final class AppModel: ObservableObject {
 
     func send(urls: [URL]) {
         guard let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }) else { return }
-        guard device.canSendFiles, let host = device.lanService?.host, let port = device.lanService?.port else { return }
+        guard device.canSendFiles else { return }
         statusMessage = nil
         let client = client
+        let deviceId = device.deviceId
         Task.detached {
             do {
                 guard let client else { return }
-                let peer = try client.connect(host: host, port: port)
+                let peer = try client.connectDevice(deviceId)
                 for url in urls {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -169,6 +179,7 @@ final class AppModel: ObservableObject {
             try client?.rename(trimmed)
             deviceName = trimmed
             nameDraft = trimmed
+            radio?.rename(trimmed)
         } catch {
             statusMessage = (error as? NexusError)?.userMessage ?? "The name could not be saved."
         }
@@ -293,18 +304,39 @@ final class AppModel: ObservableObject {
         )
     }
 
+    private func applyRelay(_ dataDirectory: URL) {
+        let fromEnv = ProcessInfo.processInfo.environment["NEXUS_RELAY"]
+        let file = try? String(contentsOf: dataDirectory.appendingPathComponent("relay.txt"), encoding: .utf8)
+        let text = (fromEnv ?? file)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else { return }
+        do {
+            try client?.setRelay(text)
+            relayReady = true
+        } catch {
+            statusMessage = (error as? NexusError)?.userMessage ?? "The relay address could not be used."
+        }
+    }
+
     private func nearbyDevice(_ device: NexusDevice) -> NearbyDevice {
-        NearbyDevice(
+        var transports = Set<TransportKind>()
+        if !device.host.isEmpty, device.port != 0 {
+            transports.insert(.localNetwork)
+        }
+        if device.bluetooth {
+            transports.insert(.bluetooth)
+        }
+        return NearbyDevice(
             deviceId: device.id,
             deviceName: device.name,
             platform: DevicePlatform(rawValue: device.platform) ?? .macos,
             protocolVersion: 1,
             publicKeyX963: Data(device.fingerprint.utf8),
             capabilities: device.capabilities.map { Capability(rawValue: $0) },
-            transports: device.host.isEmpty ? [] : [.localNetwork],
+            transports: transports,
             lanService: device.host.isEmpty ? nil : LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port),
             trust: TrustState(rawValue: device.trust.rawValue) ?? .unknown,
-            online: device.online
+            online: device.online,
+            tunnelReady: relayReady
         )
     }
 }

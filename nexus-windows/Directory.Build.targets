@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <NexusNativeDir Condition="Exists('$(MSBuildThisFileDirectory)native\nexus_ffi.dll')">$(MSBuildThisFileDirectory)native\</NexusNativeDir>
+    <NexusNativeDir Condition="'$(NexusNativeDir)' == '' AND Exists('$(MSBuildThisFileDirectory)..\target\x86_64-pc-windows-msvc\release\nexus_ffi.dll')">$(MSBuildThisFileDirectory)..\target\x86_64-pc-windows-msvc\release\</NexusNativeDir>
+    <NexusNativeDir Condition="'$(NexusNativeDir)' == ''">$(MSBuildThisFileDirectory)..\target\x86_64-pc-windows-gnu\release\</NexusNativeDir>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(NexusNativeDir)nexus_ffi.dll')">
+    <Content Include="$(NexusNativeDir)nexus_ffi.dll" Link="nexus_ffi.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

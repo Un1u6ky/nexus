@@ -1,3 +1,4 @@
+using System.Linq;
 using Nexus.Pairing;
 using Nexus.Protocol;
 
@@ -25,6 +26,8 @@ public sealed class NearbyDevice
     public int? Rssi { get; init; }
     public required TrustState Trust { get; init; }
     public required DateTimeOffset LastSeen { get; init; }
+    public bool Online { get; init; } = true;
+    public bool TunnelReady { get; init; }
 
     public string Summary
     {
@@ -51,16 +54,36 @@ public sealed class NearbyDevice
                 parts.Add("Blocked");
             }
 
+            if (Capabilities.Count > 0)
+            {
+                parts.Add(string.Join(", ", Capabilities.Select(item => item.RawValue)));
+            }
+
+            parts.Add(Online ? "Online" : "Offline");
+            parts.Add(DeviceId.ToString());
             return string.Join(" · ", parts);
         }
     }
 
-    public bool CanSendFiles =>
-        Transports.Contains(TransportKind.LocalNetwork)
-        && Lan?.Host is not null
-        && Lan.Port is > 0
-        && Trust != TrustState.Blocked
-        && PublicKeyX963.Length == 65;
+    public bool CanSendFiles
+    {
+        get
+        {
+            if (Trust == TrustState.Blocked || !Online)
+            {
+                return false;
+            }
+
+            if (!Capabilities.Contains(Capability.FileTransfer))
+            {
+                return false;
+            }
+
+            var lan = Transports.Contains(TransportKind.LocalNetwork) && Lan?.Host is not null && Lan.Port is > 0;
+            var tunnel = Transports.Contains(TransportKind.Bluetooth) && TunnelReady;
+            return lan || tunnel;
+        }
+    }
 }
 
 public sealed class DiscoveredPeer

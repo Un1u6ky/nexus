@@ -28,6 +28,7 @@ pub struct NodeConfig {
     pub auto_accept_files: bool,
     pub loopback_only: bool,
     pub listen_port: u16,
+    pub relay: Option<String>,
 }
 
 impl NodeConfig {
@@ -42,6 +43,7 @@ impl NodeConfig {
             auto_accept_files: false,
             loopback_only: true,
             listen_port: 0,
+            relay: None,
         }
     }
 }
@@ -56,6 +58,14 @@ pub struct PeerInfo {
     pub common: Vec<String>,
     pub host: String,
     pub port: u16,
+    pub bluetooth: bool,
+}
+
+struct NearbySight {
+    name: String,
+    platform: String,
+    fingerprint: String,
+    seen: Instant,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +91,7 @@ struct Inner {
     pairing_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
     file_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
     port: AtomicU16,
+    listen_port: AtomicU16,
     auto_pair: AtomicBool,
     auto_files: AtomicBool,
     cancel: Arc<AtomicBool>,
@@ -92,6 +103,9 @@ struct Inner {
     transport: Mutex<Option<Arc<tokio::sync::Mutex<TlsTransport>>>>,
     discovery: Mutex<Option<LocalNetworkDiscovery>>,
     accept: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    relay: Mutex<Option<SocketAddr>>,
+    relay_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    nearby: Mutex<HashMap<Uuid, NearbySight>>,
 }
 
 impl Inner {
@@ -133,6 +147,10 @@ pub struct NexusNode {
 impl NexusNode {
     pub fn open(config: NodeConfig) -> Result<Self, NexusError> {
         let identity = Arc::new(IdentityStore::load_or_create(&config.data_dir, &config.device_name)?);
+        let relay = match config.relay.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+            Some(text) => Some(text.parse().map_err(|_: std::net::AddrParseError| NexusError::InvalidArgument("bad relay address".into()))?),
+            None => None,
+        };
         let trust_path = config.data_dir.join("trust.json");
         let trust = TrustStore::load(&trust_path)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -155,6 +173,7 @@ impl NexusNode {
                 pairing_wait: Arc::new(Mutex::new(HashMap::new())),
                 file_wait: Arc::new(Mutex::new(HashMap::new())),
                 port: AtomicU16::new(0),
+                listen_port: AtomicU16::new(config.listen_port),
                 auto_pair: AtomicBool::new(config.auto_accept_pairing),
                 auto_files: AtomicBool::new(config.auto_accept_files),
                 cancel: Arc::new(AtomicBool::new(false)),
@@ -163,6 +182,9 @@ impl NexusNode {
                 transport: Mutex::new(None),
                 discovery: Mutex::new(None),
                 accept: Mutex::new(None),
+                relay: Mutex::new(relay),
+                relay_task: Mutex::new(None),
+                nearby: Mutex::new(HashMap::new()),
                 config,
             }),
         })
@@ -173,7 +195,7 @@ impl NexusNode {
             return Ok(self.inner.port.load(Ordering::Relaxed));
         }
         let host = if self.inner.config.loopback_only { "127.0.0.1" } else { "0.0.0.0" };
-        let addr: SocketAddr = format!("{host}:{}", self.inner.config.listen_port)
+        let addr: SocketAddr = format!("{host}:{}", self.inner.listen_port.load(Ordering::Relaxed))
             .parse()
             .map_err(|e: std::net::AddrParseError| NexusError::InvalidArgument(e.to_string()))?;
         let material = material_of(&self.inner.identity);
@@ -224,6 +246,7 @@ impl NexusNode {
                 .map_err(|e| NexusError::Io(e.to_string()))?;
             *self.inner.discovery.lock().expect("discovery") = Some(discovery);
         }
+        self.spawn_relay();
         Ok(port)
     }
 
@@ -240,6 +263,11 @@ impl NexusNode {
         if let Some(mut discovery) = self.inner.discovery.lock().expect("discovery").take() {
             let _ = discovery.stop();
         }
+        self.stop_relay();
+    }
+
+    pub fn set_listen_port(&self, port: u16) {
+        self.inner.listen_port.store(port, Ordering::Relaxed);
     }
 
     pub fn listening_port(&self) -> u16 {
@@ -264,6 +292,109 @@ impl NexusNode {
             inner.links.lock().expect("links").insert(id, cmd_tx);
             Ok(id)
         })
+    }
+
+    pub fn connect_device(&self, id: Uuid) -> Result<Uuid, NexusError> {
+        if let Some(peer) = self.discover()?.into_iter().find(|peer| peer.device_id == id) {
+            if !peer.host.is_empty() && peer.port != 0 {
+                return self.connect(&peer.host, peer.port);
+            }
+        }
+        let addr = self
+            .inner
+            .relay
+            .lock()
+            .expect("relay")
+            .ok_or_else(|| NexusError::InvalidArgument("A relay address is required to reach this device.".into()))?;
+        let material = material_of(&self.inner.identity);
+        let inner = Arc::clone(&self.inner);
+        self.runtime.block_on(async move {
+            let stream = crate::relay::dial(addr, id).await.map_err(|e| NexusError::Io(e))?;
+            let transport = TlsTransport::new(material);
+            let (link, fp) = transport.connect_stream(stream).await.map_err(|e| NexusError::Io(e.to_string()))?;
+            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+            let (ready_tx, ready_rx) = oneshot::channel();
+            let shared = inner.shared();
+            tokio::spawn(session::client_session(link, fp, shared, cmd_rx, String::new(), 0, ready_tx));
+            let id = ready_rx.await.map_err(|_| NexusError::Io("session ended".into()))??;
+            inner.links.lock().expect("links").insert(id, cmd_tx);
+            Ok(id)
+        })
+    }
+
+    pub fn set_relay(&self, addr: &str) -> Result<(), NexusError> {
+        let trimmed = addr.trim();
+        if trimmed.is_empty() {
+            self.stop_relay();
+            *self.inner.relay.lock().expect("relay") = None;
+            return Ok(());
+        }
+        let parsed: SocketAddr = trimmed
+            .parse()
+            .map_err(|_: std::net::AddrParseError| NexusError::InvalidArgument("bad relay address".into()))?;
+        *self.inner.relay.lock().expect("relay") = Some(parsed);
+        if self.inner.port.load(Ordering::Relaxed) != 0 {
+            self.spawn_relay();
+        }
+        Ok(())
+    }
+
+    pub fn note_nearby(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str) {
+        if id == self.inner.identity.device_id {
+            return;
+        }
+        self.inner.nearby.lock().expect("nearby").insert(
+            id,
+            NearbySight {
+                name: name.to_string(),
+                platform: platform.to_string(),
+                fingerprint: fingerprint.to_string(),
+                seen: Instant::now(),
+            },
+        );
+    }
+
+    pub fn serve_relay(addr: SocketAddr) -> Result<(), NexusError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| NexusError::Io(e.to_string()))?;
+        runtime
+            .block_on(crate::relay::listen(addr, Arc::new(AtomicBool::new(false))))
+            .map_err(NexusError::Io)
+    }
+
+    fn spawn_relay(&self) {
+        let Some(addr) = *self.inner.relay.lock().expect("relay") else {
+            return;
+        };
+        self.stop_relay();
+        let id = self.inner.identity.device_id;
+        let inner = Arc::clone(&self.inner);
+        let handle = self.runtime.spawn(async move {
+            loop {
+                match crate::relay::register(addr, id).await {
+                    Ok(stream) => {
+                        let transport = TlsTransport::new(material_of(&inner.identity));
+                        match transport.accept_stream(stream).await {
+                            Ok((link, fp)) => {
+                                let shared = inner.shared();
+                                session::server_session(link, fp, shared).await;
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_millis(400)).await,
+                }
+            }
+        });
+        *self.inner.relay_task.lock().expect("relay task") = Some(handle);
+    }
+
+    fn stop_relay(&self) {
+        if let Some(handle) = self.inner.relay_task.lock().expect("relay task").take() {
+            handle.abort();
+        }
     }
 
     pub fn send_file(&self, peer: Uuid, path: &Path) -> Result<String, NexusError> {
@@ -451,7 +582,11 @@ impl NexusNode {
         if let Some(discovery) = self.inner.discovery.lock().expect("discovery").as_mut() {
             let peers = discovery.poll().map_err(|e| NexusError::Io(e.to_string()))?;
             for peer in peers {
-                if found.iter().any(|item| item.device_id == peer.device_id) {
+                if let Some(existing) = found.iter_mut().find(|item| item.device_id == peer.device_id) {
+                    if existing.host.is_empty() && !peer.host.is_empty() {
+                        existing.host = peer.host;
+                        existing.port = peer.port;
+                    }
                     continue;
                 }
                 found.push(PeerInfo {
@@ -463,8 +598,42 @@ impl NexusNode {
                     common: Vec::new(),
                     host: peer.host,
                     port: peer.port,
+                    bluetooth: false,
                 });
             }
+        }
+        let now = Instant::now();
+        let sights: Vec<_> = self
+            .inner
+            .nearby
+            .lock()
+            .expect("nearby")
+            .iter()
+            .filter(|(_, sight)| now.duration_since(sight.seen) < Duration::from_secs(12))
+            .map(|(id, sight)| (*id, sight.name.clone(), sight.platform.clone(), sight.fingerprint.clone()))
+            .collect();
+        for (id, name, platform, fingerprint) in sights {
+            if id == myself {
+                continue;
+            }
+            if let Some(existing) = found.iter_mut().find(|item| item.device_id == id) {
+                existing.bluetooth = true;
+                if existing.name.is_empty() {
+                    existing.name = name;
+                }
+                continue;
+            }
+            found.push(PeerInfo {
+                device_id: id,
+                name,
+                platform,
+                fingerprint,
+                capabilities: vec!["file-transfer".into()],
+                common: Vec::new(),
+                host: String::new(),
+                port: 0,
+                bluetooth: true,
+            });
         }
         found.retain(|peer| peer.device_id != myself);
         Ok(found)
@@ -629,6 +798,37 @@ mod tests {
         let server = handle.join().unwrap();
         assert!(server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
         let _ = client_id;
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn relay_carries_a_file_without_a_lan_address() {
+        let bound = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay_addr = bound.local_addr().unwrap();
+        drop(bound);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_thread = Arc::clone(&stop);
+        let relay = thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(crate::relay::listen(relay_addr, stop_thread)).unwrap();
+        });
+        thread::sleep(Duration::from_millis(50));
+        let server = temp_node("relay-s", true);
+        server.set_relay(&relay_addr.to_string()).unwrap();
+        server.start().unwrap();
+        let client = temp_node("relay-c", true);
+        client.set_relay(&relay_addr.to_string()).unwrap();
+        client.note_nearby(server.identity().device_id, "relay-s", "test", "");
+        let seen = client.discover().unwrap();
+        assert!(seen.iter().any(|peer| peer.device_id == server.identity().device_id && peer.bluetooth && peer.host.is_empty()));
+        let id = client.connect_device(server.identity().device_id).unwrap();
+        let file = client.inner.config.data_dir.join("via.txt");
+        std::fs::write(&file, b"through-relay").unwrap();
+        client.send_file(id, &file).unwrap();
+        assert_eq!(std::fs::read(server.inner.config.save_dir.join("via.txt")).unwrap(), b"through-relay");
+        stop.store(true, Ordering::Relaxed);
+        let _ = relay.join();
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }

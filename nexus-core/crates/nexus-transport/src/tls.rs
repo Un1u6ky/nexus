@@ -202,11 +202,15 @@ impl TlsTransport {
     pub async fn accept(&mut self) -> Result<(TlsLink, [u8; 32]), TransportError> {
         let listener = self.listener.as_mut().ok_or_else(|| TransportError::Io("not listening".into()))?;
         let (stream, _) = listener.accept().await.map_err(|e| TransportError::Io(e.to_string()))?;
-        self.handshake_server(stream).await
+        self.accept_stream(stream).await
     }
 
     pub async fn connect(&self, addr: SocketAddr) -> Result<(TlsLink, [u8; 32]), TransportError> {
         let stream = TcpStream::connect(addr).await.map_err(|e| TransportError::Io(e.to_string()))?;
+        self.connect_stream(stream).await
+    }
+
+    pub async fn connect_stream(&self, stream: TcpStream) -> Result<(TlsLink, [u8; 32]), TransportError> {
         let slot = Arc::new(Mutex::new(None));
         let (client, _) = configs(&self.material, slot.clone())?;
         let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
@@ -219,7 +223,7 @@ impl TlsTransport {
         Ok((TlsLink::client(link), fp))
     }
 
-    async fn handshake_server(&self, stream: TcpStream) -> Result<(TlsLink, [u8; 32]), TransportError> {
+    pub async fn accept_stream(&self, stream: TcpStream) -> Result<(TlsLink, [u8; 32]), TransportError> {
         let slot = Arc::new(Mutex::new(None));
         let (_, server) = configs(&self.material, slot.clone())?;
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));

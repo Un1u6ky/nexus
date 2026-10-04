@@ -355,6 +355,7 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
             common: Vec::new(),
             host: String::new(),
             port: 0,
+            bluetooth: false,
         },
         public_key,
     })

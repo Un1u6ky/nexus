@@ -17,7 +17,7 @@ nexus/
 
 Один проект для передачи файлов между своими устройствами. Это не AirDrop и не протокол Apple. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
-`nexus-macos` уже ходит в ядро через C ABI и говорит на `NXS1` (mDNS `_nexus._tcp`). `nexus-windows` пока на старом протоколе `NX01` и ядро не вызывает, поэтому текущие Mac и Windows друг друга не видят. iOS, Android и Linux ещё не начаты.
+`nexus-macos` и `nexus-windows` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. iOS, Android и Linux ещё не начаты.
 
 | Каталог | Что внутри |
 | --- | --- |
@@ -89,7 +89,13 @@ open ./dist/Nexus.app
 
 ### Windows
 
-Нужны Windows 11 x64 и .NET SDK 8. Клиент зависит от установленного Windows App Runtime и не просит права администратора. Он ещё не использует `nexus-core`.
+Нужны Windows 11 x64, .NET SDK 8 и `nexus_ffi.dll` рядом с программой. На самой Windows:
+
+```powershell
+cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
+```
+
+Сборка кладёт DLL в вывод, если она уже лежит в `target\x86_64-pc-windows-msvc\release\` или в `nexus-windows\native\`. Rust на компьютере, где только запускают окно, не нужен. Для устройства не в локальной сети оба клиента указывают один и тот же адрес: переменная `NEXUS_RELAY` или файл `relay.txt` в каталоге данных. Реле запускается так: `nexus relay --port 7878`.
 
 ```powershell
 cd nexus-windows
@@ -108,7 +114,7 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 One project for sending files between your own devices. This is not AirDrop and not an Apple protocol. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
-`nexus-macos` already calls the core through the C ABI and speaks `NXS1` (mDNS `_nexus._tcp`). `nexus-windows` is still on the older `NX01` protocol and does not call the core, so the current Mac and Windows apps do not see each other. iOS, Android, and Linux have not been started.
+`nexus-macos` and `nexus-windows` both call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. iOS, Android, and Linux have not been started.
 
 | Directory | What it holds |
 | --- | --- |
@@ -180,7 +186,13 @@ Allow Local Network on first launch. Files go to Downloads unless you pick anoth
 
 ### Windows
 
-Windows 11 x64 and the .NET SDK 8. The client uses the installed Windows App Runtime and does not ask for Administrator. It does not use `nexus-core` yet.
+Windows 11 x64, the .NET SDK 8, and `nexus_ffi.dll` next to the program. On Windows:
+
+```powershell
+cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
+```
+
+The build copies the DLL when it is already in `target\x86_64-pc-windows-msvc\release\` or `nexus-windows\native\`. A machine that only runs the window does not need Rust. For a device that is not on the LAN, both clients use the same address: `NEXUS_RELAY` or `relay.txt` in the data directory. Start the tunnel with `nexus relay --port 7878`.
 
 ```powershell
 cd nexus-windows

@@ -17,8 +17,9 @@ public struct NexusDevice: Identifiable, Equatable, Sendable {
     public var capabilities: [String]
     public var trust: NexusTrust
     public var online: Bool
+    public var bluetooth: Bool
 
-    public init(id: UUID, name: String, platform: String, host: String, port: UInt16, fingerprint: String, capabilities: [String], trust: NexusTrust, online: Bool) {
+    public init(id: UUID, name: String, platform: String, host: String, port: UInt16, fingerprint: String, capabilities: [String], trust: NexusTrust, online: Bool, bluetooth: Bool = false) {
         self.id = id
         self.name = name
         self.platform = platform
@@ -28,6 +29,7 @@ public struct NexusDevice: Identifiable, Equatable, Sendable {
         self.capabilities = capabilities
         self.trust = trust
         self.online = online
+        self.bluetooth = bluetooth
     }
 }
 
@@ -183,7 +185,8 @@ public final class NexusClient: @unchecked Sendable {
                 fingerprint: copy(peer.fingerprint),
                 capabilities: copy(peer.capabilities).split(separator: ",").map { String($0) }.filter { !$0.isEmpty },
                 trust: trust(peer.trust),
-                online: peer.online != 0
+                online: peer.online != 0,
+                bluetooth: peer.bluetooth != 0
             )
         }
     }
@@ -198,6 +201,30 @@ public final class NexusClient: @unchecked Sendable {
             guard parts.count >= 4, let id = UUID(uuidString: parts[0]) else { return nil }
             return (id, parts[1], parts[2], NexusTrust(rawValue: parts[3]) ?? .unknown)
         }
+    }
+
+    public func setRelay(_ address: String) throws {
+        try address.withCString { address in
+            try check(nexus_set_relay(core, address))
+        }
+    }
+
+    public func noteNearby(id: UUID, name: String, platform: String, fingerprint: String) throws {
+        var device = NexusUuid(bytes: id.uuid)
+        try name.withCString { name in
+            try platform.withCString { platform in
+                try fingerprint.withCString { fingerprint in
+                    try check(nexus_note_nearby(core, &device, name, platform, fingerprint))
+                }
+            }
+        }
+    }
+
+    public func connectDevice(_ id: UUID) throws -> UUID {
+        var device = NexusUuid(bytes: id.uuid)
+        var peer = NexusUuid(bytes: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        try check(nexus_connect_device(core, &device, &peer))
+        return UUID(uuid: peer.bytes)
     }
 
     public func connect(host: String, port: UInt16) throws -> UUID {

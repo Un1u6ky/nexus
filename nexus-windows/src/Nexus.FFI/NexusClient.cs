@@ -1,0 +1,597 @@
+using System.Runtime.InteropServices;
+
+namespace Nexus;
+
+public enum NexusTrust
+{
+    Unknown,
+    Trusted,
+    Blocked,
+}
+
+public sealed class NexusDevice
+{
+    public required Guid Id { get; init; }
+    public required string Name { get; init; }
+    public required string Platform { get; init; }
+    public required string Host { get; init; }
+    public required ushort Port { get; init; }
+    public required string Fingerprint { get; init; }
+    public required IReadOnlyList<string> Capabilities { get; init; }
+    public required NexusTrust Trust { get; init; }
+    public required bool Online { get; init; }
+    public required bool Bluetooth { get; init; }
+}
+
+public sealed class NexusTransfer
+{
+    public required Guid Id { get; init; }
+    public required Guid PeerId { get; init; }
+    public required string FileName { get; init; }
+    public required ulong BytesDone { get; init; }
+    public required ulong BytesTotal { get; init; }
+    public required ulong SpeedBytesPerSecond { get; init; }
+    public required long EtaMilliseconds { get; init; }
+}
+
+public abstract record NexusEvent
+{
+    public sealed record DeviceFound(Guid Id, string Name, string Platform) : NexusEvent;
+    public sealed record DeviceLost(Guid Id) : NexusEvent;
+    public sealed record PairingRequested(Guid Id, string Name, string Platform, string Fingerprint) : NexusEvent;
+    public sealed record PairingCompleted(Guid Id) : NexusEvent;
+    public sealed record TrustChanged(Guid Id, string State) : NexusEvent;
+    public sealed record TransferRequested(Guid PeerId, Guid TransferId, string FileName, ulong Bytes) : NexusEvent;
+    public sealed record Progress(NexusTransfer Transfer) : NexusEvent;
+    public sealed record Completed(Guid TransferId, string Sha256) : NexusEvent;
+    public sealed record Failed(Guid TransferId, string Message) : NexusEvent;
+    public sealed record Cancelled(Guid TransferId) : NexusEvent;
+    public sealed record Error(string Message) : NexusEvent;
+    public sealed record Other : NexusEvent;
+}
+
+public sealed class NexusException : Exception
+{
+    public int Status { get; }
+
+    NexusException(int status, string message) : base(message)
+    {
+        Status = status;
+    }
+
+    public string UserMessage => Status switch
+    {
+        1 => "This feature is not available yet.",
+        2 => "This device cannot do that.",
+        3 => "Windows permission is required.",
+        4 => Clean(Message, "That request was not valid."),
+        5 => Clean(Message, "The transfer could not be completed."),
+        _ => "The other device stopped the transfer.",
+    };
+
+    public static NexusException From(int status, string message) => new(status, message);
+
+    static string Clean(string message, string fallback)
+    {
+        var lower = message.ToLowerInvariant();
+        if (lower.Contains("panic") || lower.Contains("rust") || message.Contains('/') || message.Contains('\\'))
+        {
+            return fallback;
+        }
+
+        return string.IsNullOrEmpty(message) ? fallback : message;
+    }
+}
+
+public sealed class NexusClient : IDisposable
+{
+    readonly NexusCoreHandle handle;
+    readonly NexusNative.EventCallback callback;
+    GCHandle self;
+    bool disposed;
+
+    public event Action<NexusEvent>? Event;
+
+    public NexusClient(string dataDirectory, string deviceName, string saveDirectory, bool autoAcceptPairing, bool autoAcceptFiles, bool loopbackOnly)
+    {
+        callback = OnNative;
+        handle = new NexusCoreHandle();
+        var created = NexusNative.Create(dataDirectory, deviceName, saveDirectory, autoAcceptPairing ? 1 : 0, autoAcceptFiles ? 1 : 0, loopbackOnly ? 1 : 0);
+        if (created == IntPtr.Zero)
+        {
+            throw NexusException.From(5, "Nexus could not start.");
+        }
+
+        handle.Set(created);
+        self = GCHandle.Alloc(this);
+        NexusNative.SetCallback(handle.DangerousGetHandle(), callback, GCHandle.ToIntPtr(self));
+    }
+
+    public void SetListenPort(ushort port) => Check(NexusNative.SetListenPort(Handle, port));
+
+    public ushort Start()
+    {
+        ushort port = 0;
+        Check(NexusNative.Start(Handle, ref port));
+        return port;
+    }
+
+    public void Stop() => Check(NexusNative.Stop(Handle));
+
+    public ushort ListeningPort => NexusNative.Port(Handle);
+
+    public (Guid Id, string Name, string Fingerprint) Identity()
+    {
+        var text = Take(NexusNative.Identity(Handle, out var pointer), pointer);
+        var parts = text.Split('\t');
+        if (parts.Length < 3 || !Guid.TryParse(parts[0], out var id))
+        {
+            throw NexusException.From(5, "Nexus could not read this PC.");
+        }
+
+        return (id, parts[1], parts[2]);
+    }
+
+    public IReadOnlyList<NexusDevice> Devices()
+    {
+        var list = new NexusNative.PeerList();
+        Check(NexusNative.Discover(Handle, ref list));
+        try
+        {
+            var devices = new List<NexusDevice>();
+            if (list.items == IntPtr.Zero || list.count == 0)
+            {
+                return devices;
+            }
+
+            var size = Marshal.SizeOf<NexusNative.Peer>();
+            for (var index = 0; index < list.count; index++)
+            {
+                var peer = Marshal.PtrToStructure<NexusNative.Peer>(list.items + index * size);
+                devices.Add(new NexusDevice
+                {
+                    Id = NexusNative.ReadUuid(peer.device_id),
+                    Name = NexusNative.Read(peer.name),
+                    Platform = NexusNative.Read(peer.platform),
+                    Host = NexusNative.Read(peer.host),
+                    Port = peer.port,
+                    Fingerprint = NexusNative.Read(peer.fingerprint),
+                    Capabilities = NexusNative.Read(peer.capabilities).Split(',', StringSplitOptions.RemoveEmptyEntries),
+                    Trust = peer.trust switch
+                    {
+                        1 => NexusTrust.Trusted,
+                        2 => NexusTrust.Blocked,
+                        _ => NexusTrust.Unknown,
+                    },
+                    Online = peer.online != 0,
+                    Bluetooth = peer.bluetooth != 0,
+                });
+            }
+
+            return devices;
+        }
+        finally
+        {
+            NexusNative.FreePeers(list);
+        }
+    }
+
+    public IReadOnlyList<(Guid Id, string Name, string Fingerprint, NexusTrust Trust)> Trusted()
+    {
+        var text = Take(NexusNative.Trusted(Handle, out var pointer), pointer);
+        if (string.IsNullOrEmpty(text))
+        {
+            return Array.Empty<(Guid, string, string, NexusTrust)>();
+        }
+
+        var rows = new List<(Guid, string, string, NexusTrust)>();
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.Split('\t');
+            if (parts.Length < 4 || !Guid.TryParse(parts[0], out var id))
+            {
+                continue;
+            }
+
+            var trust = parts[3] switch
+            {
+                "trusted" => NexusTrust.Trusted,
+                "blocked" => NexusTrust.Blocked,
+                _ => NexusTrust.Unknown,
+            };
+            rows.Add((id, parts[1], parts[2], trust));
+        }
+
+        return rows;
+    }
+
+    public void SetRelay(string address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        Check(NexusNative.SetRelay(Handle, address));
+    }
+
+    public void NoteNearby(Guid id, string name, string platform, string fingerprint)
+    {
+        var device = NexusNative.WriteUuid(id);
+        Check(NexusNative.NoteNearby(Handle, ref device, name, platform, fingerprint));
+    }
+
+    public Guid ConnectDevice(Guid id)
+    {
+        var device = NexusNative.WriteUuid(id);
+        var peer = new NexusNative.Uuid();
+        Check(NexusNative.ConnectDevice(Handle, ref device, ref peer));
+        return NexusNative.ReadUuid(peer);
+    }
+
+    public Guid Connect(string host, ushort port)
+    {
+        var peer = new NexusNative.Uuid();
+        Check(NexusNative.Connect(Handle, host, port, ref peer));
+        return NexusNative.ReadUuid(peer);
+    }
+
+    public string SendFile(string path, Guid peer)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        var result = NexusNative.SendFile(Handle, ref id, path, out var sha);
+        return Take(result, sha);
+    }
+
+    public void Cancel() => NexusNative.Cancel(Handle);
+
+    public void DecidePairing(Guid device, bool accept)
+    {
+        var id = NexusNative.WriteUuid(device);
+        Check(NexusNative.DecidePairing(Handle, ref id, accept ? 1 : 0));
+    }
+
+    public void DecideTransfer(Guid transfer, bool accept)
+    {
+        var id = NexusNative.WriteUuid(transfer);
+        Check(NexusNative.DecideTransfer(Handle, ref id, accept ? 1 : 0));
+    }
+
+    public void Rename(string name) => Check(NexusNative.Rename(Handle, name));
+
+    public void SetSaveDirectory(string path) => Check(NexusNative.SetSaveDir(Handle, path));
+
+    public void RemoveTrust(Guid id)
+    {
+        var device = NexusNative.WriteUuid(id);
+        Check(NexusNative.RemoveTrust(Handle, ref device));
+    }
+
+    public void Block(Guid id)
+    {
+        var device = NexusNative.WriteUuid(id);
+        Check(NexusNative.Block(Handle, ref device));
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        if (!handle.IsInvalid)
+        {
+            NexusNative.SetCallback(handle.DangerousGetHandle(), null, IntPtr.Zero);
+            var stopped = NexusNative.Stop(handle.DangerousGetHandle());
+            if (stopped.message != IntPtr.Zero)
+            {
+                NexusNative.FreeString(stopped.message);
+            }
+        }
+
+        handle.Dispose();
+        if (self.IsAllocated)
+        {
+            self.Free();
+        }
+
+        GC.SuppressFinalize(this);
+    }
+
+    ~NexusClient() => Dispose();
+
+    IntPtr Handle => handle.DangerousGetHandle();
+
+    void OnNative(IntPtr eventPointer, IntPtr userData)
+    {
+        if (disposed || eventPointer == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var native = Marshal.PtrToStructure<NexusNative.Event>(eventPointer);
+        var device = NexusNative.ReadUuid(native.device_id);
+        var transfer = NexusNative.ReadUuid(native.transfer_id);
+        var name = NexusNative.Read(native.name);
+        var platform = NexusNative.Read(native.platform);
+        var fingerprint = NexusNative.Read(native.fingerprint);
+        var sha = NexusNative.Read(native.sha256);
+        var message = NexusNative.Read(native.message);
+        NexusEvent managed = native.kind switch
+        {
+            1 => new NexusEvent.DeviceFound(device, name, platform),
+            2 => new NexusEvent.Progress(new NexusTransfer
+            {
+                Id = transfer,
+                PeerId = device,
+                FileName = name,
+                BytesDone = native.bytes_done,
+                BytesTotal = native.bytes_total,
+                SpeedBytesPerSecond = native.speed_bytes_per_second,
+                EtaMilliseconds = native.eta_ms,
+            }),
+            3 => new NexusEvent.Completed(transfer, sha),
+            4 => new NexusEvent.Failed(transfer, CleanMessage(message)),
+            5 => new NexusEvent.PairingRequested(device, name, platform, fingerprint),
+            6 => new NexusEvent.Error(CleanMessage(message)),
+            8 => new NexusEvent.TransferRequested(device, transfer, name, native.bytes_total),
+            9 => new NexusEvent.DeviceLost(device),
+            10 => new NexusEvent.TrustChanged(device, message),
+            11 => new NexusEvent.PairingCompleted(device),
+            12 => new NexusEvent.Cancelled(transfer),
+            _ => new NexusEvent.Other(),
+        };
+        try
+        {
+            Event?.Invoke(managed);
+        }
+        catch
+        {
+        }
+    }
+
+    static string CleanMessage(string message)
+    {
+        try
+        {
+            return NexusException.From(5, message).UserMessage;
+        }
+        catch
+        {
+            return "The transfer could not be completed.";
+        }
+    }
+
+    static void Check(NexusNative.Result result)
+    {
+        var message = result.message == IntPtr.Zero ? "" : NexusNative.Read(result.message);
+        if (result.message != IntPtr.Zero)
+        {
+            NexusNative.FreeString(result.message);
+        }
+
+        if (result.status != 0)
+        {
+            throw NexusException.From(result.status, message);
+        }
+    }
+
+    static string Take(NexusNative.Result result, IntPtr text)
+    {
+        var message = result.message == IntPtr.Zero ? "" : NexusNative.Read(result.message);
+        var value = text == IntPtr.Zero ? "" : NexusNative.Read(text);
+        if (result.message != IntPtr.Zero)
+        {
+            NexusNative.FreeString(result.message);
+        }
+
+        if (text != IntPtr.Zero)
+        {
+            NexusNative.FreeString(text);
+        }
+
+        if (result.status != 0)
+        {
+            throw NexusException.From(result.status, message);
+        }
+
+        return value;
+    }
+}
+
+sealed class NexusCoreHandle : SafeHandle
+{
+    public NexusCoreHandle() : base(IntPtr.Zero, true) { }
+
+    public override bool IsInvalid => handle == IntPtr.Zero;
+
+    public void Set(IntPtr value) => SetHandle(value);
+
+    protected override bool ReleaseHandle()
+    {
+        NexusNative.Destroy(handle);
+        return true;
+    }
+}
+
+static class NexusNative
+{
+    const string Lib = "nexus_ffi";
+
+    static NexusNative()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(NexusNative).Assembly, Resolve);
+    }
+
+    static IntPtr Resolve(string library, System.Reflection.Assembly assembly, DllImportSearchPath? path)
+    {
+        if (library != Lib)
+        {
+            return IntPtr.Zero;
+        }
+
+        var env = Environment.GetEnvironmentVariable("NEXUS_FFI_PATH");
+        if (!string.IsNullOrEmpty(env) && NativeLibrary.TryLoad(env, out var fromEnv))
+        {
+            return fromEnv;
+        }
+
+        var file = OperatingSystem.IsWindows() ? "nexus_ffi.dll" : "libnexus_ffi.dylib";
+        var beside = Path.Combine(AppContext.BaseDirectory, file);
+        if (NativeLibrary.TryLoad(beside, out var loaded))
+        {
+            return loaded;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void EventCallback(IntPtr eventPointer, IntPtr userData);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Result
+    {
+        public int status;
+        public IntPtr message;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct Uuid
+    {
+        public byte B0, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 112)]
+    public struct Event
+    {
+        [FieldOffset(0)] public int kind;
+        [FieldOffset(4)] public Uuid device_id;
+        [FieldOffset(20)] public Uuid transfer_id;
+        [FieldOffset(40)] public IntPtr name;
+        [FieldOffset(48)] public IntPtr platform;
+        [FieldOffset(56)] public IntPtr fingerprint;
+        [FieldOffset(64)] public IntPtr sha256;
+        [FieldOffset(72)] public IntPtr message;
+        [FieldOffset(80)] public ulong bytes_done;
+        [FieldOffset(88)] public ulong bytes_total;
+        [FieldOffset(96)] public ulong speed_bytes_per_second;
+        [FieldOffset(104)] public long eta_ms;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 80)]
+    public struct Peer
+    {
+        [FieldOffset(0)] public Uuid device_id;
+        [FieldOffset(16)] public IntPtr name;
+        [FieldOffset(24)] public IntPtr platform;
+        [FieldOffset(32)] public IntPtr host;
+        [FieldOffset(40)] public ushort port;
+        [FieldOffset(48)] public IntPtr fingerprint;
+        [FieldOffset(56)] public IntPtr capabilities;
+        [FieldOffset(64)] public int trust;
+        [FieldOffset(68)] public int online;
+        [FieldOffset(72)] public int bluetooth;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PeerList
+    {
+        public IntPtr items;
+        public nuint count;
+    }
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_core_create")]
+    public static extern IntPtr Create([MarshalAs(UnmanagedType.LPUTF8Str)] string dataDir, [MarshalAs(UnmanagedType.LPUTF8Str)] string deviceName, [MarshalAs(UnmanagedType.LPUTF8Str)] string saveDir, int autoPair, int autoFiles, int loopback);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_core_destroy")]
+    public static extern void Destroy(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_listen_port")]
+    public static extern Result SetListenPort(IntPtr core, ushort port);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_core_start")]
+    public static extern Result Start(IntPtr core, ref ushort port);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_core_stop")]
+    public static extern Result Stop(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_core_listening_port")]
+    public static extern ushort Port(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_event_callback")]
+    public static extern void SetCallback(IntPtr core, EventCallback? callback, IntPtr userData);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_string_free")]
+    public static extern void FreeString(IntPtr value);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_identity_text")]
+    public static extern Result Identity(IntPtr core, out IntPtr text);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_trusted_text")]
+    public static extern Result Trusted(IntPtr core, out IntPtr text);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_discover")]
+    public static extern Result Discover(IntPtr core, ref PeerList list);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_peer_list_free")]
+    public static extern void FreePeers(PeerList list);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_relay")]
+    public static extern Result SetRelay(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string address);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_note_nearby")]
+    public static extern Result NoteNearby(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_connect_device")]
+    public static extern Result ConnectDevice(IntPtr core, ref Uuid device, ref Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_connect")]
+    public static extern Result Connect(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string host, ushort port, ref Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_file")]
+    public static extern Result SendFile(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr sha);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_cancel")]
+    public static extern void Cancel(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_decide_pairing")]
+    public static extern Result DecidePairing(IntPtr core, ref Uuid device, int accept);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_decide_transfer")]
+    public static extern Result DecideTransfer(IntPtr core, ref Uuid transfer, int accept);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_rename")]
+    public static extern Result Rename(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_save_dir")]
+    public static extern Result SetSaveDir(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_remove_trust")]
+    public static extern Result RemoveTrust(IntPtr core, ref Uuid device);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_block")]
+    public static extern Result Block(IntPtr core, ref Uuid device);
+
+    public static string Read(IntPtr pointer) => pointer == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(pointer) ?? "";
+
+    public static Guid ReadUuid(Uuid value)
+    {
+        var bytes = new[]
+        {
+            value.B0, value.B1, value.B2, value.B3, value.B4, value.B5, value.B6, value.B7,
+            value.B8, value.B9, value.B10, value.B11, value.B12, value.B13, value.B14, value.B15,
+        };
+        return Guid.Parse(Convert.ToHexString(bytes).Insert(8, "-").Insert(13, "-").Insert(18, "-").Insert(23, "-"));
+    }
+
+    public static Uuid WriteUuid(Guid id)
+    {
+        var bytes = Convert.FromHexString(id.ToString("N"));
+        return new Uuid
+        {
+            B0 = bytes[0], B1 = bytes[1], B2 = bytes[2], B3 = bytes[3],
+            B4 = bytes[4], B5 = bytes[5], B6 = bytes[6], B7 = bytes[7],
+            B8 = bytes[8], B9 = bytes[9], B10 = bytes[10], B11 = bytes[11],
+            B12 = bytes[12], B13 = bytes[13], B14 = bytes[14], B15 = bytes[15],
+        };
+    }
+}

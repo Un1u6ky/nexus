@@ -1,143 +1,135 @@
-using Nexus.FileTransfer;
-using Nexus.Logging;
-using Nexus.Protocol;
-using Nexus.Session;
+using Nexus;
 
 namespace Nexus.Cli;
 
 public static class Program
 {
-    public static async Task<int> Main(string[] args)
+    public static int Main(string[] args)
     {
         if (args.Length == 0 || args.Contains("-h") || args.Contains("--help"))
         {
-            PrintUsage();
+            Console.WriteLine("""
+                nexus identity
+                nexus listen [--port N] [--dir PATH] [--relay HOST:PORT]
+                nexus send --host HOST --port PORT FILE
+                nexus send --device UUID --relay HOST:PORT FILE
+
+                Pairing and incoming files are accepted automatically.
+                Off-LAN transfers need the same relay on both sides. Start it with the Rust command: nexus relay --port 7878
+                """);
             return args.Length == 0 ? 2 : 0;
         }
 
-        AppLog.Shared.IsVerbose = args.Contains("--verbose");
-        AppLog.Shared.OnAppend = Console.WriteLine;
-        var home = Option(args, "--home");
-        var keyTag = Option(args, "--key-tag");
-        var rest = Strip(args);
-        if (rest.Count == 0)
-        {
-            PrintUsage();
-            return 2;
-        }
-
-        Console.WriteLine("Nexus debug mode. Pairing and incoming files are accepted automatically.");
-        await using var node = NearbyNode.Create(home, keyTag);
-        node.PairingHandler = prompt =>
-        {
-            Console.WriteLine($"[PAIRING] Auto-accepted {prompt.DeviceName} {prompt.FingerprintHex}");
-            return Task.FromResult(true);
-        };
-        node.IncomingHandler = offer =>
-        {
-            var names = string.Join(", ", offer.Files.Select(file => $"{file.Filename} ({ByteFormat.Format(file.Size)})"));
-            Console.WriteLine($"[TRANSFER] Auto-accepted {names}");
-            return Task.FromResult(new IncomingDecision { Accepted = true, Directory = null });
-        };
-        node.ProgressHandler = snapshot =>
-        {
-            if (snapshot.Phase is TransferPhase.Completed or TransferPhase.Failed or TransferPhase.Cancelled)
-            {
-                Console.WriteLine($"[TRANSFER] {snapshot.StatusText} {snapshot.FileName}");
-            }
-        };
-
         try
         {
-            switch (rest[0])
+            return args[0] switch
             {
-                case "identity":
-                    Console.WriteLine($"deviceId: {WireUuid.Format(node.Identity.DeviceId)}");
-                    Console.WriteLine($"name: {node.Identity.DeviceName}");
-                    Console.WriteLine($"fingerprint: {Hex.Encode(node.Identity.PublicKeyFingerprint)}");
-                    return 0;
-                case "listen":
-                    var port = Option(rest, "--port");
-                    var directory = Option(rest, "--dir");
-                    if (directory is not null)
-                    {
-                        node.IncomingHandler = offer =>
-                        {
-                            Console.WriteLine($"[TRANSFER] Auto-accepted {string.Join(", ", offer.Files.Select(file => file.Filename))}");
-                            return Task.FromResult(new IncomingDecision { Accepted = true, Directory = directory });
-                        };
-                    }
-
-                    await node.StartAsync(port is null ? null : int.Parse(port), discover: true);
-                    Console.WriteLine($"deviceId: {WireUuid.Format(node.Identity.DeviceId)}");
-                    Console.WriteLine($"port: {node.ListeningPort}");
-                    Console.WriteLine(node.NetworkStatus);
-                    await Task.Delay(Timeout.Infinite);
-                    return 0;
-                case "send":
-                    var host = Option(rest, "--host") ?? throw new InvalidOperationException("Missing --host");
-                    var sendPort = int.Parse(Option(rest, "--port") ?? throw new InvalidOperationException("Missing --port"));
-                    var files = rest.Skip(1).Where(argument => !argument.StartsWith("--", StringComparison.Ordinal) && argument != host && argument != sendPort.ToString()).ToArray();
-                    if (files.Length == 0)
-                    {
-                        throw new InvalidOperationException("No files to send");
-                    }
-
-                    await node.StartAsync(discover: false);
-                    await node.SendAsync(files, host, sendPort);
-                    return 0;
-                default:
-                    PrintUsage();
-                    return 2;
-            }
+                "identity" => Identity(args),
+                "listen" => Listen(args),
+                "send" => Send(args),
+                _ => Fail($"Unknown command {args[0]}"),
+            };
         }
-        catch (Exception exception)
+        catch (NexusException exception)
         {
-            Console.Error.WriteLine(exception.Message);
-            return 1;
+            return Fail(exception.UserMessage);
         }
     }
 
-    private static void PrintUsage()
+    static int Identity(string[] args)
     {
-        Console.WriteLine("""
-            nexus identity
-            nexus listen --port 8765 --dir <folder>
-            nexus send --host <ip> --port 8765 <file>
-            """);
+        using var client = Open(args, false, false);
+        var id = client.Identity();
+        Console.WriteLine($"{id.Id}\t{id.Name}\t{id.Fingerprint}");
+        return 0;
     }
 
-    private static string? Option(IReadOnlyList<string> args, string name)
+    static int Listen(string[] args)
     {
-        for (var index = 0; index < args.Count - 1; index++)
+        using var client = Open(args, true, true);
+        if (ushort.TryParse(Option(args, "--port"), out var requested) && requested != 0)
         {
-            if (args[index] == name)
-            {
-                return args[index + 1];
-            }
+            client.SetListenPort(requested);
         }
 
-        return null;
+        var port = client.Start();
+        var id = client.Identity();
+        Console.WriteLine($"deviceId: {id.Id}");
+        Console.WriteLine($"port: {port}");
+        client.Event += ev =>
+        {
+            switch (ev)
+            {
+                case NexusEvent.TransferRequested transfer:
+                    Console.WriteLine($"receiving {transfer.FileName}");
+                    break;
+                case NexusEvent.Completed:
+                    Console.WriteLine("completed");
+                    break;
+                case NexusEvent.Failed failed:
+                    Console.WriteLine(failed.Message);
+                    break;
+            }
+        };
+        Thread.Sleep(Timeout.Infinite);
+        return 0;
     }
 
-    private static List<string> Strip(string[] args)
+    static int Send(string[] args)
     {
-        var rest = new List<string>();
-        for (var index = 0; index < args.Length; index++)
+        var file = args.LastOrDefault(File.Exists);
+        if (string.IsNullOrEmpty(file))
         {
-            if (args[index] is "--home" or "--key-tag" or "--verbose")
-            {
-                if (args[index] != "--verbose")
-                {
-                    index++;
-                }
-
-                continue;
-            }
-
-            rest.Add(args[index]);
+            return Fail("The file could not be sent.");
         }
 
-        return rest;
+        using var client = Open(args, true, true);
+        client.Start();
+        Guid peer;
+        if (Guid.TryParse(Option(args, "--device"), out var device))
+        {
+            peer = client.ConnectDevice(device);
+        }
+        else
+        {
+            var host = Option(args, "--host");
+            if (host is null || !ushort.TryParse(Option(args, "--port"), out var port))
+            {
+                return Fail("expected host and port");
+            }
+
+            peer = client.Connect(host, port);
+        }
+
+        Console.WriteLine($"sha256 {client.SendFile(file, peer)}");
+        return 0;
+    }
+
+    static NexusClient Open(string[] args, bool autoPair, bool autoFiles)
+    {
+        var home = Option(args, "--home") ?? Path.Combine(Path.GetTempPath(), "nexus-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(home);
+        var save = Option(args, "--dir") ?? Path.Combine(home, "in");
+        Directory.CreateDirectory(save);
+        var client = new NexusClient(home, Environment.MachineName, save, autoPair, autoFiles, false);
+        var relay = Option(args, "--relay") ?? Environment.GetEnvironmentVariable("NEXUS_RELAY");
+        if (!string.IsNullOrWhiteSpace(relay))
+        {
+            client.SetRelay(relay);
+        }
+
+        return client;
+    }
+
+    static string? Option(string[] args, string name)
+    {
+        var index = Array.IndexOf(args, name);
+        return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+    }
+
+    static int Fail(string message)
+    {
+        Console.Error.WriteLine(message);
+        return 2;
     }
 }

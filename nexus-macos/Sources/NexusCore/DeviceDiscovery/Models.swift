@@ -30,9 +30,13 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     public var trust: TrustState
     public var lastSeen: Date
     public var online: Bool
+    public var tunnelReady: Bool
 
     public var canSendFiles: Bool {
-        transports.contains(.localNetwork) && lanService?.host != nil && lanService?.port != nil && trust != .blocked && online
+        let files = capabilities.contains(.fileTransfer)
+        let lan = transports.contains(.localNetwork) && lanService?.host?.isEmpty == false && (lanService?.port ?? 0) != 0
+        let tunnel = transports.contains(.bluetooth) && tunnelReady
+        return trust != .blocked && online && files && (lan || tunnel)
     }
 
     public init(
@@ -47,7 +51,8 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
         rssi: Int? = nil,
         trust: TrustState = .unknown,
         lastSeen: Date = Date(),
-        online: Bool = true
+        online: Bool = true,
+        tunnelReady: Bool = false
     ) {
         self.deviceId = deviceId
         self.deviceName = deviceName
@@ -61,6 +66,7 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
         self.trust = trust
         self.lastSeen = lastSeen
         self.online = online
+        self.tunnelReady = tunnelReady
     }
 }
 

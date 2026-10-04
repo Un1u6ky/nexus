@@ -2,28 +2,26 @@
 
 [Русский](#русский) · [English](#english)
 
-Windows-клиент внутри [Nexus](../README.md). Файлы идут напрямую по локальной сети. Аккаунта, облака и relay в этой версии нет. Этот клиент всё ещё говорит на `NX01` и не подключён к Rust-ядру, поэтому текущее окно `nexus-macos` его не видит.
+Windows-клиент внутри [Nexus](../README.md). Окно WinUI прежнее. Сеть, доверие и файлы идут через Rust-ядро и `NXS1`, как на Mac.
 
-Windows client inside [Nexus](../README.md). Files move directly over the local network. There is no account, cloud, or relay in this version. This client still speaks `NX01` and is not linked to the Rust core, so the current `nexus-macos` window will not see it.
-
-Контракт `NX01`: [Protocol/PROTOCOL.md](../nexus-macos/Protocol/PROTOCOL.md). Это не протокол Apple.
+Windows client inside [Nexus](../README.md). The WinUI window is unchanged. The network, trust, and files go through the Rust core and `NXS1`, the same as on Mac.
 
 ## Русский
 
 Nexus ищет компьютеры рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую.
 
-Файл уходит только если оба компьютера в одной сети: домашний Wi‑Fi или один роутер. Через интернет передача не работает. Bluetooth только замечает, что устройство близко. Сами байты идут по TCP с взаимным TLS 1.3.
+В одной локальной сети файл идёт напрямую. Bluetooth только замечает, что устройство близко, и байты по нему не идут. Если адреса в сети нет, оба компьютера подключаются к одному `nexus relay`: внутри туннеля остаётся TCP и взаимный TLS 1.3.
 
 ### Что есть в этом клиенте
 
 - Окно WinUI 3: устройства рядом, отправка, перетаскивание файлов, прогресс, Allow / Reject, Accept / Decline, список доверенных, Block и Remove.
-- Поиск по Bluetooth LE и по DNS-SD (`_nexus._tcp`) через Windows `dnsapi`.
-- Пара по `(deviceId, SHA-256 открытого ключа P-256)`. Приватный ключ лежит в Credential Manager и перед записью закрыт DPAPI.
+- Поиск по Bluetooth LE (радио Windows) и по mDNS `_nexus._tcp` в ядре.
+- Пара по идентификатору устройства и отпечатку ключа. Источник истины — ядро. Смена имени не создаёт новое устройство, смена ключа создаёт.
 - Отправитель подключается, получатель слушает. Чтение потока не считает один `Receive` одним сообщением.
 - Передача в обе стороны потоком, SHA-256 по ходу записи, отмена и отказ от имён вроде `../../file.exe`.
 - CLI для проверки с Mac без окна.
 
-Пока нет: Android, iOS, Linux, буфер обмена, уведомления, удалённый ввод, облако, аккаунты и интернет-relay. `InternetP2PTransport` и `RelayTransport` только отказываются соединяться. По Bluetooth байты файла не идут.
+Пока нет: Android, iOS, Linux, буфер обмена, уведомления, удалённый ввод, облако и аккаунты. Старый код `NX01` в сборке остаётся только для прежних тестов и из окна не вызывается. По Bluetooth байты файла не идут.
 
 ### Сборка
 
@@ -51,7 +49,7 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 Приложение слушает случайный TCP-порт и публикует его в TXT-записи `_nexus._tcp`, поле `port`.
 
-Текущий `nexus-macos` и его `nexus-cli` говорят на `NXS1`. С этим окном они не соединяются. Пока Windows не переведён на ядро, клиент проверяется своим CLI.
+Окно и CLI говорят на `NXS1` и видят `nexus-macos`. Рядом с exe должна лежать `nexus_ffi.dll`. На Windows её даёт `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc`. Адрес реле: `NEXUS_RELAY` или `%LOCALAPPDATA%\Nexus\relay.txt`. Само реле: `nexus relay --port 7878`.
 
 Без окна pairing и входящие файлы принимаются автоматически. Смотрите отпечаток ключа в журнале, прежде чем доверять этому режиму.
 
@@ -80,18 +78,18 @@ dotnet run --project src\Nexus.Cli -- send --host <ip> --port 8765 C:\path\to\fi
 
 Nexus finds computers nearby and on the local network, remembers them by key rather than by name, and transfers files directly.
 
-A file moves only when both computers share one network. It does not cross the internet. Bluetooth only notices that a device is close. The bytes travel over TCP with mutual TLS 1.3.
+On one LAN the file goes directly. Bluetooth only notices that a device is close and never carries the bytes. Without a LAN address both computers connect to the same `nexus relay`; TCP and mutual TLS 1.3 stay inside that tunnel.
 
 ### What this client does
 
 - WinUI 3 window: nearby devices, send, drag and drop, progress, Allow / Reject, Accept / Decline, trusted list, block, remove.
-- Discovery over Bluetooth LE and DNS-SD (`_nexus._tcp`) through the Windows `dnsapi` APIs.
-- Pairing by device id and SHA-256 of the P-256 public key. The private key stays in Credential Manager, wrapped with DPAPI.
+- Discovery over Bluetooth LE (the Windows radio) and mDNS `_nexus._tcp` inside the core.
+- Pairing by device id and key fingerprint. The core is the source of truth. A new name is the same device. A new key is a new device.
 - TCP with mutual TLS 1.3. The sender connects. The receiver listens.
 - Streaming file transfer both ways, SHA-256 while writing, cancel, and rejection of names such as `../../file.exe`.
 - CLI for a Mac check without the window.
 
-Not in this version: Android, iOS, Linux, clipboard, notifications, remote input, cloud, accounts, internet relay. `InternetP2PTransport` and `RelayTransport` exist only as extension points and refuse to connect. Bluetooth never carries file bytes.
+Not in this version: Android, iOS, Linux, clipboard, notifications, remote input, cloud, and accounts. The old `NX01` sources stay only so the previous tests still compile. The window does not call them. Bluetooth never carries file bytes.
 
 ### Build
 
@@ -119,7 +117,7 @@ Windows Firewall stays enabled. Inbound TCP is blocked until Windows shows its o
 
 The app listens on an ephemeral TCP port and publishes it in the `_nexus._tcp` TXT `port` record.
 
-The current `nexus-macos` app and its `nexus-cli` speak `NXS1`. They will not connect to this window. Until Windows uses the core, check this client with its own CLI.
+The window and the CLI speak `NXS1` and can see `nexus-macos`. `nexus_ffi.dll` has to sit next to the exe. On Windows, `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc` produces it. Relay address: `NEXUS_RELAY` or `%LOCALAPPDATA%\Nexus\relay.txt`. The relay itself: `nexus relay --port 7878`.
 
 Without the window, pairing and incoming files are accepted automatically. Read the fingerprint in the log before trusting that peer.
 

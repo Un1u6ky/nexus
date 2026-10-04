@@ -77,6 +77,7 @@ pub struct NexusPeer {
     pub capabilities: *mut c_char,
     pub trust: i32,
     pub online: i32,
+    pub bluetooth: i32,
 }
 
 #[repr(C)]
@@ -281,6 +282,15 @@ pub unsafe extern "C" fn nexus_core_destroy(core: *mut NexusCore) {
         core.clear_callback();
         drop(core);
     });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_listen_port(core: *mut NexusCore, port: u16) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    (*core).node.set_listen_port(port);
+    ok()
 }
 
 #[no_mangle]
@@ -511,6 +521,7 @@ pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut Nex
                     capabilities: cstring(&peer.capabilities.join(",")).into_raw(),
                     trust,
                     online: 1,
+                    bluetooth: if peer.bluetooth { 1 } else { 0 },
                 });
             }
             let count = items.len();
@@ -558,6 +569,67 @@ pub unsafe extern "C" fn nexus_rename(core: *mut NexusCore, name: *const c_char)
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nexus_set_relay(core: *mut NexusCore, addr: *const c_char) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    let text = if addr.is_null() {
+        String::new()
+    } else {
+        match c_str(addr) {
+            Ok(text) => text.to_string(),
+            Err(err) => return fail(err),
+        }
+    };
+    from_result((*core).node.set_relay(&text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_note_nearby(
+    core: *mut NexusCore,
+    device: *const NexusUuid,
+    name: *const c_char,
+    platform: *const c_char,
+    fingerprint: *const c_char,
+) -> NexusResult {
+    if core.is_null() || device.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let name = match c_str(name) {
+        Ok(value) => value.to_string(),
+        Err(err) => return fail(err),
+    };
+    let platform = match c_str(platform) {
+        Ok(value) => value.to_string(),
+        Err(err) => return fail(err),
+    };
+    let fingerprint = if fingerprint.is_null() {
+        String::new()
+    } else {
+        match c_str(fingerprint) {
+            Ok(value) => value.to_string(),
+            Err(err) => return fail(err),
+        }
+    };
+    (*core).node.note_nearby(uuid_from(&*device), &name, &platform, &fingerprint);
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_connect_device(core: *mut NexusCore, device: *const NexusUuid, out_id: *mut NexusUuid) -> NexusResult {
+    if core.is_null() || device.is_null() || out_id.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    match (*core).node.connect_device(uuid_from(&*device)) {
+        Ok(id) => {
+            *out_id = uuid_of(id);
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nexus_set_save_dir(core: *mut NexusCore, path: *const c_char) -> NexusResult {
     if core.is_null() {
         return fail(NexusError::InvalidArgument("null core".into()));
@@ -575,6 +647,18 @@ pub unsafe extern "C" fn nexus_set_save_dir(core: *mut NexusCore, path: *const c
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn c_layout_matches_the_csharp_wrapper() {
+        assert_eq!(std::mem::offset_of!(NexusResult, message), 8);
+        assert_eq!(std::mem::size_of::<NexusEventC>(), 112);
+        assert_eq!(std::mem::offset_of!(NexusEventC, name), 40);
+        assert_eq!(std::mem::offset_of!(NexusEventC, bytes_done), 80);
+        assert_eq!(std::mem::size_of::<NexusPeer>(), 80);
+        assert_eq!(std::mem::offset_of!(NexusPeer, port), 40);
+        assert_eq!(std::mem::offset_of!(NexusPeer, fingerprint), 48);
+        assert_eq!(std::mem::offset_of!(NexusPeer, bluetooth), 72);
+    }
 
     unsafe fn temp(name: &str) -> (PathBuf, *mut NexusCore) {
         let dir = std::env::temp_dir().join(format!("nexus-ffi-{name}-{}", Uuid::new_v4()));

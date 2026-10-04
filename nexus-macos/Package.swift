@@ -49,7 +49,7 @@ let package = Package(
             dependencies: ["NexusCore", "NexusFFI"],
             path: "Sources/NexusApp",
             swiftSettings: settings,
-            linkerSettings: linkNexus
+            linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]
         ),
         .executableTarget(
             name: "nexus-cli",
