@@ -35,6 +35,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastMouse: UInt32 = 0
     private var appliedInput: Set<UInt32> = []
     private var knownPeers: [DesktopPeer] = []
+    private var keyFlags = CGEventFlags()
 
     init(socket: DesktopSocket) {
         self.socket = socket
@@ -84,6 +85,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         transfer = nil
         pixelPool = nil
+        usleep(50_000)
         socket.close()
     }
 
@@ -356,43 +358,48 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         return true
     }
 
-    private func move(_ packet: DesktopPacket) {
+    private func pointer(of packet: DesktopPacket) -> CGPoint {
         let bounds = CGDisplayBounds(CGMainDisplayID())
-        let local = DesktopPointer.displayPosition(frameX: packet.width, frameY: packet.height, frameWidth: captureWidth, frameHeight: captureHeight, display: CGRect(origin: .zero, size: bounds.size))
-        CGDisplayMoveCursorToPoint(CGMainDisplayID(), local)
+        return DesktopPointer.displayPosition(frameX: packet.width, frameY: packet.height, frameWidth: captureWidth, frameHeight: captureHeight, display: bounds)
+    }
+
+    private func move(_ packet: DesktopPacket) {
+        DesktopControl.move(to: pointer(of: packet))
     }
 
     private func apply(_ packet: DesktopPacket) {
-        let bounds = CGDisplayBounds(CGMainDisplayID())
-        let local = DesktopPointer.displayPosition(frameX: packet.width, frameY: packet.height, frameWidth: captureWidth, frameHeight: captureHeight, display: CGRect(origin: .zero, size: bounds.size))
-        let global = CGPoint(x: bounds.minX + local.x, y: bounds.minY + local.y)
+        let point = pointer(of: packet)
         switch packet.kind {
         case .mouseButton:
             let button = packet.payload.first ?? 0
             let down = packet.payload.dropFirst().first == 1
-            let type: CGEventType
-            let cgButton: CGMouseButton
-            switch button {
-            case 1:
-                type = down ? .rightMouseDown : .rightMouseUp
-                cgButton = .right
-            default:
-                type = down ? .leftMouseDown : .leftMouseUp
-                cgButton = .left
-            }
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: global, mouseButton: cgButton)?.post(tap: .cghidEventTap)
+            DesktopControl.click(at: point, button: button, down: down)
         case .key:
             let bytes = [UInt8](packet.payload)
             guard bytes.count >= 3 else { return }
             let code = CGKeyCode(readU16(bytes, 0))
-            CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: bytes[2] == 1)?.post(tap: .cghidEventTap)
+            let down = bytes[2] == 1
+            if let flag = modifierFlag(code) {
+                if down { keyFlags.insert(flag) } else { keyFlags.remove(flag) }
+            }
+            DesktopControl.key(code: code, down: down, flags: keyFlags)
         case .scroll:
             let bytes = [UInt8](packet.payload)
             guard bytes.count >= 2 else { return }
-            let delta = Int16(bitPattern: readU16(bytes, 0))
-            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+            let delta = Int32(Int16(bitPattern: readU16(bytes, 0)))
+            DesktopControl.scroll(delta: delta)
         default:
             break
+        }
+    }
+
+    private func modifierFlag(_ code: CGKeyCode) -> CGEventFlags? {
+        switch code {
+        case 0x38, 0x3C: .maskShift
+        case 0x3B, 0x3E: .maskControl
+        case 0x3A, 0x3D: .maskAlternate
+        case 0x36, 0x37: .maskCommand
+        default: nil
         }
     }
 }

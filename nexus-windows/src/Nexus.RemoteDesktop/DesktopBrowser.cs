@@ -445,7 +445,7 @@ public sealed class DesktopBrowser : IDisposable
         started = true;
         Interlocked.Exchange(ref alive, 1);
         table.Advance();
-        nextSweep = Environment.TickCount64 + 1500;
+        nextSweep = Environment.TickCount64 + 5000;
         refresh = new Timer(Refresh, null, TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(400));
     }
 
@@ -554,7 +554,7 @@ public sealed class DesktopBrowser : IDisposable
                 {
                     dropAt = 0;
                     closedGeneration = generation;
-                    nextSweep = now + 1500;
+                    nextSweep = now + 5000;
                     dropped = table.Dismiss(now);
                 }
                 else if (dropAt == 0 && now >= nextSweep)
@@ -590,7 +590,7 @@ public sealed class DesktopBrowser : IDisposable
         table.Advance();
         lock (table)
         {
-            dropAt = Environment.TickCount64 + 1000;
+            dropAt = Environment.TickCount64 + 2000;
             closedGeneration = 0;
         }
 

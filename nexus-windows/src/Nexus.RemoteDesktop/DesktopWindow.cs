@@ -14,8 +14,10 @@ public static class DesktopWindow
     const uint WmMouseMove = 0x0200;
     const uint WmLButtonDown = 0x0201;
     const uint WmLButtonUp = 0x0202;
+    const uint WmLButtonDblClk = 0x0203;
     const uint WmRButtonDown = 0x0204;
     const uint WmRButtonUp = 0x0205;
+    const uint WmRButtonDblClk = 0x0206;
     const uint WmMouseWheel = 0x020A;
     const uint WmQuit = 0x0012;
     static bool registered;
@@ -65,6 +67,8 @@ public static class DesktopWindow
 
             viewer.Attach(hwnd);
             ShowWindow(hwnd, 5);
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
             ApplyTitle(hwnd, title);
             ready.Set();
             var closing = false;
@@ -276,13 +280,18 @@ public static class DesktopWindow
                 viewer.Move(x, y, width, height);
                 return IntPtr.Zero;
             case WmLButtonDown:
-            case WmLButtonUp:
+            case WmLButtonDblClk:
             case WmRButtonDown:
-            case WmRButtonUp:
+            case WmRButtonDblClk:
+                SetCapture(hwnd);
                 Point(hwnd, lParam, out x, out y, out width, out height);
-                var button = message is WmRButtonDown or WmRButtonUp ? (byte)1 : (byte)0;
-                var down = message is WmLButtonDown or WmRButtonDown;
-                viewer.Button(button, down, x, y, width, height);
+                viewer.Button(message is WmRButtonDown or WmRButtonDblClk ? (byte)1 : (byte)0, true, x, y, width, height);
+                return IntPtr.Zero;
+            case WmLButtonUp:
+            case WmRButtonUp:
+                ReleaseCapture();
+                Point(hwnd, lParam, out x, out y, out width, out height);
+                viewer.Button(message == WmRButtonUp ? (byte)1 : (byte)0, false, x, y, width, height);
                 return IntPtr.Zero;
             case WmMouseWheel:
                 var delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
@@ -363,6 +372,18 @@ public static class DesktopWindow
 
     [DllImport("user32.dll")]
     static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SetFocus(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SetCapture(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern bool ReleaseCapture();
 
     [DllImport("user32.dll")]
     static extern bool DestroyWindow(IntPtr hwnd);

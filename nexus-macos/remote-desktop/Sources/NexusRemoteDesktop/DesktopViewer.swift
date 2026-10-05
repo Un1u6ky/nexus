@@ -31,6 +31,8 @@ final class DesktopViewer {
     let frames = FrameStore()
     var onPicture: (() -> Void)?
     var onStatus: ((String) -> Void)?
+    var onStopped: (() -> Void)?
+    private var accepted = false
     private var socket: DesktopSocket?
     private var host: sockaddr_in?
     private var running = false
@@ -50,6 +52,7 @@ final class DesktopViewer {
         }
         self.socket = socket
         self.host = address
+        accepted = false
         running = true
         socket.send(DesktopPacket(kind: .hello, payload: Data()), to: address)
         let thread = Thread { [weak self] in
@@ -110,9 +113,18 @@ final class DesktopViewer {
     private func receive(_ packet: DesktopPacket) {
         switch packet.kind {
         case .accept:
+            accepted = true
             DispatchQueue.main.async { [weak self] in self?.onStatus?("Connected.") }
         case .reject:
-            DispatchQueue.main.async { [weak self] in self?.onStatus?("The other Mac declined the screen.") }
+            let connected = accepted
+            accepted = false
+            DispatchQueue.main.async { [weak self] in
+                if connected {
+                    self?.onStopped?()
+                } else {
+                    self?.onStatus?("The other computer declined the screen.")
+                }
+            }
         case .video:
             if let frame = assembler.ingest(packet) {
                 if frame.width != 0 { frameWidth = Int(frame.width) }

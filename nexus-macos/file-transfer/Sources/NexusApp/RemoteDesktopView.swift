@@ -16,6 +16,8 @@ struct RemoteDesktopView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .task {
+            desktop.onHostStopped = { DesktopWindow.presentHostStopped() }
+            desktop.onViewerDismissed = { DesktopWindow.closeQuietly() }
             desktop.browse(selfID: model.localIdentity()?.id)
         }
         .sheet(item: $desktop.incoming) { request in
@@ -38,6 +40,13 @@ struct RemoteDesktopView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button("Refresh") { desktop.refreshList() }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
             List(selection: $desktop.selectedPeer) {
                 if desktop.peers.isEmpty {
                     ContentUnavailableView(
@@ -147,6 +156,28 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.window = window
+    }
+
+    static func closeQuietly() {
+        DispatchQueue.main.async {
+            let window = shared.window
+            shared.window = nil
+            window?.delegate = nil
+            window?.close()
+        }
+    }
+
+    static func presentHostStopped() {
+        DispatchQueue.main.async {
+            let window = shared.window
+            shared.window = nil
+            window?.delegate = nil
+            window?.close()
+            let alert = NSAlert()
+            alert.messageText = "The other computer stopped sharing."
+            alert.informativeText = "The remote desktop closed."
+            alert.runModal()
+        }
     }
 
     func windowWillClose(_ notification: Notification) {

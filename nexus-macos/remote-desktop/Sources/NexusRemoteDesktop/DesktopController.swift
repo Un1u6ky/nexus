@@ -19,19 +19,37 @@ public final class DesktopController: ObservableObject {
     private let mirrorFrames = FrameStore()
     private var mirroring = false
     private var selfID: UUID?
+    private var viewingPeer: UUID?
+    public var onHostStopped: (() -> Void)?
+    public var onViewerDismissed: (() -> Void)?
 
     public init() {
         browser.onPeers = { [weak self] peers in
-            self?.peers = peers
-            self?.host?.setPeers(peers)
+            guard let self else { return }
+            self.peers = peers
+            self.host?.setPeers(peers)
+            if let id = self.viewingPeer, self.viewing, !peers.contains(where: { $0.id == id }) {
+                self.remoteClosed()
+            }
         }
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()
         }
         viewer.onStatus = { [weak self] text in
             self?.status = text
-            if text == "The other Mac declined the screen." { self?.viewing = false }
+            if text == "The other computer declined the screen." {
+                self?.viewing = false
+                self?.viewingPeer = nil
+                self?.onViewerDismissed?()
+            }
         }
+        viewer.onStopped = { [weak self] in
+            self?.remoteClosed()
+        }
+    }
+
+    public func refreshList() {
+        browser.refresh()
     }
 
     public func browse(selfID: UUID?) {
@@ -65,7 +83,12 @@ public final class DesktopController: ObservableObject {
             do {
                 let port = try await session.start()
                 advertiser.publish(name: name, id: id, port: Int(port))
-                status = "Sharing the main screen."
+                if DesktopControl.isTrusted {
+                    status = "Sharing the main screen."
+                } else {
+                    DesktopControl.prompt()
+                    status = "Sharing the main screen. Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard."
+                }
             } catch {
                 status = error.localizedDescription
                 stopSharing()
@@ -97,6 +120,7 @@ public final class DesktopController: ObservableObject {
     public func view(_ peer: DesktopPeer) {
         viewer.close()
         viewing = true
+        viewingPeer = peer.id
         status = "Asking \(peer.name) to share the screen…"
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()
@@ -129,6 +153,7 @@ public final class DesktopController: ObservableObject {
 
     public func closeView() {
         let wasMirroring = mirroring
+        viewingPeer = nil
         mirror.stop()
         mirroring = false
         viewer.close()
@@ -136,6 +161,15 @@ public final class DesktopController: ObservableObject {
         if wasMirroring, !sharing {
             status = "Screen sharing is off."
         }
+    }
+
+    private func remoteClosed() {
+        guard viewing else { return }
+        viewing = false
+        viewingPeer = nil
+        status = "The other computer stopped sharing."
+        viewer.close()
+        onHostStopped?()
     }
 
     public func latestFrame() -> (CVPixelBuffer, Int, Int)? {

@@ -19,14 +19,45 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     var onPeers: (([DesktopPeer]) -> Void)?
     private let browser = NetServiceBrowser()
     private var services: [NetService] = []
-    private var peers: [String: DesktopPeer] = [:]
+    private var peers: [String: (peer: DesktopPeer, wave: Int)] = [:]
+    private var wave = 0
+    private var refreshing = false
+    private var timer: Timer?
+    private var drop: DispatchWorkItem?
 
     func start() {
+        timer?.invalidate()
         browser.delegate = self
         browser.searchForServices(ofType: "_nexusrd._udp.", inDomain: "local.")
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.refresh()
+        }
+    }
+
+    func refresh() {
+        wave += 1
+        let current = wave
+        refreshing = true
+        browser.stop()
+        services.removeAll()
+        browser.delegate = self
+        browser.searchForServices(ofType: "_nexusrd._udp.", inDomain: "local.")
+        drop?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.wave == current else { return }
+            let count = self.peers.count
+            self.refreshing = false
+            self.peers = self.peers.filter { $0.value.wave == current }
+            if self.peers.count != count { self.publish() }
+        }
+        drop = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
     }
 
     func stop() {
+        timer?.invalidate()
+        timer = nil
+        drop?.cancel()
         browser.stop()
         services.removeAll()
         peers.removeAll()
@@ -40,6 +71,7 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         services.removeAll { $0 === service }
+        guard !refreshing else { return }
         peers[service.name] = nil
         publish()
     }
@@ -51,12 +83,12 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         let id = idText.flatMap(UUID.init(uuidString:)) ?? UUID()
         if !includeSelf, id == selfID { return }
         let name = record["name"].flatMap { String(data: $0, encoding: .utf8) } ?? sender.name
-        peers[sender.name] = DesktopPeer(id: id, name: name, host: data.host, port: data.port)
+        peers[sender.name] = (DesktopPeer(id: id, name: name, host: data.host, port: data.port), wave)
         publish()
     }
 
     private func publish() {
-        let found = peers.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let found = peers.values.map(\.peer).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         DispatchQueue.main.async { [weak self] in self?.onPeers?(found) }
     }
 }
