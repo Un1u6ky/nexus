@@ -8,7 +8,7 @@ nexus/
 ├── nexus-cli       # Rust
 ├── nexus-macos     # SwiftUI
 ├── nexus-windows   # C#/WinUI
-├── nexus-ios       # future
+├── nexus-ios       # SwiftUI screen stub
 ├── nexus-android   # future
 └── nexus-linux     # future
 ```
@@ -17,7 +17,7 @@ nexus/
 
 Один проект для передачи файлов между своими устройствами. Это не AirDrop и не протокол Apple. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
-`nexus-macos` и `nexus-windows` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. iOS, Android и Linux ещё не начаты.
+`nexus-macos` и `nexus-windows` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. На iOS пока только экран-заглушка, без ядра. Android и Linux ещё не начаты.
 
 | Каталог | Что внутри |
 | --- | --- |
@@ -25,7 +25,8 @@ nexus/
 | `nexus-cli` | Команда `nexus` без окна |
 | `nexus-macos` | Существующее окно SwiftUI |
 | `nexus-windows` | Существующее окно WinUI 3 |
-| `nexus-ios`, `nexus-android`, `nexus-linux` | Место под будущие клиенты того же ядра |
+| `nexus-ios` | Экран-заглушка SwiftUI. Ядро ещё не подключено. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md) |
+| `nexus-android`, `nexus-linux` | Место под будущие клиенты того же ядра |
 
 Подробности ядра: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
 
@@ -106,15 +107,19 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 Подробности, брандмауэр и CLI: [nexus-windows/README.md](nexus-windows/README.md).
 
-### iOS, Android, Linux
+### iOS
 
-Клиентов нет. Сборка для этих систем не запускается. Когда они появятся, они будут вызывать то же ядро, а не копировать протокол в Swift, Kotlin или C#.
+Заглушка окна лежит в `nexus-ios` и открывается в Xcode. На телефон её ставит Run, отдельный IPA для своего iPhone не нужен. Ядро не подключено. Шаги: [nexus-ios/README.md](nexus-ios/README.md).
+
+### Android, Linux
+
+Клиентов нет. Сборка для этих систем не запускается. Когда они появятся, они будут вызывать то же ядро, а не копировать протокол в Kotlin или C#.
 
 ## English
 
 One project for sending files between your own devices. This is not AirDrop and not an Apple protocol. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
-`nexus-macos` and `nexus-windows` both call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. iOS, Android, and Linux have not been started.
+`nexus-macos` and `nexus-windows` both call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. iOS is a screen stub and does not call the core yet. Android and Linux have not been started.
 
 | Directory | What it holds |
 | --- | --- |
@@ -122,7 +127,8 @@ One project for sending files between your own devices. This is not AirDrop and 
 | `nexus-cli` | The `nexus` command, with no window |
 | `nexus-macos` | The existing SwiftUI window |
 | `nexus-windows` | The existing WinUI 3 window |
-| `nexus-ios`, `nexus-android`, `nexus-linux` | Room for future clients of the same core |
+| `nexus-ios` | SwiftUI screen stub. The core is not linked. Install notes: [nexus-ios/README.md](nexus-ios/README.md) |
+| `nexus-android`, `nexus-linux` | Room for future clients of the same core |
 
 Core notes: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
 
@@ -203,6 +209,10 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 Firewall notes and the CLI: [nexus-windows/README.md](nexus-windows/README.md).
 
-### iOS, Android, Linux
+### iOS
 
-There is no client and no build for these systems. When they exist, they will call this core instead of copying the protocol into Swift, Kotlin, or C#.
+The window stub is in `nexus-ios` and opens in Xcode. Run installs it on a phone; a separate IPA is not required for your own iPhone. The core is not linked. Steps: [nexus-ios/README.md](nexus-ios/README.md).
+
+### Android, Linux
+
+There is no client and no build for these systems. When they exist, they will call this core instead of copying the protocol into Kotlin or C#.
