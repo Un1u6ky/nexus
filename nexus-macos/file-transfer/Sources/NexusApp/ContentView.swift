@@ -8,18 +8,25 @@ struct ContentView: View {
     @ObservedObject var desktop: DesktopController
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Area", selection: $model.area) {
-                ForEach(AppArea.allCases) { area in
-                    Text(area.rawValue).tag(area)
+        ZStack(alignment: .leading) {
+            VStack(spacing: 0) {
+                header
+                if model.area == .fileTransfer {
+                    fileTransfer
+                } else {
+                    RemoteDesktopView(model: model, desktop: desktop)
                 }
             }
-            .pickerStyle(.segmented)
-            .padding([.top, .horizontal], 12)
-            if model.area == .fileTransfer {
-                fileTransfer
-            } else {
-                RemoteDesktopView(model: model, desktop: desktop)
+            if model.menuOpen {
+                Color.black.opacity(0.35)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTapGesture { closeMenu() }
+                    .transition(.opacity)
+                areaDrawer
+                    .frame(width: 280)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .transition(.move(edge: .leading))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -49,6 +56,59 @@ struct ContentView: View {
         }
     }
 
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = true }
+            } label: {
+                Image(systemName: "line.3.horizontal")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Menu")
+            Text("Nexus")
+                .font(.headline)
+            Spacer()
+            Text(model.area.rawValue)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private var areaDrawer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Nexus")
+                .font(.title2.bold())
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
+            ForEach(AppArea.allCases) { area in
+                Button {
+                    model.area = area
+                    closeMenu()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: area == .fileTransfer ? "arrow.left.arrow.right" : "display")
+                            .frame(width: 24)
+                        Text(area.rawValue)
+                        Spacer()
+                    }
+                    .foregroundStyle(model.area == area ? Color.accentColor : Color.primary)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .background(model.area == area ? Color.accentColor.opacity(0.14) : Color.clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+    }
+
+    private func closeMenu() {
+        withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = false }
+    }
+
     private var fileTransfer: some View {
         HStack(spacing: 0) {
             sidebar
@@ -68,7 +128,9 @@ struct ContentView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
 
             HStack {
                 Spacer()
@@ -76,7 +138,7 @@ struct ContentView: View {
                     .controlSize(.small)
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
 
             Group {
                 switch model.section {

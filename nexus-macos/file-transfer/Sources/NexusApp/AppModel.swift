@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     @Published var nameDraft = ""
     @Published var section: SidebarSection = .nearby
     @Published var area: AppArea = .fileTransfer
+    @Published var menuOpen = false
     @Published var importing = false
     @Published var choosingFolder = false
     @Published var dropTargeted = false

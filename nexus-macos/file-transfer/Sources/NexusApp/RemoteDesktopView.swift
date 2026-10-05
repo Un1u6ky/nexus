@@ -46,7 +46,7 @@ struct RemoteDesktopView: View {
                     .controlSize(.small)
             }
             .padding(.horizontal, 12)
-            .padding(.top, 12)
+            .padding(.top, 4)
             List(selection: $desktop.selectedPeer) {
                 if desktop.peers.isEmpty {
                     ContentUnavailableView(
