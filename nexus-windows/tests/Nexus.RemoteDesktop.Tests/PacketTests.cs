@@ -63,6 +63,27 @@ public class PacketTests
     }
 
     [Fact]
+    public void JpegRoundTripKeepsASolidColor()
+    {
+        var pixels = new byte[16 * 16 * 4];
+        for (var index = 0; index < pixels.Length; index += 4)
+        {
+            pixels[index] = 20;
+            pixels[index + 1] = 30;
+            pixels[index + 2] = 220;
+            pixels[index + 3] = 255;
+        }
+
+        var jpeg = JpegFrame.Encode(pixels, 16, 16, 64, 8, 8);
+        Assert.NotNull(jpeg);
+        Assert.True(JpegFrame.Decode(jpeg!, out var decoded, out var width, out var height));
+        Assert.Equal(8, width);
+        Assert.Equal(8, height);
+        Assert.True(decoded[2] > 180);
+        Assert.True(decoded[0] < 80);
+    }
+
+    [Fact]
     public void PictureFlagSurvivesReassembly()
     {
         var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };

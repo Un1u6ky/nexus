@@ -127,12 +127,15 @@ public sealed class DesktopHost : IDisposable
                 continue;
             }
 
-            var (sets, sample) = HevcAnnex.Split(encoded.Payload, encoded.Keyframe);
-            var payload = VideoPayload.Pack(encoded.Keyframe ? sets : Array.Empty<byte[]>(), sample);
             var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var packet in DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, payload))
+            var packets = DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload, encoded.Picture);
+            for (var index = 0; index < packets.Length; index++)
             {
-                socket.Send(packet, address);
+                socket.Send(packets[index], address);
+                if (index % 8 == 7)
+                {
+                    Thread.Sleep(1);
+                }
             }
         }
     }
