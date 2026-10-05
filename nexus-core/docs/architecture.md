@@ -1,6 +1,6 @@
 # Архитектура Nexus
 
-Nexus — общее ядро экосистемы устройств. Rust-ядро и C ABI лежат в `nexus-core`. `nexus-cli` проверяет ядро без окна. `nexus-macos` уже вызывает это ядро через FFI и говорит `NXS1`. `nexus-windows` пока на своём протоколе `NX01` и к ядру не подключён.
+Nexus — общее ядро экосистемы устройств. Rust-ядро и C ABI лежат в `nexus-core`. `nexus-cli` проверяет ядро без окна. `nexus-macos` и `nexus-windows` вызывают это ядро через FFI и говорят `NXS1`.
 
 ```mermaid
 flowchart TD

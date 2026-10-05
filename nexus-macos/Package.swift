@@ -13,12 +13,8 @@ let linkNexus: [LinkerSetting] = [
     .unsafeFlags(["-L", nexusLibrary, "-lnexus_ffi"]),
 ]
 
-// Release builds of this package turn on -enable-testing for every target.
-// Command Line Tools otherwise compiles the check runner with testability and
-// then refuses the release NexusCore module ("built without -enable-testing").
 let settings: [SwiftSetting] = [
     .swiftLanguageMode(.v5),
-    .unsafeFlags(["-enable-testing"], .when(configuration: .release)),
 ]
 
 let package = Package(
@@ -27,7 +23,6 @@ let package = Package(
     products: [
         .executable(name: "Nexus", targets: ["Nexus"]),
         .executable(name: "nexus-cli", targets: ["nexus-cli"]),
-        .executable(name: "nexus-tests", targets: ["nexus-tests"]),
         .executable(name: "nexus-bridge-tests", targets: ["nexus-bridge-tests"]),
         .executable(name: "nexus-rd-tests", targets: ["nexus-rd-tests"]),
     ],
@@ -73,12 +68,6 @@ let package = Package(
             path: "file-transfer/Sources/NexusCLI",
             swiftSettings: settings,
             linkerSettings: linkNexus
-        ),
-        .executableTarget(
-            name: "nexus-tests",
-            dependencies: ["NexusCore"],
-            path: "file-transfer/Tests/NexusCoreTests",
-            swiftSettings: settings
         ),
         .executableTarget(
             name: "nexus-bridge-tests",

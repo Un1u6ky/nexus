@@ -72,10 +72,9 @@ cd nexus-macos
 swift run Nexus
 ```
 
-Тесты ядра протокола `NX01`, которые остались в клиенте, и мост к ядру:
+Мост к ядру:
 
 ```bash
-swift run nexus-tests
 swift run nexus-bridge-tests
 ```
 
@@ -186,10 +185,9 @@ cd nexus-macos
 swift run Nexus
 ```
 
-The leftover `NX01` protocol tests and the core bridge:
+The core bridge:
 
 ```bash
-swift run nexus-tests
 swift run nexus-bridge-tests
 ```
 

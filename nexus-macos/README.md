@@ -32,7 +32,6 @@ cd ..
 cargo build -p nexus-ffi --release
 cd nexus-macos
 swift run Nexus
-swift run nexus-tests
 swift run nexus-bridge-tests
 swift build -c release
 ./Scripts/package-app.sh
@@ -45,7 +44,7 @@ open ./App/Nexus.app
 
 ### Проверка без второго Mac
 
-`nexus-windows` всё ещё говорит на `NX01` и это окно не увидит. Второй стороной может быть `nexus-cli` из корня репозитория. Команды — в [README.md](../README.md).
+Второй стороной может быть окно Windows или `nexus-cli` из корня репозитория. Команды — в [README.md](../README.md).
 
 Без окна, с автоматическим приёмом:
 
@@ -82,7 +81,6 @@ cd ..
 cargo build -p nexus-ffi --release
 cd nexus-macos
 swift run Nexus
-swift run nexus-tests
 swift run nexus-bridge-tests
 swift build -c release
 ./Scripts/package-app.sh
@@ -95,7 +93,7 @@ The build is not sandboxed and is signed ad hoc. Bonjour and inbound TCP then wo
 
 ### Checking without a second Mac
 
-`nexus-windows` still speaks `NX01` and will not see this window. The other side can be `nexus-cli` from the repository root. Commands are in [README.md](../README.md).
+The other side can be the Windows window or `nexus-cli` from the repository root. Commands are in [README.md](../README.md).
 
 Without the window, pairing and incoming files are accepted automatically:
 

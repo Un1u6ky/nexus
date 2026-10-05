@@ -21,7 +21,7 @@ Nexus ищет компьютеры рядом и в локальной сети
 - Передача в обе стороны потоком, SHA-256 по ходу записи, отмена и отказ от имён вроде `../../file.exe`.
 - CLI для проверки с Mac без окна.
 
-Пока нет: Android, iOS, Linux, буфер обмена, уведомления, удалённый ввод, облако и аккаунты. Старый код `NX01` в сборке остаётся только для прежних тестов и из окна не вызывается. По Bluetooth байты файла не идут.
+Пока нет: Android, iOS, Linux, буфер обмена, уведомления, удалённый ввод, облако и аккаунты. По Bluetooth байты файла не идут.
 
 ### Сборка
 
@@ -89,7 +89,7 @@ On one LAN the file goes directly. Bluetooth only notices that a device is close
 - Streaming file transfer both ways, SHA-256 while writing, cancel, and rejection of names such as `../../file.exe`.
 - CLI for a Mac check without the window.
 
-Not in this version: Android, iOS, Linux, clipboard, notifications, remote input, cloud, and accounts. The old `NX01` sources stay only so the previous tests still compile. The window does not call them. Bluetooth never carries file bytes.
+Not in this version: Android, iOS, Linux, clipboard, notifications, remote input, cloud, and accounts. Bluetooth never carries file bytes.
 
 ### Build
 

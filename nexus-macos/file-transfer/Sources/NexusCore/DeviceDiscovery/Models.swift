@@ -69,25 +69,3 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
         self.tunnelReady = tunnelReady
     }
 }
-
-struct DiscoveredPeer: Equatable {
-    var deviceId: UUID
-    var deviceName: String
-    var platform: DevicePlatform
-    var protocolVersion: Int
-    var publicKeyX963: Data
-    var capabilities: [Capability]
-    var transports: Set<TransportKind>
-    var lanService: LANService?
-    var rssi: Int?
-    var lastSeen: Date
-}
-
-public enum TransportSelector {
-    public static func select(_ device: NearbyDevice) -> TransportKind? {
-        if device.transports.contains(.localNetwork), device.lanService != nil {
-            return .localNetwork
-        }
-        return nil
-    }
-}

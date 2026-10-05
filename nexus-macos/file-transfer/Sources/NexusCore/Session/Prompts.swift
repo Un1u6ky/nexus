@@ -44,13 +44,3 @@ public struct IncomingOffer: Identifiable, Sendable, Equatable {
         self.files = files
     }
 }
-
-public struct IncomingDecision: Sendable {
-    public var accepted: Bool
-    public var directory: URL?
-
-    public init(accepted: Bool, directory: URL?) {
-        self.accepted = accepted
-        self.directory = directory
-    }
-}
