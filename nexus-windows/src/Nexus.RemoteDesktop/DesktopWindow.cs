@@ -19,6 +19,7 @@ public static class DesktopWindow
     const uint WmMouseWheel = 0x020A;
     const uint WmQuit = 0x0012;
     static bool registered;
+    static IntPtr className;
     static WndProc? proc;
     static DesktopViewer? active;
     static ScreenMirror? local;
@@ -51,32 +52,70 @@ public static class DesktopWindow
 
     static void Run(DesktopViewer viewer, string title, ManualResetEventSlim ready)
     {
-        EnsureWindowClass();
-        active = viewer;
-        var hwnd = CreateWindowEx(0, "NexusRemoteDesktop", title, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
-        viewer.Attach(hwnd);
-        ShowWindow(hwnd, 5);
-        ready.Set();
-        while (true)
+        var hwnd = IntPtr.Zero;
+        try
         {
-            while (PeekMessage(out var message, IntPtr.Zero, 0, 0, 1))
+            EnsureWindowClass();
+            active = viewer;
+            hwnd = OpenWindow(title);
+            if (hwnd == IntPtr.Zero)
             {
-                if (message.Message == WmQuit)
-                {
-                    viewer.Close();
-                    if (ReferenceEquals(active, viewer))
-                    {
-                        active = null;
-                    }
-
-                    return;
-                }
-
-                TranslateMessage(ref message);
-                DispatchMessage(ref message);
+                throw new DesktopException("The screen window could not be opened.");
             }
 
-            viewer.Pump();
+            viewer.Attach(hwnd);
+            ShowWindow(hwnd, 5);
+            ApplyTitle(hwnd, title);
+            ready.Set();
+            var closing = false;
+            while (true)
+            {
+                while (PeekMessage(out var message, IntPtr.Zero, 0, 0, 1))
+                {
+                    if (message.Message == WmQuit)
+                    {
+                        viewer.Close();
+                        if (ReferenceEquals(active, viewer))
+                        {
+                            active = null;
+                        }
+
+                        return;
+                    }
+
+                    TranslateMessage(ref message);
+                    DispatchMessage(ref message);
+                }
+
+                viewer.Pump();
+                if (viewer.Interrupted && !closing)
+                {
+                    closing = true;
+                    DestroyWindow(hwnd);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            if (hwnd != IntPtr.Zero)
+            {
+                DestroyWindow(hwnd);
+            }
+
+            try
+            {
+                viewer.Close();
+            }
+            catch (Exception)
+            {
+            }
+
+            if (ReferenceEquals(active, viewer))
+            {
+                active = null;
+            }
+
+            ready.Set();
         }
     }
 
@@ -85,7 +124,8 @@ public static class DesktopWindow
         EnsureWindowClass();
         active = null;
         local = session;
-        var hwnd = CreateWindowEx(0, "NexusRemoteDesktop", title, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+        var hwnd = OpenWindow(title);
+
         try
         {
             session.Attach(hwnd);
@@ -99,6 +139,7 @@ public static class DesktopWindow
         }
 
         ShowWindow(hwnd, 5);
+        ApplyTitle(hwnd, title);
         ready.Set();
         while (true)
         {
@@ -137,16 +178,64 @@ public static class DesktopWindow
             return;
         }
 
-        var windowClass = new WndClass
+        className = Marshal.StringToHGlobalUni("NexusRemoteDesktop");
+        var windowClass = Marshal.AllocHGlobal(80);
+        try
         {
-            Size = (uint)Marshal.SizeOf<WndClass>(),
-            Proc = Marshal.GetFunctionPointerForDelegate(proc),
-            Instance = GetModuleHandle(null),
-            Cursor = LoadCursor(IntPtr.Zero, new IntPtr(32512)),
-            ClassName = "NexusRemoteDesktop",
-        };
-        RegisterClassEx(ref windowClass);
-        registered = true;
+            for (var index = 0; index < 80; index++)
+            {
+                Marshal.WriteByte(windowClass, index, 0);
+            }
+
+            Marshal.WriteInt32(windowClass, 0, 80);
+            Marshal.WriteIntPtr(windowClass, 8, Marshal.GetFunctionPointerForDelegate(proc));
+            Marshal.WriteIntPtr(windowClass, 24, GetModuleHandle(null));
+            Marshal.WriteIntPtr(windowClass, 40, LoadCursor(IntPtr.Zero, new IntPtr(32512)));
+            Marshal.WriteIntPtr(windowClass, 64, className);
+            registered = RegisterClassEx(windowClass) != 0;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(windowClass);
+        }
+    }
+
+    static IntPtr OpenWindow(string title)
+    {
+        EnsureWindowClass();
+        var windowName = Marshal.StringToHGlobalUni(string.IsNullOrWhiteSpace(title) ? "Remote Desktop" : title);
+        try
+        {
+            var hwnd = CreateWindowEx(0, className, windowName, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+            if (hwnd != IntPtr.Zero)
+            {
+                SetWindowText(hwnd, windowName);
+            }
+
+            return hwnd;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(windowName);
+        }
+    }
+
+    static void ApplyTitle(IntPtr hwnd, string title)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var windowName = Marshal.StringToHGlobalUni(string.IsNullOrWhiteSpace(title) ? "Remote Desktop" : title);
+        try
+        {
+            SetWindowText(hwnd, windowName);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(windowName);
+        }
     }
 
     static IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
@@ -239,23 +328,6 @@ public static class DesktopWindow
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     delegate IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct WndClass
-    {
-        public uint Size;
-        public uint Style;
-        public IntPtr Proc;
-        public int ClassExtra;
-        public int WindowExtra;
-        public IntPtr Instance;
-        public IntPtr Icon;
-        public IntPtr Cursor;
-        public IntPtr Background;
-        public string? Menu;
-        public string ClassName;
-        public IntPtr IconSmall;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     struct Msg
     {
@@ -277,14 +349,17 @@ public static class DesktopWindow
         public int Bottom;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    static extern ushort RegisterClassEx(ref WndClass windowClass);
+    [DllImport("user32.dll", EntryPoint = "RegisterClassExW", ExactSpelling = true)]
+    static extern ushort RegisterClassEx(IntPtr windowClass);
 
     [DllImport("user32.dll")]
     static extern bool PeekMessage(out Msg message, IntPtr hwnd, uint min, uint max, uint remove);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    static extern IntPtr CreateWindowEx(uint ex, string className, string windowName, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+    [DllImport("user32.dll", EntryPoint = "CreateWindowExW", ExactSpelling = true)]
+    static extern IntPtr CreateWindowEx(uint ex, IntPtr className, IntPtr windowName, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowTextW", ExactSpelling = true)]
+    static extern bool SetWindowText(IntPtr hwnd, IntPtr text);
 
     [DllImport("user32.dll")]
     static extern bool ShowWindow(IntPtr hwnd, int command);
@@ -304,7 +379,7 @@ public static class DesktopWindow
     [DllImport("user32.dll")]
     static extern void PostQuitMessage(int code);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW", ExactSpelling = true)]
     static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]

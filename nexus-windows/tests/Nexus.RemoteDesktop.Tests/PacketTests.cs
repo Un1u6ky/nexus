@@ -120,4 +120,102 @@ public class PacketTests
         Assert.Equal(500, display.X);
         Assert.Equal(250, display.Y);
     }
+
+    [Fact]
+    public void StoppedComputerLeavesAndReturnsWhenSharedAgain()
+    {
+        var table = new DesktopPeerTable();
+        var peer = new DesktopPeer { Id = Guid.NewGuid(), Name = "Mac", Host = "10.0.0.8", Port = 5000 };
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", peer, 1, 1_000));
+        Assert.Single(table.Snapshot());
+
+        Assert.True(table.Remove("Mac._nexusrd._udp.local", 2_000));
+        Assert.Empty(table.Snapshot());
+        Assert.False(table.Upsert("Mac._nexusrd._udp.local", peer, 1_500, 2_100));
+        Assert.Empty(table.Snapshot());
+
+        table.Allow("Mac._nexusrd._udp.local");
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", peer, 3_000, 3_000));
+        Assert.Equal("Mac", Assert.Single(table.Snapshot()).Name);
+    }
+
+    [Fact]
+    public void UnconfirmedComputerExpires()
+    {
+        var table = new DesktopPeerTable();
+        var peer = new DesktopPeer { Id = Guid.NewGuid(), Name = "Mac", Host = "10.0.0.8", Port = 5000 };
+        table.Upsert("Mac._nexusrd._udp.local", peer, 1, 1_000);
+        Assert.False(table.Expire(5_000, 8_000));
+        table.Touch("Mac._nexusrd._udp.local", 5_000);
+        Assert.True(table.Expire(14_000, 8_000));
+        Assert.Empty(table.Snapshot());
+    }
+
+    [Fact]
+    public void FailedRefreshDropsAComputerThatStoppedSharing()
+    {
+        var table = new DesktopPeerTable();
+        var peer = new DesktopPeer { Id = Guid.NewGuid(), Name = "Mac", Host = "10.0.0.8", Port = 5000 };
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", peer, 1_000, 1_000));
+        Assert.False(table.Miss("Mac._nexusrd._udp.local", 500, 2_000));
+        Assert.True(table.Miss("Mac._nexusrd._udp.local", 1_500, 2_000));
+        Assert.Empty(table.Snapshot());
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", peer, 3_000, 3_000));
+        Assert.Equal("Mac", Assert.Single(table.Snapshot()).Name);
+    }
+
+    [Fact]
+    public void SecondFailedCheckRemovesAComputer()
+    {
+        var table = new DesktopPeerTable();
+        var peer = new DesktopPeer { Id = Guid.NewGuid(), Name = "Mac", Host = "10.0.0.8", Port = 5000 };
+        table.Upsert("Mac._nexusrd._udp.local", peer, 1, 1_000);
+        Assert.False(table.NoteFailure("Mac._nexusrd._udp.local"));
+        Assert.Single(table.Snapshot());
+        Assert.True(table.NoteFailure("Mac._nexusrd._udp.local"));
+        Assert.Empty(table.Snapshot());
+    }
+
+    [Fact]
+    public void RefreshDropsAComputerThatWasNotSeenAgain()
+    {
+        var table = new DesktopPeerTable();
+        table.Advance();
+        var peer = new DesktopPeer { Id = Guid.NewGuid(), Name = "Mac", Host = "10.0.0.8", Port = 5000 };
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", peer, 1, 1_000, table.Wave));
+        table.Advance();
+        Assert.True(table.DropStale());
+        Assert.Empty(table.Snapshot());
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", peer, 2, 2_000, table.Wave));
+        Assert.False(table.DropStale());
+        Assert.Single(table.Snapshot());
+    }
+
+    [Fact]
+    public void RefreshDropsAComputerMissingFromTheNetwork()
+    {
+        var table = new DesktopPeerTable();
+        var mac = new DesktopPeer { Id = Guid.NewGuid(), Name = "Mac", Host = "10.0.0.8", Port = 5000 };
+        var other = new DesktopPeer { Id = Guid.NewGuid(), Name = "Other", Host = "10.0.0.9", Port = 5000 };
+        table.Upsert("Mac._nexusrd._udp.local", mac, 1, 1_000);
+        table.Upsert("Other._nexusrd._udp.local", other, 1, 1_000);
+
+        Assert.True(table.Retain(new[] { "Other._nexusrd._udp.local" }, 2_000));
+        Assert.Equal("Other", Assert.Single(table.Snapshot()).Name);
+        Assert.True(table.WasRemoved("Mac._nexusrd._udp.local"));
+        Assert.False(table.Upsert("Mac._nexusrd._udp.local", mac, 1_500, 2_100));
+
+        table.Allow("Mac._nexusrd._udp.local");
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", mac, 3_000, 3_000));
+        Assert.Equal(2, table.Snapshot().Length);
+
+        table.Advance();
+        Assert.True(table.Upsert("Mac._nexusrd._udp.local", mac, 3_500, 3_500, table.Wave));
+        Assert.True(table.Dismiss(4_000));
+        Assert.Equal("Mac", Assert.Single(table.Snapshot()).Name);
+        Assert.False(table.Upsert("Other._nexusrd._udp.local", other, 3_500, 4_100));
+        table.Allow("Other._nexusrd._udp.local");
+        Assert.True(table.Upsert("Other._nexusrd._udp.local", other, 5_000, 5_000));
+        Assert.Equal(2, table.Snapshot().Length);
+    }
 }

@@ -14,10 +14,15 @@ public sealed class DesktopViewer : IDisposable
     int frameHeight;
     bool running;
     bool accepted;
+    volatile bool interrupted;
     long nextHello;
+    long lastVideo;
 
     public event Action<string>? Status;
     public event Action? Picture;
+    public bool Interrupted => interrupted;
+
+    public bool HasRecentVideo(int milliseconds) => lastVideo != 0 && Environment.TickCount64 - Volatile.Read(ref lastVideo) < milliseconds;
 
     public void Open(string hostAddress, ushort port)
     {
@@ -33,6 +38,8 @@ public sealed class DesktopViewer : IDisposable
         host = new IPEndPoint(address, port);
         running = true;
         accepted = false;
+        interrupted = false;
+        lastVideo = 0;
         nextHello = Environment.TickCount64;
         opened.Send(new DesktopPacket { Kind = DesktopPacketKind.Hello }, host);
     }
@@ -132,9 +139,18 @@ public sealed class DesktopViewer : IDisposable
                 Status?.Invoke("Connected.");
                 break;
             case DesktopPacketKind.Reject:
-                Status?.Invoke("The other computer declined the screen.");
+                if (accepted)
+                {
+                    Interrupt();
+                }
+                else
+                {
+                    Status?.Invoke("The other computer declined the screen.");
+                }
+
                 break;
             case DesktopPacketKind.Video:
+                Volatile.Write(ref lastVideo, Environment.TickCount64);
                 if (packet.Width != 0)
                 {
                     frameWidth = packet.Width;
@@ -181,6 +197,20 @@ public sealed class DesktopViewer : IDisposable
                 Picture?.Invoke();
                 break;
         }
+    }
+
+    public void RemoteStopped() => Interrupt();
+
+    void Interrupt()
+    {
+        if (interrupted)
+        {
+            return;
+        }
+
+        interrupted = true;
+        running = false;
+        Status?.Invoke("The other computer stopped sharing.");
     }
 
     void RequestKeyframe() => Send(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe });

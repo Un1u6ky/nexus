@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -26,6 +27,9 @@ public sealed partial class MainWindow : Window
     private string mode = "files";
     private Guid? selectedDesktop;
     private bool desktopHelloOpen;
+    private bool syncingDesktop;
+    private bool desktopStoppedOpen;
+    private readonly ObservableCollection<DesktopPeer> desktopPeers = new();
 
     public MainWindow()
     {
@@ -63,6 +67,7 @@ public sealed partial class MainWindow : Window
         DeviceList.ItemTemplate = DeviceTemplate();
         TrustedList.ItemTemplate = TrustedTemplate();
         DesktopList.ItemTemplate = DesktopTemplate();
+        DesktopList.ItemsSource = desktopPeers;
         Activated += StartOnce;
     }
 
@@ -131,6 +136,7 @@ public sealed partial class MainWindow : Window
         LogList.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
         SettingsHint.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
         FileNav.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+        DesktopNav.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
         FileLocal.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
         DesktopList.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
         DesktopLocal.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
@@ -322,6 +328,8 @@ public sealed partial class MainWindow : Window
     }
 
     private void RefreshDevices(object sender, RoutedEventArgs e) => model.Refresh();
+
+    private void RefreshDesktop(object sender, RoutedEventArgs e) => desktop.Refresh();
 
     private bool splitting;
 
@@ -524,15 +532,23 @@ public sealed partial class MainWindow : Window
     private void RenderDesktop()
     {
         SectionCaption.Text = mode == "files" ? "File transfer" : "Remote desktop";
-        if (!ReferenceEquals(DesktopList.ItemsSource, desktop.Peers))
-        {
-            DesktopList.ItemsSource = desktop.Peers;
-        }
-
+        SyncDesktopPeers();
         DesktopStatus.Text = desktop.Status;
+        if (desktop.Status == "The other computer stopped sharing.")
+        {
+            if (!desktopStoppedOpen)
+            {
+                desktopStoppedOpen = true;
+                _ = ShowDesktopStoppedAsync();
+            }
+        }
+        else
+        {
+            desktopStoppedOpen = false;
+        }
         ShareButton.Visibility = desktop.Sharing ? Visibility.Collapsed : Visibility.Visible;
         StopShareButton.Visibility = desktop.Sharing ? Visibility.Visible : Visibility.Collapsed;
-        var peer = desktop.Peers.FirstOrDefault(item => item.Id == selectedDesktop);
+        var peer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
         DesktopEmpty.Visibility = mode == "desktop" && peer is null ? Visibility.Visible : Visibility.Collapsed;
         DesktopPeerPanel.Visibility = mode == "desktop" && peer is not null ? Visibility.Visible : Visibility.Collapsed;
         if (peer is not null)
@@ -565,8 +581,68 @@ public sealed partial class MainWindow : Window
 
     private void ShowThisScreen(object sender, RoutedEventArgs e) => desktop.Preview();
 
+    private void SyncDesktopPeers()
+    {
+        var incoming = desktop.Peers;
+        syncingDesktop = true;
+        try
+        {
+            for (var index = desktopPeers.Count - 1; index >= 0; index--)
+            {
+                var current = desktopPeers[index];
+                var match = incoming.FirstOrDefault(item => item.Id == current.Id);
+                if (match is null)
+                {
+                    desktopPeers.RemoveAt(index);
+                    continue;
+                }
+
+                if (match.Name != current.Name || match.Host != current.Host || match.Port != current.Port)
+                {
+                    desktopPeers[index] = match;
+                }
+            }
+
+            foreach (var item in incoming)
+            {
+                if (desktopPeers.Any(current => current.Id == item.Id))
+                {
+                    continue;
+                }
+
+                var insertAt = 0;
+                while (insertAt < desktopPeers.Count && string.Compare(desktopPeers[insertAt].Name, item.Name, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    insertAt++;
+                }
+
+                desktopPeers.Insert(insertAt, item);
+            }
+
+            if (selectedDesktop is Guid selected && desktopPeers.All(item => item.Id != selected))
+            {
+                selectedDesktop = null;
+            }
+
+            var selectedPeer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
+            if (!ReferenceEquals(DesktopList.SelectedItem, selectedPeer))
+            {
+                DesktopList.SelectedItem = selectedPeer;
+            }
+        }
+        finally
+        {
+            syncingDesktop = false;
+        }
+    }
+
     private void DesktopSelected(object sender, SelectionChangedEventArgs e)
     {
+        if (syncingDesktop)
+        {
+            return;
+        }
+
         if (DesktopList.SelectedItem is DesktopPeer peer)
         {
             selectedDesktop = peer.Id;
@@ -577,7 +653,7 @@ public sealed partial class MainWindow : Window
 
     private void ViewDesktop(object sender, RoutedEventArgs e)
     {
-        var peer = desktop.Peers.FirstOrDefault(item => item.Id == selectedDesktop);
+        var peer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
         if (peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0)
         {
             desktop.View(peer);
@@ -616,6 +692,31 @@ public sealed partial class MainWindow : Window
         finally
         {
             desktopHelloOpen = false;
+        }
+    }
+
+    private async Task ShowDesktopStoppedAsync()
+    {
+        if (Content.XamlRoot is null)
+        {
+            desktopStoppedOpen = false;
+            return;
+        }
+
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "Remote access was interrupted",
+                Content = "The other computer stopped sharing.",
+                CloseButtonText = "OK",
+                XamlRoot = Content.XamlRoot,
+            };
+            await dialog.ShowAsync();
+        }
+        catch (Exception)
+        {
+            desktopStoppedOpen = false;
         }
     }
 

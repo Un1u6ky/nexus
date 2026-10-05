@@ -68,6 +68,16 @@
                 <Button Content="Save name" Click="SaveName" />
                 <TextBlock x:Name="NetworkText" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
+            <StackPanel x:Name="DesktopNav" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                <Button
+                    Click="RefreshDesktop"
+                    ToolTipService.ToolTip="Refresh"
+                    AutomationProperties.Name="Refresh"
+                    Padding="10,6"
+                    MinWidth="0">
+                    <SymbolIcon Symbol="Refresh" />
+                </Button>
+            </StackPanel>
             <StackPanel x:Name="DesktopLocal" Grid.Row="3" Spacing="8" Visibility="Collapsed">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock x:Name="DesktopStatus" TextWrapping="WrapWholeWords" />

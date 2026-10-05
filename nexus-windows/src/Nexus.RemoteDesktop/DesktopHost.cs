@@ -81,11 +81,52 @@ public sealed class DesktopHost : IDisposable
     public void Dispose()
     {
         running = false;
-        socket.Dispose();
-        receiveThread?.Join(200);
-        captureThread?.Join(500);
-        capture?.Dispose();
-        capture = null;
+        IPEndPoint? ending;
+        uint endingSession;
+        lock (gate)
+        {
+            ending = destination ?? pending;
+            endingSession = sessionId;
+            destination = null;
+            pending = null;
+        }
+
+        if (ending is not null)
+        {
+            try
+            {
+                socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = endingSession }, ending);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        var captureDone = captureThread?.Join(TimeSpan.FromSeconds(5)) ?? true;
+        var receiveDone = receiveThread?.Join(TimeSpan.FromSeconds(2)) ?? true;
+        if (receiveDone)
+        {
+            try
+            {
+                socket.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        if (captureDone)
+        {
+            try
+            {
+                capture?.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+
+            capture = null;
+        }
     }
 
     void CaptureLoop()
@@ -104,12 +145,12 @@ public sealed class DesktopHost : IDisposable
             {
                 encoded = capture?.Grab(sending);
             }
-            catch (DesktopException)
+            catch (Exception)
             {
                 break;
             }
 
-            if (encoded is null || capture is null)
+            if (encoded is null || capture is null || !running)
             {
                 continue;
             }
@@ -127,15 +168,22 @@ public sealed class DesktopHost : IDisposable
                 continue;
             }
 
-            var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var packets = DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload, encoded.Picture);
-            for (var index = 0; index < packets.Length; index++)
+            try
             {
-                socket.Send(packets[index], address);
-                if (index % 8 == 7)
+                var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                var packets = DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload, encoded.Picture);
+                for (var index = 0; index < packets.Length && running; index++)
                 {
-                    Thread.Sleep(1);
+                    socket.Send(packets[index], address);
+                    if (index % 8 == 7)
+                    {
+                        Thread.Sleep(1);
+                    }
                 }
+            }
+            catch (Exception)
+            {
+                break;
             }
         }
     }
@@ -154,11 +202,7 @@ public sealed class DesktopHost : IDisposable
 
                 Receive(packet, remote);
             }
-            catch (ObjectDisposedException)
-            {
-                break;
-            }
-            catch (System.Net.Sockets.SocketException)
+            catch (Exception)
             {
                 break;
             }

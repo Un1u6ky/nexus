@@ -4,90 +4,161 @@ namespace Nexus.RemoteDesktop;
 
 public sealed class DesktopAdvertiser : IDisposable
 {
-    RegisterCallback? callback;
-    GCHandle callbackHandle;
-    IntPtr instance;
-    IntPtr request;
-    DnsCancel cancel;
-    bool registered;
+    readonly object gate = new();
+    Registration? active;
 
     public void Publish(string name, Guid id, ushort port)
     {
-        Stop();
-        var label = Sanitize(name);
-        var serviceName = $"{label}._nexusrd._udp.local";
-        var host = $"{label}.local";
-        var keys = new[] { "id", "name" };
-        var values = new[] { id.ToString(), name };
-        var keyPointers = AllocStrings(keys);
-        var valuePointers = AllocStrings(values);
-        try
+        lock (gate)
         {
-            instance = DnsServiceConstructInstance(serviceName, host, IntPtr.Zero, IntPtr.Zero, port, 0, 0, 2, keyPointers, valuePointers);
-        }
-        finally
-        {
-            FreeStrings(keyPointers);
-            FreeStrings(valuePointers);
-        }
+            Release(active);
+            active = null;
+            var label = Sanitize(name);
+            var serviceName = $"{label}._nexusrd._udp.local";
+            var host = $"{label}.local";
+            var keys = new[] { "id", "name" };
+            var values = new[] { id.ToString(), name };
+            var keyPointers = AllocStrings(keys);
+            var valuePointers = AllocStrings(values);
+            var registration = new Registration();
+            try
+            {
+                registration.Instance = DnsServiceConstructInstance(serviceName, host, IntPtr.Zero, IntPtr.Zero, port, 0, 0, 2, keyPointers, valuePointers);
+            }
+            finally
+            {
+                FreeStrings(keyPointers);
+                FreeStrings(valuePointers);
+            }
 
-        if (instance == IntPtr.Zero)
-        {
-            throw new DesktopException("The screen could not be announced on the local network.");
-        }
+            if (registration.Instance == IntPtr.Zero)
+            {
+                throw new DesktopException("The screen could not be announced on the local network.");
+            }
 
-        callback = OnComplete;
-        callbackHandle = GCHandle.Alloc(callback);
-        request = Marshal.AllocHGlobal(48);
-        Marshal.WriteInt32(request, 0, 1);
-        Marshal.WriteInt32(request, 4, 0);
-        Marshal.WriteIntPtr(request, 8, instance);
-        Marshal.WriteIntPtr(request, 16, Marshal.GetFunctionPointerForDelegate(callback));
-        Marshal.WriteIntPtr(request, 24, IntPtr.Zero);
-        Marshal.WriteIntPtr(request, 32, IntPtr.Zero);
-        Marshal.WriteInt32(request, 40, 0);
-        var status = DnsServiceRegister(request, ref cancel);
-        if (status != 0 && status != 9506)
-        {
-            Stop();
-            throw new DesktopException("The screen could not be announced on the local network.");
-        }
+            registration.Callback = OnComplete;
+            registration.CallbackHandle = GCHandle.Alloc(registration.Callback);
+            registration.Self = GCHandle.Alloc(registration);
+            registration.Request = Marshal.AllocHGlobal(48);
+            Marshal.WriteInt32(registration.Request, 0, 1);
+            Marshal.WriteInt32(registration.Request, 4, 0);
+            Marshal.WriteIntPtr(registration.Request, 8, registration.Instance);
+            Marshal.WriteIntPtr(registration.Request, 16, Marshal.GetFunctionPointerForDelegate(registration.Callback));
+            Marshal.WriteIntPtr(registration.Request, 24, GCHandle.ToIntPtr(registration.Self));
+            Marshal.WriteIntPtr(registration.Request, 32, IntPtr.Zero);
+            Marshal.WriteInt32(registration.Request, 40, 0);
+            var status = DnsServiceRegister(registration.Request, ref registration.Cancel);
+            if (status != 0 && status != 9506)
+            {
+                Free(registration);
+                throw new DesktopException("The screen could not be announced on the local network.");
+            }
 
-        registered = true;
+            active = registration;
+        }
     }
 
     public void Stop()
     {
-        if (registered && request != IntPtr.Zero)
+        lock (gate)
         {
-            DnsServiceDeRegister(request, ref cancel);
-            registered = false;
+            Release(active);
+            active = null;
         }
-
-        if (request != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(request);
-            request = IntPtr.Zero;
-        }
-
-        if (instance != IntPtr.Zero)
-        {
-            DnsServiceFreeInstance(instance);
-            instance = IntPtr.Zero;
-        }
-
-        if (callbackHandle.IsAllocated)
-        {
-            callbackHandle.Free();
-        }
-
-        callback = null;
     }
 
     public void Dispose() => Stop();
 
+    static void Release(Registration? registration)
+    {
+        if (registration is null || registration.Request == IntPtr.Zero)
+        {
+            Free(registration);
+            return;
+        }
+
+        Volatile.Write(ref registration.FreeAfter, 1);
+        var code = DnsServiceDeRegister(registration.Request, ref registration.Cancel);
+        if (code != 0 && code != 9506)
+        {
+            Free(registration);
+        }
+    }
+
     static void OnComplete(int status, IntPtr context, IntPtr instance)
     {
+        Registration? registration = null;
+        try
+        {
+            if (context != IntPtr.Zero)
+            {
+                registration = GCHandle.FromIntPtr(context).Target as Registration;
+            }
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        if (registration is null)
+        {
+            return;
+        }
+
+        var calls = Interlocked.Increment(ref registration.Calls);
+        registration.Done.Set();
+        var freeAfter = Volatile.Read(ref registration.FreeAfter);
+        if (freeAfter > 0 && calls >= freeAfter)
+        {
+            Free(registration);
+        }
+    }
+
+    static void Free(Registration? registration)
+    {
+        if (registration is null || Interlocked.Exchange(ref registration.Freed, 1) != 0)
+        {
+            return;
+        }
+
+        if (registration.Request != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(registration.Request);
+            registration.Request = IntPtr.Zero;
+        }
+
+        if (registration.Instance != IntPtr.Zero)
+        {
+            DnsServiceFreeInstance(registration.Instance);
+            registration.Instance = IntPtr.Zero;
+        }
+
+        if (registration.CallbackHandle.IsAllocated)
+        {
+            registration.CallbackHandle.Free();
+        }
+
+        if (registration.Self.IsAllocated)
+        {
+            registration.Self.Free();
+        }
+
+        registration.Callback = null;
+        registration.Done.Set();
+    }
+
+    sealed class Registration
+    {
+        public RegisterCallback? Callback;
+        public GCHandle CallbackHandle;
+        public GCHandle Self;
+        public IntPtr Instance;
+        public IntPtr Request;
+        public DnsCancel Cancel;
+        public readonly ManualResetEventSlim Done = new(false);
+        public int Calls;
+        public int FreeAfter;
+        public int Freed;
     }
 
     static string Sanitize(string name)

@@ -64,6 +64,15 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stop() {
         running = false
+        lock.lock()
+        let ending = destination ?? pending
+        let session = sessionID
+        destination = nil
+        pending = nil
+        lock.unlock()
+        if let ending {
+            socket.send(DesktopPacket(kind: .reject, session: session), to: ending)
+        }
         stream?.stopCapture { _ in }
         stream = nil
         if let compression {
@@ -76,10 +85,6 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         transfer = nil
         pixelPool = nil
         socket.close()
-        lock.lock()
-        destination = nil
-        pending = nil
-        lock.unlock()
     }
 
     func allow() {
