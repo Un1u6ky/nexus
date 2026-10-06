@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nexus.DeviceDiscovery;
@@ -559,15 +560,32 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OpenMenu(object sender, RoutedEventArgs e)
+    {
+        var files = mode == "files";
+        var accent = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+        var plain = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        var mark = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
+        FileMenuLabel.Foreground = files ? accent : plain;
+        DesktopMenuLabel.Foreground = files ? plain : accent;
+        FileMenuButton.Background = files ? mark : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        DesktopMenuButton.Background = files ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : mark;
+        MenuLayer.Visibility = Visibility.Visible;
+    }
+
+    private void CloseMenu(object sender, RoutedEventArgs e) => MenuLayer.Visibility = Visibility.Collapsed;
+
     private void ShowFiles(object sender, RoutedEventArgs e)
     {
         mode = "files";
+        MenuLayer.Visibility = Visibility.Collapsed;
         Render();
     }
 
     private void ShowDesktop(object sender, RoutedEventArgs e)
     {
         mode = "desktop";
+        MenuLayer.Visibility = Visibility.Collapsed;
         Render();
     }
 
