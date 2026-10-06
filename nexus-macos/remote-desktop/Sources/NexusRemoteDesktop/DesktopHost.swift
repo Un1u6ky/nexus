@@ -32,6 +32,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var knownPeers: [DesktopPeer] = []
     private var keyFlags = CGEventFlags()
     private var framesPerSecond: Int32 = 60
+    private var capturePaused = false
+    private var frameWaiting = false
+    private let encodeQueue = DispatchQueue(label: "nexus-desktop-encode")
 
     init(socket: DesktopSocket) {
         self.socket = socket
@@ -113,9 +116,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let session = sessionID
         lock.unlock()
         if let address {
-            socket.send(DesktopPacket(kind: .accept, session: session), to: address)
+            socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session), to: address)
         }
-        encodeLatest(becauseNewFrame: false)
+        scheduleEncode(becauseNewFrame: false)
     }
 
     func reject() {
@@ -131,13 +134,25 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sampleBuffer.isValid else { return }
+        if captureIsPaused(sampleBuffer) {
+            lock.lock()
+            capturePaused = true
+            lock.unlock()
+            return
+        }
         if let image = sampleBuffer.imageBuffer {
             lock.lock()
+            if capturePaused {
+                capturePaused = false
+                forceKeyframe = true
+                pendingEncode = true
+            }
             latestImage = image
+            if sendingPicture { frameWaiting = true }
             lock.unlock()
-            encodeLatest(becauseNewFrame: true)
+            scheduleEncode(becauseNewFrame: true)
         } else {
-            encodeLatest(becauseNewFrame: false)
+            scheduleEncode(becauseNewFrame: false)
         }
     }
 
@@ -197,14 +212,42 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    private func scheduleEncode(becauseNewFrame: Bool) {
+        encodeQueue.async { [weak self] in
+            self?.encodeLatest(becauseNewFrame: becauseNewFrame)
+        }
+    }
+
     private func finishEncode(success: Bool, restoreKeyframe: Bool) {
         lock.lock()
         sendingPicture = false
-        if !success {
+        var followUp = false
+        if success {
+            if frameWaiting {
+                frameWaiting = false
+                pendingEncode = true
+                followUp = true
+            }
+        } else {
             pendingEncode = true
             if restoreKeyframe { forceKeyframe = true }
         }
         lock.unlock()
+        if followUp {
+            scheduleEncode(becauseNewFrame: false)
+        }
+    }
+
+    private func captureIsPaused(_ sample: CMSampleBuffer) -> Bool {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? NSNumber,
+              let status = SCFrameStatus(rawValue: raw.intValue) else { return false }
+        switch status {
+        case .blank, .suspended, .stopped:
+            return true
+        default:
+            return false
+        }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {}
@@ -408,7 +451,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             forceKeyframe = true
             pendingEncode = true
             lock.unlock()
-            encodeLatest(becauseNewFrame: false)
+            scheduleEncode(becauseNewFrame: false)
         case .mouseMove:
             guard newer(packet.frameID, than: lastMouse) else { return }
             lastMouse = packet.frameID

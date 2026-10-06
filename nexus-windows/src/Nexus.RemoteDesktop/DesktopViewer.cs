@@ -14,6 +14,7 @@ public sealed class DesktopViewer : IDisposable
     int frameHeight;
     bool running;
     bool accepted;
+    bool naturalScroll;
     volatile bool interrupted;
     long nextHello;
     long lastVideo;
@@ -38,6 +39,7 @@ public sealed class DesktopViewer : IDisposable
         host = new IPEndPoint(address, port);
         running = true;
         accepted = false;
+        naturalScroll = false;
         interrupted = false;
         lastVideo = 0;
         nextHello = Environment.TickCount64;
@@ -167,6 +169,11 @@ public sealed class DesktopViewer : IDisposable
 
     public void Scroll(short delta)
     {
+        if (naturalScroll && delta != short.MinValue)
+        {
+            delta = (short)-delta;
+        }
+
         var bits = (ushort)delta;
         Send(new DesktopPacket
         {
@@ -194,6 +201,7 @@ public sealed class DesktopViewer : IDisposable
         {
             case DesktopPacketKind.Accept:
                 accepted = true;
+                naturalScroll = (packet.Flags & DesktopPacket.NaturalScrollFlag) != 0;
                 Status?.Invoke("Connected.");
                 break;
             case DesktopPacketKind.Reject:

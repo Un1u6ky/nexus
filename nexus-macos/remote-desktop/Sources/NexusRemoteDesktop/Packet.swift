@@ -22,6 +22,7 @@ public struct DesktopPacket {
     public static let shardSize = maxPayload - 2
     public static let keyframeFlag: UInt16 = 1
     public static let pictureFlag: UInt16 = 2
+    public static let naturalScrollFlag: UInt16 = 4
 
     public var kind: DesktopPacketKind
     public var flags: UInt16

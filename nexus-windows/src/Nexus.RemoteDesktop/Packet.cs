@@ -24,6 +24,7 @@ public sealed class DesktopPacket
     public const int FecGroup = 8;
     public const ushort KeyframeFlag = 1;
     public const ushort PictureFlag = 2;
+    public const ushort NaturalScrollFlag = 4;
     public static ReadOnlySpan<byte> Magic => "NXRD"u8;
 
     public DesktopPacketKind Kind { get; init; }
