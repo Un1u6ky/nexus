@@ -78,6 +78,18 @@ struct RemoteDesktopView: View {
                 .foregroundStyle(.secondary)
             Text(desktop.status)
                 .font(.callout)
+            Text("Frame rate")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Picker("Frame rate", selection: Binding(
+                get: { desktop.framesPerSecond },
+                set: { desktop.setFrameRate($0) }
+            )) {
+                Text("60 fps").tag(60)
+                Text("120 fps").tag(120)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
             if desktop.sharing {
                 Button("Stop sharing") { desktop.stopSharing() }
             } else {

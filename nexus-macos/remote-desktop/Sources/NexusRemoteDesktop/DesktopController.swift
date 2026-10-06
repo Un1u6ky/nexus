@@ -9,6 +9,7 @@ public final class DesktopController: ObservableObject {
     @Published public var status = "Screen sharing is off."
     @Published public var viewing = false
     @Published public var selectedPeer: UUID?
+    @Published public private(set) var framesPerSecond = 60
 
     private let browser = DesktopBrowser()
     private let advertiser = DesktopAdvertiser()
@@ -74,6 +75,7 @@ public final class DesktopController: ObservableObject {
                 return
             }
             let session = DesktopHost(socket: socket)
+            session.setFrameRate(framesPerSecond)
             session.setPeers(peers)
             session.onHello = { [weak self] name in
                 self?.incoming = DesktopRequest(name: name)
@@ -94,6 +96,12 @@ public final class DesktopController: ObservableObject {
                 stopSharing()
             }
         }
+    }
+
+    public func setFrameRate(_ rate: Int) {
+        let next = rate >= 120 ? 120 : 60
+        framesPerSecond = next
+        host?.setFrameRate(next)
     }
 
     public func stopSharing() {

@@ -44,6 +44,24 @@ let late = DesktopPacket(kind: .video, session: 1, frameID: 1, fragmentIndex: 1,
 check(replaced.ingest(late) == nil, "a late fragment does not become the picture")
 check(replaced.currentFrameID == nil, "the late fragment does not reopen the old frame")
 
+var bulky = Data(count: DesktopPacket.shardSize * 2 + 40)
+for index in bulky.indices {
+    bulky[index] = UInt8(truncatingIfNeeded: index &* 17)
+}
+let protected = DesktopPacket.protectedVideoPackets(session: 7, frameID: 8, timestamp: 80, width: 64, height: 64, keyframe: true, payload: bulky)
+check(protected.contains { $0.kind == .parity }, "a frame carries a spare packet")
+var lossy = FrameAssembler()
+var restored: AssembledFrame?
+var dropped = false
+for packet in protected {
+    if packet.kind == .video, !dropped {
+        dropped = true
+        continue
+    }
+    restored = lossy.ingest(packet) ?? restored
+}
+check(restored?.payload == bulky, "one missing piece is restored from the spare packet")
+
 let packed = VideoPayload.pack(parameterSets: [Data([1, 2, 3]), Data([9])], sample: Data("sample".utf8))
 let unpacked = VideoPayload.unpack(packed)
 check(unpacked?.sets == [Data([1, 2, 3]), Data([9])], "parameter sets round-trip")

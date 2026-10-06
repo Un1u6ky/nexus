@@ -125,7 +125,7 @@ final class DesktopViewer {
                     self?.onStatus?("The other computer declined the screen.")
                 }
             }
-        case .video:
+        case .video, .parity:
             if let frame = assembler.ingest(packet) {
                 if frame.width != 0 { frameWidth = Int(frame.width) }
                 if frame.height != 0 { frameHeight = Int(frame.height) }

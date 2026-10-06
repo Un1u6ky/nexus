@@ -10,6 +10,7 @@ public enum DesktopPacketKind: UInt8 {
     case accept = 7
     case reject = 8
     case scroll = 9
+    case parity = 10
 }
 
 public struct DesktopPacket {
@@ -17,6 +18,8 @@ public struct DesktopPacket {
     public static let version: UInt8 = 1
     public static let headerSize = 28
     public static let maxPayload = 1400
+    public static let fecGroup = 8
+    public static let shardSize = maxPayload - 2
     public static let keyframeFlag: UInt16 = 1
     public static let pictureFlag: UInt16 = 2
 
@@ -108,7 +111,7 @@ public struct DesktopPacket {
         picture: Bool = false,
         payload: Data
     ) -> [DesktopPacket] {
-        let chunks = max(1, (payload.count + maxPayload - 1) / maxPayload)
+        let chunks = max(1, (payload.count + shardSize - 1) / shardSize)
         let safeCount = UInt16(min(chunks, Int(UInt16.max)))
         var packets: [DesktopPacket] = []
         packets.reserveCapacity(Int(safeCount))
@@ -117,7 +120,7 @@ public struct DesktopPacket {
         if picture { flags |= pictureFlag }
         var offset = 0
         for index in 0..<safeCount {
-            let end = min(offset + maxPayload, payload.count)
+            let end = min(offset + shardSize, payload.count)
             let slice = offset < payload.count ? payload.subdata(in: offset..<end) : Data()
             packets.append(DesktopPacket(
                 kind: .video,
@@ -134,6 +137,80 @@ public struct DesktopPacket {
             offset = end
         }
         return packets
+    }
+
+    public static func protectedVideoPackets(
+        session: UInt32,
+        frameID: UInt32,
+        timestamp: UInt32,
+        width: UInt16,
+        height: UInt16,
+        keyframe: Bool,
+        picture: Bool = false,
+        payload: Data
+    ) -> [DesktopPacket] {
+        let data = videoPackets(session: session, frameID: frameID, timestamp: timestamp, width: width, height: height, keyframe: keyframe, picture: picture, payload: payload)
+        var packets: [DesktopPacket] = []
+        packets.reserveCapacity(data.count + (data.count + fecGroup - 1) / fecGroup)
+        var index = 0
+        while index < data.count {
+            let end = min(index + fecGroup, data.count)
+            let group = Array(data[index..<end])
+            packets.append(contentsOf: group)
+            packets.append(parityPacket(group))
+            index = end
+        }
+        return packets
+    }
+
+    static func parityPacket(_ group: [DesktopPacket]) -> DesktopPacket {
+        let first = group[0]
+        var xor: [UInt8] = []
+        var finalLength = shardSize
+        for packet in group {
+            let bytes = [UInt8](packet.payload)
+            if Int(packet.fragmentIndex) + 1 == Int(packet.fragmentCount) {
+                finalLength = bytes.count
+            }
+            if xor.count < bytes.count {
+                xor.append(contentsOf: repeatElement(0, count: bytes.count - xor.count))
+            }
+            for offset in bytes.indices {
+                xor[offset] ^= bytes[offset]
+            }
+        }
+        var payload = Data([UInt8((finalLength >> 8) & 0xFF), UInt8(finalLength & 0xFF)])
+        payload.append(contentsOf: xor)
+        return DesktopPacket(
+            kind: .parity,
+            flags: first.flags,
+            session: first.session,
+            frameID: first.frameID,
+            fragmentIndex: first.fragmentIndex,
+            fragmentCount: first.fragmentCount,
+            timestamp: first.timestamp,
+            width: first.width,
+            height: first.height,
+            payload: payload
+        )
+    }
+
+    static func restore(payload: Data, parts: [Data], groupStart: Int, groupEnd: Int, missing: Int, frameCount: Int) -> Data? {
+        guard payload.count >= 2 else { return nil }
+        let bytes = [UInt8](payload)
+        let declared = (Int(bytes[0]) << 8) | Int(bytes[1])
+        var recovered = Array(bytes.dropFirst(2))
+        for index in groupStart..<groupEnd where index != missing {
+            let part = [UInt8](parts[index])
+            if recovered.count < part.count {
+                recovered.append(contentsOf: repeatElement(0, count: part.count - recovered.count))
+            }
+            for offset in part.indices {
+                recovered[offset] ^= part[offset]
+            }
+        }
+        let length = missing == frameCount - 1 ? min(declared, recovered.count) : min(shardSize, recovered.count)
+        return Data(recovered.prefix(length))
     }
 }
 
@@ -161,6 +238,7 @@ public struct FrameAssembler {
     private var width: UInt16 = 0
     private var height: UInt16 = 0
     private var timestamp: UInt32 = 0
+    private var parity: [Int: Data] = [:]
 
     public init() {}
 
@@ -168,7 +246,7 @@ public struct FrameAssembler {
     public private(set) var replacedUnfinishedFrame = false
 
     public mutating func ingest(_ packet: DesktopPacket) -> AssembledFrame? {
-        guard packet.kind == .video, packet.fragmentCount > 0, packet.fragmentCount <= 4096, packet.fragmentIndex < packet.fragmentCount else {
+        guard packet.kind == .video || packet.kind == .parity, packet.fragmentCount > 0, packet.fragmentCount <= 4096, packet.fragmentIndex < packet.fragmentCount else {
             return nil
         }
         replacedUnfinishedFrame = false
@@ -180,17 +258,26 @@ public struct FrameAssembler {
         } else if !active || packet.frameID != frameID || packet.fragmentCount != count {
             return nil
         }
-        let index = Int(packet.fragmentIndex)
-        if !got[index] {
-            got[index] = true
-            parts[index] = packet.payload
-            received += 1
+        if packet.kind == .parity {
+            parity[Int(packet.fragmentIndex)] = packet.payload
+        } else {
+            let index = Int(packet.fragmentIndex)
+            if !got[index] {
+                got[index] = true
+                parts[index] = packet.payload
+                received += 1
+            }
         }
         if packet.isKeyframe { isKeyframe = true }
         if packet.isPicture { isPicture = true }
         if packet.width != 0 { width = packet.width }
         if packet.height != 0 { height = packet.height }
         timestamp = packet.timestamp
+        return complete()
+    }
+
+    private mutating func complete() -> AssembledFrame? {
+        recover()
         guard received == Int(count) else { return nil }
         var payload = Data()
         for part in parts { payload.append(part) }
@@ -199,12 +286,27 @@ public struct FrameAssembler {
         return frame
     }
 
+    private mutating func recover() {
+        var start = 0
+        while start < Int(count) {
+            let end = min(start + DesktopPacket.fecGroup, Int(count))
+            let missing = (start..<end).filter { !got[$0] }
+            if missing.count == 1, let payload = parity[start], let restored = DesktopPacket.restore(payload: payload, parts: parts, groupStart: start, groupEnd: end, missing: missing[0], frameCount: Int(count)) {
+                got[missing[0]] = true
+                parts[missing[0]] = restored
+                received += 1
+            }
+            start = end
+        }
+    }
+
     private mutating func begin(_ packet: DesktopPacket) {
         active = true
         frameID = packet.frameID
         count = packet.fragmentCount
         got = Array(repeating: false, count: Int(packet.fragmentCount))
         parts = Array(repeating: Data(), count: Int(packet.fragmentCount))
+        parity = [:]
         received = 0
         isKeyframe = packet.isKeyframe
         isPicture = packet.isPicture
