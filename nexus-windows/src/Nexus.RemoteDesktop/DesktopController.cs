@@ -27,15 +27,14 @@ public sealed class DesktopController : IDisposable
         {
             Peers = found;
             host?.SetPeers(found);
-            DesktopViewer? closing = null;
             lock (gate)
             {
                 if (viewingId is Guid current && found.All(peer => peer.Id != current))
                 {
-                    closing = viewer;
-                    viewingId = null;
-                    viewedPeer = null;
-                    viewingMissingSince = 0;
+                    if (viewingMissingSince == 0)
+                    {
+                        viewingMissingSince = Environment.TickCount64;
+                    }
                 }
                 else
                 {
@@ -43,7 +42,6 @@ public sealed class DesktopController : IDisposable
                 }
             }
 
-            closing?.RemoteStopped();
             Changed?.Invoke();
         };
     }
@@ -239,6 +237,11 @@ public sealed class DesktopController : IDisposable
         }
 
         if (session is null || id is null || session.Interrupted || missingSince == 0)
+        {
+            return;
+        }
+
+        if (session.HasRecentVideo(5000) || Environment.TickCount64 - missingSince < 8000)
         {
             return;
         }

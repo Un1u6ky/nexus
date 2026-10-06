@@ -56,8 +56,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let height = captureHeight
         lock.unlock()
         if let session {
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: next))
-            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: next * 2))
+            applyRateControl(session, framesPerSecond: next)
         }
         guard let active, width > 0, height > 0 else { return }
         let configuration = captureConfiguration(width: width, height: height, framesPerSecond: next)
@@ -183,7 +182,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
         let timescale = rate
         guard ready, let image, let session else { return }
-        guard let frame = compatibleFrame(image) else {
+        tagCapture(image)
+        guard let frame = encoderFrame(image) else {
             finishEncode(success: false, restoreKeyframe: force)
             return
         }
@@ -250,7 +250,18 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {}
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        guard running, stream === self.stream else { return }
+        lock.lock()
+        forceKeyframe = true
+        pendingEncode = true
+        lock.unlock()
+        self.stream = nil
+        Task { [weak self] in
+            guard let self, self.running else { return }
+            try? await self.startCapture()
+        }
+    }
 
     private func captureConfiguration(width: Int, height: Int, framesPerSecond: Int32) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
@@ -259,9 +270,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.scalesToFit = true
         configuration.preservesAspectRatio = true
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: framesPerSecond)
-        configuration.queueDepth = 3
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.colorSpaceName = CGColorSpace.sRGB
+        // Do not change queueDepth. It stays at 2.
+        configuration.queueDepth = 2
+        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        configuration.colorSpaceName = CGColorSpace.itur_709
         configuration.showsCursor = true
         configuration.streamName = "Nexus"
         return configuration
@@ -292,7 +304,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "nexus-desktop-capture"))
         try await stream.startCapture()
         self.stream = stream
-        sessionID = UInt32.random(in: 1...UInt32.max)
+        if sessionID == 0 {
+            sessionID = UInt32.random(in: 1...UInt32.max)
+        }
     }
 
     private func openEncoder(width: Int, height: Int) throws {
@@ -321,25 +335,67 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 0))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main_AutoLevel)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_Quality, value: NSNumber(value: 1))
-        let rate = framesPerSecond
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: rate))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: rate * 2))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+        applyRateControl(session, framesPerSecond: framesPerSecond)
         VTCompressionSessionPrepareToEncodeFrames(session)
-        pixelPool = VTCompressionSessionGetPixelBufferPool(session)
+        let pool = VTCompressionSessionGetPixelBufferPool(session)
         var pixelTransfer: VTPixelTransferSession?
-        if VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &pixelTransfer) == noErr {
-            transfer = pixelTransfer
+        if VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &pixelTransfer) != noErr {
+            pixelTransfer = nil
         }
+        lock.lock()
+        let retired = compression
+        let retiredTransfer = transfer
         compression = session
+        transfer = pixelTransfer
+        pixelPool = pool
+        lock.unlock()
+        encodeQueue.async {
+            if let retired {
+                VTCompressionSessionInvalidate(retired)
+            }
+            if let retiredTransfer {
+                VTPixelTransferSessionInvalidate(retiredTransfer)
+            }
+        }
     }
 
-    private func compatibleFrame(_ source: CVPixelBuffer) -> CVPixelBuffer? {
-        guard let pixelPool, let transfer else { return nil }
+    private func applyRateControl(_ session: VTCompressionSession, framesPerSecond: Int32) {
+        // 50 Mbit/s is the ceiling. Above that the link buffers and the cursor hitches.
+        // Average plus a one-frame cap: a still screen stays small, and one frame cannot burst past the ceiling.
+        let bitsPerSecond: Int32 = 50_000_000
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: framesPerSecond))
+        // No periodic keyframe. VideoToolbox cannot spread one across later frames, so an IDR
+        // is sent only when this session starts or the viewer asks. An hour is the backstop.
+        let keyframeInterval = framesPerSecond * 60 * 60
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: keyframeInterval))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 60 * 60))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitsPerSecond))
+        let window = 1.0 / Double(max(framesPerSecond, 1))
+        let bytes = Int(Double(bitsPerSecond) / 8.0 * window)
+        let limits = [NSNumber(value: max(bytes, 1)), NSNumber(value: window)] as CFArray
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
+    }
+
+    private func encoderFrame(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        lock.lock()
+        let pool = pixelPool
+        let session = transfer
+        lock.unlock()
+        guard let pool, let session else { return nil }
         var destination: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelPool, &destination) == kCVReturnSuccess, let destination else { return nil }
-        guard VTPixelTransferSessionTransferImage(transfer, from: source, to: destination) == noErr else { return nil }
+        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &destination) == kCVReturnSuccess, let destination else { return nil }
+        guard VTPixelTransferSessionTransferImage(session, from: source, to: destination) == noErr else { return nil }
         return destination
+    }
+
+    private func tagCapture(_ buffer: CVPixelBuffer) {
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
     }
 
     private func send(_ sample: CMSampleBuffer) {
@@ -366,9 +422,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
         guard let address else { return }
         let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: keyframe && !sets.isEmpty, payload: payload)
-        for (index, packet) in packets.enumerated() {
+        for packet in packets {
             socket.send(packet, to: address)
-            if index % 8 == 7 { usleep(100) }
         }
     }
 

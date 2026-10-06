@@ -9,6 +9,8 @@ enum DesktopControl {
         return source
     }()
 
+    private static var buttonsDown: Set<UInt8> = []
+
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
     static func prompt() {
@@ -19,16 +21,30 @@ enum DesktopControl {
 
     static func move(to point: CGPoint) {
         guard isTrusted else { return }
-        if let moved = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+        let cgButton: CGMouseButton
+        let type: CGEventType
+        if buttonsDown.contains(0) {
+            cgButton = .left
+            type = .leftMouseDragged
+        } else if buttonsDown.contains(1) {
+            cgButton = .right
+            type = .rightMouseDragged
+        } else {
+            cgButton = .left
+            type = .mouseMoved
+        }
+        if let moved = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton) {
             moved.post(tap: .cghidEventTap)
         }
-        CGWarpMouseCursorPosition(point)
-        CGAssociateMouseAndMouseCursorPosition(1)
+        placeCursor(at: point)
     }
 
     static func click(at point: CGPoint, button: UInt8, down: Bool) {
         guard isTrusted else { return }
-        move(to: point)
+        placeCursor(at: point)
+        if down {
+            buttonsDown.insert(button)
+        }
         let cgButton: CGMouseButton = button == 1 ? .right : .left
         let type: CGEventType
         switch (button, down) {
@@ -37,9 +53,20 @@ enum DesktopControl {
         case (_, true): type = .leftMouseDown
         default: type = .leftMouseUp
         }
-        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton) else { return }
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton) else {
+            if down { buttonsDown.remove(button) }
+            return
+        }
         event.setIntegerValueField(.mouseEventClickState, value: 1)
         event.post(tap: .cghidEventTap)
+        if !down {
+            buttonsDown.remove(button)
+        }
+    }
+
+    private static func placeCursor(at point: CGPoint) {
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(1)
     }
 
     static func key(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
