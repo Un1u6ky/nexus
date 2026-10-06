@@ -322,7 +322,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let height = UInt16(clamping: captureHeight)
         lock.unlock()
         guard let address else { return }
-        let packets = DesktopPacket.videoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: keyframe && !sets.isEmpty, payload: payload)
+        let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: keyframe && !sets.isEmpty, payload: payload)
         for (index, packet) in packets.enumerated() {
             socket.send(packet, to: address)
             if index % 8 == 7 { usleep(100) }

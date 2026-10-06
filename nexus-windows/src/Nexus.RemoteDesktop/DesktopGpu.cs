@@ -430,6 +430,8 @@ public sealed class DesktopPicture : IDisposable
     int processorOutWidth;
     int processorOutHeight;
     long mediaTime;
+    bool sawStamp;
+    uint previousStamp;
 
     public bool NeedsGpuTexture { get; private set; }
 
@@ -488,7 +490,9 @@ public sealed class DesktopPicture : IDisposable
         Com.SetManager(decoder, manager);
     }
 
-    public bool Show(AssembledFrame frame)
+    public bool Show(AssembledFrame frame) => Show(frame, true);
+
+    public bool Show(AssembledFrame frame, bool present)
     {
         if (decoder == IntPtr.Zero)
         {
@@ -524,9 +528,10 @@ public sealed class DesktopPicture : IDisposable
         Com.Release(buffer);
         try
         {
+            var duration = SampleDuration(frame.Timestamp);
             Com.SetSampleTime(sample, mediaTime);
-            Com.SetSampleDuration(sample, 166_667);
-            mediaTime += 166_667;
+            Com.SetSampleDuration(sample, duration);
+            mediaTime += duration;
             if (frame.IsKeyframe)
             {
                 Com.SetUint32(sample, Mf.CleanPoint, 1);
@@ -572,7 +577,7 @@ public sealed class DesktopPicture : IDisposable
             showingJpeg = false;
             pictureWidth = frame.Width == 0 ? pictureWidth : frame.Width;
             pictureHeight = frame.Height == 0 ? pictureHeight : frame.Height;
-            return Present();
+            return !present || Present();
         }
         finally
         {
@@ -702,6 +707,19 @@ public sealed class DesktopPicture : IDisposable
             Com.Release(input);
             Com.Release(output);
         }
+    }
+
+    long SampleDuration(uint stamp)
+    {
+        var duration = 166_667L;
+        if (sawStamp && stamp - previousStamp <= 12)
+        {
+            duration = 83_333;
+        }
+
+        sawStamp = true;
+        previousStamp = stamp;
+        return duration;
     }
 
     bool Present()
@@ -1217,6 +1235,7 @@ static class Mf
     public static readonly Guid VideoContext = new("61F21C45-3C0E-4a74-9CEA-67100D9AD5E4");
     public static readonly Guid Output1 = new("00cddea8-939b-4b83-a340-a685226666cc");
     public static readonly Guid Factory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
+    public static readonly Guid Factory2 = new("50c83a1c-e072-4c48-87b0-3630fa36a6d0");
     public static readonly Guid SwapChain = new("310d36a0-d2e7-4c0a-aa04-6a9d23b8886a");
     public static readonly Guid Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
     public static readonly Guid CodecApi = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
@@ -2074,24 +2093,29 @@ static class Com
 
     public static IntPtr CreateSwapChain(IntPtr factory, IntPtr device, IntPtr window, uint width, uint height)
     {
-        var desc = new SwapDesc
+        var newer = Query(factory, Mf.Factory2);
+        if (newer == IntPtr.Zero)
+        {
+            throw new DesktopException("This PC has no hardware HEVC decoder.");
+        }
+
+        var desc = new SwapDesc1
         {
             Width = width,
             Height = height,
-            RefreshNum = 60,
-            RefreshDen = 1,
             Format = 87,
             SampleCount = 1,
             BufferUsage = 32,
             BufferCount = 2,
-            Window = window,
-            Windowed = 1,
+            SwapEffect = 4,
+            Alpha = 3,
+            Flags = 0x800,
         };
-        var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<SwapDesc>());
+        var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<SwapDesc1>());
         Marshal.StructureToPtr(desc, pointer, false);
         try
         {
-            if (Fn<CreateSwap>(factory, 10)(factory, device, pointer, out var chain) < 0)
+            if (Fn<CreateHwnd>(newer, 15)(newer, device, window, pointer, IntPtr.Zero, IntPtr.Zero, out var chain) < 0)
             {
                 throw new DesktopException("This PC has no hardware HEVC decoder.");
             }
@@ -2101,6 +2125,7 @@ static class Com
         finally
         {
             Marshal.FreeHGlobal(pointer);
+            Release(newer);
         }
     }
 
@@ -2110,9 +2135,15 @@ static class Com
         return Fn<GetBufferFn>(chain, 9)(chain, 0, ref iid, out var texture) < 0 ? IntPtr.Zero : texture;
     }
 
-    public static void Present(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 0, 0);
+    public static void Present(IntPtr chain)
+    {
+        if (Fn<PresentFn>(chain, 8)(chain, 0, 0x200) < 0)
+        {
+            Fn<PresentFn>(chain, 8)(chain, 0, 0);
+        }
+    }
 
-    public static void Resize(IntPtr chain, uint width, uint height) => Fn<ResizeFn>(chain, 13)(chain, 0, width, height, 0, 0);
+    public static void Resize(IntPtr chain, uint width, uint height) => Fn<ResizeFn>(chain, 13)(chain, 0, width, height, 0, 0x800);
 
     static void SetVariant(IntPtr codec, Guid key, ushort kind, int value)
     {
@@ -2180,7 +2211,7 @@ static class Com
     delegate int GetTypeFn(IntPtr self, out uint type);
     delegate int GetRes(IntPtr self, ref Guid iid, out IntPtr resource);
     delegate int ResetFn(IntPtr self, IntPtr device, uint token);
-    delegate int CreateSwap(IntPtr self, IntPtr device, IntPtr desc, out IntPtr chain);
+    delegate int CreateHwnd(IntPtr self, IntPtr device, IntPtr window, IntPtr desc, IntPtr fullscreen, IntPtr output, out IntPtr chain);
     delegate int GetBufferFn(IntPtr self, uint index, ref Guid iid, out IntPtr texture);
     delegate int PresentFn(IntPtr self, uint sync, uint flags);
     delegate int ResizeFn(IntPtr self, uint count, uint width, uint height, uint format, uint flags);
@@ -2203,22 +2234,19 @@ static class Com
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct SwapDesc
+    struct SwapDesc1
     {
         public uint Width;
         public uint Height;
-        public uint RefreshNum;
-        public uint RefreshDen;
         public uint Format;
-        public uint Scanline;
-        public uint Scaling;
+        public int Stereo;
         public uint SampleCount;
         public uint SampleQuality;
         public uint BufferUsage;
         public uint BufferCount;
-        public IntPtr Window;
-        public int Windowed;
+        public uint Scaling;
         public uint SwapEffect;
+        public uint Alpha;
         public uint Flags;
     }
 }

@@ -13,12 +13,15 @@ public enum DesktopPacketKind : byte
     Accept = 7,
     Reject = 8,
     Scroll = 9,
+    Parity = 10,
 }
 
 public sealed class DesktopPacket
 {
     public const int HeaderSize = 28;
     public const int MaxPayload = 1400;
+    public const int ShardSize = 1398;
+    public const int FecGroup = 8;
     public const ushort KeyframeFlag = 1;
     public const ushort PictureFlag = 2;
     public static ReadOnlySpan<byte> Magic => "NXRD"u8;
@@ -144,6 +147,7 @@ public struct FrameAssembler
     ushort width;
     ushort height;
     uint timestamp;
+    Dictionary<int, byte[]> parity = new();
 
     public FrameAssembler()
     {
@@ -154,7 +158,7 @@ public struct FrameAssembler
 
     public AssembledFrame? Ingest(DesktopPacket packet)
     {
-        if (packet.Kind != DesktopPacketKind.Video || packet.FragmentCount == 0 || packet.FragmentCount > 4096 || packet.FragmentIndex >= packet.FragmentCount)
+        if (packet.Kind is not DesktopPacketKind.Video and not DesktopPacketKind.Parity || packet.FragmentCount == 0 || packet.FragmentCount > 4096 || packet.FragmentIndex >= packet.FragmentCount)
         {
             return null;
         }
@@ -172,12 +176,19 @@ public struct FrameAssembler
             return null;
         }
 
-        var index = packet.FragmentIndex;
-        if (!got[index])
+        if (packet.Kind == DesktopPacketKind.Parity)
         {
-            got[index] = true;
-            parts[index] = packet.Payload;
-            received++;
+            parity[packet.FragmentIndex] = packet.Payload;
+        }
+        else
+        {
+            var index = packet.FragmentIndex;
+            if (!got[index])
+            {
+                got[index] = true;
+                parts[index] = packet.Payload;
+                received++;
+            }
         }
 
         if (packet.IsKeyframe)
@@ -201,6 +212,12 @@ public struct FrameAssembler
         }
 
         timestamp = packet.Timestamp;
+        return Complete();
+    }
+
+    AssembledFrame? Complete()
+    {
+        Recover();
         if (received != count)
         {
             return null;
@@ -227,6 +244,70 @@ public struct FrameAssembler
         };
     }
 
+    void Recover()
+    {
+        var start = 0;
+        while (start < count)
+        {
+            var end = Math.Min(start + DesktopPacket.FecGroup, count);
+            var missing = -1;
+            var holes = 0;
+            for (var index = start; index < end; index++)
+            {
+                if (got[index])
+                {
+                    continue;
+                }
+
+                holes++;
+                missing = index;
+            }
+
+            if (holes == 1 && parity.TryGetValue(start, out var spare) && Restore(spare, start, end, missing) is byte[] restored)
+            {
+                got[missing] = true;
+                parts[missing] = restored;
+                received++;
+            }
+
+            start = end;
+        }
+    }
+
+    byte[]? Restore(byte[] payload, int groupStart, int groupEnd, int missing)
+    {
+        if (payload.Length < 2)
+        {
+            return null;
+        }
+
+        var declared = (payload[0] << 8) | payload[1];
+        var recovered = payload[2..];
+        for (var index = groupStart; index < groupEnd; index++)
+        {
+            if (index == missing)
+            {
+                continue;
+            }
+
+            var part = parts[index];
+            if (recovered.Length < part.Length)
+            {
+                var grown = new byte[part.Length];
+                recovered.CopyTo(grown, 0);
+                recovered = grown;
+            }
+
+            for (var offset = 0; offset < part.Length; offset++)
+            {
+                recovered[offset] ^= part[offset];
+            }
+        }
+
+        var length = missing == count - 1 ? Math.Min(declared, recovered.Length) : Math.Min(DesktopPacket.ShardSize, recovered.Length);
+        return recovered[..length];
+    }
+
     void Begin(DesktopPacket packet)
     {
         active = true;
@@ -240,6 +321,7 @@ public struct FrameAssembler
         }
 
         received = 0;
+        parity.Clear();
         isKeyframe = packet.IsKeyframe;
         isPicture = packet.IsPicture;
         width = packet.Width;

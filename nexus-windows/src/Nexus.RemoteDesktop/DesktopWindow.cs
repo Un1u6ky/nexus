@@ -71,27 +71,26 @@ public static class DesktopWindow
             SetFocus(hwnd);
             ApplyTitle(hwnd, title);
             ready.Set();
+            viewer.ArmWait();
             var closing = false;
             while (true)
             {
-                while (PeekMessage(out var message, IntPtr.Zero, 0, 0, 1))
+                if (!DispatchQueued(viewer))
                 {
-                    if (message.Message == WmQuit)
-                    {
-                        viewer.Close();
-                        if (ReferenceEquals(active, viewer))
-                        {
-                            active = null;
-                        }
-
-                        return;
-                    }
-
-                    TranslateMessage(ref message);
-                    DispatchMessage(ref message);
+                    return;
                 }
 
-                viewer.Pump();
+                if (!viewer.Incoming)
+                {
+                    viewer.Wait(10);
+                }
+
+                if (!DispatchQueued(viewer))
+                {
+                    return;
+                }
+
+                viewer.Pump(() => DispatchQueued(viewer));
                 if (viewer.Interrupted && !closing)
                 {
                     closing = true;
@@ -121,6 +120,28 @@ public static class DesktopWindow
 
             ready.Set();
         }
+    }
+
+    static bool DispatchQueued(DesktopViewer viewer)
+    {
+        while (PeekMessage(out var message, IntPtr.Zero, 0, 0, 1))
+        {
+            if (message.Message == WmQuit)
+            {
+                viewer.Close();
+                if (ReferenceEquals(active, viewer))
+                {
+                    active = null;
+                }
+
+                return false;
+            }
+
+            TranslateMessage(ref message);
+            DispatchMessage(ref message);
+        }
+
+        return true;
     }
 
     static void RunLocal(ScreenMirror session, string title, ManualResetEventSlim ready)

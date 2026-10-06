@@ -48,7 +48,13 @@ public sealed class DesktopViewer : IDisposable
 
     public void Resize(int width, int height) => picture.Resize(width, height);
 
-    public void Pump()
+    public bool Incoming => running && socket?.Incoming == true;
+
+    public void ArmWait() => socket?.ArmWait();
+
+    public void Wait(int milliseconds) => socket?.Wait(milliseconds);
+
+    public void Pump(Action? releaseInput)
     {
         if (!running || socket is null)
         {
@@ -61,10 +67,62 @@ public sealed class DesktopViewer : IDisposable
             nextHello = Environment.TickCount64 + 500;
         }
 
+        var ready = new List<AssembledFrame>();
+        var needKeyframe = false;
         var buffer = new byte[2048];
-        while (socket.TryReceive(buffer, out var packet, out _) && packet is not null)
+        while (running && socket.TryTake(buffer, out var packet, out _) && packet is not null)
         {
-            Receive(packet);
+            Receive(packet, ready, ref needKeyframe);
+        }
+
+        socket.Rest();
+        releaseInput?.Invoke();
+        if (!running || ready.Count == 0)
+        {
+            return;
+        }
+
+        if (needKeyframe)
+        {
+            RequestKeyframe();
+        }
+
+        for (var index = 0; index < ready.Count; index++)
+        {
+            releaseInput?.Invoke();
+            if (!running)
+            {
+                return;
+            }
+
+            var frame = ready[index];
+            var last = index == ready.Count - 1;
+            if (frame.IsPicture)
+            {
+                if (last && picture.ShowJpeg(frame.Payload))
+                {
+                    Picture?.Invoke();
+                }
+
+                continue;
+            }
+
+            if (!picture.Show(frame, last))
+            {
+                if (picture.NeedsGpuTexture)
+                {
+                    Status?.Invoke("This PC has no hardware HEVC decoder.");
+                    return;
+                }
+
+                RequestKeyframe();
+                return;
+            }
+
+            if (last)
+            {
+                Picture?.Invoke();
+            }
         }
     }
 
@@ -130,7 +188,7 @@ public sealed class DesktopViewer : IDisposable
 
     public void Dispose() => Close();
 
-    void Receive(DesktopPacket packet)
+    void Receive(DesktopPacket packet, List<AssembledFrame> ready, ref bool needKeyframe)
     {
         switch (packet.Kind)
         {
@@ -150,6 +208,7 @@ public sealed class DesktopViewer : IDisposable
 
                 break;
             case DesktopPacketKind.Video:
+            case DesktopPacketKind.Parity:
                 Volatile.Write(ref lastVideo, Environment.TickCount64);
                 if (packet.Width != 0)
                 {
@@ -167,34 +226,21 @@ public sealed class DesktopViewer : IDisposable
                     return;
                 }
 
-                if (frame.IsPicture)
-                {
-                    if (picture.ShowJpeg(frame.Payload))
-                    {
-                        Picture?.Invoke();
-                    }
-
-                    return;
-                }
-
                 if (assembler.ReplacedUnfinishedFrame && !frame.IsKeyframe)
                 {
-                    RequestKeyframe();
+                    needKeyframe = true;
                 }
 
-                if (!picture.Show(frame))
+                if (frame.IsPicture || frame.IsKeyframe)
                 {
-                    if (picture.NeedsGpuTexture)
+                    ready.Clear();
+                    if (frame.IsKeyframe)
                     {
-                        Status?.Invoke("This PC has no hardware HEVC decoder.");
-                        return;
+                        needKeyframe = false;
                     }
-
-                    RequestKeyframe();
-                    return;
                 }
 
-                Picture?.Invoke();
+                ready.Add(frame);
                 break;
         }
     }
