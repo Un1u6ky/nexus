@@ -9,7 +9,7 @@ nexus/
 ├── nexus-macos     # SwiftUI
 ├── nexus-windows   # C#/WinUI
 ├── nexus-ios       # SwiftUI screen stub
-├── nexus-android   # future
+├── nexus-android   # Kotlin screen stub
 └── nexus-linux     # C++/Qt placeholder
 ```
 
@@ -17,7 +17,7 @@ nexus/
 
 Один проект для передачи файлов между своими устройствами. Это не AirDrop и не протокол Apple. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
-`nexus-macos` и `nexus-windows` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. На iOS и Linux пока только экраны-заглушки, без ядра. Android ещё не начат.
+`nexus-macos` и `nexus-windows` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. На iOS, Android и Linux пока только экраны-заглушки, без ядра.
 
 | Каталог | Что внутри |
 | --- | --- |
@@ -27,7 +27,7 @@ nexus/
 | `nexus-windows` | Существующее окно WinUI 3 |
 | `nexus-ios` | Экран-заглушка SwiftUI. Ядро ещё не подключено. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md) |
 | `nexus-linux` | Окно-заглушка на C++ и Qt. К ядру не подключено |
-| `nexus-android` | Место под будущий клиент того же ядра |
+| `nexus-android` | Экран-заглушка на Kotlin. Ядро ещё не подключено. Как открыть: [nexus-android/README.md](nexus-android/README.md) |
 
 Подробности ядра: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
 
@@ -124,13 +124,13 @@ cmake --build build
 
 ### Android
 
-Клиента нет. Сборка не запускается. Когда он появится, он будет вызывать то же ядро, а не копировать протокол в Kotlin.
+Экран-заглушка в `nexus-android`. Ядро не подключено. Открывается в Android Studio: File → Open → папка `nexus-android`, затем Run на эмуляторе. Шаги: [nexus-android/README.md](nexus-android/README.md).
 
 ## English
 
 One project for sending files between your own devices. This is not AirDrop and not an Apple protocol. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
-`nexus-macos` and `nexus-windows` both call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. iOS and Linux are screen stubs and do not call the core yet. Android has not been started.
+`nexus-macos` and `nexus-windows` both call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. iOS, Android, and Linux are screen stubs and do not call the core yet.
 
 | Directory | What it holds |
 | --- | --- |
@@ -140,7 +140,7 @@ One project for sending files between your own devices. This is not AirDrop and 
 | `nexus-windows` | The existing WinUI 3 window |
 | `nexus-ios` | SwiftUI screen stub. The core is not linked. Install notes: [nexus-ios/README.md](nexus-ios/README.md) |
 | `nexus-linux` | A C++ and Qt placeholder window. It does not call the core |
-| `nexus-android` | Room for a future client of the same core |
+| `nexus-android` | Kotlin screen stub. The core is not linked. Open notes: [nexus-android/README.md](nexus-android/README.md) |
 
 Core notes: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
 
@@ -237,4 +237,4 @@ cmake --build build
 
 ### Android
 
-There is no client and no build. When it exists, it will call this core instead of copying the protocol into Kotlin.
+The screen stub is in `nexus-android` and opens in Android Studio. The core is not linked. Steps: [nexus-android/README.md](nexus-android/README.md).

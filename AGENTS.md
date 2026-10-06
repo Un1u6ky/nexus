@@ -33,7 +33,7 @@ nexus/
 │       └── Nexus.Cli/
 ├── nexus-ios/           SwiftUI screen stub. Xcode project. Core is not linked
 ├── nexus-linux/         C++ / Qt 6 window stub. Core is not linked
-├── nexus-android/       Empty. No client yet
+├── nexus-android/       Kotlin screen stub. Android Studio project. Core is not linked
 └── assets/
 ```
 
@@ -77,7 +77,7 @@ The Mac app links `target/release/libnexus_ffi.a`. Package it from `nexus-macos`
 
 This Mac checkout has no .NET SDK and no Windows toolchain. Change Windows sources here, then say that `nexus-windows/Nexus.sln` has to be rebuilt on Windows. Do not claim the Windows app was run here.
 
-iOS builds only in Xcode (`nexus-ios/Nexus.xcodeproj`). Android has nothing to build. The Linux stub builds with CMake and does not link Rust.
+iOS builds only in Xcode (`nexus-ios/Nexus.xcodeproj`). Android builds in Android Studio (`nexus-android`). The Linux stub builds with CMake. None of those three link Rust.
 
 Remote-desktop input on a Mac host needs Accessibility permission. Screen capture needs Screen Recording. A build that posts clicks or keys must keep prompting for Accessibility instead of silently dropping the events.
 
