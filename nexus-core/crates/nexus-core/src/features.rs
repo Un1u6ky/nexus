@@ -87,8 +87,6 @@ stub!(NotificationMirror, "notifications", Notifications, "notifications", Stub,
 stub!(Calls, "calls", Calls, "microphone", Stub, NotImplemented);
 stub!(Messages, "messages", Messages, "contacts", Stub, NotImplemented);
 stub!(HotspotSharing, "hotspot-sharing", Hotspot, "local-network", Stub, NotImplemented);
-stub!(RemoteCapture, "remote-capture", RemoteCapture, "camera", Stub, NotImplemented);
-stub!(Markup, "markup", Markup, "filesystem.write", Stub, NotImplemented);
 stub!(DeviceContext, "device-context", DeviceContext, "device-info", Stub, NotImplemented);
 stub!(Authentication, "authentication", Authentication, "local-authentication", PlatformSpecific, Unsupported);
 stub!(SecureApproval, "secure-approval", SecureApproval, "local-authentication", Stub, NotImplemented);
@@ -136,8 +134,6 @@ pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
         ("calls", FeatureStatus::Stub, "microphone"),
         ("messages", FeatureStatus::Stub, "contacts"),
         ("hotspot-sharing", FeatureStatus::Stub, "local-network"),
-        ("remote-capture", FeatureStatus::Stub, "camera"),
-        ("markup", FeatureStatus::Stub, "filesystem.write"),
         ("device-context", FeatureStatus::Stub, "device-info"),
         ("authentication", FeatureStatus::PlatformSpecific, "local-authentication"),
         ("secure-approval", FeatureStatus::Stub, "local-authentication"),
@@ -160,8 +156,6 @@ pub fn invoke_stub(name: &str) -> Result<(), NexusError> {
         "calls" => Box::new(Calls::new()),
         "messages" => Box::new(Messages::new()),
         "hotspot-sharing" => Box::new(HotspotSharing::new()),
-        "remote-capture" => Box::new(RemoteCapture::new()),
-        "markup" => Box::new(Markup::new()),
         "device-context" => Box::new(DeviceContext::new()),
         "authentication" => Box::new(Authentication::new()),
         "secure-approval" => Box::new(SecureApproval::new()),
