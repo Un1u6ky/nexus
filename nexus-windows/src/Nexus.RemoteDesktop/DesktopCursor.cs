@@ -58,6 +58,70 @@ sealed class DesktopCursor : IDisposable
         }
         """;
 
+    const string Nv12Shader = """
+        cbuffer Cursor : register(b0)
+        {
+            float2 origin;
+            float2 size;
+            float2 desktop;
+            uint kind;
+            uint plane;
+            float2 source;
+        };
+        Texture2D desktopTex : register(t0);
+        Texture2D cursorTex : register(t1);
+        SamplerState pointSamp : register(s0);
+        struct V
+        {
+            float4 pos : SV_POSITION;
+            float2 uv : TEXCOORD0;
+        };
+        V vs(uint id : SV_VertexID)
+        {
+            float2 corner[4] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1) };
+            float2 c = corner[id];
+            float2 pixel = origin + c * size;
+            V o;
+            o.pos = float4(pixel.x / desktop.x * 2 - 1, 1 - pixel.y / desktop.y * 2, 0, 1);
+            o.uv = c;
+            return o;
+        }
+        float3 composite(float3 src, float4 cur)
+        {
+            if (kind == 1)
+            {
+                bool andMask = cur.r > 0.5;
+                bool xorMask = cur.g > 0.5;
+                if (!andMask && !xorMask) return float3(0, 0, 0);
+                if (!andMask && xorMask) return float3(1, 1, 1);
+                if (andMask && !xorMask) return src;
+                return 1 - src;
+            }
+            if (kind == 4)
+            {
+                if (cur.a > 0.5)
+                {
+                    uint3 screen = (uint3)round(src * 255);
+                    uint3 mask = (uint3)round(cur.rgb * 255);
+                    return (screen ^ mask) / 255.0;
+                }
+                return cur.rgb;
+            }
+            return lerp(src, cur.rgb, cur.a);
+        }
+        float4 ps(V i) : SV_TARGET
+        {
+            float2 srcPos = i.pos.xy * source / desktop;
+            float3 src = desktopTex.Load(int3(int2(srcPos), 0)).rgb;
+            float3 rgb = composite(src, cursorTex.Sample(pointSamp, i.uv));
+            float y = 16.0 / 255.0 + 219.0 / 255.0 * dot(rgb, float3(0.2126, 0.7152, 0.0722));
+            float cb = 128.0 / 255.0 + 224.0 / 255.0 * dot(rgb, float3(-0.114572, -0.385428, 0.5));
+            float cr = 128.0 / 255.0 + 224.0 / 255.0 * dot(rgb, float3(0.5, -0.454153, -0.045847));
+            if (plane == 1) return float4(cb, cr, 0, 1);
+            return float4(y, 0, 0, 1);
+        }
+        """;
+
     IntPtr vertexShader;
     IntPtr pixelShader;
     IntPtr constants;
@@ -68,6 +132,12 @@ sealed class DesktopCursor : IDisposable
     IntPtr desktopTexture;
     IntPtr cursorTexture;
     IntPtr cursorView;
+    IntPtr nv12VertexShader;
+    IntPtr nv12PixelShader;
+    IntPtr nv12Constants;
+    IntPtr nv12Picture;
+    IntPtr yTarget;
+    IntPtr uvTarget;
     byte[]? pixels;
     int cursorWidth;
     int cursorHeight;
@@ -225,8 +295,42 @@ sealed class DesktopCursor : IDisposable
         }
     }
 
+    public void DrawNv12(IntPtr device, IntPtr context, IntPtr desktop, IntPtr nv12, int outWidth, int outHeight, int srcWidth, int srcHeight)
+    {
+        if (failed || !visible || pixels is null || cursorWidth < 1 || cursorHeight < 1 || desktop == IntPtr.Zero || nv12 == IntPtr.Zero || outWidth < 2 || outHeight < 2 || srcWidth < 2 || srcHeight < 2)
+        {
+            return;
+        }
+
+        try
+        {
+            EnsurePipeline(device);
+            EnsureNv12(device);
+            EnsureDesktop(device, desktop);
+            EnsureCursor(device, context);
+            EnsurePlanes(device, nv12);
+            var scaleX = (float)outWidth / srcWidth;
+            var scaleY = (float)outHeight / srcHeight;
+            var originX = (pointerX - hotX) * scaleX;
+            var originY = (pointerY - hotY) * scaleY;
+            var sizeX = cursorWidth * scaleX;
+            var sizeY = cursorHeight * scaleY;
+            DrawPlane(context, 0, outWidth, outHeight, originX, originY, sizeX, sizeY, srcWidth, srcHeight);
+            DrawPlane(context, 1, Math.Max(1, outWidth / 2), Math.Max(1, outHeight / 2), originX / 2f, originY / 2f, sizeX / 2f, sizeY / 2f, srcWidth, srcHeight);
+        }
+        catch (DesktopException)
+        {
+            failed = true;
+        }
+    }
+
     public void Dispose()
     {
+        Com.Release(ref yTarget);
+        Com.Release(ref uvTarget);
+        Com.Release(ref nv12Constants);
+        Com.Release(ref nv12PixelShader);
+        Com.Release(ref nv12VertexShader);
         Com.Release(ref cursorView);
         Com.Release(ref cursorTexture);
         Com.Release(ref desktopView);
@@ -238,6 +342,129 @@ sealed class DesktopCursor : IDisposable
         Com.Release(ref vertexShader);
         desktopTexture = IntPtr.Zero;
         pixels = null;
+    }
+
+    void EnsureNv12(IntPtr device)
+    {
+        if (nv12PixelShader != IntPtr.Zero)
+        {
+            return;
+        }
+
+        nv12VertexShader = Compile(device, Nv12Shader, "vs", "vs_4_0", 12);
+        nv12PixelShader = Compile(device, Nv12Shader, "ps", "ps_4_0", 15);
+        nv12Constants = CreateBuffer(device, 48);
+    }
+
+    void EnsurePlanes(IntPtr device, IntPtr nv12)
+    {
+        if (yTarget != IntPtr.Zero && uvTarget != IntPtr.Zero && nv12Picture == nv12)
+        {
+            return;
+        }
+
+        Com.Release(ref yTarget);
+        Com.Release(ref uvTarget);
+        nv12Picture = nv12;
+        yTarget = CreatePlane(device, nv12, 61);
+        uvTarget = CreatePlane(device, nv12, 49);
+    }
+
+    void DrawPlane(IntPtr context, uint plane, int viewWidth, int viewHeight, float originX, float originY, float sizeX, float sizeY, int srcWidth, int srcHeight)
+    {
+        if (sizeX < 1 || sizeY < 1)
+        {
+            return;
+        }
+
+        var data = new Nv12Params
+        {
+            OriginX = originX,
+            OriginY = originY,
+            SizeX = sizeX,
+            SizeY = sizeY,
+            DesktopX = viewWidth,
+            DesktopY = viewHeight,
+            Kind = kind,
+            Plane = plane,
+            SourceX = srcWidth,
+            SourceY = srcHeight,
+        };
+        var constantsData = Marshal.AllocHGlobal(48);
+        var viewport = Marshal.AllocHGlobal(24);
+        var views = Marshal.AllocHGlobal(IntPtr.Size * 2);
+        var targets = Marshal.AllocHGlobal(IntPtr.Size);
+        var buffers = Marshal.AllocHGlobal(IntPtr.Size);
+        var samplers = Marshal.AllocHGlobal(IntPtr.Size);
+        try
+        {
+            Marshal.StructureToPtr(data, constantsData, false);
+            Fn<UpdateFn>(context, 48)(context, nv12Constants, 0, IntPtr.Zero, constantsData, 48, 0);
+            Marshal.WriteInt32(viewport, 0, 0);
+            Marshal.WriteInt32(viewport, 4, 0);
+            Marshal.StructureToPtr((float)viewWidth, viewport + 8, false);
+            Marshal.StructureToPtr((float)viewHeight, viewport + 12, false);
+            Marshal.StructureToPtr(0f, viewport + 16, false);
+            Marshal.StructureToPtr(1f, viewport + 20, false);
+            Marshal.WriteIntPtr(views, 0, desktopView);
+            Marshal.WriteIntPtr(views, IntPtr.Size, cursorView);
+            Marshal.WriteIntPtr(targets, 0, plane == 0 ? yTarget : uvTarget);
+            Marshal.WriteIntPtr(buffers, 0, nv12Constants);
+            Marshal.WriteIntPtr(samplers, 0, sampler);
+            Fn<SetOne>(context, 43)(context, rasterizer);
+            Fn<DepthFn>(context, 36)(context, depth, 0);
+            Fn<Viewports>(context, 44)(context, 1, viewport);
+            Fn<Targets>(context, 33)(context, 1, targets, IntPtr.Zero);
+            Fn<BlendFn>(context, 35)(context, IntPtr.Zero, IntPtr.Zero, uint.MaxValue);
+            Fn<SetOne>(context, 17)(context, IntPtr.Zero);
+            Fn<Topo>(context, 24)(context, 5);
+            Fn<ShaderFn>(context, 11)(context, nv12VertexShader, IntPtr.Zero, 0);
+            Fn<ShaderFn>(context, 9)(context, nv12PixelShader, IntPtr.Zero, 0);
+            Fn<Slots>(context, 7)(context, 0, 1, buffers);
+            Fn<Slots>(context, 16)(context, 0, 1, buffers);
+            Fn<Slots>(context, 8)(context, 0, 2, views);
+            Fn<Slots>(context, 10)(context, 0, 1, samplers);
+            Fn<DrawFn>(context, 13)(context, 4, 0);
+        }
+        finally
+        {
+            Marshal.WriteIntPtr(views, 0, IntPtr.Zero);
+            Marshal.WriteIntPtr(views, IntPtr.Size, IntPtr.Zero);
+            Marshal.WriteIntPtr(targets, 0, IntPtr.Zero);
+            Fn<Slots>(context, 8)(context, 0, 2, views);
+            Fn<Targets>(context, 33)(context, 0, IntPtr.Zero, IntPtr.Zero);
+            Marshal.FreeHGlobal(constantsData);
+            Marshal.FreeHGlobal(viewport);
+            Marshal.FreeHGlobal(views);
+            Marshal.FreeHGlobal(targets);
+            Marshal.FreeHGlobal(buffers);
+            Marshal.FreeHGlobal(samplers);
+        }
+    }
+
+    static IntPtr CreatePlane(IntPtr device, IntPtr texture, int format)
+    {
+        var desc = Marshal.AllocHGlobal(32);
+        try
+        {
+            for (var index = 0; index < 32; index++)
+            {
+                Marshal.WriteByte(desc, index, 0);
+            }
+
+            Marshal.WriteInt32(desc, 0, format);
+            Marshal.WriteInt32(desc, 4, 4);
+            if (Fn<CreateResource>(device, 9)(device, texture, desc, out var view) < 0)
+            {
+                throw new DesktopException("The pointer could not be shown.");
+            }
+
+            return view;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(desc);
+        }
     }
 
     void EnsurePipeline(IntPtr device)
@@ -292,9 +519,11 @@ sealed class DesktopCursor : IDisposable
         }
     }
 
-    static IntPtr Compile(IntPtr device, string entry, string target, int slot)
+    static IntPtr Compile(IntPtr device, string entry, string target, int slot) => Compile(device, Shader, entry, target, slot);
+
+    static IntPtr Compile(IntPtr device, string shader, string entry, string target, int slot)
     {
-        var source = System.Text.Encoding.ASCII.GetBytes(Shader);
+        var source = System.Text.Encoding.ASCII.GetBytes(shader);
         if (D3DCompile(source, (IntPtr)source.Length, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, entry, target, 0, 0, out var code, out var errors) < 0)
         {
             var message = errors == IntPtr.Zero ? "The pointer could not be shown." : ReadBlob(errors);
@@ -308,12 +537,12 @@ sealed class DesktopCursor : IDisposable
             var pinned = GCHandle.Alloc(bytes, GCHandleType.Pinned);
             try
             {
-                if (Fn<CreateShader>(device, slot)(device, pinned.AddrOfPinnedObject(), (IntPtr)bytes.Length, IntPtr.Zero, out var shader) < 0)
+                if (Fn<CreateShader>(device, slot)(device, pinned.AddrOfPinnedObject(), (IntPtr)bytes.Length, IntPtr.Zero, out var compiled) < 0)
                 {
                     throw new DesktopException("The pointer could not be shown.");
                 }
 
-                return shader;
+                return compiled;
             }
             finally
             {
@@ -527,6 +756,23 @@ sealed class DesktopCursor : IDisposable
         public float DesktopY;
         public uint Kind;
         public uint Pad;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Nv12Params
+    {
+        public float OriginX;
+        public float OriginY;
+        public float SizeX;
+        public float SizeY;
+        public float DesktopX;
+        public float DesktopY;
+        public uint Kind;
+        public uint Plane;
+        public float SourceX;
+        public float SourceY;
+        public float Pad0;
+        public float Pad1;
     }
 
     delegate int ShapeFn(IntPtr self, uint size, IntPtr buffer, out uint required, IntPtr info);

@@ -23,6 +23,8 @@ public sealed class DesktopHost : IDisposable
 
     public ushort Start()
     {
+        DesktopLog.Reset();
+        DesktopLog.Write("host starting");
         capture = new DesktopCapture();
         var port = socket.Bind();
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
@@ -57,6 +59,7 @@ public sealed class DesktopHost : IDisposable
         capture?.RequestKeyframe();
         if (address is not null)
         {
+            DesktopLog.Write($"viewer {address} accepted, session {session}");
             socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session }, address);
         }
     }
@@ -145,8 +148,9 @@ public sealed class DesktopHost : IDisposable
             {
                 encoded = capture?.Grab(sending);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                DesktopLog.Write($"capture stopped: {exception.Message}");
                 break;
             }
 
@@ -171,18 +175,36 @@ public sealed class DesktopHost : IDisposable
             try
             {
                 var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var packets = DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload, encoded.Picture);
+                var packets = encoded.Picture
+                    ? DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload, encoded.Picture)
+                    : DesktopPacket.ProtectedVideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload);
+                var video = 0;
+                var parity = 0;
                 for (var index = 0; index < packets.Length && running; index++)
                 {
+                    if (packets[index].Kind == DesktopPacketKind.Parity)
+                    {
+                        parity++;
+                    }
+                    else
+                    {
+                        video++;
+                    }
+
                     socket.Send(packets[index], address);
                     if (index % 8 == 7)
                     {
                         Thread.Sleep(1);
                     }
                 }
+
+                var annex = encoded.Payload.Length >= 4 && encoded.Payload[0] == 0 && encoded.Payload[1] == 0 && (encoded.Payload[2] == 1 || (encoded.Payload[2] == 0 && encoded.Payload[3] == 1));
+                var kind = encoded.Picture ? "jpeg" : "hevc";
+                DesktopLog.Write($"sent {kind} frame {id} to {address} {encoded.Width}x{encoded.Height} {encoded.Payload.Length} bytes key={encoded.Keyframe} video={video} parity={parity} annex={annex}");
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                DesktopLog.Write($"send stopped: {exception.Message}");
                 break;
             }
         }

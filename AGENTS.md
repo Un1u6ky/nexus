@@ -56,7 +56,7 @@ Remote desktop is a separate UDP channel. It does not use NXS1, TLS, or the file
 | Code      | `nexus-core`, `NexusFFI` | `nexus-macos/remote-desktop`, `Nexus.RemoteDesktop` |
 
 
-The Mac host currently sends each frame as a JPEG (`picture` flag on the NXRD video packet): long side at most 1280, about 10 frames per second. VideoToolbox HEVC encode and the Windows HEVC decode path are still in the tree and are the next step. Do not rip them out, and do not switch the live sender back to HEVC unless that task is explicit. One lost UDP fragment drops the whole frame; there is no retransmission.
+The Windows host sends the shared screen as hardware HEVC from one NV12 texture. The picture flag stays clear on that path. VideoToolbox HEVC encode and the Windows HEVC decode path stay in the tree. A JPEG picture packet is still shown if one arrives. One lost UDP fragment drops the whole frame unless the parity packet for that group can restore it.
 
 Out of scope unless a request says otherwise: audio, clipboard, encrypting the picture, more than the main display, iOS/Android/Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
 

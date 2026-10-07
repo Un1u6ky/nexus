@@ -120,6 +120,92 @@ public sealed class DesktopPacket
 
         return packets;
     }
+
+    public static DesktopPacket[] ProtectedVideoPackets(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload)
+    {
+        var chunks = Math.Max(1, (payload.Length + ShardSize - 1) / ShardSize);
+        var safeCount = (ushort)Math.Min(chunks, ushort.MaxValue);
+        var video = new DesktopPacket[safeCount];
+        var flags = keyframe ? KeyframeFlag : (ushort)0;
+        var offset = 0;
+        for (var index = 0; index < safeCount; index++)
+        {
+            var end = Math.Min(offset + ShardSize, payload.Length);
+            var slice = offset < payload.Length ? payload[offset..end] : Array.Empty<byte>();
+            video[index] = new DesktopPacket
+            {
+                Kind = DesktopPacketKind.Video,
+                Flags = flags,
+                Session = session,
+                FrameId = frameId,
+                FragmentIndex = (ushort)index,
+                FragmentCount = safeCount,
+                Timestamp = timestamp,
+                Width = width,
+                Height = height,
+                Payload = slice,
+            };
+            offset = end;
+        }
+
+        var packets = new List<DesktopPacket>(safeCount + (safeCount + FecGroup - 1) / FecGroup);
+        var groupStart = 0;
+        while (groupStart < video.Length)
+        {
+            var groupEnd = Math.Min(groupStart + FecGroup, video.Length);
+            var group = video[groupStart..groupEnd];
+            packets.AddRange(group);
+            packets.Add(ParityPacket(group));
+            groupStart = groupEnd;
+        }
+
+        return packets.ToArray();
+    }
+
+    static DesktopPacket ParityPacket(DesktopPacket[] group)
+    {
+        var first = group[0];
+        var xor = Array.Empty<byte>();
+        var finalLength = ShardSize;
+        foreach (var packet in group)
+        {
+            var bytes = packet.Payload;
+            if (packet.FragmentIndex + 1 == packet.FragmentCount)
+            {
+                finalLength = bytes.Length;
+            }
+
+            if (xor.Length < bytes.Length)
+            {
+                var grown = new byte[bytes.Length];
+                xor.CopyTo(grown, 0);
+                xor = grown;
+            }
+
+            for (var offset = 0; offset < bytes.Length; offset++)
+            {
+                xor[offset] ^= bytes[offset];
+            }
+        }
+
+        var spare = new byte[2 + xor.Length];
+        spare[0] = (byte)(finalLength >> 8);
+        spare[1] = (byte)finalLength;
+        xor.CopyTo(spare, 2);
+        return new DesktopPacket
+        {
+            Kind = DesktopPacketKind.Parity,
+            Flags = first.Flags,
+            Session = first.Session,
+            FrameId = first.FrameId,
+            FragmentIndex = first.FragmentIndex,
+            FragmentCount = first.FragmentCount,
+            Timestamp = first.Timestamp,
+            Width = first.Width,
+            Height = first.Height,
+            Payload = spare,
+        };
+    }
 }
 
 public sealed class AssembledFrame

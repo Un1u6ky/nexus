@@ -92,7 +92,7 @@ public class PacketTests
             bulky[index] = (byte)(index * 17);
         }
 
-        var packets = Protected(7, 8, 80, 64, 64, true, bulky);
+        var packets = DesktopPacket.ProtectedVideoPackets(7, 8, 80, 64, 64, true, bulky);
         Assert.Contains(packets, packet => packet.Kind == DesktopPacketKind.Parity);
         var assembler = new FrameAssembler();
         AssembledFrame? restored = null;
@@ -109,92 +109,6 @@ public class PacketTests
         }
 
         Assert.Equal(bulky, restored?.Payload);
-    }
-
-    static DesktopPacket[] Protected(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload)
-    {
-        var chunks = Math.Max(1, (payload.Length + DesktopPacket.ShardSize - 1) / DesktopPacket.ShardSize);
-        var safeCount = (ushort)Math.Min(chunks, ushort.MaxValue);
-        var video = new DesktopPacket[safeCount];
-        var flags = keyframe ? DesktopPacket.KeyframeFlag : (ushort)0;
-        var offset = 0;
-        for (var index = 0; index < safeCount; index++)
-        {
-            var end = Math.Min(offset + DesktopPacket.ShardSize, payload.Length);
-            var slice = offset < payload.Length ? payload[offset..end] : Array.Empty<byte>();
-            video[index] = new DesktopPacket
-            {
-                Kind = DesktopPacketKind.Video,
-                Flags = flags,
-                Session = session,
-                FrameId = frameId,
-                FragmentIndex = (ushort)index,
-                FragmentCount = safeCount,
-                Timestamp = timestamp,
-                Width = width,
-                Height = height,
-                Payload = slice,
-            };
-            offset = end;
-        }
-
-        var packets = new List<DesktopPacket>();
-        var indexGroup = 0;
-        while (indexGroup < video.Length)
-        {
-            var end = Math.Min(indexGroup + DesktopPacket.FecGroup, video.Length);
-            var group = video[indexGroup..end];
-            packets.AddRange(group);
-            packets.Add(Parity(group));
-            indexGroup = end;
-        }
-
-        return packets.ToArray();
-    }
-
-    static DesktopPacket Parity(DesktopPacket[] group)
-    {
-        var first = group[0];
-        var xor = Array.Empty<byte>();
-        var finalLength = DesktopPacket.ShardSize;
-        foreach (var packet in group)
-        {
-            var bytes = packet.Payload;
-            if (packet.FragmentIndex + 1 == packet.FragmentCount)
-            {
-                finalLength = bytes.Length;
-            }
-
-            if (xor.Length < bytes.Length)
-            {
-                var grown = new byte[bytes.Length];
-                xor.CopyTo(grown, 0);
-                xor = grown;
-            }
-
-            for (var offset = 0; offset < bytes.Length; offset++)
-            {
-                xor[offset] ^= bytes[offset];
-            }
-        }
-
-        var spare = new byte[2 + xor.Length];
-        spare[0] = (byte)(finalLength >> 8);
-        spare[1] = (byte)finalLength;
-        xor.CopyTo(spare, 2);
-        return new DesktopPacket
-        {
-            Kind = DesktopPacketKind.Parity,
-            Flags = first.Flags,
-            Session = first.Session,
-            FrameId = first.FrameId,
-            FragmentIndex = first.FragmentIndex,
-            FragmentCount = first.FragmentCount,
-            Timestamp = first.Timestamp,
-            Width = first.Width,
-            Height = first.Height,
-            Payload = spare,
-        };
     }
 
     [Fact]
