@@ -220,10 +220,6 @@ public sealed class DesktopHost : IDisposable
                 {
                     socket.Send(packets[index], address);
                     sent++;
-                    if (index % 8 == 7)
-                    {
-                        Thread.Sleep(1);
-                    }
                 }
 
                 DesktopLog.Write($"sent {id} {sent}/{packets.Length} key={encoded.Keyframe} {Environment.TickCount64 - started}ms");

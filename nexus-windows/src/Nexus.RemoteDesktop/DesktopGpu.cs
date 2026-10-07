@@ -37,6 +37,20 @@ public sealed class DesktopCapture : IDisposable
     bool encoderStarted;
     bool pendingInput;
     bool pendingOutput;
+    readonly ManualResetEventSlim eventDone = new(false);
+    readonly object eventGate = new();
+    Com.CallbackQi? callbackQi;
+    Com.CallbackCount? callbackAdd;
+    Com.CallbackCount? callbackRelease;
+    Com.CallbackParams? callbackParams;
+    Com.CallbackInvoke? callbackInvoke;
+    IntPtr callbackObject;
+    IntPtr callbackVtable;
+    IntPtr eventSource;
+    IntPtr parkedEvent;
+    int callbackRefs = 1;
+    bool eventPending;
+    bool eventFailed;
     int encodeMisses;
     bool rateChanged;
     int framesPerSecond = 60;
@@ -213,10 +227,7 @@ public sealed class DesktopCapture : IDisposable
 
         try
         {
-            Com.Release(ref encoder);
-            encoderStarted = false;
-            pendingInput = false;
-            pendingOutput = false;
+            ReleaseEncoder();
             OpenEncoder();
             lock (gate)
             {
@@ -258,7 +269,7 @@ public sealed class DesktopCapture : IDisposable
     {
         running = false;
         cursor.Dispose();
-        Com.Release(ref encoder);
+        ReleaseEncoder();
         Com.Release(ref manager);
         Com.Release(ref processor);
         Com.Release(ref processorEnum);
@@ -478,10 +489,7 @@ public sealed class DesktopCapture : IDisposable
     {
         try
         {
-            Com.Release(ref encoder);
-            encoderStarted = false;
-            pendingInput = false;
-            pendingOutput = false;
+            ReleaseEncoder();
             OpenEncoder();
             lock (gate)
             {
@@ -581,6 +589,44 @@ public sealed class DesktopCapture : IDisposable
         }
     }
 
+    void ReleaseEncoder()
+    {
+        var pending = false;
+        lock (eventGate)
+        {
+            pending = eventPending;
+        }
+
+        if (pending)
+        {
+            eventDone.Wait(500);
+        }
+
+        lock (eventGate)
+        {
+            if (parkedEvent != IntPtr.Zero)
+            {
+                Com.Release(parkedEvent);
+                parkedEvent = IntPtr.Zero;
+            }
+
+            if (eventSource != IntPtr.Zero)
+            {
+                Com.Release(eventSource);
+                eventSource = IntPtr.Zero;
+            }
+
+            eventFailed = false;
+            eventPending = false;
+            eventDone.Reset();
+        }
+
+        Com.Release(ref encoder);
+        encoderStarted = false;
+        pendingInput = false;
+        pendingOutput = false;
+    }
+
     bool WaitEncoder(uint expected)
     {
         if (expected == 601 && pendingInput)
@@ -595,62 +641,203 @@ public sealed class DesktopCapture : IDisposable
             return true;
         }
 
-        var events = Com.Query(encoder, Mf.EventGenerator);
-        if (events == IntPtr.Zero)
+        var until = Environment.TickCount64 + 250;
+        while (Environment.TickCount64 < until)
         {
-            return false;
-        }
-
-        try
-        {
-            var until = Environment.TickCount64 + 250;
-            while (Environment.TickCount64 < until)
+            if (!NextEncoderEvent(out var mediaEvent))
             {
-                var mediaEvent = Com.GetEvent(events);
-                if (mediaEvent == IntPtr.Zero)
+                var left = (int)Math.Max(0, until - Environment.TickCount64);
+                if (left == 0 || !eventDone.Wait(left) || !NextEncoderEvent(out mediaEvent))
                 {
-                    Thread.Sleep(1);
+                    DesktopLog.Write("encoder waiting for output");
+                    return false;
+                }
+            }
+
+            try
+            {
+                var type = Com.EventType(mediaEvent);
+                if (type == 601)
+                {
+                    if (expected == 601)
+                    {
+                        return true;
+                    }
+
+                    pendingInput = true;
                     continue;
                 }
 
-                try
+                if (type == 602)
                 {
-                    var type = Com.EventType(mediaEvent);
-                    if (type == 601)
+                    if (expected == 602)
                     {
-                        if (expected == 601)
-                        {
-                            return true;
-                        }
-
-                        pendingInput = true;
-                        continue;
+                        return true;
                     }
 
-                    if (type == 602)
-                    {
-                        if (expected == 602)
-                        {
-                            return true;
-                        }
-
-                        pendingOutput = true;
-                        return false;
-                    }
-                }
-                finally
-                {
-                    Com.Release(mediaEvent);
+                    pendingOutput = true;
+                    return false;
                 }
             }
-        }
-        finally
-        {
-            Com.Release(events);
+            finally
+            {
+                Com.Release(mediaEvent);
+            }
         }
 
         DesktopLog.Write("encoder waiting for output");
         return false;
+    }
+
+    bool NextEncoderEvent(out IntPtr mediaEvent)
+    {
+        lock (eventGate)
+        {
+            if (parkedEvent != IntPtr.Zero)
+            {
+                mediaEvent = parkedEvent;
+                parkedEvent = IntPtr.Zero;
+                eventDone.Reset();
+                return true;
+            }
+
+            if (eventFailed && !eventPending)
+            {
+                eventFailed = false;
+                eventDone.Reset();
+                mediaEvent = IntPtr.Zero;
+                return false;
+            }
+        }
+
+        StartEncoderWait();
+        mediaEvent = IntPtr.Zero;
+        return false;
+    }
+
+    void StartEncoderWait()
+    {
+        EnsureEncoderCallback();
+        IntPtr events;
+        lock (eventGate)
+        {
+            if (eventPending || encoder == IntPtr.Zero)
+            {
+                return;
+            }
+
+            events = Com.Query(encoder, Mf.EventGenerator);
+            if (events == IntPtr.Zero)
+            {
+                eventFailed = true;
+                eventDone.Set();
+                return;
+            }
+
+            eventSource = events;
+            eventPending = true;
+            eventFailed = false;
+            eventDone.Reset();
+        }
+
+        if (Com.BeginGetEvent(events, callbackObject) >= 0)
+        {
+            return;
+        }
+
+        lock (eventGate)
+        {
+            if (eventSource == events)
+            {
+                Com.Release(eventSource);
+                eventSource = IntPtr.Zero;
+                eventPending = false;
+                eventFailed = true;
+                eventDone.Set();
+            }
+        }
+    }
+
+    void EnsureEncoderCallback()
+    {
+        if (callbackObject != IntPtr.Zero)
+        {
+            return;
+        }
+
+        callbackQi = CallbackQuery;
+        callbackAdd = CallbackAdd;
+        callbackRelease = CallbackRelease;
+        callbackParams = CallbackParams;
+        callbackInvoke = CallbackInvoke;
+        callbackVtable = Marshal.AllocHGlobal(IntPtr.Size * 5);
+        Marshal.WriteIntPtr(callbackVtable, IntPtr.Size * 0, Marshal.GetFunctionPointerForDelegate(callbackQi));
+        Marshal.WriteIntPtr(callbackVtable, IntPtr.Size * 1, Marshal.GetFunctionPointerForDelegate(callbackAdd));
+        Marshal.WriteIntPtr(callbackVtable, IntPtr.Size * 2, Marshal.GetFunctionPointerForDelegate(callbackRelease));
+        Marshal.WriteIntPtr(callbackVtable, IntPtr.Size * 3, Marshal.GetFunctionPointerForDelegate(callbackParams));
+        Marshal.WriteIntPtr(callbackVtable, IntPtr.Size * 4, Marshal.GetFunctionPointerForDelegate(callbackInvoke));
+        callbackObject = Marshal.AllocHGlobal(IntPtr.Size);
+        Marshal.WriteIntPtr(callbackObject, callbackVtable);
+    }
+
+    int CallbackQuery(IntPtr self, ref Guid iid, out IntPtr result)
+    {
+        if (iid == Mf.Unknown || iid == Mf.AsyncCallback)
+        {
+            CallbackAdd(self);
+            result = self;
+            return 0;
+        }
+
+        result = IntPtr.Zero;
+        return unchecked((int)0x80004002);
+    }
+
+    uint CallbackAdd(IntPtr self)
+    {
+        return (uint)Interlocked.Increment(ref callbackRefs);
+    }
+
+    uint CallbackRelease(IntPtr self)
+    {
+        return (uint)Interlocked.Decrement(ref callbackRefs);
+    }
+
+    int CallbackParams(IntPtr self, IntPtr flags, IntPtr queue)
+    {
+        return unchecked((int)0x80004001);
+    }
+
+    int CallbackInvoke(IntPtr self, IntPtr result)
+    {
+        IntPtr source;
+        lock (eventGate)
+        {
+            source = eventSource;
+            eventSource = IntPtr.Zero;
+        }
+
+        var found = IntPtr.Zero;
+        var hr = source == IntPtr.Zero ? -1 : Com.EndGetEvent(source, result, out found);
+        if (source != IntPtr.Zero)
+        {
+            Com.Release(source);
+        }
+
+        lock (eventGate)
+        {
+            if (parkedEvent != IntPtr.Zero)
+            {
+                Com.Release(parkedEvent);
+            }
+
+            parkedEvent = found;
+            eventFailed = hr < 0 || found == IntPtr.Zero;
+            eventPending = false;
+            eventDone.Set();
+        }
+
+        return 0;
     }
 
     static byte[]? Annex(IntPtr sample)
@@ -1689,6 +1876,8 @@ static class Mf
     public static readonly Guid CleanPoint = new("9cdf01d8-a0f0-43ba-b077-eaa06cbd728a");
     public static readonly Guid SequenceHeader = new("3c036de7-3ad0-4c9e-9216-ee7dce4a5c6b");
     public static readonly Guid Transform = new("bf94c121-5b05-4e6f-8000-ba598961414d");
+    public static readonly Guid Unknown = new("00000000-0000-0000-C000-000000000046");
+    public static readonly Guid AsyncCallback = new("A27003CF-2354-4F2A-8D6A-AB7CFF15437E");
     public static readonly Guid EventGenerator = new("2CD0BD52-BCD5-4B89-B62C-EADC0C031E7D");
     public static readonly Guid DxgiBuffer = new("e7174cfa-1c9e-48b1-8866-626226bfc258");
     public static readonly Guid Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
@@ -2602,6 +2791,22 @@ static class Com
         return Fn<GetEventFn>(generator, 3)(generator, 1, out var mediaEvent) < 0 ? IntPtr.Zero : mediaEvent;
     }
 
+    public static int BeginGetEvent(IntPtr generator, IntPtr callback)
+    {
+        return Fn<BeginEventFn>(generator, 4)(generator, callback, IntPtr.Zero);
+    }
+
+    public static int EndGetEvent(IntPtr generator, IntPtr result, out IntPtr mediaEvent)
+    {
+        var hr = Fn<EndEventFn>(generator, 5)(generator, result, out mediaEvent);
+        if (hr < 0)
+        {
+            mediaEvent = IntPtr.Zero;
+        }
+
+        return hr;
+    }
+
     public static uint EventType(IntPtr mediaEvent)
     {
         Fn<GetTypeFn>(mediaEvent, 33)(mediaEvent, out var type);
@@ -2734,6 +2939,12 @@ static class Com
     delegate int SetLen(IntPtr self, uint length);
     delegate int ActivateFn(IntPtr self, ref Guid iid, out IntPtr obj);
     delegate int GetEventFn(IntPtr self, uint flags, out IntPtr mediaEvent);
+    delegate int BeginEventFn(IntPtr self, IntPtr callback, IntPtr state);
+    delegate int EndEventFn(IntPtr self, IntPtr result, out IntPtr mediaEvent);
+    public delegate int CallbackQi(IntPtr self, ref Guid iid, out IntPtr result);
+    public delegate uint CallbackCount(IntPtr self);
+    public delegate int CallbackParams(IntPtr self, IntPtr flags, IntPtr queue);
+    public delegate int CallbackInvoke(IntPtr self, IntPtr result);
     delegate int GetTypeFn(IntPtr self, out uint type);
     delegate int GetRes(IntPtr self, ref Guid iid, out IntPtr resource);
     delegate int ResetFn(IntPtr self, IntPtr device, uint token);
