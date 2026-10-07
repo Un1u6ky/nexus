@@ -43,6 +43,13 @@ final class AppModel: ObservableObject {
     @Published var section: SidebarSection = .nearby
     @Published var area: AppArea = .fileTransfer
     @Published var clipboardText = ""
+    @Published var clipboardEnabled = true {
+        didSet {
+            guard clipboardEnabled != oldValue else { return }
+            UserDefaults.standard.set(clipboardEnabled, forKey: "Nexus.clipboardEnabled")
+            syncClipboardWatch()
+        }
+    }
     @Published var menuOpen = false
     @Published var importing = false
     @Published var choosingFolder = false
@@ -69,6 +76,9 @@ final class AppModel: ObservableObject {
         } else {
             saveDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Downloads")
+        }
+        if UserDefaults.standard.object(forKey: "Nexus.clipboardEnabled") != nil {
+            clipboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.clipboardEnabled")
         }
         clipboard.onLocalCopy = { [weak self] text in
             Task { @MainActor in
@@ -141,40 +151,44 @@ final class AppModel: ObservableObject {
     }
 
     func syncClipboardWatch() {
-        let trusted = area == .clipboardSync && devices.first { $0.deviceId == selectedID }?.trust == .trusted
+        let trusted = clipboardEnabled && area == .clipboardSync && devices.contains { $0.trust == .trusted }
         clipboard.setWatching(trusted)
     }
 
     func sendClipboard(_ text: String) {
-        guard area == .clipboardSync, let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }), device.trust == .trusted else { return }
+        guard clipboardEnabled, area == .clipboardSync else { return }
+        let targets = devices.filter { $0.trust == .trusted }
+        guard !targets.isEmpty else { return }
         guard !text.isEmpty, text.utf8.count <= 48 * 1024 else {
             statusMessage = "That text is too long to sync."
             return
         }
         clipboardText = text
-        let deviceId = device.deviceId
-        let client = client
         statusMessage = nil
-        Task.detached {
-            do {
-                guard let client else { return }
+        for device in targets {
+            let deviceId = device.deviceId
+            let client = client
+            Task.detached {
                 do {
-                    try client.sendClipboard(text, to: deviceId)
-                } catch let error as NexusError {
-                    let retry: Bool
-                    switch error {
-                    case .invalidArgument(let message), .io(let message):
-                        retry = message.contains("not connected") || message.contains("session closed")
-                    default:
-                        retry = false
+                    guard let client else { return }
+                    do {
+                        try client.sendClipboard(text, to: deviceId)
+                    } catch let error as NexusError {
+                        let retry: Bool
+                        switch error {
+                        case .invalidArgument(let message), .io(let message):
+                            retry = message.contains("not connected") || message.contains("session closed")
+                        default:
+                            retry = false
+                        }
+                        guard retry else { throw error }
+                        let peer = try client.connectDevice(deviceId)
+                        try client.sendClipboard(text, to: peer)
                     }
-                    guard retry else { throw error }
-                    let peer = try client.connectDevice(deviceId)
-                    try client.sendClipboard(text, to: peer)
+                } catch {
+                    let message = (error as? NexusError)?.userMessage ?? "The clipboard could not be sent."
+                    await MainActor.run { self.statusMessage = message }
                 }
-            } catch {
-                let message = (error as? NexusError)?.userMessage ?? "The clipboard could not be sent."
-                await MainActor.run { self.statusMessage = message }
             }
         }
     }
@@ -400,6 +414,7 @@ final class AppModel: ObservableObject {
                 record("[ERROR] \(message)")
             }
         case .clipboard(_, let text):
+            guard clipboardEnabled else { break }
             clipboard.receive(text)
             clipboardText = text
         case .other:

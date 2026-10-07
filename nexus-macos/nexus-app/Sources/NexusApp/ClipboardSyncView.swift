@@ -8,10 +8,6 @@ struct ClipboardSyncView: View {
         model.devices.filter { $0.trust == .trusted }
     }
 
-    private var selected: NearbyDevice? {
-        peers.first { $0.deviceId == model.selectedID }
-    }
-
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -22,7 +18,7 @@ struct ClipboardSyncView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
-                List(selection: $model.selectedID) {
+                List {
                     if peers.isEmpty {
                         ContentUnavailableView(
                             "No trusted computers",
@@ -32,7 +28,6 @@ struct ClipboardSyncView: View {
                     } else {
                         ForEach(peers) { device in
                             Text(device.deviceName)
-                                .tag(device.deviceId)
                         }
                     }
                 }
@@ -44,11 +39,19 @@ struct ClipboardSyncView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Clipboard sync")
                     .font(.title2.bold())
-                if let selected {
-                    Text("Copy with Command+C. Paste on \(selected.deviceName) with its usual Paste.")
+                Toggle("Sync clipboard", isOn: $model.clipboardEnabled)
+                    .toggleStyle(.switch)
+                if !model.clipboardEnabled {
+                    Text("Clipboard sync is off. Copies stay on this Mac.")
+                        .foregroundStyle(.secondary)
+                } else if peers.isEmpty {
+                    Text("Pair a computer in File transfer. A copy on this Mac then goes to its clipboard.")
+                        .foregroundStyle(.secondary)
+                } else if peers.count == 1, let peer = peers.first {
+                    Text("Copy with Command+C. Paste on \(peer.deviceName) with its usual Paste.")
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Select a trusted computer. Command+C on this Mac then goes to its clipboard.")
+                    Text("Copy with Command+C. Paste on a trusted computer with its usual Paste.")
                         .foregroundStyle(.secondary)
                 }
                 ScrollView {
@@ -64,9 +67,6 @@ struct ClipboardSyncView: View {
             }
             .padding(28)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .onChange(of: model.selectedID) { _, _ in
-            model.syncClipboardWatch()
         }
         .onAppear { model.syncClipboardWatch() }
     }
