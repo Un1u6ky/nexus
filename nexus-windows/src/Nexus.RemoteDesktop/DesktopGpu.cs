@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Nexus.RemoteDesktop;
@@ -35,14 +36,19 @@ public sealed class DesktopCapture : IDisposable
     bool asyncEncoder;
     bool encoderStarted;
     bool pendingInput;
+    bool pendingOutput;
+    int encodeMisses;
+    bool rateChanged;
+    int framesPerSecond = 60;
     long lastTicks;
     long mediaTime;
     public int Width { get; }
     public int Height { get; }
     public DesktopRect Monitor { get; }
 
-    public DesktopCapture()
+    public DesktopCapture(int framesPerSecond = 60)
     {
+        this.framesPerSecond = framesPerSecond >= 120 ? 120 : 60;
         Mf.Startup();
         if (!TryPrimary(out var monitor))
         {
@@ -66,6 +72,21 @@ public sealed class DesktopCapture : IDisposable
         }
     }
 
+    public void SetFrameRate(int rate)
+    {
+        var next = rate >= 120 ? 120 : 60;
+        lock (gate)
+        {
+            if (framesPerSecond == next)
+            {
+                return;
+            }
+
+            framesPerSecond = next;
+            rateChanged = true;
+        }
+    }
+
     public EncodedFrame? Grab(bool sending)
     {
         if (!running || duplication == IntPtr.Zero)
@@ -73,14 +94,15 @@ public sealed class DesktopCapture : IDisposable
             return null;
         }
 
+        ApplyRate();
         var info = Marshal.AllocHGlobal(128);
         var acquired = false;
         var encode = false;
-        var now = Environment.TickCount64;
+        var now = Stopwatch.GetTimestamp();
         IntPtr resource = IntPtr.Zero;
         try
         {
-            var hr = Com.Acquire(duplication, 40, info, out resource);
+            var hr = Com.Acquire(duplication, (uint)Math.Max(1, 1000 / Rate()), info, out resource);
             if (hr == unchecked((int)0x887A0027))
             {
                 return EncodeHeld(sending);
@@ -113,13 +135,8 @@ public sealed class DesktopCapture : IDisposable
                 }
             }
 
-            bool key;
-            lock (gate)
-            {
-                key = forceKeyframe;
-            }
-
-            encode = sending && haveFrame && (key || lastTicks == 0 || now - lastTicks >= 100);
+            now = Stopwatch.GetTimestamp();
+            encode = sending && haveFrame && Due(now);
         }
         finally
         {
@@ -146,18 +163,70 @@ public sealed class DesktopCapture : IDisposable
             return null;
         }
 
-        bool key;
-        lock (gate)
-        {
-            key = forceKeyframe;
-        }
-
-        if (!key)
+        var now = Stopwatch.GetTimestamp();
+        if (!Due(now))
         {
             return null;
         }
 
-        return FinishEncode(Environment.TickCount64);
+        return FinishEncode(now);
+    }
+
+    bool Due(long now)
+    {
+        bool key;
+        int rate;
+        lock (gate)
+        {
+            key = forceKeyframe;
+            rate = framesPerSecond;
+        }
+
+        var interval = Stopwatch.Frequency / Math.Max(rate, 1);
+        return key || lastTicks == 0 || now - lastTicks >= interval;
+    }
+
+    int Rate()
+    {
+        lock (gate)
+        {
+            return framesPerSecond;
+        }
+    }
+
+    void ApplyRate()
+    {
+        lock (gate)
+        {
+            if (!rateChanged)
+            {
+                return;
+            }
+
+            rateChanged = false;
+        }
+
+        if (!encoderStarted)
+        {
+            return;
+        }
+
+        try
+        {
+            Com.Release(ref encoder);
+            encoderStarted = false;
+            pendingInput = false;
+            pendingOutput = false;
+            OpenEncoder();
+            lock (gate)
+            {
+                forceKeyframe = true;
+            }
+        }
+        catch (DesktopException)
+        {
+            encoderStarted = false;
+        }
     }
 
     EncodedFrame? FinishEncode(long now)
@@ -171,7 +240,6 @@ public sealed class DesktopCapture : IDisposable
                 forceKeyframe = true;
             }
 
-            DesktopLog.Write("encode produced no hevc frame");
             return null;
         }
 
@@ -205,9 +273,21 @@ public sealed class DesktopCapture : IDisposable
 
     void OpenEncoder()
     {
-        videoDevice = Com.Query(device, Mf.VideoDevice);
-        videoContext = Com.Query(context, Mf.VideoContext);
-        nv12 = Com.CreateColorTexture(device, Width, Height, 103);
+        if (videoDevice == IntPtr.Zero)
+        {
+            videoDevice = Com.Query(device, Mf.VideoDevice);
+        }
+
+        if (videoContext == IntPtr.Zero)
+        {
+            videoContext = Com.Query(context, Mf.VideoContext);
+        }
+
+        if (nv12 == IntPtr.Zero)
+        {
+            nv12 = Com.CreateColorTexture(device, Width, Height, 103);
+        }
+
         encoder = Mf.OpenHevcEncoder();
         if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero || nv12 == IntPtr.Zero || encoder == IntPtr.Zero)
         {
@@ -228,12 +308,19 @@ public sealed class DesktopCapture : IDisposable
             Com.Release(attributes);
         }
 
-        manager = Mf.CreateDeviceManager(device, out _);
+        if (manager == IntPtr.Zero)
+        {
+            manager = Mf.CreateDeviceManager(device, out _);
+        }
+
         Com.SetManager(encoder, manager);
         Com.SetCodec(encoder, Mf.LowLatency, 11, -1);
         Com.SetCodec(encoder, Mf.BFrames, 19, 0);
-        var output = Mf.VideoType(Mf.Hevc, Width, Height, 20_000_000, 10);
-        var input = Mf.VideoType(Mf.Nv12, Width, Height, 0, 10);
+        var rate = Rate();
+        Com.ConfigureEncoder(encoder, rate);
+        var output = Mf.VideoType(Mf.Hevc, Width, Height, 50_000_000, rate);
+        Com.SetUint32(output, Mf.KeyframeSpacing, (uint)(rate * 60 * 60));
+        var input = Mf.VideoType(Mf.Nv12, Width, Height, 0, rate);
         TagColor(output);
         TagColor(input);
         try
@@ -242,7 +329,6 @@ public sealed class DesktopCapture : IDisposable
             var inputHr = Com.SetType(encoder, 15, input);
             if (outputHr < 0 || inputHr < 0)
             {
-                DesktopLog.Write($"encoder media type failed output={outputHr:X8} input={inputHr:X8}");
                 throw new DesktopException("The hardware encoder could not start.");
             }
         }
@@ -252,11 +338,10 @@ public sealed class DesktopCapture : IDisposable
             Com.Release(input);
         }
 
-        Com.ConfigureEncoder(encoder);
+        Com.ConfigureEncoder(encoder, rate);
         Com.Message(encoder, 0x10000000, IntPtr.Zero);
         Com.Message(encoder, 0x10000003, IntPtr.Zero);
         encoderStarted = true;
-        DesktopLog.Write($"encoder ready {Width}x{Height} async={asyncEncoder}");
     }
 
     static void TagColor(IntPtr type)
@@ -273,7 +358,6 @@ public sealed class DesktopCapture : IDisposable
         uint format = 0;
         if (nv12 == IntPtr.Zero || !Com.TextureSize(texture, out width, out height, out format) || format != 87 || width < 2 || height < 2)
         {
-            DesktopLog.Write(nv12 == IntPtr.Zero ? "desktop frame skipped, nv12 is missing" : $"desktop frame skipped format={format} size={width}x{height}");
             return false;
         }
 
@@ -284,9 +368,8 @@ public sealed class DesktopCapture : IDisposable
             Com.Flush(context);
             return true;
         }
-        catch (DesktopException exception)
+        catch (DesktopException)
         {
-            DesktopLog.Write($"nv12 convert failed: {exception.Message}");
             return false;
         }
     }
@@ -320,13 +403,14 @@ public sealed class DesktopCapture : IDisposable
 
         Com.Release(ref processor);
         Com.Release(ref processorEnum);
+        var rate = (uint)Math.Max(Rate(), 1);
         var desc = new ProcessorDesc
         {
-            InputFpsNum = 10,
+            InputFpsNum = rate,
             InputFpsDen = 1,
             InputWidth = (uint)width,
             InputHeight = (uint)height,
-            OutputFpsNum = 10,
+            OutputFpsNum = rate,
             OutputFpsDen = 1,
             OutputWidth = (uint)Width,
             OutputHeight = (uint)Height,
@@ -365,18 +449,61 @@ public sealed class DesktopCapture : IDisposable
 
         try
         {
-            return Submit(force, out keyframe);
+            var packed = Submit(force, out keyframe);
+            if (packed is not null)
+            {
+                encodeMisses = 0;
+                return packed;
+            }
         }
-        catch (DesktopException exception)
+        catch (DesktopException)
         {
-            DesktopLog.Write($"encode failed: {exception.Message}");
+        }
+
+        encodeMisses++;
+        if (encodeMisses < 8)
+        {
             return null;
+        }
+
+        encodeMisses = 0;
+        RestartEncoder();
+        return null;
+    }
+
+    void RestartEncoder()
+    {
+        try
+        {
+            Com.Release(ref encoder);
+            encoderStarted = false;
+            pendingInput = false;
+            pendingOutput = false;
+            OpenEncoder();
+            lock (gate)
+            {
+                forceKeyframe = true;
+            }
+        }
+        catch (DesktopException)
+        {
+            encoderStarted = false;
         }
     }
 
     byte[]? Submit(bool force, out bool keyframe)
     {
         keyframe = false;
+        if (asyncEncoder && pendingOutput)
+        {
+            pendingOutput = false;
+            var drained = TakeOutput(force, out keyframe);
+            if (drained is not null)
+            {
+                return drained;
+            }
+        }
+
         if (force)
         {
             Com.ForceKey(encoder);
@@ -387,8 +514,9 @@ public sealed class DesktopCapture : IDisposable
         Com.Release(buffer);
         try
         {
+            var duration = 10_000_000L / Math.Max(Rate(), 1);
             Com.SetSampleTime(sample, mediaTime);
-            Com.SetSampleDuration(sample, 1_000_000);
+            Com.SetSampleDuration(sample, duration);
             if (force)
             {
                 Com.SetUint32(sample, Mf.CleanPoint, 1);
@@ -396,14 +524,17 @@ public sealed class DesktopCapture : IDisposable
 
             if (asyncEncoder && !WaitEncoder(601))
             {
-                DesktopLog.Write("encoder did not accept the next frame");
-                return null;
+                if (!pendingOutput)
+                {
+                    return null;
+                }
+
+                pendingOutput = false;
+                return TakeOutput(force, out keyframe);
             }
 
-            var inputHr = Com.ProcessInput(encoder, sample);
-            if (inputHr < 0)
+            if (Com.ProcessInput(encoder, sample) < 0)
             {
-                DesktopLog.Write($"encoder rejected the frame {inputHr:X8}");
                 return null;
             }
         }
@@ -414,14 +545,18 @@ public sealed class DesktopCapture : IDisposable
 
         if (asyncEncoder && !WaitEncoder(602))
         {
-            DesktopLog.Write("encoder produced no output");
             return null;
         }
 
+        return TakeOutput(force, out keyframe);
+    }
+
+    byte[]? TakeOutput(bool force, out bool keyframe)
+    {
+        keyframe = false;
         var output = Com.ProcessDecoderOutput(encoder);
         if (output == IntPtr.Zero)
         {
-            DesktopLog.Write("encoder output was empty");
             return null;
         }
 
@@ -430,11 +565,10 @@ public sealed class DesktopCapture : IDisposable
             var annex = Annex(output);
             if (annex is null || annex.Length < 5)
             {
-                DesktopLog.Write("encoder output was not a hevc frame");
                 return null;
             }
 
-            mediaTime += 1_000_000;
+            mediaTime += 10_000_000L / Math.Max(Rate(), 1);
             keyframe = force || Irap(annex);
             return annex;
         }
@@ -449,6 +583,12 @@ public sealed class DesktopCapture : IDisposable
         if (expected == 601 && pendingInput)
         {
             pendingInput = false;
+            return true;
+        }
+
+        if (expected == 602 && pendingOutput)
+        {
+            pendingOutput = false;
             return true;
         }
 
@@ -473,15 +613,26 @@ public sealed class DesktopCapture : IDisposable
                 try
                 {
                     var type = Com.EventType(mediaEvent);
-                    if (type == 601 && expected != 601)
+                    if (type == 601)
                     {
+                        if (expected == 601)
+                        {
+                            return true;
+                        }
+
                         pendingInput = true;
                         continue;
                     }
 
-                    if (type == expected)
+                    if (type == 602)
                     {
-                        return true;
+                        if (expected == 602)
+                        {
+                            return true;
+                        }
+
+                        pendingOutput = true;
+                        return false;
                     }
                 }
                 finally
@@ -662,8 +813,7 @@ public sealed class DesktopCapture : IDisposable
 
     public static (int Width, int Height) Scale(int width, int height)
     {
-        var longSide = Math.Max(width, height);
-        var scale = longSide > 1280 ? 1280.0 / longSide : 1;
+        var scale = Math.Min(1.0, Math.Min(3840.0 / Math.Max(width, 1), 2160.0 / Math.Max(height, 1)));
         return (Math.Max(2, (int)Math.Round(width * scale) & ~1), Math.Max(2, (int)Math.Round(height * scale) & ~1));
     }
 
@@ -1548,7 +1698,10 @@ static class Mf
     public static readonly Guid CodecApi = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
     public static readonly Guid RateMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
     public static readonly Guid MeanBitrate = new("f7222374-2144-4815-b550-a37f8e12ee52");
+    public static readonly Guid MaxBitrate = new("9651eae4-39b9-4ebf-85ef-d7f444ec7465");
+    public static readonly Guid BufferSize = new("0db96574-b6a4-4c8b-8106-3773de0310cd");
     public static readonly Guid Gop = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
+    public static readonly Guid KeyframeSpacing = new("c16eb52b-73a1-476f-8d62-839d6a020652");
     public static readonly Guid ForceKeyframe = new("398c1b98-8353-475a-9ef2-8f265d260345");
     public static readonly Guid BFrames = new("8d390aac-dc5c-4200-b57f-814d04babab2");
     public static readonly Guid PixelAspect = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
@@ -2379,7 +2532,7 @@ static class Com
         return Fn<ActivateFn>(activate, 33)(activate, ref iid, out var transform) < 0 ? null : transform;
     }
 
-    public static void ConfigureEncoder(IntPtr transform)
+    public static void ConfigureEncoder(IntPtr transform, int framesPerSecond)
     {
         var codec = Query(transform, Mf.CodecApi);
         if (codec == IntPtr.Zero)
@@ -2387,11 +2540,16 @@ static class Com
             return;
         }
 
+        var rate = Math.Max(framesPerSecond, 1);
         try
         {
-            SetVariant(codec, Mf.RateMode, 19, 0);
-            SetVariant(codec, Mf.MeanBitrate, 19, 20_000_000);
-            SetVariant(codec, Mf.Gop, 19, 120);
+            // 50 Mbit/s is the ceiling for one frame. A still picture stays smaller.
+            // An hour between keyframes: one at the start, then only when the viewer asks.
+            SetVariant(codec, Mf.RateMode, 19, 1);
+            SetVariant(codec, Mf.MeanBitrate, 19, 50_000_000);
+            SetVariant(codec, Mf.MaxBitrate, 19, 50_000_000);
+            SetVariant(codec, Mf.BufferSize, 19, Math.Max(50_000_000 / rate, 1));
+            SetVariant(codec, Mf.Gop, 19, rate * 60 * 60);
         }
         finally
         {

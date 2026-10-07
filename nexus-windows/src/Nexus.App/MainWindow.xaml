@@ -86,6 +86,11 @@
             <StackPanel x:Name="DesktopLocal" Grid.Row="3" Spacing="8" Visibility="Collapsed">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock x:Name="DesktopStatus" TextWrapping="WrapWholeWords" />
+                <TextBlock Text="Frame rate" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="FrameRateBox" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FrameRateChanged">
+                    <ComboBoxItem Content="60 fps" />
+                    <ComboBoxItem Content="120 fps" />
+                </ComboBox>
                 <Button x:Name="ShareButton" Content="Share screen" Click="ShareScreen" />
                 <Button x:Name="StopShareButton" Content="Stop sharing" Click="StopSharing" Visibility="Collapsed" />
                 <Button Content="Show this screen" Click="ShowThisScreen" />

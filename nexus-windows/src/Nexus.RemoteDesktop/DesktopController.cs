@@ -15,6 +15,7 @@ public sealed class DesktopController : IDisposable
     int opening;
 
     public bool Sharing { get; private set; }
+    public int FramesPerSecond { get; private set; } = 60;
     public string Status { get; private set; } = "Screen sharing is off.";
     public IReadOnlyList<DesktopPeer> Peers { get; private set; } = Array.Empty<DesktopPeer>();
     public event Action? Changed;
@@ -83,11 +84,13 @@ public sealed class DesktopController : IDisposable
                 session = new DesktopHost();
                 session.SetPeers(Peers);
                 session.Hello += peerName => Hello?.Invoke(peerName);
-                var port = session.Start();
+                var port = session.Start(FramesPerSecond);
                 lock (gate)
                 {
                     host = session;
                 }
+
+                session.SetFrameRate(FramesPerSecond);
 
                 advertiser.Publish(name, id, port);
                 Status = "Sharing the main screen.";
@@ -139,6 +142,12 @@ public sealed class DesktopController : IDisposable
 
         Status = "Screen sharing is off.";
         Changed?.Invoke();
+    }
+
+    public void SetFrameRate(int rate)
+    {
+        FramesPerSecond = rate >= 120 ? 120 : 60;
+        host?.SetFrameRate(FramesPerSecond);
     }
 
     public void Allow()

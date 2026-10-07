@@ -16,6 +16,7 @@ public sealed class DesktopSocket : IDisposable
     {
         socket.SendBufferSize = 8 << 20;
         socket.ReceiveBufferSize = 8 << 20;
+        socket.SendTimeout = 5;
     }
 
     public ushort Bind()
@@ -34,8 +35,13 @@ public sealed class DesktopSocket : IDisposable
                 socket.SendTo(bytes, remote);
                 return;
             }
-            catch (SocketException error) when (attempt < 7 && error.SocketErrorCode is SocketError.NoBufferSpaceAvailable or SocketError.WouldBlock)
+            catch (SocketException error) when (error.SocketErrorCode is SocketError.NoBufferSpaceAvailable or SocketError.WouldBlock or SocketError.TimedOut)
             {
+                if (attempt == 7)
+                {
+                    return;
+                }
+
                 Thread.Sleep(1);
             }
         }

@@ -511,15 +511,23 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             lock.unlock()
             scheduleEncode(becauseNewFrame: false)
         case .mouseMove:
-            guard newer(packet.frameID, than: lastMouse) else { return }
+            guard controls(address), newer(packet.frameID, than: lastMouse) else { return }
             lastMouse = packet.frameID
             move(packet)
         case .mouseButton, .key, .scroll:
-            guard remember(packet.frameID) else { return }
+            guard controls(address), remember(packet.frameID) else { return }
             apply(packet)
         default:
             break
         }
+    }
+
+    private func controls(_ address: sockaddr_in) -> Bool {
+        lock.lock()
+        let current = destination
+        lock.unlock()
+        guard let current else { return false }
+        return current.sin_addr.s_addr == address.sin_addr.s_addr && current.sin_port == address.sin_port
     }
 
     private func remember(_ sequence: UInt32) -> Bool {

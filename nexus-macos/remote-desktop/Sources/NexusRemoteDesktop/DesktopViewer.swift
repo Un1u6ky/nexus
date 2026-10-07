@@ -76,16 +76,19 @@ final class DesktopViewer {
     }
 
     func move(viewX: CGFloat, viewY: CGFloat, viewWidth: CGFloat, viewHeight: CGFloat) {
+        guard accepted else { return }
         let point = DesktopPointer.framePosition(viewX: viewX, viewY: viewY, viewWidth: viewWidth, viewHeight: viewHeight, frameWidth: frameWidth, frameHeight: frameHeight)
         send(DesktopPacket(kind: .mouseMove, frameID: nextSequence(), width: point.x, height: point.y))
     }
 
     func button(_ button: UInt8, down: Bool, viewX: CGFloat, viewY: CGFloat, viewWidth: CGFloat, viewHeight: CGFloat) {
+        guard accepted else { return }
         let point = DesktopPointer.framePosition(viewX: viewX, viewY: viewY, viewWidth: viewWidth, viewHeight: viewHeight, frameWidth: frameWidth, frameHeight: frameHeight)
         send(DesktopPacket(kind: .mouseButton, frameID: nextSequence(), width: point.x, height: point.y, payload: Data([button, down ? 1 : 0])))
     }
 
     func key(_ code: UInt16, down: Bool) {
+        guard accepted else { return }
         var big = code.bigEndian
         var payload = Data(bytes: &big, count: 2)
         payload.append(down ? 1 : 0)
@@ -93,6 +96,7 @@ final class DesktopViewer {
     }
 
     func scroll(_ delta: Int16) {
+        guard accepted else { return }
         var big = UInt16(bitPattern: delta).bigEndian
         send(DesktopPacket(kind: .scroll, frameID: nextSequence(), payload: Data(bytes: &big, count: 2)))
     }

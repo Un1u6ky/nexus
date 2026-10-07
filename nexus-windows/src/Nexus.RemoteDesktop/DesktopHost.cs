@@ -21,11 +21,9 @@ public sealed class DesktopHost : IDisposable
 
     public event Action<string>? Hello;
 
-    public ushort Start()
+    public ushort Start(int framesPerSecond = 60)
     {
-        DesktopLog.Reset();
-        DesktopLog.Write("host starting");
-        capture = new DesktopCapture();
+        capture = new DesktopCapture(framesPerSecond);
         var port = socket.Bind();
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
         running = true;
@@ -44,6 +42,8 @@ public sealed class DesktopHost : IDisposable
         }
     }
 
+    public void SetFrameRate(int rate) => capture?.SetFrameRate(rate);
+
     public void Allow()
     {
         IPEndPoint? address;
@@ -59,7 +59,6 @@ public sealed class DesktopHost : IDisposable
         capture?.RequestKeyframe();
         if (address is not null)
         {
-            DesktopLog.Write($"viewer {address} accepted, session {session}");
             socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session }, address);
         }
     }
@@ -148,10 +147,9 @@ public sealed class DesktopHost : IDisposable
             {
                 encoded = capture?.Grab(sending);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                DesktopLog.Write($"capture stopped: {exception.Message}");
-                break;
+                continue;
             }
 
             if (encoded is null || capture is null || !running)
@@ -178,34 +176,18 @@ public sealed class DesktopHost : IDisposable
                 var packets = encoded.Picture
                     ? DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload, encoded.Picture)
                     : DesktopPacket.ProtectedVideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload);
-                var video = 0;
-                var parity = 0;
                 for (var index = 0; index < packets.Length && running; index++)
                 {
-                    if (packets[index].Kind == DesktopPacketKind.Parity)
-                    {
-                        parity++;
-                    }
-                    else
-                    {
-                        video++;
-                    }
-
                     socket.Send(packets[index], address);
                     if (index % 8 == 7)
                     {
                         Thread.Sleep(1);
                     }
                 }
-
-                var annex = encoded.Payload.Length >= 4 && encoded.Payload[0] == 0 && encoded.Payload[1] == 0 && (encoded.Payload[2] == 1 || (encoded.Payload[2] == 0 && encoded.Payload[3] == 1));
-                var kind = encoded.Picture ? "jpeg" : "hevc";
-                DesktopLog.Write($"sent {kind} frame {id} to {address} {encoded.Width}x{encoded.Height} {encoded.Payload.Length} bytes key={encoded.Keyframe} video={video} parity={parity} annex={annex}");
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                DesktopLog.Write($"send stopped: {exception.Message}");
-                break;
+                continue;
             }
         }
     }
@@ -269,7 +251,7 @@ public sealed class DesktopHost : IDisposable
                 capture?.RequestKeyframe();
                 break;
             case DesktopPacketKind.MouseMove:
-                if (!FrameAssembler.Newer(packet.FrameId, lastMouse))
+                if (!Accepted(remote) || !FrameAssembler.Newer(packet.FrameId, lastMouse))
                 {
                     return;
                 }
@@ -280,13 +262,21 @@ public sealed class DesktopHost : IDisposable
             case DesktopPacketKind.MouseButton:
             case DesktopPacketKind.Key:
             case DesktopPacketKind.Scroll:
-                if (!Remember(packet.FrameId))
+                if (!Accepted(remote) || !Remember(packet.FrameId))
                 {
                     return;
                 }
 
                 Apply(packet);
                 break;
+        }
+    }
+
+    bool Accepted(IPEndPoint remote)
+    {
+        lock (gate)
+        {
+            return destination is not null && destination.Address.Equals(remote.Address) && destination.Port == remote.Port;
         }
     }
 

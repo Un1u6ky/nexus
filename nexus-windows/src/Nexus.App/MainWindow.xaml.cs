@@ -589,6 +589,16 @@ public sealed partial class MainWindow : Window
         Render();
     }
 
+    private void FrameRateChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (FrameRateBox.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        desktop.SetFrameRate(FrameRateBox.SelectedIndex == 1 ? 120 : 60);
+    }
+
     private void ShareScreen(object sender, RoutedEventArgs e)
     {
         var name = string.IsNullOrWhiteSpace(model.DeviceName) ? Environment.MachineName : model.DeviceName;

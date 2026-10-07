@@ -130,7 +130,7 @@ public sealed class DesktopViewer : IDisposable
 
     public void Move(double viewX, double viewY, double viewWidth, double viewHeight)
     {
-        if (frameWidth <= 0 || frameHeight <= 0)
+        if (!accepted || frameWidth <= 0 || frameHeight <= 0)
         {
             return;
         }
@@ -141,7 +141,7 @@ public sealed class DesktopViewer : IDisposable
 
     public void Button(byte button, bool down, double viewX, double viewY, double viewWidth, double viewHeight)
     {
-        if (frameWidth <= 0 || frameHeight <= 0)
+        if (!accepted || frameWidth <= 0 || frameHeight <= 0)
         {
             return;
         }
@@ -159,6 +159,11 @@ public sealed class DesktopViewer : IDisposable
 
     public void Key(ushort code, bool down)
     {
+        if (!accepted)
+        {
+            return;
+        }
+
         Send(new DesktopPacket
         {
             Kind = DesktopPacketKind.Key,
@@ -169,6 +174,11 @@ public sealed class DesktopViewer : IDisposable
 
     public void Scroll(short delta)
     {
+        if (!accepted)
+        {
+            return;
+        }
+
         if (naturalScroll && delta != short.MinValue)
         {
             delta = (short)-delta;

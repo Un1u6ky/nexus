@@ -147,13 +147,20 @@ sealed class DesktopCursor : IDisposable
     bool visible;
     int pointerX;
     int pointerY;
+    long lastMouseUpdate;
     bool failed;
 
     public void Read(IntPtr duplication, IntPtr info)
     {
-        visible = Marshal.ReadInt32(info, 36) != 0;
-        pointerX = Marshal.ReadInt32(info, 28);
-        pointerY = Marshal.ReadInt32(info, 32);
+        var updated = Marshal.ReadInt64(info, 8);
+        if (updated != 0 && updated != lastMouseUpdate)
+        {
+            lastMouseUpdate = updated;
+            visible = Marshal.ReadInt32(info, 36) != 0;
+            pointerX = Marshal.ReadInt32(info, 28);
+            pointerY = Marshal.ReadInt32(info, 32);
+        }
+
         var bytes = Marshal.ReadInt32(info, 44);
         if (bytes <= 0 || bytes > 1 << 20)
         {
