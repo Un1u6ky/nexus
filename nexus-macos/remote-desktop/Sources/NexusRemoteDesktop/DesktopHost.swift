@@ -311,7 +311,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func openEncoder(width: Int, height: Int) throws {
         var session: VTCompressionSession?
-        let spec = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: kCFBooleanTrue] as CFDictionary
+        let spec = [
+            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: kCFBooleanTrue,
+            kVTVideoEncoderSpecification_EnableLowLatencyRateControl: kCFBooleanTrue,
+        ] as CFDictionary
         let imageBufferAttributes = [
             kCVPixelBufferPixelFormatTypeKey: NSNumber(value: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
             kCVPixelBufferWidthKey: width,
