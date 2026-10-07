@@ -23,14 +23,21 @@ public final class DesktopController: ObservableObject {
     private var viewingPeer: UUID?
     public var onHostStopped: (() -> Void)?
     public var onViewerDismissed: (() -> Void)?
+    public var onConnected: (() -> Void)?
+
+    private var viewingMissingSince: ContinuousClock.Instant?
+    private var viewingWatch: Timer?
 
     public init() {
         browser.onPeers = { [weak self] peers in
             guard let self else { return }
             self.peers = peers
             self.host?.setPeers(peers)
-            if let id = self.viewingPeer, self.viewing, !peers.contains(where: { $0.id == id }) {
-                self.remoteClosed()
+            guard let id = self.viewingPeer, self.viewing else { return }
+            if peers.contains(where: { $0.id == id }) {
+                self.viewingMissingSince = nil
+            } else if self.viewingMissingSince == nil {
+                self.viewingMissingSince = .now
             }
         }
         viewer.onPicture = { [weak self] in
@@ -38,11 +45,18 @@ public final class DesktopController: ObservableObject {
         }
         viewer.onStatus = { [weak self] text in
             self?.status = text
+            if text == "Connected." {
+                self?.onConnected?()
+            }
             if text == "The other computer declined the screen." {
                 self?.viewing = false
                 self?.viewingPeer = nil
+                self?.viewingMissingSince = nil
                 self?.onViewerDismissed?()
             }
+        }
+        viewingWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.watchViewing() }
         }
         viewer.onStopped = { [weak self] in
             self?.remoteClosed()
@@ -126,7 +140,10 @@ public final class DesktopController: ObservableObject {
     }
 
     public func view(_ peer: DesktopPeer) {
+        mirror.stop()
+        mirroring = false
         viewer.close()
+        viewingMissingSince = nil
         viewing = true
         viewingPeer = peer.id
         status = "Asking \(peer.name) to share the screen…"
@@ -162,6 +179,7 @@ public final class DesktopController: ObservableObject {
     public func closeView() {
         let wasMirroring = mirroring
         viewingPeer = nil
+        viewingMissingSince = nil
         mirror.stop()
         mirroring = false
         viewer.close()
@@ -171,10 +189,21 @@ public final class DesktopController: ObservableObject {
         }
     }
 
+    private func watchViewing() {
+        // A missed Bonjour refresh is not the host leaving. Keep the picture while frames still arrive.
+        guard viewing, let missing = viewingMissingSince else { return }
+        if viewer.hasRecentVideo(within: 5000) || missing.duration(to: .now) < .seconds(8) {
+            return
+        }
+        viewingMissingSince = nil
+        remoteClosed()
+    }
+
     private func remoteClosed() {
         guard viewing else { return }
         viewing = false
         viewingPeer = nil
+        viewingMissingSince = nil
         status = "The other computer stopped sharing."
         viewer.close()
         onHostStopped?()

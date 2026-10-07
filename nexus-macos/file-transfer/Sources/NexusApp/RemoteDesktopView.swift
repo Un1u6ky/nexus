@@ -18,6 +18,7 @@ struct RemoteDesktopView: View {
         .task {
             desktop.onHostStopped = { DesktopWindow.presentHostStopped() }
             desktop.onViewerDismissed = { DesktopWindow.closeQuietly() }
+            desktop.onConnected = { DesktopWindow.show(controller: desktop) }
             desktop.browse(selfID: model.localIdentity()?.id)
         }
         .sheet(item: $desktop.incoming) { request in
@@ -116,7 +117,6 @@ struct RemoteDesktopView: View {
                         .foregroundStyle(.secondary)
                     Button("View desktop") {
                         desktop.view(peer)
-                        DesktopWindow.show(controller: desktop)
                     }
                     .keyboardShortcut(.defaultAction)
                     Spacer()
@@ -147,11 +147,10 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
 
     private func open(_ controller: DesktopController, title: String) {
         self.controller = controller
-        if let window {
-            window.title = title
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
+        if let existing = window {
+            existing.delegate = nil
+            window = nil
+            existing.close()
         }
         let host = NSHostingView(rootView: DesktopScreen(controller: controller))
         let window = NSWindow(
@@ -185,10 +184,15 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
             shared.window = nil
             window?.delegate = nil
             window?.close()
+            MainWindow.show()
             let alert = NSAlert()
             alert.messageText = "The other computer stopped sharing."
             alert.informativeText = "The remote desktop closed."
-            alert.runModal()
+            if let host = NSApp.mainWindow, host !== window {
+                alert.beginSheetModal(for: host)
+            } else {
+                alert.runModal()
+            }
         }
     }
 

@@ -19,6 +19,14 @@ final class FrameStore: @unchecked Sendable {
         lock.unlock()
     }
 
+    func clear() {
+        lock.lock()
+        buffer = nil
+        width = 0
+        height = 0
+        lock.unlock()
+    }
+
     func load() -> (CVPixelBuffer, Int, Int)? {
         lock.lock()
         defer { lock.unlock() }
@@ -42,6 +50,9 @@ final class DesktopViewer {
     private var inputSequence: UInt32 = 0
     private var frameWidth = 0
     private var frameHeight = 0
+    private var generation: UInt64 = 0
+    private var lastVideo: ContinuousClock.Instant?
+    private var decoder: Unmanaged<DecodeContext>?
     private let lock = NSLock()
 
     func open(host: String, port: UInt16) throws {
@@ -53,11 +64,17 @@ final class DesktopViewer {
         self.socket = socket
         self.host = address
         accepted = false
+        lock.lock()
+        let token = generation
         running = true
+        lock.unlock()
         socket.send(DesktopPacket(kind: .hello, payload: Data()), to: address)
         let thread = Thread { [weak self] in
-            while let self, self.running {
-                guard let (packet, _) = socket.receive() else { continue }
+            while let self, self.isSession(token) {
+                guard let (packet, _) = socket.receive() else {
+                    if !self.isSession(token) { break }
+                    continue
+                }
                 self.receive(packet)
             }
         }
@@ -66,13 +83,30 @@ final class DesktopViewer {
     }
 
     func close() {
+        lock.lock()
+        generation &+= 1
+        lastVideo = nil
         running = false
+        lock.unlock()
+        accepted = false
+        format = nil
+        assembler = FrameAssembler()
         if let decompression {
+            VTDecompressionSessionWaitForAsynchronousFrames(decompression)
             VTDecompressionSessionInvalidate(decompression)
         }
         decompression = nil
+        releaseDecoder()
         socket?.close()
         socket = nil
+        frames.clear()
+    }
+
+    func hasRecentVideo(within milliseconds: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let lastVideo else { return false }
+        return lastVideo.duration(to: .now) < .milliseconds(milliseconds)
     }
 
     func move(viewX: CGFloat, viewY: CGFloat, viewWidth: CGFloat, viewHeight: CGFloat) {
@@ -178,6 +212,7 @@ final class DesktopViewer {
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        noteFrame()
         frames.store(buffer, width: width, height: height)
         DispatchQueue.main.async { [weak self] in self?.onPicture?() }
     }
@@ -230,8 +265,16 @@ final class DesktopViewer {
         guard status == noErr, let created else { return false }
         format = created
         if let decompression {
+            VTDecompressionSessionWaitForAsynchronousFrames(decompression)
             VTDecompressionSessionInvalidate(decompression)
         }
+        decompression = nil
+        releaseDecoder()
+        let context = DecodeContext(viewer: self, token: sessionToken())
+        let retained = Unmanaged.passRetained(context)
+        lock.lock()
+        decoder = retained
+        lock.unlock()
         let attributes: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
             kCVPixelBufferMetalCompatibilityKey: true,
@@ -240,19 +283,64 @@ final class DesktopViewer {
         var callback = VTDecompressionOutputCallbackRecord(
             decompressionOutputCallback: { refcon, _, status, _, image, _, _ in
                 guard status == noErr, let image, let refcon else { return }
-                let viewer = Unmanaged<DesktopViewer>.fromOpaque(refcon).takeUnretainedValue()
+                let context = Unmanaged<DecodeContext>.fromOpaque(refcon).takeUnretainedValue()
+                guard let viewer = context.viewer, viewer.isSession(context.token) else { return }
                 let width = CVPixelBufferGetWidth(image)
                 let height = CVPixelBufferGetHeight(image)
+                viewer.noteFrame()
                 viewer.frames.store(image, width: width, height: height)
                 DispatchQueue.main.async { viewer.onPicture?() }
             },
-            decompressionOutputRefCon: Unmanaged.passUnretained(self).toOpaque()
+            decompressionOutputRefCon: retained.toOpaque()
         )
         var session: VTDecompressionSession?
         let createdSession = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: created, decoderSpecification: nil, imageBufferAttributes: attributes as CFDictionary, outputCallback: &callback, decompressionSessionOut: &session)
-        guard createdSession == noErr, let session else { return false }
+        guard createdSession == noErr, let session else {
+            releaseDecoder()
+            return false
+        }
         VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         decompression = session
         return true
+    }
+
+    private func sessionToken() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
+
+    private func isSession(_ token: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running && generation == token
+    }
+
+    private func noteFrame() {
+        lock.lock()
+        guard running else {
+            lock.unlock()
+            return
+        }
+        lastVideo = .now
+        lock.unlock()
+    }
+
+    private func releaseDecoder() {
+        lock.lock()
+        let held = decoder
+        decoder = nil
+        lock.unlock()
+        held?.release()
+    }
+}
+
+private final class DecodeContext {
+    weak var viewer: DesktopViewer?
+    let token: UInt64
+
+    init(viewer: DesktopViewer, token: UInt64) {
+        self.viewer = viewer
+        self.token = token
     }
 }
