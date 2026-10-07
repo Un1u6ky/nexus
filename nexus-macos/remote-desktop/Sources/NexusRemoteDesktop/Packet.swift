@@ -317,6 +317,58 @@ public struct FrameAssembler {
     }
 }
 
+public enum HevcAccessUnit {
+    public static func accessUnit(_ payload: Data) -> (sets: [Data], sample: Data)? {
+        let bytes = [UInt8](payload)
+        if bytes.count >= 4, bytes[0] == 0, bytes[1] == 0, bytes[2] == 1 || (bytes.count >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 1) {
+            return splitAnnex(bytes)
+        }
+        return VideoPayload.unpack(payload)
+    }
+
+    private static func splitAnnex(_ bytes: [UInt8]) -> (sets: [Data], sample: Data)? {
+        var nals: [Data] = []
+        var index = 0
+        while index < bytes.count {
+            guard let start = findStart(bytes, index) else { break }
+            let header = start + (bytes[start + 2] == 1 ? 3 : 4)
+            let next = findStart(bytes, header) ?? bytes.count
+            if header < next {
+                nals.append(Data(bytes[header..<next]))
+            }
+            index = next
+        }
+        guard !nals.isEmpty else { return nil }
+        var sets: [Data] = []
+        var sample = Data()
+        for nal in nals {
+            guard let kind = nal.first else { continue }
+            let type = (kind >> 1) & 0x3F
+            if type == 32 || type == 33 || type == 34 {
+                sets.append(nal)
+                continue
+            }
+            var length = UInt32(nal.count).bigEndian
+            sample.append(Data(bytes: &length, count: 4))
+            sample.append(nal)
+        }
+        guard !sample.isEmpty else { return nil }
+        return (sets, sample)
+    }
+
+    private static func findStart(_ bytes: [UInt8], _ from: Int) -> Int? {
+        var index = max(from, 0)
+        while index + 2 < bytes.count {
+            if bytes[index] == 0, bytes[index + 1] == 0 {
+                if bytes[index + 2] == 1 { return index }
+                if index + 3 < bytes.count, bytes[index + 2] == 0, bytes[index + 3] == 1 { return index }
+            }
+            index += 1
+        }
+        return nil
+    }
+}
+
 public enum VideoPayload {
     public static func pack(parameterSets: [Data], sample: Data) -> Data {
         var data = Data([UInt8(min(parameterSets.count, 255))])

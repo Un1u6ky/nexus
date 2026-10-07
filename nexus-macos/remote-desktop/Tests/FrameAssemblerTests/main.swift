@@ -76,4 +76,11 @@ let round = DesktopPacket(kind: .hello, session: 3, payload: Data([1, 2, 3, 4]))
 let decoded = DesktopPacket.decode(round)
 check(decoded?.kind == .hello && decoded?.session == 3 && decoded?.payload == Data([1, 2, 3, 4]), "a packet survives the wire header")
 
+let annex = Data([0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x00, 0x00, 0x00, 0x01, 0x42, 0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0xAA])
+let hevc = HevcAccessUnit.accessUnit(annex)
+check(hevc?.sets.count == 2 && hevc?.sets[0] == Data([0x40, 0x01]) && hevc?.sets[1] == Data([0x42, 0x01]), "an annex keyframe keeps the parameter sets")
+check(hevc?.sample == Data([0x00, 0x00, 0x00, 0x02, 0x02, 0xAA]), "an annex slice becomes a length-prefixed sample")
+let packedUnit = HevcAccessUnit.accessUnit(packed)
+check(packedUnit?.sets == unpacked?.sets && packedUnit?.sample == unpacked?.sample, "a packed hevc payload still unpacks")
+
 print("remote desktop packet tests passed")

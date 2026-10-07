@@ -179,11 +179,11 @@ final class DesktopViewer {
     }
 
     private func decode(_ frame: AssembledFrame) {
-        guard let unpacked = VideoPayload.unpack(frame.payload) else {
+        guard let unpacked = HevcAccessUnit.accessUnit(frame.payload) else {
             requestKeyframe()
             return
         }
-        if frame.isKeyframe, !unpacked.sets.isEmpty {
+        if !unpacked.sets.isEmpty {
             guard prepare(sets: unpacked.sets) else {
                 requestKeyframe()
                 return
