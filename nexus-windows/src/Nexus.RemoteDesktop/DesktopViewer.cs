@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 
 namespace Nexus.RemoteDesktop;
 
@@ -18,6 +19,7 @@ public sealed class DesktopViewer : IDisposable
     volatile bool interrupted;
     long nextHello;
     long lastVideo;
+    Guid? localId;
 
     public event Action<string>? Status;
     public event Action? Picture;
@@ -25,13 +27,15 @@ public sealed class DesktopViewer : IDisposable
 
     public bool HasRecentVideo(int milliseconds) => lastVideo != 0 && Environment.TickCount64 - Volatile.Read(ref lastVideo) < milliseconds;
 
-    public void Open(string hostAddress, ushort port)
+    public void Open(string hostAddress, ushort port, Guid? caller = null)
     {
         Close();
         if (!IPAddress.TryParse(hostAddress, out var address))
         {
             throw new DesktopException("The computer address could not be used.");
         }
+
+        localId = caller;
 
         var opened = new DesktopSocket();
         opened.Bind();
@@ -43,7 +47,7 @@ public sealed class DesktopViewer : IDisposable
         interrupted = false;
         lastVideo = 0;
         nextHello = Environment.TickCount64;
-        opened.Send(new DesktopPacket { Kind = DesktopPacketKind.Hello }, host);
+        opened.Send(HelloPacket(), host);
     }
 
     public void Attach(IntPtr window) => picture.Attach(window);
@@ -65,7 +69,7 @@ public sealed class DesktopViewer : IDisposable
 
         if (!accepted && Environment.TickCount64 >= nextHello)
         {
-            Send(new DesktopPacket { Kind = DesktopPacketKind.Hello });
+            Send(HelloPacket());
             nextHello = Environment.TickCount64 + 500;
         }
 
@@ -275,6 +279,12 @@ public sealed class DesktopViewer : IDisposable
         interrupted = true;
         running = false;
         Status?.Invoke("The other computer stopped sharing.");
+    }
+
+    DesktopPacket HelloPacket()
+    {
+        var payload = localId is Guid id ? Encoding.UTF8.GetBytes(id.ToString("D")) : Array.Empty<byte>();
+        return new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = payload };
     }
 
     void RequestKeyframe() => Send(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe });

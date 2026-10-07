@@ -342,6 +342,7 @@ public sealed class DesktopCapture : IDisposable
         Com.Message(encoder, 0x10000000, IntPtr.Zero);
         Com.Message(encoder, 0x10000003, IntPtr.Zero);
         encoderStarted = true;
+        DesktopLog.Write($"encoder {Width}x{Height} async={asyncEncoder}");
     }
 
     static void TagColor(IntPtr type)
@@ -463,10 +464,12 @@ public sealed class DesktopCapture : IDisposable
         encodeMisses++;
         if (encodeMisses < 8)
         {
+            DesktopLog.Write($"encoder miss {encodeMisses}");
             return null;
         }
 
         encodeMisses = 0;
+        DesktopLog.Write("encoder restart: eight empty outputs");
         RestartEncoder();
         return null;
     }
@@ -646,6 +649,7 @@ public sealed class DesktopCapture : IDisposable
             Com.Release(events);
         }
 
+        DesktopLog.Write("encoder waiting for output");
         return false;
     }
 

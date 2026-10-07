@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 
 namespace Nexus.RemoteDesktop;
 
@@ -6,11 +7,16 @@ public sealed class DesktopHost : IDisposable
 {
     readonly object gate = new();
     readonly DesktopSocket socket = new();
+    readonly DesktopAllow allowed = new();
     readonly HashSet<uint> applied = new();
     DesktopCapture? capture;
     IPEndPoint? destination;
     IPEndPoint? pending;
+    Guid? pendingId;
     string pendingName = "A computer";
+    long lastFrameAt;
+    long quietSince;
+    long lastQuietLog;
     uint sessionId;
     uint frameId;
     uint lastMouse;
@@ -23,6 +29,7 @@ public sealed class DesktopHost : IDisposable
 
     public ushort Start(int framesPerSecond = 60)
     {
+        DesktopLog.Reset();
         capture = new DesktopCapture(framesPerSecond);
         var port = socket.Bind();
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
@@ -47,18 +54,28 @@ public sealed class DesktopHost : IDisposable
     public void Allow()
     {
         IPEndPoint? address;
+        Guid? id;
         uint session;
         lock (gate)
         {
             address = pending;
+            id = pendingId ?? PeerId(pending);
             destination = pending;
             pending = null;
+            pendingId = null;
             session = sessionId;
+        }
+
+        if (address is not null)
+        {
+            allowed.Remember(id, address.Address);
+            DesktopLog.Write($"allow {address.Address} {id}");
         }
 
         capture?.RequestKeyframe();
         if (address is not null)
         {
+            DesktopLog.Write($"accept {address} session {session}");
             socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session }, address);
         }
     }
@@ -71,6 +88,7 @@ public sealed class DesktopHost : IDisposable
         {
             address = pending;
             pending = null;
+            pendingId = null;
             session = sessionId;
         }
 
@@ -147,15 +165,34 @@ public sealed class DesktopHost : IDisposable
             {
                 encoded = capture?.Grab(sending);
             }
-            catch (Exception)
+            catch (Exception error)
             {
+                DesktopLog.Write($"grab failed {error.GetType().Name}: {error.Message}");
                 continue;
             }
 
+            var now = Environment.TickCount64;
             if (encoded is null || capture is null || !running)
             {
+                if (sending && encoded is null)
+                {
+                    if (quietSince == 0)
+                    {
+                        quietSince = now;
+                    }
+                    else if (now - quietSince >= 400 && now - lastQuietLog >= 1000)
+                    {
+                        lastQuietLog = now;
+                        DesktopLog.Write($"quiet {now - quietSince}ms");
+                    }
+                }
+
                 continue;
             }
+
+            quietSince = 0;
+            var gap = lastFrameAt == 0 ? 0 : now - lastFrameAt;
+            lastFrameAt = now;
 
             IPEndPoint? address;
             uint id;
@@ -170,6 +207,9 @@ public sealed class DesktopHost : IDisposable
                 continue;
             }
 
+            DesktopLog.Write($"frame {id} {encoded.Width}x{encoded.Height} key={encoded.Keyframe} bytes={encoded.Payload.Length} gap={gap}ms");
+            var started = Environment.TickCount64;
+            var sent = 0;
             try
             {
                 var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -179,15 +219,18 @@ public sealed class DesktopHost : IDisposable
                 for (var index = 0; index < packets.Length && running; index++)
                 {
                     socket.Send(packets[index], address);
+                    sent++;
                     if (index % 8 == 7)
                     {
                         Thread.Sleep(1);
                     }
                 }
+
+                DesktopLog.Write($"sent {id} {sent}/{packets.Length} key={encoded.Keyframe} {Environment.TickCount64 - started}ms");
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                continue;
+                DesktopLog.Write($"send failed {id} {sent} {error.GetType().Name}: {error.Message}");
             }
         }
     }
@@ -221,6 +264,7 @@ public sealed class DesktopHost : IDisposable
                 string name;
                 bool busy;
                 uint session;
+                Guid? caller = CallerId(packet.Payload);
                 lock (gate)
                 {
                     busy = destination is not null;
@@ -228,8 +272,10 @@ public sealed class DesktopHost : IDisposable
                     if (!busy)
                     {
                         pending = remote;
-                        name = peers.FirstOrDefault(peer => peer.Host == remote.Address.ToString())?.Name ?? "A computer";
+                        var peer = peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
+                        name = peer?.Name ?? "A computer";
                         pendingName = name;
+                        pendingId = caller ?? peer?.Id;
                     }
                     else
                     {
@@ -241,6 +287,11 @@ public sealed class DesktopHost : IDisposable
                 {
                     socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, remote);
                 }
+                else if (allowed.Known(pendingId, remote.Address))
+                {
+                    DesktopLog.Write($"known {remote.Address} {pendingId}");
+                    Allow();
+                }
                 else
                 {
                     Hello?.Invoke(name);
@@ -248,6 +299,7 @@ public sealed class DesktopHost : IDisposable
 
                 break;
             case DesktopPacketKind.RequestKeyframe:
+                DesktopLog.Write("viewer asked for a keyframe");
                 capture?.RequestKeyframe();
                 break;
             case DesktopPacketKind.MouseMove:
@@ -270,6 +322,32 @@ public sealed class DesktopHost : IDisposable
                 Apply(packet);
                 break;
         }
+    }
+
+    Guid? PeerId(IPEndPoint? remote)
+    {
+        if (remote is null)
+        {
+            return null;
+        }
+
+        return peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address))?.Id;
+    }
+
+    static Guid? CallerId(byte[] payload)
+    {
+        if (payload.Length == 0)
+        {
+            return null;
+        }
+
+        var text = Encoding.UTF8.GetString(payload);
+        return Guid.TryParse(text, out var id) ? id : null;
+    }
+
+    static bool SameAddress(string host, IPAddress address)
+    {
+        return IPAddress.TryParse(host, out var parsed) && parsed.Equals(address);
     }
 
     bool Accepted(IPEndPoint remote)

@@ -219,7 +219,7 @@ public sealed class DesktopController : IDisposable
         Changed?.Invoke();
         try
         {
-            opened.Open(peer.Host, peer.Port);
+            opened.Open(peer.Host, peer.Port, selfId);
             DesktopWindow.Show(opened, "Remote Desktop");
         }
         catch (Exception exception)

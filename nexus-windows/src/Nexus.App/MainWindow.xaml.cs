@@ -701,7 +701,7 @@ public sealed partial class MainWindow : Window
             var dialog = new ContentDialog
             {
                 Title = $"{name} wants to view this screen",
-                Content = "Allow this only if you recognize the computer. It will see the main screen and control the pointer.",
+                Content = "Allow this only if you recognize the computer. It will see the main screen and control the pointer. This computer can connect again without asking.",
                 PrimaryButtonText = "Allow",
                 CloseButtonText = "Reject",
                 XamlRoot = Content.XamlRoot,
