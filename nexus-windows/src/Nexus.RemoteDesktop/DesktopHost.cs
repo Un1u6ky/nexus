@@ -26,7 +26,6 @@ public sealed class DesktopHost : IDisposable
 
     public ushort Start(int framesPerSecond = 60)
     {
-        DesktopLog.Reset();
         capture = new DesktopCapture(framesPerSecond);
         var port = socket.Bind();
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
@@ -66,12 +65,11 @@ public sealed class DesktopHost : IDisposable
         if (address is not null)
         {
             allowed.Remember(id, address.Address);
-            DesktopLog.Write($"allow {address.Address} {id}");
         }
 
         capture?.RequestKeyframe();
+        if (address is not null)
         {
-            DesktopLog.Write($"accept {address} session {session}");
             socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session }, address);
         }
     }
@@ -159,6 +157,8 @@ public sealed class DesktopHost : IDisposable
             EncodedFrame? encoded;
             try
             {
+                encoded = capture?.Grab(sending);
+            }
             catch (Exception)
             {
                 continue;
@@ -168,8 +168,6 @@ public sealed class DesktopHost : IDisposable
             {
                 continue;
             }
-            var gap = lastFrameAt == 0 ? 0 : now - lastFrameAt;
-            lastFrameAt = now;
 
             IPEndPoint? address;
             uint id;
@@ -182,6 +180,8 @@ public sealed class DesktopHost : IDisposable
             if (address is null)
             {
                 continue;
+            }
+
             try
             {
                 var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -195,8 +195,6 @@ public sealed class DesktopHost : IDisposable
             }
             catch (Exception)
             {
-            {
-                DesktopLog.Write($"send failed {id} {sent} {error.GetType().Name}: {error.Message}");
             }
         }
     }
@@ -229,32 +227,37 @@ public sealed class DesktopHost : IDisposable
             case DesktopPacketKind.Hello:
                 string name;
                 bool busy;
+                bool same;
+                bool known;
                 uint session;
                 Guid? caller = CallerId(packet.Payload);
                 lock (gate)
                 {
+                    same = destination is not null && destination.Address.Equals(remote.Address) && destination.Port == remote.Port;
                     busy = destination is not null;
                     session = sessionId;
-                    if (!busy)
+                    var peer = peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
+                    name = peer?.Name ?? pendingName;
+                    pendingId = caller ?? peer?.Id;
+                    known = allowed.Known(pendingId, remote.Address);
+                    if (!same && !(busy && !known))
                     {
                         pending = remote;
-                        var peer = peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
-                        name = peer?.Name ?? "A computer";
                         pendingName = name;
-                        pendingId = caller ?? peer?.Id;
-                    }
-                    else
-                    {
-                        name = pendingName;
                     }
                 }
 
-                if (busy)
+                if (same)
+                {
+                    break;
+                }
+
+                if (busy && !known)
                 {
                     socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, remote);
                 }
+                else if (known)
                 {
-                    DesktopLog.Write($"known {remote.Address} {pendingId}");
                     Allow();
                 }
                 else
@@ -262,8 +265,8 @@ public sealed class DesktopHost : IDisposable
                     Hello?.Invoke(name);
                 }
 
+                break;
             case DesktopPacketKind.RequestKeyframe:
-                DesktopLog.Write("viewer asked for a keyframe");
                 capture?.RequestKeyframe();
                 break;
             case DesktopPacketKind.MouseMove:
