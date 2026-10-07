@@ -110,7 +110,13 @@ public sealed class ClipboardBoard : IDisposable
 
         if (copy is not null)
         {
-            LocalCopy?.Invoke(copy);
+            try
+            {
+                LocalCopy?.Invoke(copy);
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 

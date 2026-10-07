@@ -66,7 +66,7 @@
             <ListView x:Name="TrustedList" Grid.Row="2" Visibility="Collapsed" />
             <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" SelectionMode="None" />
             <ListView x:Name="DesktopList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DesktopSelected" />
-            <ListView x:Name="ClipboardList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="ClipboardSelected" DisplayMemberPath="Name" />
+            <ListView x:Name="ClipboardList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" />
             <TextBlock x:Name="SettingsHint" Grid.Row="2" Visibility="Collapsed" TextWrapping="WrapWholeWords" Text="Computers on this network, and computers that share an address over Bluetooth, connect by themselves." />
             <StackPanel x:Name="FileLocal" Grid.Row="3" Spacing="8">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -197,13 +197,21 @@
                 <ListView x:Name="LogView" Grid.Row="1" SelectionMode="None" />
             </Grid>
             <Grid x:Name="ClipboardDetail" Visibility="Collapsed">
-                <StackPanel x:Name="ClipboardEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                    <TextBlock Text="Clipboard sync" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                    <TextBlock Text="Select a trusted computer." HorizontalAlignment="Center" />
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <StackPanel Spacing="8" Margin="0,0,0,16">
+                    <ToggleSwitch x:Name="ClipboardEnabled" Header="Sync clipboard" IsOn="True" Toggled="ClipboardEnabledChanged" />
+                    <TextBlock x:Name="ClipboardOffNote" Text="Clipboard sync is off. Copies stay on this computer." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
                 </StackPanel>
-                <StackPanel x:Name="ClipboardPeerPanel" Visibility="Collapsed" Spacing="12">
+                <StackPanel x:Name="ClipboardEmpty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                    <TextBlock Text="Clipboard sync" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Pair a computer in File transfer. A copy on this computer then goes to its clipboard." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+                <StackPanel x:Name="ClipboardPeerPanel" Grid.Row="1" Visibility="Collapsed" Spacing="12">
                     <TextBlock x:Name="ClipboardPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                    <TextBlock Text="Copy with Ctrl+C. Paste on the other computer with its usual Paste." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="ClipboardHint" Text="Copy with Ctrl+C. Paste on a trusted computer with its usual Paste." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                     <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
                         <TextBlock x:Name="ClipboardBody" Text="Nothing synced yet." TextWrapping="WrapWholeWords" IsTextSelectionEnabled="True" />
                     </ScrollViewer>

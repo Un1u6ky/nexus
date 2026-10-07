@@ -30,10 +30,9 @@ public sealed partial class MainWindow : Window
     private string section = "nearby";
     private string mode = "files";
     private Guid? selectedDesktop;
-    private Guid? selectedClipboard;
     private bool desktopHelloOpen;
     private bool syncingDesktop;
-    private bool syncingClipboard;
+    private bool windowReady;
     private bool desktopStoppedOpen;
     private readonly ObservableCollection<DesktopPeer> desktopPeers = new();
 
@@ -76,9 +75,16 @@ public sealed partial class MainWindow : Window
         DesktopList.ItemTemplate = DesktopTemplate();
         DesktopList.ItemsSource = desktopPeers;
         ClipboardList.ItemsSource = clipboardPeers;
+        LoadClipboardSwitch();
+        windowReady = true;
         clipboard.LocalCopy += SendLocalClipboard;
         model.ClipboardArrived += text =>
         {
+            if (!ClipboardEnabled.IsOn)
+            {
+                return;
+            }
+
             clipboard.Receive(text);
             DispatcherQueue.TryEnqueue(() => ClipboardBody.Text = text);
         };
@@ -625,37 +631,83 @@ public sealed partial class MainWindow : Window
 
     private void RefreshClipboard(object sender, RoutedEventArgs e) => model.Refresh();
 
-    private void ClipboardSelected(object sender, SelectionChangedEventArgs e)
+    private void ClipboardEnabledChanged(object sender, RoutedEventArgs e)
     {
-        if (syncingClipboard)
+        if (!windowReady)
         {
             return;
         }
 
-        if (ClipboardList.SelectedItem is ClipboardPeer peer)
+        SaveClipboardSwitch();
+        Render();
+    }
+
+    private static string ClipboardSwitchPath()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "clipboard-sync.txt");
+    }
+
+    private void LoadClipboardSwitch()
+    {
+        try
         {
-            selectedClipboard = peer.Id;
-            Render();
+            if (File.ReadAllText(ClipboardSwitchPath()).Trim() == "off")
+            {
+                ClipboardEnabled.IsOn = false;
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void SaveClipboardSwitch()
+    {
+        try
+        {
+            var path = ClipboardSwitchPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, ClipboardEnabled.IsOn ? "on" : "off");
+        }
+        catch (Exception)
+        {
         }
     }
 
     private void SendLocalClipboard(string text)
     {
-        if (selectedClipboard is not Guid device)
+        DispatcherQueue.TryEnqueue(() => DeliverLocalClipboard(text));
+    }
+
+    private void DeliverLocalClipboard(string text)
+    {
+        if (!ClipboardEnabled.IsOn)
         {
             return;
         }
 
-        try
+        var targets = clipboardPeers.Select(peer => peer.Id).ToArray();
+        if (targets.Length == 0)
         {
-            model.SendClipboard(device, text);
-            DispatcherQueue.TryEnqueue(() => ClipboardBody.Text = text);
+            return;
         }
-        catch (Exception exception)
+
+        ClipboardBody.Text = text;
+        Task.Run(() =>
         {
-            var message = exception is NexusException nexus ? nexus.UserMessage : exception.Message;
-            DispatcherQueue.TryEnqueue(() => ErrorText.Text = message);
-        }
+            foreach (var device in targets)
+            {
+                try
+                {
+                    model.SendClipboard(device, text);
+                }
+                catch (Exception exception)
+                {
+                    var message = exception is NexusException nexus ? nexus.UserMessage : exception.Message;
+                    DispatcherQueue.TryEnqueue(() => ErrorText.Text = message);
+                }
+            }
+        });
     }
 
     private void SyncClipboard()
@@ -686,26 +738,18 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        if (selectedClipboard is Guid selected && clipboardPeers.All(item => item.Id != selected))
+        var clipboardOn = ClipboardEnabled.IsOn;
+        var ready = clipboardPeers.Count > 0;
+        ClipboardOffNote.Visibility = clipboardOn ? Visibility.Collapsed : Visibility.Visible;
+        ClipboardHint.Visibility = clipboardOn ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardEmpty.Visibility = mode == "clipboard" && !ready ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardPeerPanel.Visibility = mode == "clipboard" && ready ? Visibility.Visible : Visibility.Collapsed;
+        if (ready)
         {
-            selectedClipboard = null;
+            ClipboardPeerName.Text = clipboardPeers.Count == 1 ? clipboardPeers[0].Name : "Trusted computers";
         }
 
-        var peer = clipboardPeers.FirstOrDefault(item => item.Id == selectedClipboard);
-        ClipboardEmpty.Visibility = mode == "clipboard" && peer is null ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardPeerPanel.Visibility = mode == "clipboard" && peer is not null ? Visibility.Visible : Visibility.Collapsed;
-        if (peer is not null)
-        {
-            ClipboardPeerName.Text = peer.Name;
-            if (ClipboardList.SelectedItem is not ClipboardPeer selectedPeer || selectedPeer.Id != peer.Id)
-            {
-                syncingClipboard = true;
-                ClipboardList.SelectedItem = peer;
-                syncingClipboard = false;
-            }
-        }
-
-        clipboard.SetWatching(mode == "clipboard" && peer is not null);
+        clipboard.SetWatching(clipboardOn && ready);
     }
 
     private void FrameRateChanged(object sender, SelectionChangedEventArgs e)
