@@ -66,12 +66,23 @@
             <ListView x:Name="TrustedList" Grid.Row="2" Visibility="Collapsed" />
             <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" SelectionMode="None" />
             <ListView x:Name="DesktopList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DesktopSelected" />
+            <ListView x:Name="ClipboardList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="ClipboardSelected" DisplayMemberPath="Name" />
             <TextBlock x:Name="SettingsHint" Grid.Row="2" Visibility="Collapsed" TextWrapping="WrapWholeWords" Text="Computers on this network, and computers that share an address over Bluetooth, connect by themselves." />
             <StackPanel x:Name="FileLocal" Grid.Row="3" Spacing="8">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBox x:Name="NameBox" />
                 <Button Content="Save name" Click="SaveName" />
                 <TextBlock x:Name="NetworkText" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <StackPanel x:Name="ClipboardNav" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                <Button
+                    Click="RefreshClipboard"
+                    ToolTipService.ToolTip="Refresh"
+                    AutomationProperties.Name="Refresh"
+                    Padding="10,6"
+                    MinWidth="0">
+                    <SymbolIcon Symbol="Refresh" />
+                </Button>
             </StackPanel>
             <StackPanel x:Name="DesktopNav" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                 <Button
@@ -185,6 +196,19 @@
                 <TextBlock Text="Log" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" />
                 <ListView x:Name="LogView" Grid.Row="1" SelectionMode="None" />
             </Grid>
+            <Grid x:Name="ClipboardDetail" Visibility="Collapsed">
+                <StackPanel x:Name="ClipboardEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                    <TextBlock Text="Clipboard sync" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Select a trusted computer." HorizontalAlignment="Center" />
+                </StackPanel>
+                <StackPanel x:Name="ClipboardPeerPanel" Visibility="Collapsed" Spacing="12">
+                    <TextBlock x:Name="ClipboardPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                    <TextBlock Text="Copy with Ctrl+C. Paste on the other computer with its usual Paste." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
+                        <TextBlock x:Name="ClipboardBody" Text="Nothing synced yet." TextWrapping="WrapWholeWords" IsTextSelectionEnabled="True" />
+                    </ScrollViewer>
+                </StackPanel>
+            </Grid>
             <Grid x:Name="DesktopDetail" Visibility="Collapsed">
                 <StackPanel x:Name="DesktopEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
                     <TextBlock Text="Remote desktop" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
@@ -237,6 +261,19 @@
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <SymbolIcon Symbol="View" />
                             <TextBlock x:Name="DesktopMenuLabel" Text="Remote desktop" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="ClipboardMenuButton"
+                        Click="ShowClipboard"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        Padding="20,14"
+                        Background="Transparent"
+                        BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <SymbolIcon Symbol="Copy" />
+                            <TextBlock x:Name="ClipboardMenuLabel" Text="Clipboard sync" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </StackPanel>

@@ -68,4 +68,8 @@ pub enum NexusEvent {
     Error {
         message: String,
     },
+    ClipboardReceived {
+        device_id: Uuid,
+        text: String,
+    },
 }

@@ -1,3 +1,4 @@
+using System.Text;
 using Nexus.DeviceDiscovery;
 using Nexus.LocalNetworkDiscovery;
 using Nexus.FileTransfer;
@@ -35,6 +36,8 @@ public sealed class SessionModel : IDisposable
     public string DeviceName { get; private set; } = "";
     public Guid LocalId { get; private set; }
     public string RelayAddress { get; private set; } = "";
+    public event Action<string>? ClipboardArrived;
+
     public string RelayStatus { get; private set; } = "Relay is off.";
     public int HostedRelayPort { get; private set; }
     string? dataDirectory;
@@ -85,6 +88,7 @@ public sealed class SessionModel : IDisposable
             Directory.CreateDirectory(save);
             dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
+            core.SetCapabilities("file-transfer,clipboard");
             core.Event += OnEvent;
             var port = core.Start();
             client = core;
@@ -186,6 +190,30 @@ public sealed class SessionModel : IDisposable
         }
 
         return Task.CompletedTask;
+    }
+
+    public void SendClipboard(Guid deviceId, string text)
+    {
+        if (client is null)
+        {
+            throw new InvalidOperationException("Nexus is not running.");
+        }
+
+        if (string.IsNullOrEmpty(text) || Encoding.UTF8.GetByteCount(text) > 48 * 1024)
+        {
+            throw new InvalidOperationException("That text is too long to sync.");
+        }
+
+        var core = client;
+        try
+        {
+            core.SendClipboard(text, deviceId);
+        }
+        catch (NexusException exception) when ((exception.Status == 4 || exception.Status == 5) && (exception.Message.Contains("not connected", StringComparison.Ordinal) || exception.Message.Contains("session closed", StringComparison.Ordinal)))
+        {
+            var peer = core.ConnectDevice(deviceId);
+            core.SendClipboard(text, peer);
+        }
     }
 
     void SendOne(NexusClient core, NearbyDevice device, string path)
@@ -562,6 +590,9 @@ public sealed class SessionModel : IDisposable
             case NexusEvent.Cancelled cancelled:
                 Note("[TRANSFER] cancelled");
                 dispatcher.TryEnqueue(() => Finish(cancelled.TransferId, TransferPhase.Cancelled, "Cancelled"));
+                break;
+            case NexusEvent.Clipboard clipboard when clipboard.Text.Length > 0:
+                dispatcher.TryEnqueue(() => ClipboardArrived?.Invoke(clipboard.Text));
                 break;
             case NexusEvent.Error error when error.Message.Length > 0:
                 Note(error.Message);

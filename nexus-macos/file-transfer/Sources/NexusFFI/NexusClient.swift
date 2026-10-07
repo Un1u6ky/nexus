@@ -65,6 +65,7 @@ public enum NexusEventModel: Sendable, Equatable {
     case transferFailed(UUID, String)
     case transferCancelled(UUID)
     case error(String)
+    case clipboard(UUID, String)
     case other
 }
 
@@ -260,6 +261,19 @@ public final class NexusClient: @unchecked Sendable {
         return UUID(uuid: id.bytes)
     }
 
+    public func setCapabilities(_ names: String) throws {
+        try names.withCString { names in
+            try check(nexus_set_capabilities(core, names))
+        }
+    }
+
+    public func sendClipboard(_ text: String, to peer: UUID) throws {
+        var id = NexusUuid(bytes: peer.uuid)
+        try text.withCString { text in
+            try check(nexus_send_clipboard(core, &id, text))
+        }
+    }
+
     public func sendFile(path: String, to peer: UUID) throws -> String {
         var id = NexusUuid(bytes: peer.uuid)
         var sha: UnsafeMutablePointer<CChar>?
@@ -384,6 +398,8 @@ public final class NexusClient: @unchecked Sendable {
             return .transferFailed(transfer, sanitized(message, fallback: "The transfer failed."))
         case NEXUS_EVENT_TRANSFER_CANCELLED:
             return .transferCancelled(transfer)
+        case NEXUS_EVENT_CLIPBOARD:
+            return .clipboard(device, message)
         case NEXUS_EVENT_ERROR:
             return .error(sanitized(message, fallback: "Something went wrong."))
         default:

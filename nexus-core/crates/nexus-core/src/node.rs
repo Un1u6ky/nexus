@@ -93,7 +93,7 @@ struct Inner {
     trust_path: PathBuf,
     history: Mutex<Vec<NexusEvent>>,
     hook: Mutex<Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>>,
-    links: Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>,
+    links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
     peers: Arc<Mutex<HashMap<Uuid, PeerInfo>>>,
     pairing_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
     file_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
@@ -148,6 +148,7 @@ impl Inner {
             presence: Arc::clone(&self.presence),
             break_link: Arc::clone(&self.break_link),
             advertised: Arc::clone(&self.advertised),
+            links: Arc::clone(&self.links),
         })
     }
 }
@@ -181,7 +182,7 @@ impl NexusNode {
                 trust_path,
                 history: Mutex::new(Vec::new()),
                 hook: Mutex::new(None),
-                links: Mutex::new(HashMap::new()),
+                links: Arc::new(Mutex::new(HashMap::new())),
                 peers: Arc::new(Mutex::new(HashMap::new())),
                 pairing_wait: Arc::new(Mutex::new(HashMap::new())),
                 file_wait: Arc::new(Mutex::new(HashMap::new())),
@@ -612,6 +613,29 @@ impl NexusNode {
         let (ack_tx, ack_rx) = oneshot::channel();
         tx.send(Command::SendFile {
             path: path.to_path_buf(),
+            ack: ack_tx,
+        })
+        .map_err(|_| NexusError::Io("session closed".into()))?;
+        self.runtime
+            .block_on(ack_rx)
+            .map_err(|_| NexusError::Io("session closed".into()))?
+    }
+
+    pub fn send_clipboard(&self, peer: Uuid, text: &str) -> Result<(), NexusError> {
+        if text.is_empty() || text.len() > 48 * 1024 {
+            return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
+        }
+        let tx = self
+            .inner
+            .links
+            .lock()
+            .expect("links")
+            .get(&peer)
+            .cloned()
+            .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
+        let (ack_tx, ack_rx) = oneshot::channel();
+        tx.send(Command::SendClipboard {
+            text: text.to_string(),
             ack: ack_tx,
         })
         .map_err(|_| NexusError::Io("session closed".into()))?;

@@ -13,8 +13,10 @@ struct ContentView: View {
                 header
                 if model.area == .fileTransfer {
                     fileTransfer
-                } else {
+                } else if model.area == .remoteDesktop {
                     RemoteDesktopView(model: model, desktop: desktop)
+                } else {
+                    ClipboardSyncView(model: model)
                 }
             }
             if model.menuOpen {
@@ -84,11 +86,11 @@ struct ContentView: View {
                 .padding(.bottom, 12)
             ForEach(AppArea.allCases) { area in
                 Button {
-                    model.area = area
+                    model.selectArea(area)
                     closeMenu()
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: area == .fileTransfer ? "arrow.left.arrow.right" : "display")
+                        Image(systemName: areaIcon(area))
                             .frame(width: 24)
                         Text(area.rawValue)
                         Spacer()
@@ -102,6 +104,17 @@ struct ContentView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
+        }
+    }
+
+    private func areaIcon(_ area: AppArea) -> String {
+        switch area {
+        case .fileTransfer:
+            return "arrow.left.arrow.right"
+        case .remoteDesktop:
+            return "display"
+        case .clipboardSync:
+            return "doc.on.clipboard"
         }
     }
 

@@ -47,6 +47,7 @@ public abstract record NexusEvent
     public sealed record Failed(Guid TransferId, string Message) : NexusEvent;
     public sealed record Cancelled(Guid TransferId) : NexusEvent;
     public sealed record Error(string Message) : NexusEvent;
+    public sealed record Clipboard(Guid Id, string Text) : NexusEvent;
     public sealed record Other : NexusEvent;
 }
 
@@ -251,6 +252,14 @@ public sealed class NexusClient : IDisposable
         return NexusNative.ReadUuid(peer);
     }
 
+    public void SetCapabilities(string names) => Check(NexusNative.SetCapabilities(Handle, names));
+
+    public void SendClipboard(string text, Guid peer)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        Check(NexusNative.SendClipboard(Handle, ref id, text));
+    }
+
     public string SendFile(string path, Guid peer)
     {
         var id = NexusNative.WriteUuid(peer);
@@ -362,6 +371,7 @@ public sealed class NexusClient : IDisposable
             10 => new NexusEvent.TrustChanged(device, message),
             11 => new NexusEvent.PairingCompleted(device),
             12 => new NexusEvent.Cancelled(transfer),
+            13 => new NexusEvent.Clipboard(device, message),
             _ => new NexusEvent.Other(),
         };
         try
@@ -589,6 +599,12 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_file")]
     public static extern Result SendFile(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr sha);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_clipboard")]
+    public static extern Result SendClipboard(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_capabilities")]
+    public static extern Result SetCapabilities(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string names);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_cancel")]
     public static extern void Cancel(IntPtr core);

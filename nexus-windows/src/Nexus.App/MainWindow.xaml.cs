@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Nexus.ClipboardSync;
 using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
@@ -21,14 +22,18 @@ public sealed partial class MainWindow : Window
 {
     private readonly SessionModel model;
     private readonly DesktopController desktop = new();
+    private readonly ClipboardBoard clipboard = new();
+    private readonly ObservableCollection<ClipboardPeer> clipboardPeers = new();
     private readonly NexusTray? tray;
     private bool exitRequested;
     private int shownLogLines;
     private string section = "nearby";
     private string mode = "files";
     private Guid? selectedDesktop;
+    private Guid? selectedClipboard;
     private bool desktopHelloOpen;
     private bool syncingDesktop;
+    private bool syncingClipboard;
     private bool desktopStoppedOpen;
     private readonly ObservableCollection<DesktopPeer> desktopPeers = new();
 
@@ -58,6 +63,7 @@ public sealed partial class MainWindow : Window
         {
             tray?.Dispose();
             desktop.Dispose();
+            clipboard.Dispose();
             model.Dispose();
         };
         model.Changed += Render;
@@ -69,6 +75,13 @@ public sealed partial class MainWindow : Window
         TrustedList.ItemTemplate = TrustedTemplate();
         DesktopList.ItemTemplate = DesktopTemplate();
         DesktopList.ItemsSource = desktopPeers;
+        ClipboardList.ItemsSource = clipboardPeers;
+        clipboard.LocalCopy += SendLocalClipboard;
+        model.ClipboardArrived += text =>
+        {
+            clipboard.Receive(text);
+            DispatcherQueue.TryEnqueue(() => ClipboardBody.Text = text);
+        };
         Activated += StartOnce;
     }
 
@@ -126,6 +139,8 @@ public sealed partial class MainWindow : Window
 
         var device = model.Selected;
         var files = mode == "files";
+        var desktopMode = mode == "desktop";
+        var clipboardMode = mode == "clipboard";
         var showDevice = files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
@@ -137,11 +152,14 @@ public sealed partial class MainWindow : Window
         LogList.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
         SettingsHint.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
         FileNav.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
-        DesktopNav.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+        DesktopNav.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardNav.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         FileLocal.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
-        DesktopList.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
-        DesktopLocal.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
-        DesktopDetail.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+        DesktopList.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardList.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
+        DesktopLocal.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
+        DesktopDetail.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardDetail.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         RenderDesktop();
         if (section == "settings")
         {
@@ -532,7 +550,12 @@ public sealed partial class MainWindow : Window
 
     private void RenderDesktop()
     {
-        SectionCaption.Text = mode == "files" ? "File transfer" : "Remote desktop";
+        SectionCaption.Text = mode switch
+        {
+            "desktop" => "Remote desktop",
+            "clipboard" => "Clipboard sync",
+            _ => "File transfer",
+        };
         SyncDesktopPeers();
         DesktopStatus.Text = desktop.Status;
         if (desktop.Status == "The other computer stopped sharing.")
@@ -558,18 +581,22 @@ public sealed partial class MainWindow : Window
             DesktopPeerHost.Text = $"On the local network · {peer.Host}";
             ViewButton.IsEnabled = !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
         }
+
+        SyncClipboard();
     }
 
     private void OpenMenu(object sender, RoutedEventArgs e)
     {
-        var files = mode == "files";
         var accent = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
         var plain = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
         var mark = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
-        FileMenuLabel.Foreground = files ? accent : plain;
-        DesktopMenuLabel.Foreground = files ? plain : accent;
-        FileMenuButton.Background = files ? mark : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        DesktopMenuButton.Background = files ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : mark;
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        FileMenuLabel.Foreground = mode == "files" ? accent : plain;
+        DesktopMenuLabel.Foreground = mode == "desktop" ? accent : plain;
+        ClipboardMenuLabel.Foreground = mode == "clipboard" ? accent : plain;
+        FileMenuButton.Background = mode == "files" ? mark : clear;
+        DesktopMenuButton.Background = mode == "desktop" ? mark : clear;
+        ClipboardMenuButton.Background = mode == "clipboard" ? mark : clear;
         MenuLayer.Visibility = Visibility.Visible;
     }
 
@@ -587,6 +614,98 @@ public sealed partial class MainWindow : Window
         mode = "desktop";
         MenuLayer.Visibility = Visibility.Collapsed;
         Render();
+    }
+
+    private void ShowClipboard(object sender, RoutedEventArgs e)
+    {
+        mode = "clipboard";
+        MenuLayer.Visibility = Visibility.Collapsed;
+        Render();
+    }
+
+    private void RefreshClipboard(object sender, RoutedEventArgs e) => model.Refresh();
+
+    private void ClipboardSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingClipboard)
+        {
+            return;
+        }
+
+        if (ClipboardList.SelectedItem is ClipboardPeer peer)
+        {
+            selectedClipboard = peer.Id;
+            Render();
+        }
+    }
+
+    private void SendLocalClipboard(string text)
+    {
+        if (selectedClipboard is not Guid device)
+        {
+            return;
+        }
+
+        try
+        {
+            model.SendClipboard(device, text);
+            DispatcherQueue.TryEnqueue(() => ClipboardBody.Text = text);
+        }
+        catch (Exception exception)
+        {
+            var message = exception is NexusException nexus ? nexus.UserMessage : exception.Message;
+            DispatcherQueue.TryEnqueue(() => ErrorText.Text = message);
+        }
+    }
+
+    private void SyncClipboard()
+    {
+        var incoming = model.Devices
+            .Where(device => device.Trust == TrustState.Trusted)
+            .OrderBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .Select(device => new ClipboardPeer { Id = device.DeviceId, Name = device.DeviceName })
+            .ToList();
+        for (var index = clipboardPeers.Count - 1; index >= 0; index--)
+        {
+            if (incoming.All(item => item.Id != clipboardPeers[index].Id))
+            {
+                clipboardPeers.RemoveAt(index);
+            }
+        }
+
+        foreach (var item in incoming)
+        {
+            var index = clipboardPeers.ToList().FindIndex(current => current.Id == item.Id);
+            if (index < 0)
+            {
+                clipboardPeers.Add(item);
+            }
+            else if (clipboardPeers[index].Name != item.Name)
+            {
+                clipboardPeers[index] = item;
+            }
+        }
+
+        if (selectedClipboard is Guid selected && clipboardPeers.All(item => item.Id != selected))
+        {
+            selectedClipboard = null;
+        }
+
+        var peer = clipboardPeers.FirstOrDefault(item => item.Id == selectedClipboard);
+        ClipboardEmpty.Visibility = mode == "clipboard" && peer is null ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardPeerPanel.Visibility = mode == "clipboard" && peer is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (peer is not null)
+        {
+            ClipboardPeerName.Text = peer.Name;
+            if (ClipboardList.SelectedItem is not ClipboardPeer selectedPeer || selectedPeer.Id != peer.Id)
+            {
+                syncingClipboard = true;
+                ClipboardList.SelectedItem = peer;
+                syncingClipboard = false;
+            }
+        }
+
+        clipboard.SetWatching(mode == "clipboard" && peer is not null);
     }
 
     private void FrameRateChanged(object sender, SelectionChangedEventArgs e)

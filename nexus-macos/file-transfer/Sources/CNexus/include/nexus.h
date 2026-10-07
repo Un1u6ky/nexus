@@ -41,7 +41,8 @@ typedef enum NexusEventKind {
     NEXUS_EVENT_DEVICE_LOST = 9,
     NEXUS_EVENT_TRUST_CHANGED = 10,
     NEXUS_EVENT_PAIRING_COMPLETED = 11,
-    NEXUS_EVENT_TRANSFER_CANCELLED = 12
+    NEXUS_EVENT_TRANSFER_CANCELLED = 12,
+    NEXUS_EVENT_CLIPBOARD = 13
 } NexusEventKind;
 
 /* String pointers are valid only for the duration of the callback. */
@@ -103,6 +104,8 @@ void nexus_string_list_free(NexusStringList list);
 
 NexusResult nexus_connect(NexusCore *core, const char *host, uint16_t port, NexusUuid *out_id);
 NexusResult nexus_send_file(NexusCore *core, const NexusUuid *peer, const char *path, char **out_sha256);
+NexusResult nexus_send_clipboard(NexusCore *core, const NexusUuid *peer, const char *text);
+NexusResult nexus_set_capabilities(NexusCore *core, const char *names);
 void nexus_cancel(NexusCore *core);
 NexusResult nexus_ping(NexusCore *core, const NexusUuid *peer);
 NexusResult nexus_decide_pairing(NexusCore *core, const NexusUuid *device, int accept);

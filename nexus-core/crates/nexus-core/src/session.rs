@@ -10,7 +10,7 @@ use base64::Engine;
 use nexus_protocol::{
     canonical_hello, canonical_pair_request, canonical_pair_response, decode_message, encode_message, fingerprint,
     random_bytes, sign_p256, verify_p256, CapabilitiesBody, ErrorBody, FileChunk, FileMetadataBody,
-    FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
+    ClipboardTextBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
 use nexus_transfer::{
@@ -46,12 +46,17 @@ pub struct Shared {
     pub presence: Arc<Mutex<HashMap<Uuid, u32>>>,
     pub break_link: Arc<AtomicBool>,
     pub advertised: Arc<Mutex<Vec<Capability>>>,
+    pub links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
 }
 
 pub enum Command {
     SendFile {
         path: PathBuf,
         ack: oneshot::Sender<Result<String, NexusError>>,
+    },
+    SendClipboard {
+        text: String,
+        ack: oneshot::Sender<Result<(), NexusError>>,
     },
     Ping {
         ack: oneshot::Sender<Result<(), NexusError>>,
@@ -88,19 +93,12 @@ pub async fn client_session(
         tokio::select! {
             command = commands.recv() => {
                 match command {
-                    Some(Command::SendFile { path, ack }) => {
-                        let result = send_path(&mut link, &shared, &peer, &path).await;
-                        let broken = matches!(&result, Err(NexusError::Io(message)) if message.contains("connection closed"));
-                        let _ = ack.send(result);
-                        if broken {
+                    Some(command) => {
+                        if drive(&mut link, &shared, &peer, command).await {
                             break;
                         }
                     }
-                    Some(Command::Ping { ack }) => {
-                        let result = ping(&mut link).await;
-                        let _ = ack.send(result);
-                    }
-                    Some(Command::Close) | None => break,
+                    None => break,
                 }
             }
             incoming = recv_idle(&mut link) => {
@@ -128,23 +126,86 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     };
     remember(&shared, &peer, "incoming", 0);
     retain(&shared, peer.info.device_id);
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+    shared.links.lock().expect("links").insert(peer.info.device_id, cmd_tx.clone());
+    let mut commands_open = true;
     loop {
-        match recv_idle(&mut link).await {
-            Ok(message) => {
-                if handle_server_message(&mut link, &shared, &peer, message).await.is_err() {
-                    break;
+        tokio::select! {
+            command = cmd_rx.recv(), if commands_open => {
+                match command {
+                    Some(command) => {
+                        if drive(&mut link, &shared, &peer, command).await {
+                            break;
+                        }
+                    }
+                    None => commands_open = false,
                 }
             }
-            Err(err) => {
-                let text = err.to_string();
-                if text != "timeout" && !text.contains("connection closed") {
-                    (shared.emit)(NexusEvent::Error { message: text });
+            incoming = recv_idle(&mut link) => {
+                match incoming {
+                    Ok(message) => {
+                        if handle_server_message(&mut link, &shared, &peer, message).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let text = err.to_string();
+                        if text != "timeout" && !text.contains("connection closed") {
+                            (shared.emit)(NexusEvent::Error { message: text });
+                        }
+                        break;
+                    }
                 }
-                break;
             }
         }
     }
+    drop_link(&shared, peer.info.device_id, &cmd_tx);
     release(&shared, peer.info.device_id);
+}
+
+fn drop_link(shared: &Shared, id: Uuid, ours: &mpsc::UnboundedSender<Command>) {
+    let mut links = shared.links.lock().expect("links");
+    if links.get(&id).is_some_and(|current| current.same_channel(ours)) {
+        links.remove(&id);
+    }
+}
+
+async fn drive(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, command: Command) -> bool {
+    match command {
+        Command::SendFile { path, ack } => {
+            let result = send_path(link, shared, peer, &path).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
+        Command::SendClipboard { text, ack } => {
+            let result = push_clipboard(link, peer, &text).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
+        Command::Ping { ack } => {
+            let result = ping(link).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
+        Command::Close => true,
+    }
+}
+
+fn link_closed(err: &NexusError) -> bool {
+    matches!(err, NexusError::Io(message) if message.contains("connection closed"))
+}
+
+async fn push_clipboard(link: &mut TlsLink, peer: &VerifiedPeer, text: &str) -> Result<(), NexusError> {
+    if text.is_empty() || text.len() > 48 * 1024 {
+        return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
+    }
+    if !peer.info.common.iter().any(|item| item == "clipboard") {
+        return Err(NexusError::InvalidArgument("clipboard is not in the common set".into()));
+    }
+    send_msg(link, ProtocolMessage::ClipboardText(ClipboardTextBody { text: text.to_string() })).await
 }
 
 pub async fn transfer_session(
@@ -446,6 +507,15 @@ fn verify_pair_response(public_key: &PublicKeyBytes, body: &PairResponseBody, no
 async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
     match message {
         ProtocolMessage::Ping(body) => send_msg(link, ProtocolMessage::Pong(body)).await,
+        ProtocolMessage::ClipboardText(body) => {
+            if peer.info.common.iter().any(|item| item == "clipboard") && !body.text.is_empty() {
+                (shared.emit)(NexusEvent::ClipboardReceived {
+                    device_id: peer.info.device_id,
+                    text: body.text,
+                });
+            }
+            Ok(())
+        }
         ProtocolMessage::FileTransferRequest(body) => receive_files(link, shared, peer, body).await,
         ProtocolMessage::TrustRevoke(_) => {
             shared.trust.lock().expect("trust").remove(peer.info.device_id);

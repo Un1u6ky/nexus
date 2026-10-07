@@ -75,7 +75,6 @@ macro_rules! stub {
     };
 }
 
-stub!(ClipboardSync, "clipboard-sync", Clipboard, "clipboard.read", Stub, NotImplemented);
 stub!(ActivityHandoff, "activity-handoff", Handoff, "user-activity", Stub, NotImplemented);
 stub!(RemoteCamera, "remote-camera", Camera, "camera", Stub, NotImplemented);
 stub!(RemoteAudio, "remote-audio", RemoteAudio, "microphone", Stub, NotImplemented);
@@ -92,6 +91,32 @@ stub!(Authentication, "authentication", Authentication, "local-authentication", 
 stub!(SecureApproval, "secure-approval", SecureApproval, "local-authentication", Stub, NotImplemented);
 stub!(DeviceControl, "device-control", DeviceControl, "device-admin", Stub, NotImplemented);
 stub!(Presence, "presence", Presence, "local-network", Stub, NotImplemented);
+
+pub struct ClipboardSyncFeature;
+
+impl Feature for ClipboardSyncFeature {
+    fn name(&self) -> &'static str {
+        "clipboard-sync"
+    }
+    fn capability(&self) -> Capability {
+        Capability::Clipboard
+    }
+    fn permission(&self) -> PermissionRequirement {
+        PermissionRequirement {
+            feature: "clipboard-sync".into(),
+            permission: "clipboard.read".into(),
+        }
+    }
+    fn status(&self) -> FeatureStatus {
+        FeatureStatus::Implemented
+    }
+    fn state(&self) -> FeatureState {
+        FeatureState::Idle
+    }
+    fn start(&mut self) -> Result<(), NexusError> {
+        Ok(())
+    }
+}
 
 pub struct FileTransferFeature;
 
@@ -122,7 +147,7 @@ impl Feature for FileTransferFeature {
 pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
     vec![
         ("file-transfer", FeatureStatus::Implemented, "filesystem.read"),
-        ("clipboard-sync", FeatureStatus::Stub, "clipboard.read"),
+        ("clipboard-sync", FeatureStatus::Implemented, "clipboard.read"),
         ("activity-handoff", FeatureStatus::Stub, "user-activity"),
         ("remote-camera", FeatureStatus::Stub, "camera"),
         ("remote-audio", FeatureStatus::Stub, "microphone"),
@@ -144,7 +169,6 @@ pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
 
 pub fn invoke_stub(name: &str) -> Result<(), NexusError> {
     let mut feature: Box<dyn Feature> = match name {
-        "clipboard-sync" => Box::new(ClipboardSync::new()),
         "activity-handoff" => Box::new(ActivityHandoff::new()),
         "remote-camera" => Box::new(RemoteCamera::new()),
         "remote-audio" => Box::new(RemoteAudio::new()),
@@ -163,6 +187,10 @@ pub fn invoke_stub(name: &str) -> Result<(), NexusError> {
         "presence" => Box::new(Presence::new()),
         "file-transfer" => {
             let mut feature = FileTransferFeature;
+            return feature.start();
+        }
+        "clipboard-sync" => {
+            let mut feature = ClipboardSyncFeature;
             return feature.start();
         }
         _ => return Err(NexusError::InvalidArgument(format!("unknown feature {name}"))),
@@ -187,9 +215,9 @@ mod tests {
 
     #[test]
     fn stub_state_machine_fails_closed() {
-        let mut clip = ClipboardSync::new();
-        assert_eq!(clip.state(), FeatureState::Idle);
-        assert!(clip.start().is_err());
-        assert_eq!(clip.state(), FeatureState::Failed);
+        let mut handoff = ActivityHandoff::new();
+        assert_eq!(handoff.state(), FeatureState::Idle);
+        assert!(handoff.start().is_err());
+        assert_eq!(handoff.state(), FeatureState::Failed);
     }
 }

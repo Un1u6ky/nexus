@@ -25,6 +25,7 @@ pub mod ty {
     pub const FILE_CHUNK: u16 = 0x0105;
     pub const FILE_TRANSFER_COMPLETE: u16 = 0x0106;
     pub const FILE_TRANSFER_CANCEL: u16 = 0x0107;
+    pub const CLIPBOARD_TEXT: u16 = 0x0201;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

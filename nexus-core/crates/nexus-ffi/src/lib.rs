@@ -32,6 +32,7 @@ pub const NEXUS_EVENT_DEVICE_LOST: i32 = 9;
 pub const NEXUS_EVENT_TRUST_CHANGED: i32 = 10;
 pub const NEXUS_EVENT_PAIRING_COMPLETED: i32 = 11;
 pub const NEXUS_EVENT_TRANSFER_CANCELLED: i32 = 12;
+pub const NEXUS_EVENT_CLIPBOARD: i32 = 13;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -173,6 +174,7 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::TrustChanged { .. } => NEXUS_EVENT_TRUST_CHANGED,
         NexusEvent::PairingCompleted { .. } => NEXUS_EVENT_PAIRING_COMPLETED,
         NexusEvent::TransferCancelled { .. } => NEXUS_EVENT_TRANSFER_CANCELLED,
+        NexusEvent::ClipboardReceived { .. } => NEXUS_EVENT_CLIPBOARD,
         _ => NEXUS_EVENT_OTHER,
     }
 }
@@ -207,6 +209,9 @@ fn deliver(callback: &Callback, event: NexusEvent) {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), state.clone(), 0, 0, 0, -1)
         }
         NexusEvent::Error { message } => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), message.clone(), 0, 0, 0, -1),
+        NexusEvent::ClipboardReceived { device_id, text } => {
+            (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), text.clone(), 0, 0, 0, -1)
+        }
         _ => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1),
     };
     let name = cstring(&name);
@@ -404,6 +409,46 @@ pub unsafe extern "C" fn nexus_send_file(core: *mut NexusCore, peer: *const Nexu
         }
         Err(err) => fail(err),
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_send_clipboard(core: *mut NexusCore, peer: *const NexusUuid, text: *const c_char) -> NexusResult {
+    if core.is_null() || peer.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let text = match c_str(text) {
+        Ok(text) => text,
+        Err(err) => return fail(err),
+    };
+    match (*core).node.send_clipboard(uuid_from(&*peer), &text) {
+        Ok(()) => ok(),
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_capabilities(core: *mut NexusCore, names: *const c_char) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let text = match c_str(names) {
+        Ok(text) => text,
+        Err(err) => return fail(err),
+    };
+    let mut capabilities = Vec::new();
+    for name in text.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        let Some(capability) = nexus_core::parse_capability(name) else {
+            return fail(NexusError::InvalidArgument(format!("unknown capability {name}")));
+        };
+        if !capabilities.contains(&capability) {
+            capabilities.push(capability);
+        }
+    }
+    if capabilities.is_empty() {
+        return fail(NexusError::InvalidArgument("capabilities are empty".into()));
+    }
+    (*core).node.set_capabilities(capabilities);
+    ok()
 }
 
 #[no_mangle]
@@ -780,7 +825,7 @@ mod tests {
             assert_eq!(name, "file-transfer");
             nexus_string_list_free(list);
 
-            let feature = CString::new("clipboard-sync").unwrap();
+            let feature = CString::new("activity-handoff").unwrap();
             let stub = nexus_call_feature(core, feature.as_ptr());
             assert_eq!(stub.status, NEXUS_NOT_IMPLEMENTED);
             assert!(!stub.message.is_null());

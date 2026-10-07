@@ -41,6 +41,12 @@ let package = Package(
             swiftSettings: settings
         ),
         .target(
+            name: "NexusClipboardSync",
+            path: "clipboard-sync/Sources/NexusClipboardSync",
+            swiftSettings: settings,
+            linkerSettings: [.linkedFramework("AppKit")]
+        ),
+        .target(
             name: "NexusRemoteDesktop",
             path: "remote-desktop/Sources/NexusRemoteDesktop",
             swiftSettings: settings,
@@ -57,7 +63,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusRemoteDesktop"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusRemoteDesktop", "NexusClipboardSync"],
             path: "file-transfer/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]

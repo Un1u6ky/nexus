@@ -143,6 +143,12 @@ impl FileChunk {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ClipboardTextBody {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct FileTransferCompleteBody {
     pub transfer_id: Uuid,
     pub sha256: String,
@@ -166,6 +172,7 @@ pub enum ProtocolMessage {
     FileChunk(FileChunk),
     FileTransferComplete(FileTransferCompleteBody),
     FileTransferCancel(FileTransferCompleteBody),
+    ClipboardText(ClipboardTextBody),
 }
 
 impl ProtocolMessage {
@@ -187,6 +194,7 @@ impl ProtocolMessage {
             Self::FileChunk(_) => ty::FILE_CHUNK,
             Self::FileTransferComplete(_) => ty::FILE_TRANSFER_COMPLETE,
             Self::FileTransferCancel(_) => ty::FILE_TRANSFER_CANCEL,
+            Self::ClipboardText(_) => ty::CLIPBOARD_TEXT,
         }
     }
 }
@@ -207,6 +215,7 @@ pub fn encode_message(message: &ProtocolMessage) -> Result<Vec<u8>, ProtocolErro
         ProtocolMessage::FileTransferAccept(b)
         | ProtocolMessage::FileTransferComplete(b)
         | ProtocolMessage::FileTransferCancel(b) => json(b)?,
+        ProtocolMessage::ClipboardText(b) => json(b)?,
     };
     frame::encode_frame(&Frame {
         version: frame::VERSION,
@@ -235,6 +244,7 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
         ty::FILE_CHUNK => ProtocolMessage::FileChunk(FileChunk::decode(p)?),
         ty::FILE_TRANSFER_COMPLETE => ProtocolMessage::FileTransferComplete(from_json(p)?),
         ty::FILE_TRANSFER_CANCEL => ProtocolMessage::FileTransferCancel(from_json(p)?),
+        ty::CLIPBOARD_TEXT => ProtocolMessage::ClipboardText(from_json(p)?),
         other => return Err(ProtocolError::UnknownType(other)),
     })
 }
