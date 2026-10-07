@@ -3,6 +3,7 @@ import Darwin
 import NexusClipboardSync
 import NexusCore
 import NexusFFI
+import NexusFeatureMenu
 import NexusFileTransfer
 import SwiftUI
 
@@ -42,6 +43,7 @@ final class AppModel: ObservableObject {
     @Published var nameDraft = ""
     @Published var section: SidebarSection = .nearby
     @Published var area: AppArea = .fileTransfer
+    @Published var plannedFeature: PlannedFeature?
     @Published var clipboardText = ""
     @Published var clipboardEnabled = true {
         didSet {
@@ -146,12 +148,18 @@ final class AppModel: ObservableObject {
     }
 
     func selectArea(_ area: AppArea) {
+        plannedFeature = nil
         self.area = area
         syncClipboardWatch()
     }
 
+    func selectPlanned(_ feature: PlannedFeature) {
+        plannedFeature = feature
+        syncClipboardWatch()
+    }
+
     func syncClipboardWatch() {
-        let trusted = clipboardEnabled && area == .clipboardSync && devices.contains { $0.trust == .trusted }
+        let trusted = clipboardEnabled && plannedFeature == nil && area == .clipboardSync && devices.contains { $0.trust == .trusted }
         clipboard.setWatching(trusted)
     }
 

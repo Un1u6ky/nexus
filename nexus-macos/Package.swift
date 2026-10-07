@@ -27,6 +27,7 @@ let package = Package(
         .executable(name: "nexus-rd-tests", targets: ["nexus-rd-tests"]),
         .executable(name: "nexus-clipboard-tests", targets: ["nexus-clipboard-tests"]),
         .executable(name: "nexus-file-tests", targets: ["nexus-file-tests"]),
+        .executable(name: "nexus-feature-tests", targets: ["nexus-feature-tests"]),
     ],
     targets: [
         .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
@@ -44,18 +45,66 @@ let package = Package(
         ),
         .target(
             name: "NexusFileTransfer",
-            path: "file-transfer/Sources/NexusFileTransfer",
+            path: "features/file-transfer/Sources/NexusFileTransfer",
             swiftSettings: settings
         ),
         .target(
             name: "NexusClipboardSync",
-            path: "clipboard-sync/Sources/NexusClipboardSync",
+            path: "features/clipboard-sync/Sources/NexusClipboardSync",
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("AppKit")]
         ),
+        .target(name: "NexusActivityHandoff", dependencies: ["NexusCore"], path: "features/activity-handoff/Sources/NexusActivityHandoff", swiftSettings: settings),
+        .target(name: "NexusRemoteCamera", dependencies: ["NexusCore"], path: "features/remote-camera/Sources/NexusRemoteCamera", swiftSettings: settings),
+        .target(name: "NexusRemoteAudio", dependencies: ["NexusCore"], path: "features/remote-audio/Sources/NexusRemoteAudio", swiftSettings: settings),
+        .target(name: "NexusVirtualDisplay", dependencies: ["NexusCore"], path: "features/virtual-display/Sources/NexusVirtualDisplay", swiftSettings: settings),
+        .target(name: "NexusMediaStreaming", dependencies: ["NexusCore"], path: "features/media-streaming/Sources/NexusMediaStreaming", swiftSettings: settings),
+        .target(name: "NexusNotifications", dependencies: ["NexusCore"], path: "features/notifications/Sources/NexusNotifications", swiftSettings: settings),
+        .target(name: "NexusCalls", dependencies: ["NexusCore"], path: "features/calls/Sources/NexusCalls", swiftSettings: settings),
+        .target(name: "NexusMessages", dependencies: ["NexusCore"], path: "features/messages/Sources/NexusMessages", swiftSettings: settings),
+        .target(name: "NexusDeviceContext", dependencies: ["NexusCore"], path: "features/device-context/Sources/NexusDeviceContext", swiftSettings: settings),
+        .target(name: "NexusAuthentication", dependencies: ["NexusCore"], path: "features/authentication/Sources/NexusAuthentication", swiftSettings: settings),
+        .target(name: "NexusSecureApproval", dependencies: ["NexusCore"], path: "features/secure-approval/Sources/NexusSecureApproval", swiftSettings: settings),
+        .target(name: "NexusDeviceControl", dependencies: ["NexusCore"], path: "features/device-control/Sources/NexusDeviceControl", swiftSettings: settings),
+        .target(name: "NexusPresence", dependencies: ["NexusCore"], path: "features/presence/Sources/NexusPresence", swiftSettings: settings),
+        .target(name: "NexusBattery", dependencies: ["NexusCore"], path: "features/battery/Sources/NexusBattery", swiftSettings: settings),
+        .target(name: "NexusPhotoLibrary", dependencies: ["NexusCore"], path: "features/photo-library/Sources/NexusPhotoLibrary", swiftSettings: settings),
+        .target(name: "NexusContacts", dependencies: ["NexusCore"], path: "features/contacts/Sources/NexusContacts", swiftSettings: settings),
+        .target(name: "NexusCalendar", dependencies: ["NexusCore"], path: "features/calendar/Sources/NexusCalendar", swiftSettings: settings),
+        .target(name: "NexusMediaControl", dependencies: ["NexusCore"], path: "features/media-control/Sources/NexusMediaControl", swiftSettings: settings),
+        .target(name: "NexusFindDevice", dependencies: ["NexusCore"], path: "features/find-device/Sources/NexusFindDevice", swiftSettings: settings),
+        .target(name: "NexusSharedPointer", dependencies: ["NexusCore"], path: "features/shared-pointer/Sources/NexusSharedPointer", swiftSettings: settings),
+        .target(
+            name: "NexusFeatureMenu",
+            dependencies: [
+                "NexusCore",
+                "NexusActivityHandoff",
+                "NexusRemoteCamera",
+                "NexusRemoteAudio",
+                "NexusVirtualDisplay",
+                "NexusMediaStreaming",
+                "NexusNotifications",
+                "NexusCalls",
+                "NexusMessages",
+                "NexusDeviceContext",
+                "NexusAuthentication",
+                "NexusSecureApproval",
+                "NexusDeviceControl",
+                "NexusPresence",
+                "NexusBattery",
+                "NexusPhotoLibrary",
+                "NexusContacts",
+                "NexusCalendar",
+                "NexusMediaControl",
+                "NexusFindDevice",
+                "NexusSharedPointer",
+            ],
+            path: "nexus-app/Sources/NexusFeatureMenu",
+            swiftSettings: settings
+        ),
         .target(
             name: "NexusRemoteDesktop",
-            path: "remote-desktop/Sources/NexusRemoteDesktop",
+            path: "features/remote-desktop/Sources/NexusRemoteDesktop",
             swiftSettings: settings,
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
@@ -70,7 +119,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusFeatureMenu"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]
@@ -92,19 +141,25 @@ let package = Package(
         .executableTarget(
             name: "nexus-rd-tests",
             dependencies: ["NexusRemoteDesktop"],
-            path: "remote-desktop/Tests/FrameAssemblerTests",
+            path: "features/remote-desktop/Tests/FrameAssemblerTests",
             swiftSettings: settings
         ),
         .executableTarget(
             name: "nexus-clipboard-tests",
             dependencies: ["NexusClipboardSync"],
-            path: "clipboard-sync/Tests/ClipboardSyncTests",
+            path: "features/clipboard-sync/Tests/ClipboardSyncTests",
             swiftSettings: settings
         ),
         .executableTarget(
             name: "nexus-file-tests",
             dependencies: ["NexusFileTransfer"],
-            path: "file-transfer/Tests/FileTransferTests",
+            path: "features/file-transfer/Tests/FileTransferTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-feature-tests",
+            dependencies: ["NexusFeatureMenu"],
+            path: "nexus-app/Tests/FeatureListTests",
             swiftSettings: settings
         ),
     ]

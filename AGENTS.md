@@ -21,9 +21,10 @@ nexus/
 ├── nexus-cli/           Rust command `nexus`, no window
 ├── nexus-macos/         SwiftUI app for Mac
 │   ├── nexus-app/       Window, shared models, NexusFFI, CLI
-│   ├── file-transfer/   Transfer progress and incoming-file models
-│   ├── clipboard-sync/  Text pasteboard sync
-│   ├── remote-desktop/  Screen capture, JPEG/HEVC, NXRD. Not linked to Rust
+│   ├── features/        One folder per feature
+│   │   ├── file-transfer/   Transfer progress and incoming-file models
+│   │   ├── clipboard-sync/  Text pasteboard sync
+│   │   └── remote-desktop/  Screen capture, JPEG/HEVC, NXRD. Not linked to Rust
 │   ├── Scripts/package-app.sh
 │   └── App/Nexus.app    Built app. Gitignored
 ├── nexus-windows/       C# / WinUI 3
@@ -39,7 +40,7 @@ nexus/
 └── assets/
 ```
 
-On Mac, `nexus-macos/nexus-app/Sources/NexusCore` is the window models for the device list. Transfer progress lives in `nexus-macos/file-transfer`. The running app sends files through `NexusFFI` into Rust. Do not put a second file protocol back into Swift.
+On Mac, `nexus-macos/nexus-app/Sources/NexusCore` is the window models for the device list. Transfer progress lives in `nexus-macos/features/file-transfer`. The running app sends files through `NexusFFI` into Rust. Do not put a second file protocol back into Swift.
 
 ## What belongs where
 
@@ -55,7 +56,7 @@ Remote desktop is a separate UDP channel. It does not use NXS1, TLS, or the file
 | Protocol  | NXS1                     | NXRD, magic `NXRD`, version 1, 28-byte header       |
 | Discovery | mDNS `_nexus._tcp`       | `_nexusrd._udp`                                     |
 | Transport | TCP + TLS                | Cleartext UDP on the LAN                            |
-| Code      | `nexus-core`, `NexusFFI` | `nexus-macos/remote-desktop`, `Nexus.RemoteDesktop` |
+| Code      | `nexus-core`, `NexusFFI` | `nexus-macos/features/remote-desktop`, `Nexus.RemoteDesktop` |
 
 
 The Windows host sends the shared screen as hardware HEVC from one NV12 texture. The picture flag stays clear on that path. VideoToolbox HEVC encode and the Windows HEVC decode path stay in the tree. A JPEG picture packet is still shown if one arrives. One lost UDP fragment drops the whole frame unless the parity packet for that group can restore it.
@@ -64,7 +65,7 @@ Out of scope unless a request says otherwise: audio, clipboard, encrypting the p
 
 ## Working on the code
 
-Change only what the request needs. Leave the Mac and Windows windows in place. Do not rename production namespaces or move `file-transfer` to another folder name. Do not add CPU architectures.
+Change only what the request needs. Leave the Mac and Windows windows in place. Do not rename production namespaces or rename `features/file-transfer`. Do not add CPU architectures.
 
 Match the surrounding file. UI strings are English. Do not add a second file protocol.
 

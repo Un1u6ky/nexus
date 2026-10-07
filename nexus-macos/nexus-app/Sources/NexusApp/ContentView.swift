@@ -1,4 +1,5 @@
 import NexusCore
+import NexusFeatureMenu
 import NexusFileTransfer
 import NexusRemoteDesktop
 import SwiftUI
@@ -12,7 +13,9 @@ struct ContentView: View {
         ZStack(alignment: .leading) {
             VStack(spacing: 0) {
                 header
-                if model.area == .fileTransfer {
+                if let feature = model.plannedFeature {
+                    PlannedFeatureView(feature: feature)
+                } else if model.area == .fileTransfer {
                     fileTransfer
                 } else if model.area == .remoteDesktop {
                     RemoteDesktopView(model: model, desktop: desktop)
@@ -71,7 +74,7 @@ struct ContentView: View {
             Text("Nexus")
                 .font(.headline)
             Spacer()
-            Text(model.area.rawValue)
+            Text(model.plannedFeature?.title ?? model.area.rawValue)
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
@@ -79,33 +82,46 @@ struct ContentView: View {
     }
 
     private var areaDrawer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Nexus")
-                .font(.title2.bold())
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
-                .padding(.bottom, 12)
-            ForEach(AppArea.allCases) { area in
-                Button {
-                    model.selectArea(area)
-                    closeMenu()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: areaIcon(area))
-                            .frame(width: 24)
-                        Text(area.rawValue)
-                        Spacer()
-                    }
-                    .foregroundStyle(model.area == area ? Color.accentColor : Color.primary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Nexus")
+                    .font(.title2.bold())
                     .padding(.horizontal, 20)
-                    .padding(.vertical, 14)
-                    .background(model.area == area ? Color.accentColor.opacity(0.14) : Color.clear)
-                    .contentShape(Rectangle())
+                    .padding(.top, 20)
+                    .padding(.bottom, 12)
+                ForEach(AppArea.allCases) { area in
+                    featureButton(title: area.rawValue, symbol: areaIcon(area), selected: model.plannedFeature == nil && model.area == area) {
+                        model.selectArea(area)
+                    }
                 }
-                .buttonStyle(.plain)
+                ForEach(PlannedFeature.all) { feature in
+                    featureButton(title: feature.menuTitle, symbol: feature.symbol, selected: model.plannedFeature == feature) {
+                        model.selectPlanned(feature)
+                    }
+                }
             }
-            Spacer()
         }
+    }
+
+    private func featureButton(title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            closeMenu()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .frame(width: 24)
+                Text(title)
+                    .multilineTextAlignment(.leading)
+                Spacer()
+            }
+            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(selected ? Color.accentColor.opacity(0.14) : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func areaIcon(_ area: AppArea) -> String {
@@ -229,6 +245,24 @@ struct ContentView: View {
             ContentUnavailableView("Nexus", systemImage: "laptopcomputer", description: Text("Select a computer to send files."))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+private struct PlannedFeatureView: View {
+    let feature: PlannedFeature
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(feature.title)
+                .font(.title2.bold())
+            Text("Not working")
+                .foregroundStyle(.secondary)
+            Text(feature.summary)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

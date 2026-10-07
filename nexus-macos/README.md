@@ -70,7 +70,7 @@ A file moves only when both computers share one network: a home Wi‑Fi or the s
 - Size and SHA-256 checks, cancel, and rejection of names such as `../../file`.
 - A CLI for checking a Windows peer without the window.
 
-Not transferred yet: files over Bluetooth, folders, the internet, clipboard, notifications, and remote control. Those stay reserved in the protocol.
+Not transferred yet: files over Bluetooth, folders, the internet, notifications, and remote control. Those stay reserved in the protocol. Copied text already syncs with a paired Windows computer.
 
 ### Build
 

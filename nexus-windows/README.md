@@ -89,7 +89,7 @@ On one LAN the file goes directly. Bluetooth only notices that a device is close
 - Streaming file transfer both ways, SHA-256 while writing, cancel, and rejection of names such as `../../file.exe`.
 - CLI for a Mac check without the window.
 
-Not in this version: Android, iOS, Linux, clipboard, notifications, remote input, cloud, and accounts. Bluetooth never carries file bytes.
+Not in this version: Android, iOS, Linux, notifications, remote input, cloud, and accounts. Copied text already syncs with a paired Mac. Bluetooth never carries file bytes.
 
 ### Build
 
