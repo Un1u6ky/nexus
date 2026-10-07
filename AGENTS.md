@@ -20,7 +20,9 @@ nexus/
 │   └── docs/
 ├── nexus-cli/           Rust command `nexus`, no window
 ├── nexus-macos/         SwiftUI app for Mac
-│   ├── file-transfer/   NXS1 through NexusFFI. App, CLI, old Swift tests
+│   ├── nexus-app/       Window, shared models, NexusFFI, CLI
+│   ├── file-transfer/   Transfer progress and incoming-file models
+│   ├── clipboard-sync/  Text pasteboard sync
 │   ├── remote-desktop/  Screen capture, JPEG/HEVC, NXRD. Not linked to Rust
 │   ├── Scripts/package-app.sh
 │   └── App/Nexus.app    Built app. Gitignored
@@ -37,7 +39,7 @@ nexus/
 └── assets/
 ```
 
-On Mac, `nexus-macos/file-transfer/Sources/NexusCore` is only the window models for the device list and transfer progress. The running app sends files through `NexusFFI` into Rust. Do not put a second file protocol back into Swift.
+On Mac, `nexus-macos/nexus-app/Sources/NexusCore` is the window models for the device list. Transfer progress lives in `nexus-macos/file-transfer`. The running app sends files through `NexusFFI` into Rust. Do not put a second file protocol back into Swift.
 
 ## What belongs where
 

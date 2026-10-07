@@ -1,4 +1,5 @@
 import NexusCore
+import NexusFileTransfer
 import NexusRemoteDesktop
 import SwiftUI
 import UniformTypeIdentifiers

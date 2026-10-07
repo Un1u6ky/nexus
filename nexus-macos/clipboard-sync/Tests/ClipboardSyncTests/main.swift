@@ -1,0 +1,73 @@
+import Foundation
+import NexusClipboardSync
+
+func check(_ condition: Bool, _ message: String) {
+    if !condition {
+        fputs(message + "\n", stderr)
+        exit(1)
+    }
+}
+
+final class FakeClipboard: ClipboardSurface {
+    var changeCount = 1
+    var text: String?
+
+    func readText() -> String? { text }
+
+    func writeText(_ text: String) {
+        self.text = text
+        changeCount += 1
+    }
+
+    func userCopies(_ text: String) {
+        self.text = text
+        changeCount += 1
+    }
+}
+
+var watch = ClipboardWatch()
+check(watch.observe("hello") == nil, "a copy is ignored until the section is watching a trusted computer")
+check(watch.receive("") == false && watch.lastText.isEmpty, "an empty network text is ignored")
+check(watch.receive("from the other computer"), "network text is remembered")
+check(watch.lastText == "from the other computer", "the screen shows the text that arrived")
+watch.watching = true
+check(watch.observe("from the other computer") == nil, "the text just written from the network is not sent back")
+check(watch.suppress == nil, "the echo is consumed once")
+check(watch.observe("from the other computer") == "from the other computer", "a later copy of the same text is sent")
+check(watch.receive("again"), "another network text is remembered")
+watch.acknowledgeWrite()
+check(watch.suppress == nil && watch.observe("again") == "again", "after the write is acknowledged, copying that text sends it")
+check(watch.observe("") == nil, "an empty local pasteboard is not sent")
+check(watch.observe(nil) == nil, "a pasteboard without text is not sent")
+check(watch.observe("second") == "second" && watch.lastText == "second", "a new local copy replaces the last text")
+watch.watching = false
+check(watch.observe("third") == nil && watch.lastText == "second", "closing the section stops sending")
+
+let board = FakeClipboard()
+let sync = ClipboardBoard(surface: board, pollsAutomatically: false)
+var sent: [String] = []
+sync.onLocalCopy = { sent.append($0) }
+sync.setWatching(false)
+board.userCopies("while closed")
+sync.poll()
+check(sent.isEmpty, "a copy while the section is closed is not sent")
+
+sync.setWatching(true)
+board.userCopies("command c")
+sync.poll()
+check(sent == ["command c"], "Command+C while a trusted computer is selected is sent")
+sync.poll()
+check(sent == ["command c"], "the same pasteboard generation is not sent twice")
+
+sync.receive("from windows")
+check(sync.lastText == "from windows" && board.text == "from windows", "incoming text is written back to the pasteboard")
+sync.poll()
+check(sent == ["command c"], "writing the network text does not send it back")
+board.userCopies("from windows")
+sync.poll()
+check(sent == ["command c", "from windows"], "copying that text again after the echo is sent")
+
+sync.receive("")
+check(board.text == "from windows", "an empty incoming text does not clear the pasteboard")
+
+print("clipboard sync tests passed")

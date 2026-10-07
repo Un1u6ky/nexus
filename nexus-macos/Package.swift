@@ -25,19 +25,26 @@ let package = Package(
         .executable(name: "nexus-cli", targets: ["nexus-cli"]),
         .executable(name: "nexus-bridge-tests", targets: ["nexus-bridge-tests"]),
         .executable(name: "nexus-rd-tests", targets: ["nexus-rd-tests"]),
+        .executable(name: "nexus-clipboard-tests", targets: ["nexus-clipboard-tests"]),
+        .executable(name: "nexus-file-tests", targets: ["nexus-file-tests"]),
     ],
     targets: [
-        .systemLibrary(name: "CNexus", path: "file-transfer/Sources/CNexus"),
+        .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
         .target(
             name: "NexusFFI",
             dependencies: ["CNexus"],
-            path: "file-transfer/Sources/NexusFFI",
+            path: "nexus-app/Sources/NexusFFI",
             swiftSettings: settings,
             linkerSettings: linkNexus
         ),
         .target(
             name: "NexusCore",
-            path: "file-transfer/Sources/NexusCore",
+            path: "nexus-app/Sources/NexusCore",
+            swiftSettings: settings
+        ),
+        .target(
+            name: "NexusFileTransfer",
+            path: "file-transfer/Sources/NexusFileTransfer",
             swiftSettings: settings
         ),
         .target(
@@ -63,22 +70,22 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusRemoteDesktop", "NexusClipboardSync"],
-            path: "file-transfer/Sources/NexusApp",
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync"],
+            path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]
         ),
         .executableTarget(
             name: "nexus-cli",
             dependencies: ["NexusFFI"],
-            path: "file-transfer/Sources/NexusCLI",
+            path: "nexus-app/Sources/NexusCLI",
             swiftSettings: settings,
             linkerSettings: linkNexus
         ),
         .executableTarget(
             name: "nexus-bridge-tests",
             dependencies: ["NexusFFI"],
-            path: "file-transfer/Tests/NexusBridgeTests",
+            path: "nexus-app/Tests/NexusBridgeTests",
             swiftSettings: settings,
             linkerSettings: linkNexus
         ),
@@ -86,6 +93,18 @@ let package = Package(
             name: "nexus-rd-tests",
             dependencies: ["NexusRemoteDesktop"],
             path: "remote-desktop/Tests/FrameAssemblerTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-clipboard-tests",
+            dependencies: ["NexusClipboardSync"],
+            path: "clipboard-sync/Tests/ClipboardSyncTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-file-tests",
+            dependencies: ["NexusFileTransfer"],
+            path: "file-transfer/Tests/FileTransferTests",
             swiftSettings: settings
         ),
     ]

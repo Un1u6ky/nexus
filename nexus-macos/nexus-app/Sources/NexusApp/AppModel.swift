@@ -3,6 +3,7 @@ import Darwin
 import NexusClipboardSync
 import NexusCore
 import NexusFFI
+import NexusFileTransfer
 import SwiftUI
 
 enum AppArea: String, CaseIterable, Identifiable {
