@@ -10,7 +10,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private let lock = NSLock()
     private var destination: sockaddr_in?
     private var pending: sockaddr_in?
+    private var pendingID: UUID?
     private var pendingName = "A Mac"
+    private let allowed = DesktopAllow()
     private var sessionID: UInt32 = 0
     private var frameID: UInt32 = 0
     private var forceKeyframe = true
@@ -86,6 +88,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let session = sessionID
         destination = nil
         pending = nil
+        pendingID = nil
         lock.unlock()
         if let ending {
             socket.send(DesktopPacket(kind: .reject, session: session), to: ending)
@@ -108,13 +111,16 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     func allow() {
         lock.lock()
         let address = pending
+        let id = pendingID
         destination = pending
         pending = nil
+        pendingID = nil
         forceKeyframe = true
         pendingEncode = true
         let session = sessionID
         lock.unlock()
         if let address {
+            allowed.remember(id, host: DesktopSocket.host(address))
             socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session), to: address)
         }
         scheduleEncode(becauseNewFrame: false)
@@ -124,6 +130,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock()
         let address = pending
         pending = nil
+        pendingID = nil
         let session = sessionID
         lock.unlock()
         if let address {
@@ -487,20 +494,29 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         switch packet.kind {
         case .hello:
             lock.lock()
-            let busy = destination != nil
-            let name: String
-            let fresh = pending == nil
-            if !busy {
-                pending = address
-                name = knownPeers.first { $0.host == DesktopSocket.host(address) }?.name ?? "A Mac"
-                pendingName = name
-            } else {
-                name = "A Mac"
+            if let current = destination, Self.sameViewer(current, address) {
+                lock.unlock()
+                return
             }
-            let session = sessionID
-            lock.unlock()
-            if busy {
+            let host = DesktopSocket.host(address)
+            let peer = knownPeers.first { $0.host == host }
+            let caller = Self.callerID(packet.payload) ?? peer?.id
+            let known = allowed.known(caller, host: host)
+            let busy = destination != nil
+            if busy, !known {
+                let session = sessionID
+                lock.unlock()
                 socket.send(DesktopPacket(kind: .reject, session: session), to: address)
+                return
+            }
+            let fresh = pending == nil
+            pending = address
+            pendingID = caller
+            let name = peer?.name ?? "A Mac"
+            pendingName = name
+            lock.unlock()
+            if known {
+                allow()
             } else if fresh {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
             }
@@ -520,6 +536,15 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         default:
             break
         }
+    }
+
+    private static func sameViewer(_ left: sockaddr_in, _ right: sockaddr_in) -> Bool {
+        left.sin_addr.s_addr == right.sin_addr.s_addr && left.sin_port == right.sin_port
+    }
+
+    private static func callerID(_ payload: Data) -> UUID? {
+        guard !payload.isEmpty, let text = String(data: payload, encoding: .utf8) else { return nil }
+        return UUID(uuidString: text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func controls(_ address: sockaddr_in) -> Bool {

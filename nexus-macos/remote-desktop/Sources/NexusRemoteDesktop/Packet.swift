@@ -245,14 +245,27 @@ public struct FrameAssembler {
 
     public var currentFrameID: UInt32? { active ? frameID : nil }
     public private(set) var replacedUnfinishedFrame = false
+    public private(set) var skippedFrame = false
+    public private(set) var droppedID: UInt32 = 0
+    public private(set) var droppedGot = 0
+    public private(set) var droppedCount = 0
 
     public mutating func ingest(_ packet: DesktopPacket) -> AssembledFrame? {
         guard packet.kind == .video || packet.kind == .parity, packet.fragmentCount > 0, packet.fragmentCount <= 4096, packet.fragmentIndex < packet.fragmentCount else {
             return nil
         }
-        replacedUnfinishedFrame = false
         if !sawFrame || newer(packet.frameID, than: latestID) {
-            replacedUnfinishedFrame = active
+            replacedUnfinishedFrame = false
+            skippedFrame = false
+            if active {
+                replacedUnfinishedFrame = true
+                droppedID = frameID
+                droppedGot = received
+                droppedCount = Int(count)
+            }
+            if sawFrame, packet.frameID != latestID &+ 1 {
+                skippedFrame = true
+            }
             begin(packet)
             sawFrame = true
             latestID = packet.frameID

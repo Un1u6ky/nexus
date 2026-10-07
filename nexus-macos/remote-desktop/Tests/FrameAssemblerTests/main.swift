@@ -39,6 +39,21 @@ for packet in second {
     shown = replaced.ingest(packet) ?? shown
 }
 check(shown?.id == 2 && shown?.payload == Data("new".utf8), "a newer complete frame replaces an older unfinished one")
+check(replaced.replacedUnfinishedFrame && !replaced.skippedFrame, "replacing an unfinished frame is not a skipped id")
+
+var skipped = FrameAssembler()
+let opened = DesktopPacket.videoPackets(session: 1, frameID: 1, timestamp: 1, width: 8, height: 8, keyframe: true, payload: Data("one".utf8))
+var openedFrame: AssembledFrame?
+for packet in opened {
+    openedFrame = skipped.ingest(packet) ?? openedFrame
+}
+check(openedFrame?.id == 1, "the first frame is shown")
+let jumped = DesktopPacket.videoPackets(session: 1, frameID: 3, timestamp: 3, width: 8, height: 8, keyframe: false, payload: Data("three".utf8))
+var jumpedFrame: AssembledFrame?
+for packet in jumped {
+    jumpedFrame = skipped.ingest(packet) ?? jumpedFrame
+}
+check(jumpedFrame?.id == 3 && skipped.skippedFrame && !skipped.replacedUnfinishedFrame, "a fully skipped frame is not an unfinished replacement")
 
 let late = DesktopPacket(kind: .video, session: 1, frameID: 1, fragmentIndex: 1, fragmentCount: 2, payload: Data("late".utf8))
 check(replaced.ingest(late) == nil, "a late fragment does not become the picture")

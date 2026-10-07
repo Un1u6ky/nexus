@@ -146,6 +146,7 @@ public final class DesktopController: ObservableObject {
         viewingMissingSince = nil
         viewing = true
         viewingPeer = peer.id
+        viewer.localID = selfID
         status = "Asking \(peer.name) to share the screen…"
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()

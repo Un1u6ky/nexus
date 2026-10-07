@@ -40,6 +40,7 @@ final class DesktopViewer {
     var onPicture: (() -> Void)?
     var onStatus: ((String) -> Void)?
     var onStopped: (() -> Void)?
+    var localID: UUID?
     private var accepted = false
     private var socket: DesktopSocket?
     private var host: sockaddr_in?
@@ -53,6 +54,10 @@ final class DesktopViewer {
     private var generation: UInt64 = 0
     private var lastVideo: ContinuousClock.Instant?
     private var decoder: Unmanaged<DecodeContext>?
+    private var waitingForKeyframe = false
+    private var keyframeRequestedAt: ContinuousClock.Instant?
+    private var needsKeyframe = false
+    private var irapFrames: Set<UInt32> = []
     private let lock = NSLock()
 
     func open(host: String, port: UInt16) throws {
@@ -68,7 +73,8 @@ final class DesktopViewer {
         let token = generation
         running = true
         lock.unlock()
-        socket.send(DesktopPacket(kind: .hello, payload: Data()), to: address)
+        let payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
+        socket.send(DesktopPacket(kind: .hello, payload: payload), to: address)
         let thread = Thread { [weak self] in
             while let self, self.isSession(token) {
                 guard let (packet, _) = socket.receive() else {
@@ -87,6 +93,10 @@ final class DesktopViewer {
         generation &+= 1
         lastVideo = nil
         running = false
+        waitingForKeyframe = false
+        keyframeRequestedAt = nil
+        needsKeyframe = false
+        irapFrames.removeAll()
         lock.unlock()
         accepted = false
         format = nil
@@ -171,7 +181,12 @@ final class DesktopViewer {
                     showPicture(frame.payload)
                     return
                 }
-                if assembler.replacedUnfinishedFrame, !frame.isKeyframe { requestKeyframe() }
+                if assembler.replacedUnfinishedFrame || assembler.skippedFrame {
+                    needsKeyframe = true
+                    if !frame.isKeyframe {
+                        requestKeyframe()
+                    }
+                }
                 decode(frame)
             }
         default:
@@ -180,7 +195,23 @@ final class DesktopViewer {
     }
 
     private func requestKeyframe() {
+        let now = ContinuousClock.now
+        lock.lock()
+        if waitingForKeyframe, let keyframeRequestedAt, milliseconds(since: keyframeRequestedAt) < 200 {
+            lock.unlock()
+            return
+        }
+        waitingForKeyframe = true
+        keyframeRequestedAt = now
+        lock.unlock()
         send(DesktopPacket(kind: .requestKeyframe))
+    }
+
+    private func noteKeyframeArrived() {
+        lock.lock()
+        waitingForKeyframe = false
+        keyframeRequestedAt = nil
+        lock.unlock()
     }
 
     private func showPicture(_ data: Data) {
@@ -222,6 +253,11 @@ final class DesktopViewer {
             requestKeyframe()
             return
         }
+        let irap = !unpacked.sets.isEmpty || Self.isIrap(unpacked.sample)
+        if irap, needsKeyframe, unpacked.sets.isEmpty, !reopenDecoder() {
+            requestKeyframe()
+            return
+        }
         if !unpacked.sets.isEmpty {
             guard prepare(sets: unpacked.sets) else {
                 requestKeyframe()
@@ -250,9 +286,16 @@ final class DesktopViewer {
             requestKeyframe()
             return
         }
+        if irap {
+            lock.lock()
+            irapFrames.insert(frame.id)
+            lock.unlock()
+        }
         var flags = VTDecodeInfoFlags()
-        let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: [], frameRefcon: nil, infoFlagsOut: &flags)
-        if status != noErr { requestKeyframe() }
+        let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: [], frameRefcon: UnsafeMutableRawPointer(bitPattern: UInt(frame.id) &+ 1), infoFlagsOut: &flags)
+        if status != noErr {
+            requestKeyframe()
+        }
     }
 
     private func prepare(sets: [Data]) -> Bool {
@@ -264,6 +307,15 @@ final class DesktopViewer {
         let status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: kCFAllocatorDefault, parameterSetCount: pointers.count, parameterSetPointers: &pointers, parameterSetSizes: &sizes, nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &created)
         guard status == noErr, let created else { return false }
         format = created
+        return openSession(created)
+    }
+
+    private func reopenDecoder() -> Bool {
+        guard let format else { return false }
+        return openSession(format)
+    }
+
+    private func openSession(_ created: CMVideoFormatDescription) -> Bool {
         if let decompression {
             VTDecompressionSessionWaitForAsynchronousFrames(decompression)
             VTDecompressionSessionInvalidate(decompression)
@@ -281,15 +333,10 @@ final class DesktopViewer {
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ]
         var callback = VTDecompressionOutputCallbackRecord(
-            decompressionOutputCallback: { refcon, _, status, _, image, _, _ in
-                guard status == noErr, let image, let refcon else { return }
+            decompressionOutputCallback: { refcon, source, status, _, image, _, _ in
+                guard let refcon else { return }
                 let context = Unmanaged<DecodeContext>.fromOpaque(refcon).takeUnretainedValue()
-                guard let viewer = context.viewer, viewer.isSession(context.token) else { return }
-                let width = CVPixelBufferGetWidth(image)
-                let height = CVPixelBufferGetHeight(image)
-                viewer.noteFrame()
-                viewer.frames.store(image, width: width, height: height)
-                DispatchQueue.main.async { viewer.onPicture?() }
+                context.viewer?.finishDecode(source: source, status: status, image: image, session: context.token)
             },
             decompressionOutputRefCon: retained.toOpaque()
         )
@@ -302,6 +349,48 @@ final class DesktopViewer {
         VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         decompression = session
         return true
+    }
+
+    private func finishDecode(source: UnsafeMutableRawPointer?, status: OSStatus, image: CVImageBuffer?, session: UInt64) {
+        let id = source.map { UInt32(truncatingIfNeeded: UInt(bitPattern: $0) &- 1) }
+        lock.lock()
+        let current = running && generation == session
+        let recovered = current && (id.map { irapFrames.remove($0) != nil } ?? false)
+        lock.unlock()
+        guard current else { return }
+        guard status == noErr, let image else {
+            requestKeyframe()
+            return
+        }
+        if recovered {
+            needsKeyframe = false
+            noteKeyframeArrived()
+        }
+        noteFrame()
+        let width = CVPixelBufferGetWidth(image)
+        let height = CVPixelBufferGetHeight(image)
+        frames.store(image, width: width, height: height)
+        DispatchQueue.main.async { [weak self] in self?.onPicture?() }
+    }
+
+    private static func isIrap(_ sample: Data) -> Bool {
+        let bytes = [UInt8](sample)
+        var offset = 0
+        while offset + 5 <= bytes.count {
+            let length = (Int(bytes[offset]) << 24) | (Int(bytes[offset + 1]) << 16) | (Int(bytes[offset + 2]) << 8) | Int(bytes[offset + 3])
+            let header = offset + 4
+            guard length > 0, header < bytes.count else { return false }
+            let kind = (bytes[header] >> 1) & 0x3F
+            if (16...21).contains(kind) { return true }
+            offset = header + length
+        }
+        return false
+    }
+
+    private func milliseconds(since start: ContinuousClock.Instant?) -> Int {
+        guard let start else { return 0 }
+        let parts = start.duration(to: .now).components
+        return Int(parts.seconds) * 1000 + Int(parts.attoseconds / 1_000_000_000_000_000)
     }
 
     private func sessionToken() -> UInt64 {

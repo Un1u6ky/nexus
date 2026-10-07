@@ -35,6 +35,7 @@ public sealed class DesktopCapture : IDisposable
     bool haveFrame;
     bool asyncEncoder;
     bool encoderStarted;
+    bool streamed;
     bool pendingInput;
     bool pendingOutput;
     readonly ManualResetEventSlim eventDone = new(false);
@@ -353,7 +354,6 @@ public sealed class DesktopCapture : IDisposable
         Com.Message(encoder, 0x10000000, IntPtr.Zero);
         Com.Message(encoder, 0x10000003, IntPtr.Zero);
         encoderStarted = true;
-        DesktopLog.Write($"encoder {Width}x{Height} async={asyncEncoder}");
     }
 
     static void TagColor(IntPtr type)
@@ -459,12 +459,40 @@ public sealed class DesktopCapture : IDisposable
             forceKeyframe = false;
         }
 
+        if (force && streamed)
+        {
+            try
+            {
+                ReleaseEncoder();
+                OpenEncoder();
+            }
+            catch (DesktopException)
+            {
+                encoderStarted = false;
+                lock (gate)
+                {
+                    forceKeyframe = true;
+                }
+
+                return null;
+            }
+        }
+
         try
         {
             var packed = Submit(force, out keyframe);
+            if (packed is not null && force && !keyframe)
+            {
+                lock (gate)
+                {
+                    forceKeyframe = true;
+                }
+            }
+
             if (packed is not null)
             {
                 encodeMisses = 0;
+                streamed = true;
                 return packed;
             }
         }
@@ -472,15 +500,21 @@ public sealed class DesktopCapture : IDisposable
         {
         }
 
+        if (force)
+        {
+            lock (gate)
+            {
+                forceKeyframe = true;
+            }
+        }
+
         encodeMisses++;
         if (encodeMisses < 8)
         {
-            DesktopLog.Write($"encoder miss {encodeMisses}");
             return null;
         }
 
         encodeMisses = 0;
-        DesktopLog.Write("encoder restart: eight empty outputs");
         RestartEncoder();
         return null;
     }
@@ -508,16 +542,11 @@ public sealed class DesktopCapture : IDisposable
         if (asyncEncoder && pendingOutput)
         {
             pendingOutput = false;
-            var drained = TakeOutput(force, out keyframe);
+            var drained = TakeOutput(out keyframe);
             if (drained is not null)
             {
                 return drained;
             }
-        }
-
-        if (force)
-        {
-            Com.ForceKey(encoder);
         }
 
         var buffer = Mf.CreateDxgiBuffer(nv12);
@@ -541,7 +570,12 @@ public sealed class DesktopCapture : IDisposable
                 }
 
                 pendingOutput = false;
-                return TakeOutput(force, out keyframe);
+                return TakeOutput(out keyframe);
+            }
+
+            if (force)
+            {
+                Com.ForceKey(encoder);
             }
 
             if (Com.ProcessInput(encoder, sample) < 0)
@@ -559,10 +593,10 @@ public sealed class DesktopCapture : IDisposable
             return null;
         }
 
-        return TakeOutput(force, out keyframe);
+        return TakeOutput(out keyframe);
     }
 
-    byte[]? TakeOutput(bool force, out bool keyframe)
+    byte[]? TakeOutput(out bool keyframe)
     {
         keyframe = false;
         var output = Com.ProcessDecoderOutput(encoder);
@@ -580,7 +614,7 @@ public sealed class DesktopCapture : IDisposable
             }
 
             mediaTime += 10_000_000L / Math.Max(Rate(), 1);
-            keyframe = force || Irap(annex);
+            keyframe = Irap(annex);
             return annex;
         }
         finally
@@ -649,7 +683,6 @@ public sealed class DesktopCapture : IDisposable
                 var left = (int)Math.Max(0, until - Environment.TickCount64);
                 if (left == 0 || !eventDone.Wait(left) || !NextEncoderEvent(out mediaEvent))
                 {
-                    DesktopLog.Write("encoder waiting for output");
                     return false;
                 }
             }
@@ -685,7 +718,6 @@ public sealed class DesktopCapture : IDisposable
             }
         }
 
-        DesktopLog.Write("encoder waiting for output");
         return false;
     }
 
@@ -1082,6 +1114,7 @@ public sealed class DesktopPicture : IDisposable
     uint previousStamp;
 
     public bool NeedsGpuTexture { get; private set; }
+    public bool HasWindow => hwnd != IntPtr.Zero;
 
     public static void RequireDecoder()
     {
@@ -2768,17 +2801,17 @@ static class Com
         }
     }
 
-    public static void ForceKey(IntPtr transform)
+    public static int ForceKey(IntPtr transform)
     {
         var codec = Query(transform, Mf.CodecApi);
         if (codec == IntPtr.Zero)
         {
-            return;
+            return -1;
         }
 
         try
         {
-            SetVariant(codec, Mf.ForceKeyframe, 11, -1);
+            return SetVariant(codec, Mf.ForceKeyframe, 11, -1);
         }
         finally
         {
@@ -2874,7 +2907,7 @@ static class Com
 
     public static void Resize(IntPtr chain, uint width, uint height) => Fn<ResizeFn>(chain, 13)(chain, 0, width, height, 0, 0x800);
 
-    static void SetVariant(IntPtr codec, Guid key, ushort kind, int value)
+    static int SetVariant(IntPtr codec, Guid key, ushort kind, int value)
     {
         var variant = Marshal.AllocHGlobal(24);
         for (var index = 0; index < 24; index++)
@@ -2886,7 +2919,7 @@ static class Com
         Marshal.WriteInt32(variant, 8, value);
         try
         {
-            Fn<SetValueFn>(codec, 9)(codec, ref key, variant);
+            return Fn<SetValueFn>(codec, 9)(codec, ref key, variant);
         }
         finally
         {

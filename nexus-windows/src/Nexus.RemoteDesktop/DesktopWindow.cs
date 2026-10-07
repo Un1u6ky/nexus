@@ -57,6 +57,28 @@ public static class DesktopWindow
         var hwnd = IntPtr.Zero;
         try
         {
+            ready.Set();
+            viewer.ArmWait();
+            while (viewer.Running && !viewer.Accepted && !viewer.Interrupted)
+            {
+                viewer.Pump(null);
+                if (!viewer.Incoming)
+                {
+                    viewer.Wait(20);
+                }
+            }
+
+            if (!viewer.Running || !viewer.Accepted || viewer.Interrupted)
+            {
+                viewer.Close();
+                if (ReferenceEquals(active, viewer))
+                {
+                    active = null;
+                }
+
+                return;
+            }
+
             EnsureWindowClass();
             active = viewer;
             hwnd = OpenWindow(title);
@@ -70,8 +92,7 @@ public static class DesktopWindow
             SetForegroundWindow(hwnd);
             SetFocus(hwnd);
             ApplyTitle(hwnd, title);
-            ready.Set();
-            viewer.ArmWait();
+            viewer.AskKeyframe();
             var closing = false;
             while (true)
             {

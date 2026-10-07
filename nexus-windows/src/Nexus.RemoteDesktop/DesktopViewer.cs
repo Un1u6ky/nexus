@@ -24,6 +24,8 @@ public sealed class DesktopViewer : IDisposable
     public event Action<string>? Status;
     public event Action? Picture;
     public bool Interrupted => interrupted;
+    public bool Accepted => accepted;
+    public bool Running => running;
 
     public bool HasRecentVideo(int milliseconds) => lastVideo != 0 && Environment.TickCount64 - Volatile.Read(ref lastVideo) < milliseconds;
 
@@ -46,8 +48,8 @@ public sealed class DesktopViewer : IDisposable
         naturalScroll = false;
         interrupted = false;
         lastVideo = 0;
-        nextHello = Environment.TickCount64;
         opened.Send(HelloPacket(), host);
+        nextHello = Environment.TickCount64 + 500;
     }
 
     public void Attach(IntPtr window) => picture.Attach(window);
@@ -103,6 +105,11 @@ public sealed class DesktopViewer : IDisposable
 
             var frame = ready[index];
             var last = index == ready.Count - 1;
+            if (!picture.HasWindow)
+            {
+                continue;
+            }
+
             if (frame.IsPicture)
             {
                 if (last && picture.ShowJpeg(frame.Payload))
@@ -225,6 +232,7 @@ public sealed class DesktopViewer : IDisposable
                 }
                 else
                 {
+                    running = false;
                     Status?.Invoke("The other computer declined the screen.");
                 }
 
@@ -286,6 +294,8 @@ public sealed class DesktopViewer : IDisposable
         var payload = localId is Guid id ? Encoding.UTF8.GetBytes(id.ToString("D")) : Array.Empty<byte>();
         return new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = payload };
     }
+
+    public void AskKeyframe() => RequestKeyframe();
 
     void RequestKeyframe() => Send(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe });
 

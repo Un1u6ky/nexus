@@ -14,9 +14,6 @@ public sealed class DesktopHost : IDisposable
     IPEndPoint? pending;
     Guid? pendingId;
     string pendingName = "A computer";
-    long lastFrameAt;
-    long quietSince;
-    long lastQuietLog;
     uint sessionId;
     uint frameId;
     uint lastMouse;
@@ -73,7 +70,6 @@ public sealed class DesktopHost : IDisposable
         }
 
         capture?.RequestKeyframe();
-        if (address is not null)
         {
             DesktopLog.Write($"accept {address} session {session}");
             socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session }, address);
@@ -163,34 +159,15 @@ public sealed class DesktopHost : IDisposable
             EncodedFrame? encoded;
             try
             {
-                encoded = capture?.Grab(sending);
-            }
-            catch (Exception error)
+            catch (Exception)
             {
-                DesktopLog.Write($"grab failed {error.GetType().Name}: {error.Message}");
                 continue;
             }
 
-            var now = Environment.TickCount64;
             if (encoded is null || capture is null || !running)
             {
-                if (sending && encoded is null)
-                {
-                    if (quietSince == 0)
-                    {
-                        quietSince = now;
-                    }
-                    else if (now - quietSince >= 400 && now - lastQuietLog >= 1000)
-                    {
-                        lastQuietLog = now;
-                        DesktopLog.Write($"quiet {now - quietSince}ms");
-                    }
-                }
-
                 continue;
             }
-
-            quietSince = 0;
             var gap = lastFrameAt == 0 ? 0 : now - lastFrameAt;
             lastFrameAt = now;
 
@@ -205,11 +182,6 @@ public sealed class DesktopHost : IDisposable
             if (address is null)
             {
                 continue;
-            }
-
-            DesktopLog.Write($"frame {id} {encoded.Width}x{encoded.Height} key={encoded.Keyframe} bytes={encoded.Payload.Length} gap={gap}ms");
-            var started = Environment.TickCount64;
-            var sent = 0;
             try
             {
                 var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -219,12 +191,10 @@ public sealed class DesktopHost : IDisposable
                 for (var index = 0; index < packets.Length && running; index++)
                 {
                     socket.Send(packets[index], address);
-                    sent++;
                 }
-
-                DesktopLog.Write($"sent {id} {sent}/{packets.Length} key={encoded.Keyframe} {Environment.TickCount64 - started}ms");
             }
-            catch (Exception error)
+            catch (Exception)
+            {
             {
                 DesktopLog.Write($"send failed {id} {sent} {error.GetType().Name}: {error.Message}");
             }
@@ -283,7 +253,6 @@ public sealed class DesktopHost : IDisposable
                 {
                     socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, remote);
                 }
-                else if (allowed.Known(pendingId, remote.Address))
                 {
                     DesktopLog.Write($"known {remote.Address} {pendingId}");
                     Allow();
@@ -293,7 +262,6 @@ public sealed class DesktopHost : IDisposable
                     Hello?.Invoke(name);
                 }
 
-                break;
             case DesktopPacketKind.RequestKeyframe:
                 DesktopLog.Write("viewer asked for a keyframe");
                 capture?.RequestKeyframe();
