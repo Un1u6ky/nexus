@@ -21,6 +21,7 @@ public sealed class PointerEngine : IDisposable
     Guid? target;
     bool enabled;
     volatile bool away;
+    bool exitedLeft;
     volatile bool receiving;
     int generation;
     bool cursorHidden;
@@ -202,7 +203,7 @@ public sealed class PointerEngine : IDisposable
 
                 if (receiving && now - lastRemote > 1000)
                 {
-                    ShowCursor();
+                    RevealCursor();
                     receiving = false;
                     ReleaseLocalButtons();
                 }
@@ -250,7 +251,7 @@ public sealed class PointerEngine : IDisposable
                 case PointerKind.Enter:
                 case PointerKind.Move:
                     receiving = true;
-                    HideCursor();
+                    RevealCursor();
                     InjectMove(screen.X + packet.X, screen.Y + packet.Y);
                     break;
                 case PointerKind.Button:
@@ -262,7 +263,7 @@ public sealed class PointerEngine : IDisposable
                     InjectScroll(packet.Scroll);
                     break;
                 case PointerKind.Leave:
-                    ShowCursor();
+                    RevealCursor();
                     receiving = false;
                     ReleaseLocalButtons();
                     break;
@@ -308,9 +309,12 @@ public sealed class PointerEngine : IDisposable
 
             var localX = point.X - screen.X;
             var localY = point.Y - screen.Y;
-            if (localY >= 0 && localY < screen.Height && localX >= screen.Width - 1 && dx > 0)
+            var onScreen = localY >= 0 && localY < screen.Height;
+            var leavingLeft = onScreen && localX <= 1 && dx < 0;
+            var leavingRight = onScreen && localX >= screen.Width - 1 && dx > 0;
+            if (leavingLeft || leavingRight)
             {
-                spot = new PointerSpot(false, Math.Max(screen.Width - 1, 0), Clamp(localY, 0, screen.Height - 1));
+                spot = new PointerSpot(false, leavingLeft ? 0 : Math.Max(screen.Width - 1, 0), Clamp(localY, 0, screen.Height - 1));
                 Drive(dx, dy, screen);
             }
             else
@@ -358,6 +362,7 @@ public sealed class PointerEngine : IDisposable
                 break;
             case PointerCross.Entered entered:
                 spot = entered.Spot;
+                exitedLeft = dx < 0;
                 away = true;
                 AwayChanged?.Invoke(true);
                 Send(new PointerPacket(PointerKind.Enter, identity, entered.Spot.X, entered.Spot.Y, 0, 0, 0, false, 0), chosen);
@@ -425,7 +430,7 @@ public sealed class PointerEngine : IDisposable
             AwayChanged?.Invoke(false);
         }
 
-        ShowCursor();
+        RevealCursor();
         receiving = false;
         ReleaseClip();
     }
@@ -505,7 +510,7 @@ public sealed class PointerEngine : IDisposable
 
     void Park(DesktopScreen screen)
     {
-        var x = screen.X + Math.Max(screen.Width - 1, 0);
+        var x = exitedLeft ? screen.X : screen.X + Math.Max(screen.Width - 1, 0);
         var y = screen.Y + Math.Max(screen.Height, 1) / 2;
         var rect = new Rect
         {
@@ -542,21 +547,7 @@ public sealed class PointerEngine : IDisposable
 
     static void ReleaseClip() => ClipCursor(IntPtr.Zero);
 
-    void HideCursor()
-    {
-        if (cursorHidden)
-        {
-            return;
-        }
-
-        for (var step = 0; step < 32 && ShowCursor(false) >= 0; step++)
-        {
-        }
-
-        cursorHidden = true;
-    }
-
-    void ShowCursor()
+    void RevealCursor()
     {
         if (!cursorHidden)
         {

@@ -35,6 +35,7 @@ public final class SharedPointerEngine {
     private var neighbors: [UUID: PointerNeighbor] = [:]
     private var heard: [UUID: TimeInterval] = [:]
     private var away = false
+    private var exitedLeft = false
     private var receiving = false
     private var spot = PointerSpot(remote: false, x: 0, y: 0)
     private var buttons: Set<UInt8> = []
@@ -179,7 +180,11 @@ public final class SharedPointerEngine {
             if away {
                 drive(dx: dx, dy: dy, screen: screen)
                 swallow = true
-            } else if event.location.y >= screen.minY, event.location.y < screen.minY + CGFloat(screen.height), event.location.x >= screen.maxX - 1, dx > 0 {
+            } else if Self.onScreen(event.location, screen), event.location.x <= screen.minX + 1, dx < 0 {
+                spot = PointerSpot(remote: false, x: 0, y: Self.clamp(Int(event.location.y - screen.minY), 0, screen.height - 1))
+                drive(dx: dx, dy: dy, screen: screen)
+                swallow = away
+            } else if Self.onScreen(event.location, screen), event.location.x >= screen.maxX - 1, dx > 0 {
                 spot = PointerSpot(remote: false, x: screen.width - 1, y: Self.clamp(Int(event.location.y - screen.minY), 0, screen.height - 1))
                 drive(dx: dx, dy: dy, screen: screen)
                 swallow = away
@@ -205,6 +210,7 @@ public final class SharedPointerEngine {
             spot = next
         case .entered(let next):
             spot = next
+            exitedLeft = dx < 0
             away = true
             onAway?(true)
             send(PointerPacket(kind: .enter, id: identity, x: next.x, y: next.y), to: target)
@@ -280,7 +286,7 @@ public final class SharedPointerEngine {
         switch packet.kind {
         case .enter, .move:
             receiving = true
-            hideCursor()
+            showCursor()
             injectMove(x: packet.x, y: packet.y, screen: screen)
         case .button:
             receiving = true
@@ -299,11 +305,15 @@ public final class SharedPointerEngine {
 
     private func injectMove(x: Int, y: Int, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
         let point = CGPoint(x: screen.minX + CGFloat(x), y: screen.minY + CGFloat(y))
-        guard let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return }
+        let source = CGEventSource(stateID: .hidSystemState)
+        source?.localEventsSuppressionInterval = 0
+        guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
+            warp(point)
+            return
+        }
         event.setIntegerValueField(.eventSourceUserData, value: mark)
         event.post(tap: .cghidEventTap)
-        CGWarpMouseCursorPosition(point)
-        CGAssociateMouseAndMouseCursorPosition(1)
+        warp(point)
     }
 
     private func injectButton(_ packet: PointerPacket, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
@@ -345,19 +355,20 @@ public final class SharedPointerEngine {
 
     private func park(_ screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
         let mid = screen.minY + CGFloat(screen.height / 2)
-        CGWarpMouseCursorPosition(CGPoint(x: screen.maxX - 1, y: mid))
-        CGAssociateMouseAndMouseCursorPosition(1)
+        let x = exitedLeft ? screen.minX : screen.maxX - 1
+        warp(CGPoint(x: x, y: mid))
     }
 
     private func place(_ spot: PointerSpot, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
-        CGWarpMouseCursorPosition(CGPoint(x: screen.minX + CGFloat(spot.x), y: screen.minY + CGFloat(spot.y)))
-        CGAssociateMouseAndMouseCursorPosition(1)
+        warp(CGPoint(x: screen.minX + CGFloat(spot.x), y: screen.minY + CGFloat(spot.y)))
     }
 
-    private func hideCursor() {
-        guard !cursorHidden else { return }
-        CGDisplayHideCursor(CGMainDisplayID())
-        cursorHidden = true
+    private func warp(_ point: CGPoint) {
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(1)
+        let display = CGMainDisplayID()
+        CGDisplayHideCursor(display)
+        CGDisplayShowCursor(display)
     }
 
     private func showCursor() {
@@ -516,6 +527,10 @@ public final class SharedPointerEngine {
     private static func promptAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    private static func onScreen(_ point: CGPoint, _ screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) -> Bool {
+        point.y >= screen.minY && point.y < screen.minY + CGFloat(screen.height)
     }
 
     private static func screen() -> (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat) {

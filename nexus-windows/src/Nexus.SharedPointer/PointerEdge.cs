@@ -37,6 +37,14 @@ public static class PointerEdge
                     Middle(remoteHeight)));
             }
 
+            if (nextX < 0)
+            {
+                return new PointerCross.Entered(new PointerSpot(
+                    true,
+                    Clamp(remoteWidth + nextX, 0, remoteWidth - 1),
+                    Middle(remoteHeight)));
+            }
+
             return new PointerCross.Local(new PointerSpot(false, Clamp(nextX, 0, localWidth - 1), nextY));
         }
 
@@ -46,7 +54,15 @@ public static class PointerEdge
         {
             return new PointerCross.Returned(new PointerSpot(
                 false,
-                Clamp(localWidth - 1 + remoteX, 0, localWidth - 1),
+                Clamp(localWidth + remoteX, 0, localWidth - 1),
+                Middle(localHeight)));
+        }
+
+        if (remoteX >= remoteWidth)
+        {
+            return new PointerCross.Returned(new PointerSpot(
+                false,
+                Clamp(remoteX - remoteWidth, 0, localWidth - 1),
                 Middle(localHeight)));
         }
 

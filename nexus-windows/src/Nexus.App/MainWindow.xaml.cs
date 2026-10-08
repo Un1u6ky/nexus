@@ -844,13 +844,13 @@ public sealed partial class MainWindow : Window
         if (peer is null)
         {
             PointerHint.Text = pointerPeers.Count == 0
-                ? "Pair a computer in File transfer. The pointer can then leave the right edge of this screen."
+                ? "Pair a computer in File transfer. The pointer can then leave either side of this screen."
                 : "Select the computer that sits to the right of this screen.";
             return;
         }
 
         PointerHint.Text = pointerSeen.Contains(peer.Id)
-            ? $"Move the pointer off the right edge. It continues on {peer.Name}. Come back through the left edge of that screen."
+            ? $"Move the pointer off the left or right edge. It appears on the opposite side of {peer.Name}. Come back through the far edge of that screen."
             : $"{peer.Name} has shared pointer turned off.";
     }
 

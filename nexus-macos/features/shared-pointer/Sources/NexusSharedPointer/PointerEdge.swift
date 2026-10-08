@@ -44,6 +44,14 @@ public enum PointerEdge {
                 )
                 return .entered(landed)
             }
+            if nextX < 0 {
+                let landed = PointerSpot(
+                    remote: true,
+                    x: clamp(remoteWidth + nextX, 0, remoteWidth - 1),
+                    y: middle(remoteHeight)
+                )
+                return .entered(landed)
+            }
             return .local(PointerSpot(remote: false, x: clamp(nextX, 0, localWidth - 1), y: nextY))
         }
         let nextY = clamp(spot.y + dy, 0, remoteHeight - 1)
@@ -51,7 +59,15 @@ public enum PointerEdge {
         if nextX < 0 {
             let landed = PointerSpot(
                 remote: false,
-                x: clamp(localWidth - 1 + nextX, 0, localWidth - 1),
+                x: clamp(localWidth + nextX, 0, localWidth - 1),
+                y: middle(localHeight)
+            )
+            return .returned(landed)
+        }
+        if nextX >= remoteWidth {
+            let landed = PointerSpot(
+                remote: false,
+                x: clamp(nextX - remoteWidth, 0, localWidth - 1),
                 y: middle(localHeight)
             )
             return .returned(landed)

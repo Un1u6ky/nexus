@@ -48,12 +48,12 @@ struct SharedPointerView: View {
                     Text("Shared pointer is off. The pointer stays on this Mac.")
                         .foregroundStyle(.secondary)
                 } else if peers.isEmpty {
-                    Text("Pair a computer in File transfer. The pointer can then leave the right edge of this screen.")
+                    Text("Pair a computer in File transfer. The pointer can then leave either side of this screen.")
                         .foregroundStyle(.secondary)
                 } else if let peer = peers.first(where: { $0.deviceId == model.pointerTarget }) ?? (peers.count == 1 ? peers.first : nil) {
                     let seen = model.pointerNeighbors.contains { $0.id == peer.deviceId }
                     Text(seen
-                        ? "Move the pointer off the right edge. It continues on \(peer.deviceName). Come back through the left edge of that screen."
+                        ? "Move the pointer off the left or right edge. It appears on the opposite side of \(peer.deviceName). Come back through the far edge of that screen."
                         : "\(peer.deviceName) has shared pointer turned off.")
                         .foregroundStyle(.secondary)
                     if model.pointerAway {

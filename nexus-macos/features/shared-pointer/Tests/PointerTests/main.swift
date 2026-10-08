@@ -15,8 +15,14 @@ check(entered == .entered(PointerSpot(remote: true, x: 0, y: 20)), "the pointer 
 let jumped = PointerEdge.step(local, dx: 5, dy: 0, localWidth: 100, localHeight: 50, remoteWidth: 80, remoteHeight: 40)
 check(jumped == .entered(PointerSpot(remote: true, x: 4, y: 20)), "a fast move keeps the distance past the edge")
 
+let fromLeft = PointerEdge.step(PointerSpot(remote: false, x: 0, y: 10), dx: -1, dy: 0, localWidth: 100, localHeight: 50, remoteWidth: 80, remoteHeight: 40)
+check(fromLeft == .entered(PointerSpot(remote: true, x: 79, y: 20)), "moving off the left edge appears on the right of the other screen")
+
 let back = PointerEdge.step(PointerSpot(remote: true, x: 0, y: 10), dx: -1, dy: 0, localWidth: 100, localHeight: 50, remoteWidth: 80, remoteHeight: 40)
-check(back == .returned(PointerSpot(remote: false, x: 98, y: 25)), "the left edge of the other screen comes home at the middle")
+check(back == .returned(PointerSpot(remote: false, x: 99, y: 25)), "the left edge of the other screen comes home on the right")
+
+let backFromRight = PointerEdge.step(PointerSpot(remote: true, x: 79, y: 10), dx: 1, dy: 0, localWidth: 100, localHeight: 50, remoteWidth: 80, remoteHeight: 40)
+check(backFromRight == .returned(PointerSpot(remote: false, x: 0, y: 25)), "the right edge of the other screen comes home on the left")
 
 let held = PointerEdge.step(PointerSpot(remote: true, x: 10, y: 10), dx: 3, dy: -100, localWidth: 100, localHeight: 50, remoteWidth: 80, remoteHeight: 40)
 check(held == .remote(PointerSpot(remote: true, x: 13, y: 0)), "the pointer stays on the other screen until it crosses back")
