@@ -69,8 +69,12 @@ struct ContentView: View {
                 withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = true }
             } label: {
                 Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 24, weight: .semibold))
+                    .frame(width: 36, height: 32)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
             .accessibilityLabel("Menu")
             Text("Nexus")
                 .font(.headline)
