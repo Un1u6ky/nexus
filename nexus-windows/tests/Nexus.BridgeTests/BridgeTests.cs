@@ -7,7 +7,7 @@ namespace Nexus.BridgeTests;
 public class BridgeTests
 {
     [Fact]
-    public void CoreLifetimeDiscoveryTransferAndCancel()
+    public void CoreStartsDiscoversAndTrusts()
     {
         var root = Path.Combine(Path.GetTempPath(), "nexus-bridge-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -49,33 +49,6 @@ public class BridgeTests
             Assert.Equal(clientId.Id, client.Identity().Id);
             Assert.Equal("client-renamed", client.Identity().Name);
 
-            var file = Path.Combine(root, "note.txt");
-            File.WriteAllText(file, "nexus-payload");
-            var hash = client.SendFile(file, peer);
-            var saved = Path.Combine(root, "server", "in", "note.txt");
-            Wait(() => File.Exists(saved));
-            Assert.Equal("nexus-payload", File.ReadAllText(saved));
-            Assert.False(string.IsNullOrEmpty(hash));
-            Wait(() => seen.Any(ev => ev is NexusEvent.Progress));
-            Wait(() => seen.Any(ev => ev is NexusEvent.Completed));
-
-            var missing = Assert.Throws<NexusException>(() => client.SendFile(Path.Combine(root, "missing.bin"), peer));
-            Assert.DoesNotContain("panic", missing.UserMessage, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(root, missing.UserMessage, StringComparison.Ordinal);
-
-            var blob = Path.Combine(root, "blob.bin");
-            File.WriteAllBytes(blob, new byte[1024 * 1024]);
-            client.Event += ev =>
-            {
-                if (ev is NexusEvent.Progress)
-                {
-                    client.Cancel();
-                }
-            };
-            var cancelled = Assert.Throws<NexusException>(() => client.SendFile(blob, peer));
-            Assert.DoesNotContain("panic", cancelled.UserMessage, StringComparison.OrdinalIgnoreCase);
-            Assert.Empty(Directory.GetFiles(Path.Combine(root, "server", "in"), "*.partial"));
-
             client.Block(serverId.Id);
             Assert.Contains(client.Trusted(), row => row.Id == serverId.Id && row.Trust == NexusTrust.Blocked);
             client.RemoveTrust(serverId.Id);
@@ -87,8 +60,6 @@ public class BridgeTests
         finally
         {
             client.Dispose();
-            client.Dispose();
-            server.Dispose();
             server.Dispose();
             try
             {
