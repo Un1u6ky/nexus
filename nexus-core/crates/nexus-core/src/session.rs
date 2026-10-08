@@ -14,7 +14,7 @@ use nexus_protocol::{
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
 use nexus_transfer::{
-    bundle_hash, collect_tree, hash_file, partial_path, sanitize_relative, unique_path, ChunkWriter, CHUNK, MAX_FILES,
+    bundle_hash, collect_tree, hash_file, sanitize_relative, unique_path, ChunkWriter, CHUNK, MAX_FILES,
 };
 use nexus_transport::{read_frame, TlsLink, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
 use tokio::sync::{mpsc, oneshot};
@@ -150,7 +150,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
                     }
                     Err(err) => {
                         let text = err.to_string();
-                        if text != "timeout" && !text.contains("connection closed") {
+                        if !quiet_disconnect(&text) {
                             (shared.emit)(NexusEvent::Error { message: text });
                         }
                         break;
@@ -161,6 +161,19 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     }
     drop_link(&shared, peer.info.device_id, &cmd_tx);
     release(&shared, peer.info.device_id);
+}
+
+fn quiet_disconnect(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower == "timeout"
+        || lower.contains("connection closed")
+        || lower.contains("close_notify")
+        || lower.contains("unexpected eof")
+        || lower.contains("connection reset")
+        || lower.contains("forcibly closed")
+        || lower.contains("broken pipe")
+        || lower.contains("os error 10054")
+        || lower.contains("os error 10053")
 }
 
 fn drop_link(shared: &Shared, id: Uuid, ours: &mpsc::UnboundedSender<Command>) {
@@ -790,14 +803,18 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
     let mut partials: Vec<Option<PathBuf>> = Vec::with_capacity(metas.len());
     let mut writers: Vec<Option<ChunkWriter>> = Vec::with_capacity(metas.len());
     let mut sealed: Vec<Option<String>> = Vec::with_capacity(metas.len());
+    let mut published: Vec<PathBuf> = Vec::new();
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
     for meta in &metas {
         if meta.mime_type == "inode/directory" {
+            let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+            ensure_dir(&dest, &mut created_dirs)?;
             writers.push(None);
             partials.push(None);
             sealed.push(None);
             continue;
         }
-        partials.push(Some(partial_path(&save_dir, request.transfer_id, meta.file_index)));
+        partials.push(Some(staging_file(&save_dir, &meta.filename, request.transfer_id, meta.file_index, &mut created_dirs)?));
         writers.push(None);
         sealed.push(None);
     }
@@ -851,6 +868,8 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
                             .ok_or_else(|| NexusError::Protocol("missing file".into()))?
                             .finish(&metas[index].sha256)
                             .map_err(|_| NexusError::HashMismatch)?;
+                        let partial = partials[index].take().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                        published.push(publish_file(&save_dir, &metas[index].filename, &partial, &mut created_dirs)?);
                         sealed[index] = Some(hex);
                     }
                     let (speed_bps, eta_ms) = pace_of(pace, done, request.total_bytes);
@@ -887,13 +906,9 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
                                 .finish(&meta.sha256)
                                 .map_err(|_| NexusError::HashMismatch)?
                         };
-                        let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
-                        if let Some(parent) = dest.parent() {
-                            fs::create_dir_all(parent).map_err(|e| NexusError::Io(e.to_string()))?;
+                        if let Some(partial) = partials[index].take() {
+                            published.push(publish_file(&save_dir, &meta.filename, &partial, &mut created_dirs)?);
                         }
-                        let dest = unique_path(dest);
-                        let partial = partials[index].as_ref().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
-                        fs::rename(partial, &dest).map_err(|e| NexusError::Io(e.to_string()))?;
                         seals.push(hex);
                     }
                     let hex = bundle_hash(&seals);
@@ -936,6 +951,12 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
         for path in partials.iter().flatten() {
             let _ = fs::remove_file(path);
         }
+        for path in &published {
+            let _ = fs::remove_file(path);
+        }
+        for dir in created_dirs.iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
         if let Err(err) = &outcome {
             if !matches!(err, NexusError::Cancelled) {
                 (shared.emit)(NexusEvent::TransferFailed {
@@ -977,6 +998,39 @@ async fn recv_handshake(link: &mut TlsLink) -> Result<ProtocolMessage, NexusErro
     }
 }
 
+fn ensure_dir(path: &Path, created: &mut Vec<PathBuf>) -> Result<(), NexusError> {
+    if path.as_os_str().is_empty() || path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        if parent != path {
+            ensure_dir(parent, created)?;
+        }
+    }
+    if !path.exists() {
+        fs::create_dir(path).map_err(|e| NexusError::Io(e.to_string()))?;
+        created.push(path.to_path_buf());
+    }
+    Ok(())
+}
+
+fn staging_file(save_dir: &Path, filename: &str, transfer_id: Uuid, index: u32, created: &mut Vec<PathBuf>) -> Result<PathBuf, NexusError> {
+    let dest = sanitize_relative(filename, save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+    let parent = dest.parent().map(Path::to_path_buf).unwrap_or_else(|| save_dir.to_path_buf());
+    ensure_dir(&parent, created)?;
+    Ok(parent.join(format!(".{transfer_id}.{index}.nexuspart")))
+}
+
+fn publish_file(save_dir: &Path, filename: &str, partial: &Path, created: &mut Vec<PathBuf>) -> Result<PathBuf, NexusError> {
+    let dest = sanitize_relative(filename, save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+    if let Some(parent) = dest.parent() {
+        ensure_dir(parent, created)?;
+    }
+    let dest = unique_path(dest);
+    fs::rename(partial, &dest).map_err(|e| NexusError::Io(e.to_string()))?;
+    Ok(dest)
+}
+
 fn pace_of(started: std::time::Instant, done: u64, total: u64) -> (u64, i64) {
     let elapsed = started.elapsed().as_secs_f64();
     if elapsed < 0.05 || done == 0 {
@@ -1004,4 +1058,16 @@ fn decode_array<const N: usize>(text: &str) -> Result<[u8; N], NexusError> {
 fn decode_hex32(text: &str) -> Result<[u8; 32], NexusError> {
     let bytes = hex::decode(text).map_err(|e| NexusError::Protocol(e.to_string()))?;
     bytes.try_into().map_err(|_| NexusError::Protocol("bad fingerprint".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quiet_disconnect;
+
+    #[test]
+    fn hangup_after_a_finished_transfer_is_not_a_failure() {
+        assert!(quiet_disconnect("peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof"));
+        assert!(quiet_disconnect("connection closed"));
+        assert!(!quiet_disconnect("protocol: expected complete"));
+    }
 }

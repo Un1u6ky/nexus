@@ -1042,6 +1042,29 @@ mod tests {
     }
 
     #[test]
+    fn cancel_removes_the_received_folder() {
+        let server = temp_node("recv-folder-stop", true);
+        let port = server.start().unwrap();
+        let client = temp_node("send-folder-stop", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let root = client.inner.config.data_dir.join("Album");
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("a.txt"), b"photo").unwrap();
+        std::fs::write(root.join("nested").join("b.txt"), vec![1u8; 256 * 1024]).unwrap();
+        let flag = Arc::clone(&client.inner.cancel);
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if matches!(event, NexusEvent::TransferProgress { .. }) {
+                flag.store(true, Ordering::Relaxed);
+            }
+        })));
+        let err = client.send_file(id, &root).unwrap_err();
+        assert_eq!(err, NexusError::Cancelled);
+        assert!(!server.inner.config.save_dir.join("Album").exists());
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
     fn receiver_cancel_stops_the_transfer() {
         let server = temp_node("recv-cancel", true);
         let port = server.start().unwrap();

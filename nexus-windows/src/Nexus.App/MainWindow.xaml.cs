@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -77,6 +79,7 @@ public sealed partial class MainWindow : Window
         ClipboardList.ItemsSource = clipboardPeers;
         LoadClipboardSwitch();
         windowReady = true;
+        clipboard.SetWatching(ClipboardEnabled.IsOn);
         clipboard.LocalCopy += SendLocalClipboard;
         model.ClipboardArrived += text =>
         {
@@ -215,7 +218,7 @@ public sealed partial class MainWindow : Window
         {
             if (!progressRows.TryGetValue(transfer.Id, out var row))
             {
-                row = ProgressRow.Create(transfer.Id, CancelOne);
+                row = ProgressRow.Create(transfer.Id, CancelOne, DismissOne);
                 progressRows[transfer.Id] = row;
                 ProgressPanel.Children.Add(row.Panel);
             }
@@ -225,7 +228,9 @@ public sealed partial class MainWindow : Window
             row.Bytes.Text = $"{ByteFormat.Format(transfer.BytesDone)} / {ByteFormat.Format(transfer.BytesTotal)}";
             row.Speed.Text = $"Speed: {ByteFormat.FormatSpeed(transfer.SpeedBytesPerSecond)}    ETA: {ByteFormat.FormatEta(transfer.EtaSeconds)}";
             row.Status.Text = transfer.StatusText;
-            row.Cancel.Visibility = transfer.Phase.IsTerminal() ? Visibility.Collapsed : Visibility.Visible;
+            var finished = transfer.Phase.IsTerminal();
+            row.Cancel.Visibility = finished ? Visibility.Collapsed : Visibility.Visible;
+            row.Dismiss.Visibility = finished ? Visibility.Visible : Visibility.Collapsed;
         }
 
         var showProgress = mode == "files" && section == "nearby" && model.Transfers.Count > 0;
@@ -241,18 +246,27 @@ public sealed partial class MainWindow : Window
         public required TextBlock Speed { get; init; }
         public required TextBlock Status { get; init; }
         public required Button Cancel { get; init; }
+        public required Button Dismiss { get; init; }
 
-        public static ProgressRow Create(Guid id, RoutedEventHandler cancel)
+        public static ProgressRow Create(Guid id, RoutedEventHandler cancel, RoutedEventHandler dismiss)
         {
-            var name = new TextBlock();
+            var name = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords };
             var bar = new ProgressBar { Maximum = 100 };
             var bytes = new TextBlock();
             var speed = new TextBlock();
             var status = new TextBlock();
             var button = new Button { Content = "Cancel", Tag = id };
             button.Click += cancel;
+            var close = new Button { Content = "\u00D7", Tag = id, Visibility = Visibility.Collapsed, Padding = new Thickness(10, 2, 10, 2) };
+            close.Click += dismiss;
+            var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.Children.Add(name);
+            Grid.SetColumn(close, 1);
+            header.Children.Add(close);
             var panel = new StackPanel { Spacing = 4 };
-            panel.Children.Add(name);
+            panel.Children.Add(header);
             panel.Children.Add(bar);
             panel.Children.Add(bytes);
             panel.Children.Add(speed);
@@ -267,6 +281,7 @@ public sealed partial class MainWindow : Window
                 Speed = speed,
                 Status = status,
                 Cancel = button,
+                Dismiss = close,
             };
         }
     }
@@ -428,16 +443,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void ChooseFolder(object sender, RoutedEventArgs e)
+    private async void PasteFiles(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        var picker = new FolderPicker();
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null)
+        if (Root.XamlRoot is not null && FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox)
         {
-            model.SaveDirectory = folder.Path;
+            return;
         }
+
+        if (mode != "files" || model.Selected is not { CanSendFiles: true })
+        {
+            return;
+        }
+
+        var paths = CopiedFiles();
+        if (paths.Length == 0)
+        {
+            return;
+        }
+
+        args.Handled = true;
+        await model.SendAsync(paths);
     }
 
     private void CancelOne(object sender, RoutedEventArgs e)
@@ -445,6 +470,14 @@ public sealed partial class MainWindow : Window
         if (sender is Button { Tag: Guid id })
         {
             model.CancelTransfer(id);
+        }
+    }
+
+    private void DismissOne(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid id })
+        {
+            model.DismissTransfer(id);
         }
     }
 
@@ -686,7 +719,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var targets = clipboardPeers.Select(peer => peer.Id).ToArray();
+        model.Refresh();
+        var targets = model.Devices.Where(device => device.Trust == TrustState.Trusted).Select(device => device.DeviceId).ToArray();
         if (targets.Length == 0)
         {
             return;
@@ -749,7 +783,7 @@ public sealed partial class MainWindow : Window
             ClipboardPeerName.Text = clipboardPeers.Count == 1 ? clipboardPeers[0].Name : "Trusted computers";
         }
 
-        clipboard.SetWatching(clipboardOn && ready);
+        clipboard.SetWatching(clipboardOn);
     }
 
     private void FrameRateChanged(object sender, SelectionChangedEventArgs e)
@@ -923,4 +957,49 @@ public sealed partial class MainWindow : Window
             """;
         return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
     }
+
+    static string[] CopiedFiles()
+    {
+        if (!OpenClipboard(IntPtr.Zero))
+        {
+            return Array.Empty<string>();
+        }
+
+        try
+        {
+            var drop = GetClipboardData(15);
+            if (drop == IntPtr.Zero)
+            {
+                return Array.Empty<string>();
+            }
+
+            var count = DragQueryFile(drop, 0xFFFFFFFF, null, 0);
+            var paths = new string[count];
+            for (uint index = 0; index < count; index++)
+            {
+                var length = (int)DragQueryFile(drop, index, null, 0);
+                var buffer = new StringBuilder(length + 1);
+                DragQueryFile(drop, index, buffer, buffer.Capacity);
+                paths[index] = buffer.ToString();
+            }
+
+            return paths.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool OpenClipboard(IntPtr owner);
+
+    [DllImport("user32.dll")]
+    static extern bool CloseClipboard();
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetClipboardData(uint format);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder? path, int capacity);
 }

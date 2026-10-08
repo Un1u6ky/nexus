@@ -261,6 +261,12 @@ public sealed class SessionModel : IDisposable
         client?.Cancel();
     }
 
+    public void DismissTransfer(Guid id)
+    {
+        transfers.Remove(id);
+        Changed?.Invoke();
+    }
+
     public void CancelTransfer(Guid id)
     {
         cancelRequested.Add(id);
