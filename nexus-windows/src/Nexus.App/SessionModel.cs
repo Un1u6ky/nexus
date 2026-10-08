@@ -624,6 +624,7 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.Clipboard clipboard when clipboard.Text.Length > 0:
                 dispatcher.TryEnqueue(() => ClipboardArrived?.Invoke(clipboard.Text));
+                break;
             case NexusEvent.ClipboardImage image when image.Path.Length > 0:
                 dispatcher.TryEnqueue(() => ClipboardImageArrived?.Invoke(image.Path));
                 break;

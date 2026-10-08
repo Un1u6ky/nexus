@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI.Windowing;
@@ -27,6 +28,7 @@ public sealed partial class MainWindow : Window
     private readonly DesktopController desktop = new();
     private readonly ClipboardBoard clipboard = new();
     private readonly ObservableCollection<ClipboardPeer> clipboardPeers = new();
+    private readonly ObservableCollection<ClipboardEntry> clipboardHistory = new();
     private readonly NexusTray? tray;
     private bool exitRequested;
     private int shownLogLines;
@@ -78,6 +80,7 @@ public sealed partial class MainWindow : Window
         DesktopList.ItemTemplate = DesktopTemplate();
         DesktopList.ItemsSource = desktopPeers;
         ClipboardList.ItemsSource = clipboardPeers;
+        ClipboardHistory.ItemsSource = clipboardHistory;
         LoadClipboardSwitch();
         windowReady = true;
         clipboard.SetWatching(ClipboardEnabled.IsOn);
@@ -116,7 +119,11 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            DispatcherQueue.TryEnqueue(() => PlaceIncomingPhoto(png));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                ShowPhoto(png);
+                clipboard.ReceiveImage(png);
+            });
         };
         Activated += StartOnce;
     }
@@ -746,6 +753,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        ShowClipboardText(text);
         model.Refresh();
         var targets = model.Devices.Where(device => device.Trust == TrustState.Trusted).Select(device => device.DeviceId).ToArray();
         if (targets.Length == 0)
@@ -753,7 +761,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ShowClipboardText(text);
         Task.Run(() =>
         {
             foreach (var device in targets)
@@ -783,6 +790,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        ShowPhoto(png);
         model.Refresh();
         var targets = model.Devices.Where(device => device.Trust == TrustState.Trusted).Select(device => device.DeviceId).ToArray();
         if (targets.Length == 0)
@@ -790,7 +798,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ShowPhoto(png);
         Task.Run(() =>
         {
             foreach (var device in targets)
@@ -808,59 +815,109 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void PlaceIncomingPhoto(byte[] png)
-    {
-        ShowPhoto(png);
-        try
-        {
-            clipboard.NoteClipboardWrite(() => PutBitmap(png));
-        }
-        catch (Exception)
-        {
-            clipboard.ReceiveImage(png);
-        }
-    }
-
     private void ShowClipboardText(string text)
     {
-        ClipboardPhoto.Visibility = Visibility.Collapsed;
-        ClipboardBody.Text = text;
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        if (clipboardHistory.Count > 0 && clipboardHistory[0].Png is null && clipboardHistory[0].Text == text)
+        {
+            return;
+        }
+
+        InsertClipboardEntry(new ClipboardEntry(text, null));
     }
 
-    private async void ShowPhoto(byte[] png)
+    private void ShowPhoto(byte[] png)
     {
-        ClipboardBody.Text = "Photo";
+        if (png.Length == 0)
+        {
+            return;
+        }
+
+        var latest = clipboardHistory.Count > 0 ? clipboardHistory[0].Png : null;
+        if (latest is not null && latest.Length == png.Length && latest.AsSpan().SequenceEqual(png))
+        {
+            return;
+        }
+
+        var entry = new ClipboardEntry(null, png);
+        InsertClipboardEntry(entry);
+        LoadClipboardPhoto(entry, png);
+    }
+
+    private void InsertClipboardEntry(ClipboardEntry entry)
+    {
+        clipboardHistory.Insert(0, entry);
+        while (clipboardHistory.Count > 30)
+        {
+            clipboardHistory.RemoveAt(clipboardHistory.Count - 1);
+        }
+
+        ShowClipboardPanel();
+    }
+
+    private async void LoadClipboardPhoto(ClipboardEntry entry, byte[] png)
+    {
         try
         {
             using var stream = new InMemoryRandomAccessStream();
-            var writer = new DataWriter(stream);
+            using var writer = new DataWriter(stream);
             writer.WriteBytes(png);
             await writer.StoreAsync();
             writer.DetachStream();
             stream.Seek(0);
-            var image = new BitmapImage();
+            var image = new BitmapImage { DecodePixelHeight = 120 };
             await image.SetSourceAsync(stream);
-            ClipboardPhoto.Source = image;
-            ClipboardPhoto.Visibility = Visibility.Visible;
+            if (clipboardHistory.Contains(entry))
+            {
+                entry.Photo = image;
+            }
         }
         catch (Exception)
         {
-            ClipboardPhoto.Visibility = Visibility.Collapsed;
         }
     }
 
-    private static void PutBitmap(byte[] png)
+    private void CopyClipboardEntry(object sender, RoutedEventArgs e)
     {
-        var stream = new InMemoryRandomAccessStream();
-        var writer = new DataWriter(stream);
-        writer.WriteBytes(png);
-        writer.StoreAsync().GetAwaiter().GetResult();
-        writer.DetachStream();
-        stream.Seek(0);
-        var package = new DataPackage();
-        package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
-        Clipboard.SetContent(package);
-        Clipboard.Flush();
+        if (sender is not Button { Tag: string id })
+        {
+            return;
+        }
+
+        var index = -1;
+        for (var item = 0; item < clipboardHistory.Count; item++)
+        {
+            if (clipboardHistory[item].Id == id)
+            {
+                index = item;
+                break;
+            }
+        }
+
+        if (index < 0)
+        {
+            return;
+        }
+
+        var entry = clipboardHistory[index];
+        if (index != 0)
+        {
+            clipboardHistory.RemoveAt(index);
+            clipboardHistory.Insert(0, entry);
+        }
+
+        if (entry.Png is { Length: > 0 })
+        {
+            clipboard.ReceiveImage(entry.Png);
+        }
+        else if (!string.IsNullOrEmpty(entry.Text))
+        {
+            clipboard.Receive(entry.Text);
+        }
     }
 
     private static void TryDelete(string path)
@@ -902,18 +959,28 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        ShowClipboardPanel();
+        clipboard.SetWatching(ClipboardEnabled.IsOn);
+    }
+
+    private void ShowClipboardPanel()
+    {
         var clipboardOn = ClipboardEnabled.IsOn;
         var ready = clipboardPeers.Count > 0;
+        var hasHistory = clipboardHistory.Count > 0;
         ClipboardOffNote.Visibility = clipboardOn ? Visibility.Collapsed : Visibility.Visible;
         ClipboardHint.Visibility = clipboardOn ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardEmpty.Visibility = mode == "clipboard" && !ready ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardPeerPanel.Visibility = mode == "clipboard" && ready ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardHistoryNote.Visibility = hasHistory ? Visibility.Collapsed : Visibility.Visible;
+        ClipboardEmpty.Visibility = mode == "clipboard" && !ready && !hasHistory ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardPeerPanel.Visibility = mode == "clipboard" && (ready || hasHistory) ? Visibility.Visible : Visibility.Collapsed;
         if (ready)
         {
             ClipboardPeerName.Text = clipboardPeers.Count == 1 ? clipboardPeers[0].Name : "Trusted computers";
         }
-
-        clipboard.SetWatching(clipboardOn);
+        else if (hasHistory)
+        {
+            ClipboardPeerName.Text = "Clipboard";
+        }
     }
 
     private void FrameRateChanged(object sender, SelectionChangedEventArgs e)
@@ -1132,4 +1199,39 @@ public sealed partial class MainWindow : Window
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder? path, int capacity);
+}
+
+public sealed class ClipboardEntry : INotifyPropertyChanged
+{
+    public ClipboardEntry(string? text, byte[]? png)
+    {
+        Text = text;
+        Png = png;
+        Preview = text ?? "Photo";
+    }
+
+    public string Id { get; } = Guid.NewGuid().ToString("N");
+
+    public string? Text { get; }
+
+    public byte[]? Png { get; }
+
+    public string Preview { get; }
+
+    public Visibility PhotoVisibility => photo is null ? Visibility.Collapsed : Visibility.Visible;
+
+    BitmapImage? photo;
+
+    public BitmapImage? Photo
+    {
+        get => photo;
+        set
+        {
+            photo = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Photo)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PhotoVisibility)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }

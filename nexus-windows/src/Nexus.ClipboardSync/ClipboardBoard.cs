@@ -88,7 +88,18 @@ public sealed class ClipboardBoard : IDisposable
         lock (gate)
         {
             suppressImage = png;
+        }
+
+        try
+        {
             WriteImage(png);
+        }
+        catch (Exception)
+        {
+        }
+
+        lock (gate)
+        {
             sequence = GetClipboardSequenceNumber();
         }
     }
@@ -115,6 +126,17 @@ public sealed class ClipboardBoard : IDisposable
     }
 
     void Poll()
+    {
+        try
+        {
+            PollOnce();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    void PollOnce()
     {
         string? copy = null;
         byte[]? image = null;
@@ -402,8 +424,14 @@ public sealed class ClipboardBoard : IDisposable
             return null;
         }
 
+        if (width > int.MaxValue / 4)
+        {
+            return null;
+        }
+
         var stride = width * 4;
-        if (dib.Length < header + stride * rows)
+        var pixels = (long)header + (long)stride * rows;
+        if (pixels < 0 || pixels > dib.Length)
         {
             return null;
         }
@@ -449,6 +477,11 @@ public sealed class ClipboardBoard : IDisposable
 
     static void WriteInt(byte[] bytes, int offset, int value)
     {
+        WriteUInt(bytes, offset, (uint)value);
+    }
+
+    static void WriteUInt(byte[] bytes, int offset, uint value)
+    {
         bytes[offset] = (byte)(value >> 24);
         bytes[offset + 1] = (byte)(value >> 16);
         bytes[offset + 2] = (byte)(value >> 8);
@@ -464,7 +497,7 @@ public sealed class ClipboardBoard : IDisposable
         stream.Write(kind);
         stream.Write(data);
         var crc = new byte[4];
-        WriteInt(crc, 0, (int)Crc(kind, data));
+        WriteUInt(crc, 0, Crc(kind, data));
         stream.Write(crc);
     }
 
