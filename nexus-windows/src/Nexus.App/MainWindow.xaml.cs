@@ -851,7 +851,7 @@ public sealed partial class MainWindow : Window
     private void InsertClipboardEntry(ClipboardEntry entry)
     {
         clipboardHistory.Insert(0, entry);
-        while (clipboardHistory.Count > 30)
+        while (clipboardHistory.Count > 10)
         {
             clipboardHistory.RemoveAt(clipboardHistory.Count - 1);
         }

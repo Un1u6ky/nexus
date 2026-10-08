@@ -304,7 +304,7 @@ final class AppModel: ObservableObject {
     }
 
     private static func trimmed(_ items: [ClipboardHistoryItem]) -> [ClipboardHistoryItem] {
-        items.count > 30 ? Array(items.prefix(30)) : items
+        items.count > 10 ? Array(items.prefix(10)) : items
     }
 
     private static func thumbnail(_ data: Data) -> NSImage? {
