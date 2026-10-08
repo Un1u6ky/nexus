@@ -12,6 +12,7 @@ public sealed class PointerEngine : IDisposable
     readonly object inputGate = new();
     readonly Dictionary<Guid, PointerNeighbor> neighbors = new();
     readonly Dictionary<Guid, long> heard = new();
+    readonly Dictionary<Guid, string> hosts = new();
     readonly HashSet<Guid> trusted = new();
     readonly HashSet<byte> buttons = new();
     readonly HashSet<byte> pressed = new();
@@ -98,6 +99,21 @@ public sealed class PointerEngine : IDisposable
             neighbors.Clear();
             heard.Clear();
             Publish();
+        }
+    }
+
+    public void SetHosts(IEnumerable<(Guid Id, string Host)> found)
+    {
+        lock (gate)
+        {
+            hosts.Clear();
+            foreach (var (id, host) in found)
+            {
+                if (!string.IsNullOrWhiteSpace(host))
+                {
+                    hosts[id] = host;
+                }
+            }
         }
     }
 
@@ -615,10 +631,24 @@ public sealed class PointerEngine : IDisposable
             return;
         }
 
-        Send(bytes, "255.255.255.255");
+        var sent = new HashSet<string>(StringComparer.Ordinal);
+        void Once(string host)
+        {
+            if (sent.Add(host))
+            {
+                Send(bytes, host);
+            }
+        }
+
+        Once("255.255.255.255");
         foreach (var peer in neighbors.Values)
         {
-            Send(bytes, peer.Host);
+            Once(peer.Host);
+        }
+
+        foreach (var host in hosts.Values)
+        {
+            Once(host);
         }
     }
 

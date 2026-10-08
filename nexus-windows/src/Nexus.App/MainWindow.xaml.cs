@@ -817,6 +817,9 @@ public sealed partial class MainWindow : Window
         PointerList.SelectedItem = pointerPeers.FirstOrDefault(peer => peer.Id == selectedPointer);
         syncingPointer = false;
         pointer.SetTrusted(peers.Select(peer => peer.Id));
+        pointer.SetHosts(model.Devices
+            .Where(device => device.Trust == TrustState.Trusted && !string.IsNullOrWhiteSpace(device.Lan?.Host))
+            .Select(device => (device.DeviceId, device.Lan!.Host!)));
         pointer.SetTarget(selectedPointer);
         if (windowReady && model.LocalId != Guid.Empty)
         {

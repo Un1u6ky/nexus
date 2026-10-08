@@ -521,7 +521,15 @@ final class AppModel: ObservableObject {
     }
 
     func syncPointer() {
-        let ids = Set(devices.filter { $0.trust == .trusted }.map(\.deviceId))
+        let trustedDevices = devices.filter { $0.trust == .trusted }
+        let ids = Set(trustedDevices.map(\.deviceId))
+        var hosts: [UUID: String] = [:]
+        for device in trustedDevices {
+            if let host = device.lanService?.host, !host.isEmpty {
+                hosts[device.deviceId] = host
+            }
+        }
+        pointer.setHosts(hosts)
         pointer.setTrusted(ids)
         if pointerTarget == nil || (pointerTarget.map { !ids.contains($0) } ?? true) {
             pointerTarget = ids.count == 1 ? ids.first : nil

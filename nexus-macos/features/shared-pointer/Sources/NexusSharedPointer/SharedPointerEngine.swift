@@ -30,6 +30,7 @@ public final class SharedPointerEngine {
     private var identity = UUID()
     private var name = "Mac"
     private var trusted: Set<UUID> = []
+    private var hosts: [UUID: String] = [:]
     private var target: UUID?
     private var neighbors: [UUID: PointerNeighbor] = [:]
     private var heard: [UUID: TimeInterval] = [:]
@@ -82,6 +83,14 @@ public final class SharedPointerEngine {
                 self.neighbors.removeAll()
                 self.publish()
             }
+        }
+    }
+
+    public func setHosts(_ found: [UUID: String]) {
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.hosts = found.filter { !$0.value.isEmpty }
         }
     }
 
@@ -433,9 +442,17 @@ public final class SharedPointerEngine {
             send(bytes, host: neighbor.host)
             return
         }
-        send(bytes, host: "255.255.255.255")
+        var sent = Set<String>()
+        func once(_ host: String) {
+            guard sent.insert(host).inserted else { return }
+            send(bytes, host: host)
+        }
+        once("255.255.255.255")
         for neighbor in neighbors.values where neighbor.id != identity {
-            send(bytes, host: neighbor.host)
+            once(neighbor.host)
+        }
+        for host in hosts.values {
+            once(host)
         }
     }
 
