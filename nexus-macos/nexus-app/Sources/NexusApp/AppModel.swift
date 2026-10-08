@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Darwin
 import NexusClipboardSync
@@ -67,6 +68,7 @@ final class AppModel: ObservableObject {
     private var radio: BluetoothNearby?
     private var relayReady = false
     private var pollTimer: Timer?
+    private var pasteMonitor: Any?
     private var fileNames: [UUID: String] = [:]
     private var pendingFileNames: [String] = []
     private var peerNames: [UUID: String] = [:]
@@ -159,12 +161,12 @@ final class AppModel: ObservableObject {
     }
 
     func syncClipboardWatch() {
-        let trusted = clipboardEnabled && plannedFeature == nil && area == .clipboardSync && devices.contains { $0.trust == .trusted }
+        let trusted = clipboardEnabled && devices.contains { $0.trust == .trusted }
         clipboard.setWatching(trusted)
     }
 
     func sendClipboard(_ text: String) {
-        guard clipboardEnabled, area == .clipboardSync else { return }
+        guard clipboardEnabled else { return }
         let targets = devices.filter { $0.trust == .trusted }
         guard !targets.isEmpty else { return }
         guard !text.isEmpty, text.utf8.count <= 48 * 1024 else {
@@ -201,6 +203,35 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func watchFilePaste(_ on: Bool) {
+        if !on {
+            if let pasteMonitor {
+                NSEvent.removeMonitor(pasteMonitor)
+            }
+            pasteMonitor = nil
+            return
+        }
+        guard pasteMonitor == nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" else { return event }
+            if NSApp.keyWindow?.firstResponder is NSText { return event }
+            self?.pasteCopiedFiles()
+            return nil
+        }
+    }
+
+    func pasteCopiedFiles() {
+        let board = NSPasteboard.general
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else {
+            statusMessage = "Copy a file first, then paste."
+            return
+        }
+        send(urls: files)
+    }
+
     func send(urls: [URL]) {
         guard let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }) else { return }
         guard device.canSendFiles else { return }
@@ -228,6 +259,13 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func dismiss(_ transferId: UUID) {
+        guard transfers[transferId]?.phase.isTerminal == true else { return }
+        transfers.removeValue(forKey: transferId)
+        fileNames.removeValue(forKey: transferId)
+        stoppedTransfers.remove(transferId)
     }
 
     func cancel(_ transferId: UUID) {

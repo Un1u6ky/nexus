@@ -1,3 +1,4 @@
+import AppKit
 import NexusCore
 import NexusFeatureMenu
 import NexusFileTransfer
@@ -148,6 +149,8 @@ struct ContentView: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .onAppear { model.watchFilePaste(true) }
+        .onDisappear { model.watchFilePaste(false) }
     }
 
     private var sidebar: some View {
@@ -238,7 +241,9 @@ struct ContentView: View {
                 dropTargeted: $model.dropTargeted,
                 statusMessage: model.statusMessage,
                 send: { model.importing = true },
+                paste: { model.pasteCopiedFiles() },
                 cancel: { model.cancel($0) },
+                dismiss: { model.dismiss($0) },
                 drop: { model.send(urls: $0) }
             )
         } else {
@@ -343,7 +348,9 @@ private struct DeviceDetailView: View {
     @Binding var dropTargeted: Bool
     let statusMessage: String?
     let send: () -> Void
+    let paste: () -> Void
     let cancel: (UUID) -> Void
+    let dismiss: (UUID) -> Void
     let drop: ([URL]) -> Void
 
     var body: some View {
@@ -357,8 +364,11 @@ private struct DeviceDetailView: View {
                 }
                 if device.canSendFiles {
                     dropZone
-                    Button("Send files", action: send)
-                        .keyboardShortcut("o", modifiers: .command)
+                    HStack {
+                        Button("Send files", action: send)
+                            .keyboardShortcut("o", modifiers: .command)
+                        Button("Paste", action: paste)
+                    }
                 } else if device.trust == .blocked {
                     Text("This device is blocked.")
                 } else {
@@ -370,7 +380,7 @@ private struct DeviceDetailView: View {
                         .foregroundStyle(.red)
                 }
                 ForEach(transfers) { transfer in
-                    TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) })
+                    TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
                 }
             }
             .padding(28)
@@ -442,11 +452,22 @@ private struct DeviceDetailView: View {
 private struct TransferProgressView: View {
     let snapshot: TransferSnapshot
     let cancel: () -> Void
+    let dismiss: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(snapshot.peerName)
-                .font(.headline)
+            HStack {
+                Text(snapshot.peerName)
+                    .font(.headline)
+                Spacer()
+                if snapshot.phase.isTerminal {
+                    Button(action: dismiss) {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove")
+                }
+            }
             Text(snapshot.fileName)
             ProgressView(value: snapshot.fraction)
             Text("\(ByteFormat.format(snapshot.bytesDone)) / \(ByteFormat.format(snapshot.bytesTotal))")

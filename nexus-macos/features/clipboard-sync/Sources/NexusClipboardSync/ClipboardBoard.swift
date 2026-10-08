@@ -76,8 +76,9 @@ public final class ClipboardBoard {
     }
 
     public func setWatching(_ on: Bool) {
+        let wasWatching = watch.watching
         watch.watching = on
-        if on {
+        if on, !wasWatching {
             changeCount = surface.changeCount
         }
         guard on, pollsAutomatically, timer == nil else { return }

@@ -54,8 +54,9 @@ check(sent.isEmpty, "a copy while the section is closed is not sent")
 
 sync.setWatching(true)
 board.userCopies("command c")
+sync.setWatching(true)
 sync.poll()
-check(sent == ["command c"], "Command+C while a trusted computer is selected is sent")
+check(sent == ["command c"], "Command+C while clipboard sync is on is sent")
 sync.poll()
 check(sent == ["command c"], "the same pasteboard generation is not sent twice")
 
