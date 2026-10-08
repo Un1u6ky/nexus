@@ -17,7 +17,6 @@ import NexusPresence
 import NexusRemoteAudio
 import NexusRemoteCamera
 import NexusSecureApproval
-import NexusSharedPointer
 import NexusVirtualDisplay
 
 public extension PlannedFeature {
@@ -41,6 +40,5 @@ public extension PlannedFeature {
         .calendar,
         .mediaControl,
         .findDevice,
-        .sharedPointer,
     ]
 }

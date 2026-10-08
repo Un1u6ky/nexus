@@ -1,0 +1,521 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Darwin
+import Foundation
+
+public struct PointerNeighbor: Identifiable, Equatable {
+    public var id: UUID
+    public var width: Int
+    public var height: Int
+    public var host: String
+
+    public init(id: UUID, width: Int, height: Int, host: String) {
+        self.id = id
+        self.width = width
+        self.height = height
+        self.host = host
+    }
+}
+
+public final class SharedPointerEngine {
+    public var onNeighbors: (([PointerNeighbor]) -> Void)?
+    public var onAway: ((Bool) -> Void)?
+    public var onAccessibility: ((Bool) -> Void)?
+    public private(set) var needsAccessibility = false
+
+    private let queue = DispatchQueue(label: "nexus.pointer")
+    private let lock = NSLock()
+    private var enabled = false
+    private var identity = UUID()
+    private var name = "Mac"
+    private var trusted: Set<UUID> = []
+    private var target: UUID?
+    private var neighbors: [UUID: PointerNeighbor] = [:]
+    private var heard: [UUID: TimeInterval] = [:]
+    private var away = false
+    private var receiving = false
+    private var spot = PointerSpot(remote: false, x: 0, y: 0)
+    private var buttons: Set<UInt8> = []
+    private var lastHeard: TimeInterval = 0
+    private var lastRemote: TimeInterval = 0
+    private var cursorHidden = false
+    private var socket: Int32 = -1
+    private var receiveThread: Thread?
+    private var running = false
+    private var tap: CFMachPort?
+    private var tapSource: CFRunLoopSource?
+    private var tapLoop: CFRunLoop?
+    private var tapThread: Thread?
+    private var service: NetService?
+    private var timer: DispatchSourceTimer?
+    private let mark: Int64 = 0x4E585350
+
+    public init() {}
+
+    public func setEnabled(_ on: Bool, id: UUID, name: String) {
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.identity = id
+            self.name = name.isEmpty ? "Mac" : name
+            guard on != self.enabled else { return }
+            self.enabled = on
+            if on {
+                self.needsAccessibility = !AXIsProcessTrusted()
+                self.onAccessibility?(self.needsAccessibility)
+                if self.needsAccessibility {
+                    Self.promptAccessibility()
+                }
+                self.openSocket()
+                self.advertise()
+                self.startTap()
+                self.startTimer()
+            } else {
+                self.comeHome()
+                self.stopTap()
+                self.service?.stop()
+                self.service = nil
+                self.timer?.cancel()
+                self.timer = nil
+                self.closeSocket()
+                self.neighbors.removeAll()
+                self.publish()
+            }
+        }
+    }
+
+    public func setTrusted(_ ids: Set<UUID>) {
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.trusted = ids
+            if let target = self.target, !ids.contains(target) {
+                self.comeHome()
+                self.target = nil
+            }
+            self.neighbors = self.neighbors.filter { ids.contains($0.key) }
+            self.publish()
+        }
+    }
+
+    public func setTarget(_ id: UUID?) {
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard id != self.target else { return }
+            self.comeHome()
+            self.target = id
+        }
+    }
+
+    private func startTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(400))
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.resume()
+        self.timer = timer
+    }
+
+    private func tick() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard enabled else { return }
+        let screen = Self.screen()
+        send(PointerPacket(kind: .hello, id: identity, width: screen.width, height: screen.height), to: nil)
+        let now = Date().timeIntervalSince1970
+        let stale = heard.filter { now - $0.value > 3 }.map(\.key)
+        for id in stale {
+            heard[id] = nil
+            neighbors[id] = nil
+        }
+        if !stale.isEmpty { publish() }
+        if away, now - lastHeard > 1 {
+            releaseButtons()
+            comeHome()
+        }
+        if receiving, now - lastRemote > 1 {
+            showCursor()
+            receiving = false
+            releaseLocalButtons()
+        }
+    }
+
+    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if event.getIntegerValueField(.eventSourceUserData) == mark {
+            return Unmanaged.passUnretained(event)
+        }
+        var swallow = false
+        guard lock.try() else { return Unmanaged.passUnretained(event) }
+        defer { lock.unlock() }
+        guard enabled, !receiving else { return Unmanaged.passUnretained(event) }
+        let screen = Self.screen()
+        let dx = Int(event.getIntegerValueField(.mouseEventDeltaX))
+        let dy = Int(event.getIntegerValueField(.mouseEventDeltaY))
+        switch type {
+        case .scrollWheel:
+            if away {
+                let delta = Int(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
+                send(PointerPacket(kind: .scroll, id: identity, x: spot.x, y: spot.y, scroll: delta), to: target)
+                swallow = true
+            }
+        case .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp:
+            let button: UInt8 = type == .rightMouseDown || type == .rightMouseUp ? 1 : 0
+            let down = type == .leftMouseDown || type == .rightMouseDown
+            if away {
+                noteButton(button, down: down)
+                swallow = true
+            }
+        default:
+            if away {
+                drive(dx: dx, dy: dy, screen: screen)
+                swallow = true
+            } else if event.location.x >= screen.maxX - 1, dx > 0 {
+                spot = PointerSpot(remote: false, x: screen.width - 1, y: Self.clamp(Int(event.location.y - screen.minY), 0, screen.height - 1))
+                drive(dx: dx, dy: dy, screen: screen)
+                swallow = away
+            } else {
+                spot = PointerSpot(
+                    remote: false,
+                    x: Self.clamp(Int(event.location.x - screen.minX), 0, max(screen.width - 1, 0)),
+                    y: Self.clamp(Int(event.location.y - screen.minY), 0, max(screen.height - 1, 0))
+                )
+            }
+        }
+        if swallow {
+            return nil
+        }
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func drive(dx: Int, dy: Int, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
+        guard let target, let neighbor = neighbors[target], trusted.contains(target) else { return }
+        let cross = PointerEdge.step(spot, dx: dx, dy: dy, localWidth: screen.width, localHeight: screen.height, remoteWidth: neighbor.width, remoteHeight: neighbor.height)
+        switch cross {
+        case .local(let next):
+            spot = next
+        case .entered(let next):
+            spot = next
+            away = true
+            onAway?(true)
+            send(PointerPacket(kind: .enter, id: identity, x: next.x, y: next.y), to: target)
+            park(screen)
+        case .remote(let next):
+            spot = next
+            send(PointerPacket(kind: .move, id: identity, x: next.x, y: next.y), to: target)
+            park(screen)
+        case .returned(let next):
+            spot = next
+            send(PointerPacket(kind: .leave, id: identity), to: target)
+            away = false
+            onAway?(false)
+            place(next, screen: screen)
+        }
+    }
+
+    private func noteButton(_ button: UInt8, down: Bool) {
+        if down {
+            buttons.insert(button)
+        } else {
+            buttons.remove(button)
+        }
+        let packet = PointerPacket(kind: .button, id: identity, x: spot.x, y: spot.y, button: button, down: down)
+        send(packet, to: target)
+        if !down {
+            send(packet, to: target)
+        }
+    }
+
+    private func releaseButtons() {
+        let held = buttons
+        buttons.removeAll()
+        for button in held {
+            let packet = PointerPacket(kind: .button, id: identity, x: spot.x, y: spot.y, button: button, down: false)
+            send(packet, to: target)
+            send(packet, to: target)
+        }
+    }
+
+    private func comeHome() {
+        if away {
+            releaseButtons()
+            send(PointerPacket(kind: .leave, id: identity), to: target)
+            away = false
+            spot.remote = false
+            onAway?(false)
+        }
+        showCursor()
+        receiving = false
+    }
+
+    private func receive(_ packet: PointerPacket, host: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard enabled, packet.id != identity, trusted.contains(packet.id) else { return }
+        let now = Date().timeIntervalSince1970
+        heard[packet.id] = now
+        if packet.kind == .hello, packet.width > 0, packet.height > 0 {
+            let neighbor = PointerNeighbor(id: packet.id, width: packet.width, height: packet.height, host: host)
+            let changed = neighbors[packet.id] != neighbor
+            neighbors[packet.id] = neighbor
+            if changed { publish() }
+        }
+        if packet.id == target {
+            lastHeard = now
+        }
+        guard packet.kind != .hello else { return }
+        if away { return }
+        lastRemote = now
+        receiving = packet.kind != .leave
+        let screen = Self.screen()
+        switch packet.kind {
+        case .enter, .move:
+            receiving = true
+            hideCursor()
+            injectMove(x: packet.x, y: packet.y, screen: screen)
+        case .button:
+            receiving = true
+            injectButton(packet, screen: screen)
+        case .scroll:
+            receiving = true
+            injectScroll(packet.scroll)
+        case .leave:
+            showCursor()
+            receiving = false
+            releaseLocalButtons()
+        case .hello:
+            break
+        }
+    }
+
+    private func injectMove(x: Int, y: Int, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
+        let point = CGPoint(x: screen.minX + CGFloat(x), y: screen.minY + CGFloat(y))
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: mark)
+        event.post(tap: .cghidEventTap)
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    private func injectButton(_ packet: PointerPacket, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
+        let point = CGPoint(x: screen.minX + CGFloat(packet.x), y: screen.minY + CGFloat(packet.y))
+        let button: CGMouseButton = packet.button == 1 ? .right : .left
+        let type: CGEventType
+        switch (packet.button, packet.down) {
+        case (1, true): type = .rightMouseDown
+        case (1, false): type = .rightMouseUp
+        case (_, true): type = .leftMouseDown
+        default: type = .leftMouseUp
+        }
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: mark)
+        event.post(tap: .cghidEventTap)
+        if packet.down {
+            pressed.insert(packet.button)
+        } else {
+            pressed.remove(packet.button)
+        }
+    }
+
+    private var pressed: Set<UInt8> = []
+
+    private func releaseLocalButtons() {
+        let screen = Self.screen()
+        let held = pressed
+        pressed.removeAll()
+        for button in held {
+            injectButton(PointerPacket(kind: .button, id: identity, x: 0, y: 0, button: button, down: false), screen: screen)
+        }
+    }
+
+    private func injectScroll(_ delta: Int) {
+        guard delta != 0, let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(clamping: delta), wheel2: 0, wheel3: 0) else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: mark)
+        event.post(tap: .cghidEventTap)
+    }
+
+    private func park(_ screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
+        CGWarpMouseCursorPosition(CGPoint(x: screen.maxX - 1, y: screen.minY + CGFloat(spot.y)))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    private func place(_ spot: PointerSpot, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
+        CGWarpMouseCursorPosition(CGPoint(x: screen.minX + CGFloat(spot.x), y: screen.minY + CGFloat(spot.y)))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    private func hideCursor() {
+        guard !cursorHidden else { return }
+        CGDisplayHideCursor(CGMainDisplayID())
+        cursorHidden = true
+    }
+
+    private func showCursor() {
+        guard cursorHidden else { return }
+        CGDisplayShowCursor(CGMainDisplayID())
+        cursorHidden = false
+    }
+
+    private func publish() {
+        let found = neighbors.values.sorted { $0.host < $1.host }
+        DispatchQueue.main.async { [weak self] in self?.onNeighbors?(found) }
+    }
+
+    private func advertise() {
+        let service = NetService(domain: "local.", type: "_nexusptr._udp.", name: name, port: Int32(PointerPacket.port))
+        let record: [String: Data] = ["id": Data(identity.uuidString.utf8), "name": Data(name.utf8)]
+        service.setTXTRecord(NetService.data(fromTXTRecord: record))
+        service.publish()
+        self.service = service
+    }
+
+    private func openSocket() {
+        guard socket < 0 else { return }
+        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return }
+        var reuse: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout.size(ofValue: reuse)))
+        var broadcast: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &broadcast, socklen_t(MemoryLayout.size(ofValue: broadcast)))
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = PointerPacket.port.bigEndian
+        address.sin_addr.s_addr = in_addr_t(0)
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { raw in
+                bind(fd, raw, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else {
+            Darwin.close(fd)
+            return
+        }
+        socket = fd
+        running = true
+        let thread = Thread { [weak self] in self?.receiveLoop() }
+        thread.name = "nexus.pointer.udp"
+        thread.start()
+        receiveThread = thread
+    }
+
+    private func closeSocket() {
+        running = false
+        if socket >= 0 {
+            Darwin.close(socket)
+            socket = -1
+        }
+    }
+
+    private func receiveLoop() {
+        var buffer = [UInt8](repeating: 0, count: 64)
+        while running, socket >= 0 {
+            var address = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let count = withUnsafeMutablePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { raw in
+                    recvfrom(socket, &buffer, buffer.count, 0, raw, &length)
+                }
+            }
+            guard count >= PointerPacket.size, let packet = PointerPacket.decode(Data(buffer.prefix(count))) else { continue }
+            var host = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            var copy = address.sin_addr
+            inet_ntop(AF_INET, &copy, &host, socklen_t(INET_ADDRSTRLEN))
+            let text = String(cString: host)
+            queue.async { self.receive(packet, host: text) }
+        }
+    }
+
+    private func send(_ packet: PointerPacket, to id: UUID?) {
+        guard socket >= 0 else { return }
+        let bytes = [UInt8](packet.encode())
+        if let id, let neighbor = neighbors[id] {
+            send(bytes, host: neighbor.host)
+            return
+        }
+        send(bytes, host: "255.255.255.255")
+        for neighbor in neighbors.values where neighbor.id != identity {
+            send(bytes, host: neighbor.host)
+        }
+    }
+
+    private func send(_ bytes: [UInt8], host: String) {
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = PointerPacket.port.bigEndian
+        guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { return }
+        _ = bytes.withUnsafeBytes { raw in
+            withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { rawAddress in
+                    sendto(socket, raw.baseAddress, bytes.count, 0, rawAddress, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
+    }
+
+    private func startTap() {
+        guard tap == nil else { return }
+        let mask = [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel]
+            .reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        let user = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, user in
+            guard let user else { return Unmanaged.passUnretained(event) }
+            let engine = Unmanaged<SharedPointerEngine>.fromOpaque(user).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let tap = engine.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                return Unmanaged.passUnretained(event)
+            }
+            return engine.handle(type: type, event: event)
+        }, userInfo: user) else {
+            needsAccessibility = true
+            onAccessibility?(true)
+            return
+        }
+        self.tap = tap
+        tapSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        let thread = Thread { [weak self] in
+            guard let self, let source = self.tapSource else { return }
+            self.tapLoop = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(self.tapLoop, source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+            CFRunLoopRun()
+        }
+        thread.name = "nexus.pointer.tap"
+        thread.start()
+        tapThread = thread
+    }
+
+    private func stopTap() {
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let loop = tapLoop { CFRunLoopStop(loop) }
+        tap = nil
+        tapSource = nil
+        tapLoop = nil
+        tapThread = nil
+    }
+
+    private static func promptAccessibility() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    private static func screen() -> (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat) {
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(max(count, 1)))
+        CGGetActiveDisplayList(count, &ids, &count)
+        var union = CGRect.null
+        for id in ids.prefix(Int(count)) {
+            union = union.union(CGDisplayBounds(id))
+        }
+        if union.isNull || union.width < 1 || union.height < 1 {
+            union = CGDisplayBounds(CGMainDisplayID())
+        }
+        return (max(Int(union.width), 1), max(Int(union.height), 1), union.minX, union.minY, union.maxX)
+    }
+
+    private static func clamp(_ value: Int, _ low: Int, _ high: Int) -> Int {
+        min(max(value, low), max(low, high))
+    }
+}

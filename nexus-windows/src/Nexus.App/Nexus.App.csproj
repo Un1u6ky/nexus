@@ -39,6 +39,7 @@
     <ProjectReference Include="..\Nexus.FileTransfer\Nexus.FileTransfer.csproj" />
     <ProjectReference Include="..\Nexus.RemoteDesktop\Nexus.RemoteDesktop.csproj" />
     <ProjectReference Include="..\Nexus.ClipboardSync\Nexus.ClipboardSync.csproj" />
+    <ProjectReference Include="..\Nexus.SharedPointer\Nexus.SharedPointer.csproj" />
     <ProjectReference Include="..\Nexus.FFI\Nexus.FFI.csproj" />
   </ItemGroup>
 </Project>

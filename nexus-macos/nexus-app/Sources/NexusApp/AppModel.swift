@@ -3,6 +3,7 @@ import Combine
 import Darwin
 import NexusClipboardSync
 import NexusCore
+import NexusSharedPointer
 import NexusFFI
 import NexusFeatureMenu
 import NexusFileTransfer
@@ -19,6 +20,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case fileTransfer = "File transfer"
     case remoteDesktop = "Remote desktop"
     case clipboardSync = "Clipboard sync"
+    case sharedPointer = "Shared pointer"
 
     var id: String { rawValue }
 }
@@ -55,6 +57,17 @@ final class AppModel: ObservableObject {
     @Published var clipboardText = ""
     @Published var clipboardPreview: Data?
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
+    @Published var pointerNeighbors: [PointerNeighbor] = []
+    @Published var pointerTarget: UUID?
+    @Published var pointerAway = false
+    @Published var pointerNeedsAccessibility = false
+    @Published var sharedPointerEnabled = false {
+        didSet {
+            guard sharedPointerEnabled != oldValue else { return }
+            UserDefaults.standard.set(sharedPointerEnabled, forKey: "Nexus.sharedPointerEnabled")
+            syncPointer()
+        }
+    }
     @Published var clipboardEnabled = true {
         didSet {
             guard clipboardEnabled != oldValue else { return }
@@ -73,6 +86,7 @@ final class AppModel: ObservableObject {
 
     private var client: NexusClient?
     private let clipboard = ClipboardBoard()
+    private let pointer = SharedPointerEngine()
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var radio: BluetoothNearby?
     private var relayReady = false
@@ -92,6 +106,24 @@ final class AppModel: ObservableObject {
         }
         if UserDefaults.standard.object(forKey: "Nexus.clipboardEnabled") != nil {
             clipboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.clipboardEnabled")
+        }
+        pointer.onNeighbors = { [weak self] neighbors in
+            Task { @MainActor in
+                self?.pointerNeighbors = neighbors
+            }
+        }
+        pointer.onAway = { [weak self] away in
+            Task { @MainActor in
+                self?.pointerAway = away
+            }
+        }
+        pointer.onAccessibility = { [weak self] needed in
+            Task { @MainActor in
+                self?.pointerNeedsAccessibility = needed
+            }
+        }
+        if UserDefaults.standard.object(forKey: "Nexus.sharedPointerEnabled") != nil {
+            sharedPointerEnabled = UserDefaults.standard.bool(forKey: "Nexus.sharedPointerEnabled")
         }
         clipboard.onLocalCopy = { [weak self] payload in
             Task { @MainActor in
@@ -485,6 +517,24 @@ final class AppModel: ObservableObject {
             }
         }
         syncClipboardWatch()
+        syncPointer()
+    }
+
+    func syncPointer() {
+        let ids = Set(devices.filter { $0.trust == .trusted }.map(\.deviceId))
+        pointer.setTrusted(ids)
+        if pointerTarget == nil || (pointerTarget.map { !ids.contains($0) } ?? true) {
+            pointerTarget = ids.count == 1 ? ids.first : nil
+        }
+        pointer.setTarget(pointerTarget)
+        if let identity = localIdentity() {
+            pointer.setEnabled(sharedPointerEnabled, id: identity.id, name: identity.name)
+        }
+    }
+
+    func selectPointer(_ id: UUID) {
+        pointerTarget = id
+        pointer.setTarget(id)
     }
 
     private func apply(_ event: NexusEventModel) {

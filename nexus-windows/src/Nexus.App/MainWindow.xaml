@@ -71,6 +71,7 @@
             <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" SelectionMode="None" />
             <ListView x:Name="DesktopList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DesktopSelected" />
             <ListView x:Name="ClipboardList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" />
+            <ListView x:Name="PointerList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" SelectionChanged="PointerSelected" />
             <TextBlock x:Name="SettingsHint" Grid.Row="2" Visibility="Collapsed" TextWrapping="WrapWholeWords" Text="Computers on this network, and computers that share an address over Bluetooth, connect by themselves." />
             <StackPanel x:Name="FileLocal" Grid.Row="3" Spacing="8">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -81,6 +82,16 @@
             <StackPanel x:Name="ClipboardNav" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                 <Button
                     Click="RefreshClipboard"
+                    ToolTipService.ToolTip="Refresh"
+                    AutomationProperties.Name="Refresh"
+                    Padding="10,6"
+                    MinWidth="0">
+                    <SymbolIcon Symbol="Refresh" />
+                </Button>
+            </StackPanel>
+            <StackPanel x:Name="PointerNav" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                <Button
+                    Click="RefreshPointer"
                     ToolTipService.ToolTip="Refresh"
                     AutomationProperties.Name="Refresh"
                     Padding="10,6"
@@ -247,6 +258,15 @@
                     </ListView>
                 </Grid>
             </Grid>
+            <Grid x:Name="PointerDetail" Visibility="Collapsed">
+                <StackPanel Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
+                    <TextBlock Text="Shared pointer" Style="{StaticResource TitleTextBlockStyle}" />
+                    <ToggleSwitch x:Name="PointerEnabled" Header="Share pointer" IsOn="False" Toggled="PointerEnabledChanged" />
+                    <TextBlock x:Name="PointerOffNote" Text="Shared pointer is off. The pointer stays on this computer." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="PointerHint" Text="" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="PointerAwayNote" Text="The pointer is on the other computer." Visibility="Collapsed" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+            </Grid>
             <Grid x:Name="DesktopDetail" Visibility="Collapsed">
                 <StackPanel x:Name="DesktopEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
                     <TextBlock Text="Remote desktop" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
@@ -312,6 +332,19 @@
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <SymbolIcon Symbol="Copy" />
                             <TextBlock x:Name="ClipboardMenuLabel" Text="Clipboard sync" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="PointerMenuButton"
+                        Click="ShowPointer"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        Padding="20,14"
+                        Background="Transparent"
+                        BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <SymbolIcon Symbol="TouchPointer" />
+                            <TextBlock x:Name="PointerMenuLabel" Text="Shared pointer" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </StackPanel>

@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nexus.ClipboardSync;
+using Nexus.SharedPointer;
 using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
@@ -27,6 +28,9 @@ public sealed partial class MainWindow : Window
     private readonly SessionModel model;
     private readonly DesktopController desktop = new();
     private readonly ClipboardBoard clipboard = new();
+    private readonly PointerEngine pointer = new();
+    private readonly ObservableCollection<PointerPeer> pointerPeers = new();
+    private readonly HashSet<Guid> pointerSeen = new();
     private readonly ObservableCollection<ClipboardPeer> clipboardPeers = new();
     private readonly ObservableCollection<ClipboardEntry> clipboardHistory = new();
     private readonly NexusTray? tray;
@@ -34,6 +38,9 @@ public sealed partial class MainWindow : Window
     private int shownLogLines;
     private string section = "nearby";
     private string mode = "files";
+    private Guid? selectedPointer;
+    private bool pointerAway;
+    private bool syncingPointer;
     private Guid? selectedDesktop;
     private bool desktopHelloOpen;
     private bool syncingDesktop;
@@ -68,6 +75,7 @@ public sealed partial class MainWindow : Window
             tray?.Dispose();
             desktop.Dispose();
             clipboard.Dispose();
+            pointer.Dispose();
             model.Dispose();
         };
         model.Changed += Render;
@@ -81,7 +89,15 @@ public sealed partial class MainWindow : Window
         DesktopList.ItemsSource = desktopPeers;
         ClipboardList.ItemsSource = clipboardPeers;
         ClipboardHistory.ItemsSource = clipboardHistory;
+        PointerList.ItemsSource = pointerPeers;
         LoadClipboardSwitch();
+        LoadPointerSwitch();
+        pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
+        pointer.AwayChanged += away => DispatcherQueue.TryEnqueue(() =>
+        {
+            pointerAway = away;
+            ShowPointerPanel();
+        });
         windowReady = true;
         clipboard.SetWatching(ClipboardEnabled.IsOn);
         clipboard.LocalCopy += SendLocalClipboard;
@@ -184,6 +200,7 @@ public sealed partial class MainWindow : Window
         var files = mode == "files";
         var desktopMode = mode == "desktop";
         var clipboardMode = mode == "clipboard";
+        var pointerMode = mode == "pointer";
         var showDevice = files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
@@ -197,12 +214,15 @@ public sealed partial class MainWindow : Window
         FileNav.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
         DesktopNav.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
         ClipboardNav.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
+        PointerNav.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
         FileLocal.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
         DesktopList.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
         ClipboardList.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
+        PointerList.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
         DesktopLocal.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
         DesktopDetail.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
         ClipboardDetail.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
+        PointerDetail.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
         RenderDesktop();
         if (section == "settings")
         {
@@ -627,6 +647,7 @@ public sealed partial class MainWindow : Window
         {
             "desktop" => "Remote desktop",
             "clipboard" => "Clipboard sync",
+            "pointer" => "Shared pointer",
             _ => "File transfer",
         };
         SyncDesktopPeers();
@@ -656,6 +677,7 @@ public sealed partial class MainWindow : Window
         }
 
         SyncClipboard();
+        SyncPointer();
     }
 
     private void OpenMenu(object sender, RoutedEventArgs e)
@@ -667,9 +689,11 @@ public sealed partial class MainWindow : Window
         FileMenuLabel.Foreground = mode == "files" ? accent : plain;
         DesktopMenuLabel.Foreground = mode == "desktop" ? accent : plain;
         ClipboardMenuLabel.Foreground = mode == "clipboard" ? accent : plain;
+        PointerMenuLabel.Foreground = mode == "pointer" ? accent : plain;
         FileMenuButton.Background = mode == "files" ? mark : clear;
         DesktopMenuButton.Background = mode == "desktop" ? mark : clear;
         ClipboardMenuButton.Background = mode == "clipboard" ? mark : clear;
+        PointerMenuButton.Background = mode == "pointer" ? mark : clear;
         MenuLayer.Visibility = Visibility.Visible;
     }
 
@@ -694,6 +718,137 @@ public sealed partial class MainWindow : Window
         mode = "clipboard";
         MenuLayer.Visibility = Visibility.Collapsed;
         Render();
+    }
+
+    private void ShowPointer(object sender, RoutedEventArgs e)
+    {
+        mode = "pointer";
+        MenuLayer.Visibility = Visibility.Collapsed;
+        Render();
+    }
+
+    private void RefreshPointer(object sender, RoutedEventArgs e) => model.Refresh();
+
+    private void PointerEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (!windowReady)
+        {
+            return;
+        }
+
+        SavePointerSwitch();
+        Render();
+    }
+
+    private void PointerSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingPointer || PointerList.SelectedItem is not PointerPeer peer)
+        {
+            return;
+        }
+
+        selectedPointer = peer.Id;
+        pointer.SetTarget(peer.Id);
+        ShowPointerPanel();
+    }
+
+    private static string PointerSwitchPath()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "shared-pointer.txt");
+    }
+
+    private void LoadPointerSwitch()
+    {
+        try
+        {
+            if (File.ReadAllText(PointerSwitchPath()).Trim() == "on")
+            {
+                PointerEnabled.IsOn = true;
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void SavePointerSwitch()
+    {
+        try
+        {
+            var path = PointerSwitchPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, PointerEnabled.IsOn ? "on" : "off");
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void RememberPointerNeighbors(IReadOnlyList<PointerNeighbor> items)
+    {
+        pointerSeen.Clear();
+        foreach (var item in items)
+        {
+            pointerSeen.Add(item.Id);
+        }
+
+        ShowPointerPanel();
+    }
+
+    private void SyncPointer()
+    {
+        var peers = model.Devices
+            .Where(device => device.Trust == TrustState.Trusted)
+            .OrderBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .Select(device => new PointerPeer { Id = device.DeviceId, Name = device.DeviceName })
+            .ToArray();
+        syncingPointer = true;
+        pointerPeers.Clear();
+        foreach (var peer in peers)
+        {
+            pointerPeers.Add(peer);
+        }
+
+        if (selectedPointer is null || peers.All(peer => peer.Id != selectedPointer))
+        {
+            selectedPointer = peers.Length == 1 ? peers[0].Id : null;
+        }
+
+        PointerList.SelectedItem = pointerPeers.FirstOrDefault(peer => peer.Id == selectedPointer);
+        syncingPointer = false;
+        pointer.SetTrusted(peers.Select(peer => peer.Id));
+        pointer.SetTarget(selectedPointer);
+        if (windowReady && model.LocalId != Guid.Empty)
+        {
+            pointer.SetEnabled(PointerEnabled.IsOn, model.LocalId, model.DeviceName);
+        }
+
+        ShowPointerPanel();
+    }
+
+    private void ShowPointerPanel()
+    {
+        var on = PointerEnabled.IsOn;
+        PointerOffNote.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        PointerAwayNote.Visibility = on && pointerAway ? Visibility.Visible : Visibility.Collapsed;
+        var peer = pointerPeers.FirstOrDefault(item => item.Id == selectedPointer);
+        if (!on)
+        {
+            PointerHint.Text = "";
+            return;
+        }
+
+        if (peer is null)
+        {
+            PointerHint.Text = pointerPeers.Count == 0
+                ? "Pair a computer in File transfer. The pointer can then leave the right edge of this screen."
+                : "Select the computer that sits to the right of this screen.";
+            return;
+        }
+
+        PointerHint.Text = pointerSeen.Contains(peer.Id)
+            ? $"Move the pointer off the right edge. It continues on {peer.Name}. Come back through the left edge of that screen."
+            : $"{peer.Name} has shared pointer turned off.";
     }
 
     private void RefreshClipboard(object sender, RoutedEventArgs e) => model.Refresh();
@@ -1241,4 +1396,10 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+public sealed class PointerPeer
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
 }

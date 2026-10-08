@@ -3,6 +3,7 @@ import NexusCore
 import NexusFeatureMenu
 import NexusFileTransfer
 import NexusRemoteDesktop
+import NexusSharedPointer
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -20,8 +21,10 @@ struct ContentView: View {
                     fileTransfer
                 } else if model.area == .remoteDesktop {
                     RemoteDesktopView(model: model, desktop: desktop)
-                } else {
+                } else if model.area == .clipboardSync {
                     ClipboardSyncView(model: model)
+                } else {
+                    SharedPointerView(model: model)
                 }
             }
             if model.menuOpen {
@@ -137,6 +140,8 @@ struct ContentView: View {
             return "display"
         case .clipboardSync:
             return "doc.on.clipboard"
+        case .sharedPointer:
+            return "cursorarrow.motionlines"
         }
     }
 

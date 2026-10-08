@@ -28,6 +28,7 @@ let package = Package(
         .executable(name: "nexus-clipboard-tests", targets: ["nexus-clipboard-tests"]),
         .executable(name: "nexus-file-tests", targets: ["nexus-file-tests"]),
         .executable(name: "nexus-feature-tests", targets: ["nexus-feature-tests"]),
+        .executable(name: "nexus-pointer-tests", targets: ["nexus-pointer-tests"]),
     ],
     targets: [
         .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
@@ -73,7 +74,16 @@ let package = Package(
         .target(name: "NexusCalendar", dependencies: ["NexusCore"], path: "features/calendar/Sources/NexusCalendar", swiftSettings: settings),
         .target(name: "NexusMediaControl", dependencies: ["NexusCore"], path: "features/media-control/Sources/NexusMediaControl", swiftSettings: settings),
         .target(name: "NexusFindDevice", dependencies: ["NexusCore"], path: "features/find-device/Sources/NexusFindDevice", swiftSettings: settings),
-        .target(name: "NexusSharedPointer", dependencies: ["NexusCore"], path: "features/shared-pointer/Sources/NexusSharedPointer", swiftSettings: settings),
+        .target(
+            name: "NexusSharedPointer",
+            path: "features/shared-pointer/Sources/NexusSharedPointer",
+            swiftSettings: settings,
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("ApplicationServices"),
+            ]
+        ),
         .target(
             name: "NexusFeatureMenu",
             dependencies: [
@@ -97,7 +107,6 @@ let package = Package(
                 "NexusCalendar",
                 "NexusMediaControl",
                 "NexusFindDevice",
-                "NexusSharedPointer",
             ],
             path: "nexus-app/Sources/NexusFeatureMenu",
             swiftSettings: settings
@@ -119,7 +128,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusFeatureMenu"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]
@@ -154,6 +163,12 @@ let package = Package(
             name: "nexus-file-tests",
             dependencies: ["NexusFileTransfer"],
             path: "features/file-transfer/Tests/FileTransferTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-pointer-tests",
+            dependencies: ["NexusSharedPointer"],
+            path: "features/shared-pointer/Tests/PointerTests",
             swiftSettings: settings
         ),
         .executableTarget(

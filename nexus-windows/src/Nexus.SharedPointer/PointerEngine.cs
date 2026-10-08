@@ -1,0 +1,964 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+
+namespace Nexus.SharedPointer;
+
+public sealed record PointerNeighbor(Guid Id, int Width, int Height, string Host);
+
+public sealed class PointerEngine : IDisposable
+{
+    readonly object gate = new();
+    readonly object inputGate = new();
+    readonly Dictionary<Guid, PointerNeighbor> neighbors = new();
+    readonly Dictionary<Guid, long> heard = new();
+    readonly HashSet<Guid> trusted = new();
+    readonly HashSet<byte> buttons = new();
+    readonly HashSet<byte> pressed = new();
+    readonly PointerAdvertiser advertiser = new();
+    Guid identity;
+    Guid? target;
+    bool enabled;
+    volatile bool away;
+    volatile bool receiving;
+    int generation;
+    bool cursorHidden;
+    bool running;
+    PointerSpot spot;
+    long lastHeard;
+    long lastRemote;
+    int applying;
+    UdpClient? socket;
+    CancellationTokenSource? receiveCancel;
+    Thread? inputThread;
+    uint inputThreadId;
+    IntPtr window;
+    IntPtr hook;
+    GCHandle self;
+    HookProc? hookProc;
+    WndProc? windowProc;
+
+    public event Action<IReadOnlyList<PointerNeighbor>>? NeighborsChanged;
+    public event Action<bool>? AwayChanged;
+
+    public void SetEnabled(bool on, Guid id, string name)
+    {
+        var label = string.IsNullOrWhiteSpace(name) ? "Windows" : name;
+        lock (gate)
+        {
+            identity = id;
+            if (on == enabled)
+            {
+                return;
+            }
+
+            enabled = on;
+            if (on)
+            {
+                OpenSocket();
+            }
+            else
+            {
+                ComeHome();
+                generation++;
+            }
+        }
+
+        if (on)
+        {
+            advertiser.Publish(label, id, PointerPacket.Port);
+            lock (inputGate)
+            {
+                StartInput();
+            }
+
+            var mine = 0;
+            lock (gate)
+            {
+                if (!enabled)
+                {
+                    return;
+                }
+
+                mine = ++generation;
+            }
+
+            _ = Task.Run(() => TickLoop(mine));
+            return;
+        }
+
+        advertiser.Stop();
+        lock (inputGate)
+        {
+            StopInput();
+        }
+        lock (gate)
+        {
+            CloseSocket();
+            neighbors.Clear();
+            heard.Clear();
+            Publish();
+        }
+    }
+
+    public void SetTrusted(IEnumerable<Guid> ids)
+    {
+        lock (gate)
+        {
+            trusted.Clear();
+            foreach (var id in ids)
+            {
+                trusted.Add(id);
+            }
+
+            if (target is Guid chosen && !trusted.Contains(chosen))
+            {
+                ComeHome();
+                target = null;
+            }
+
+            var dropped = neighbors.Keys.Where(item => !trusted.Contains(item)).ToArray();
+            foreach (var id in dropped)
+            {
+                neighbors.Remove(id);
+            }
+
+            if (dropped.Length > 0)
+            {
+                Publish();
+            }
+        }
+    }
+
+    public void SetTarget(Guid? id)
+    {
+        lock (gate)
+        {
+            if (id == target)
+            {
+                return;
+            }
+
+            ComeHome();
+            target = id;
+        }
+    }
+
+    public void Dispose()
+    {
+        SetEnabled(false, identity, "");
+        advertiser.Dispose();
+    }
+
+    void TickLoop(int mine)
+    {
+        while (true)
+        {
+            Thread.Sleep(400);
+            lock (gate)
+            {
+                if (!enabled || generation != mine)
+                {
+                    return;
+                }
+
+                var screen = Screen();
+                Send(new PointerPacket(PointerKind.Hello, identity, 0, 0, screen.Width, screen.Height, 0, false, 0), null);
+                var now = PointerClock.Now();
+                var stale = heard.Where(pair => now - pair.Value > 3000).Select(pair => pair.Key).ToArray();
+                foreach (var id in stale)
+                {
+                    heard.Remove(id);
+                    neighbors.Remove(id);
+                }
+
+                if (stale.Length > 0)
+                {
+                    Publish();
+                }
+
+                if (away && now - lastHeard > 1000)
+                {
+                    ReleaseButtons();
+                    ComeHome();
+                }
+
+                if (receiving && now - lastRemote > 1000)
+                {
+                    ShowCursor();
+                    receiving = false;
+                    ReleaseLocalButtons();
+                }
+            }
+        }
+    }
+
+    void Receive(PointerPacket packet, string host)
+    {
+        lock (gate)
+        {
+            if (!enabled || packet.Id == identity || !trusted.Contains(packet.Id))
+            {
+                return;
+            }
+
+            var now = PointerClock.Now();
+            heard[packet.Id] = now;
+            if (packet.Kind == PointerKind.Hello && packet.Width > 0 && packet.Height > 0)
+            {
+                var neighbor = new PointerNeighbor(packet.Id, packet.Width, packet.Height, host);
+                var changed = !neighbors.TryGetValue(packet.Id, out var previous) || previous != neighbor;
+                neighbors[packet.Id] = neighbor;
+                if (changed)
+                {
+                    Publish();
+                }
+            }
+
+            if (packet.Id == target)
+            {
+                lastHeard = now;
+            }
+
+            if (packet.Kind == PointerKind.Hello || away)
+            {
+                return;
+            }
+
+            lastRemote = now;
+            receiving = packet.Kind != PointerKind.Leave;
+            var screen = Screen();
+            switch (packet.Kind)
+            {
+                case PointerKind.Enter:
+                case PointerKind.Move:
+                    receiving = true;
+                    HideCursor();
+                    InjectMove(screen.X + packet.X, screen.Y + packet.Y);
+                    break;
+                case PointerKind.Button:
+                    receiving = true;
+                    InjectButton(screen.X + packet.X, screen.Y + packet.Y, packet.Button, packet.Down);
+                    break;
+                case PointerKind.Scroll:
+                    receiving = true;
+                    InjectScroll(packet.Scroll);
+                    break;
+                case PointerKind.Leave:
+                    ShowCursor();
+                    receiving = false;
+                    ReleaseLocalButtons();
+                    break;
+            }
+        }
+    }
+
+    void OnRaw(int dx, int dy, ushort buttonFlags, short wheel)
+    {
+        lock (gate)
+        {
+            if (!enabled || receiving || applying > 0)
+            {
+                return;
+            }
+
+            var screen = Screen();
+            if (buttonFlags != 0)
+            {
+                NoteRawButton(buttonFlags);
+            }
+
+            if (wheel != 0 && away)
+            {
+                Send(new PointerPacket(PointerKind.Scroll, identity, spot.X, spot.Y, 0, 0, 0, false, wheel), target);
+            }
+
+            if (dx == 0 && dy == 0)
+            {
+                return;
+            }
+
+            if (away)
+            {
+                Drive(dx, dy, screen);
+                return;
+            }
+
+            if (!GetCursorPos(out var point))
+            {
+                return;
+            }
+
+            var localX = point.X - screen.X;
+            var localY = point.Y - screen.Y;
+            if (localX >= screen.Width - 1 && dx > 0)
+            {
+                spot = new PointerSpot(false, Math.Max(screen.Width - 1, 0), Clamp(localY, 0, screen.Height - 1));
+                Drive(dx, dy, screen);
+            }
+            else
+            {
+                spot = new PointerSpot(false, Clamp(localX, 0, Math.Max(screen.Width - 1, 0)), Clamp(localY, 0, Math.Max(screen.Height - 1, 0)));
+            }
+        }
+    }
+
+    void NoteRawButton(ushort flags)
+    {
+        if ((flags & 0x0001) != 0)
+        {
+            NoteButton(0, true);
+        }
+
+        if ((flags & 0x0002) != 0)
+        {
+            NoteButton(0, false);
+        }
+
+        if ((flags & 0x0004) != 0)
+        {
+            NoteButton(1, true);
+        }
+
+        if ((flags & 0x0008) != 0)
+        {
+            NoteButton(1, false);
+        }
+    }
+
+    void Drive(int dx, int dy, DesktopScreen screen)
+    {
+        if (target is not Guid chosen || !neighbors.TryGetValue(chosen, out var neighbor) || !trusted.Contains(chosen))
+        {
+            return;
+        }
+
+        var cross = PointerEdge.Step(spot, dx, dy, screen.Width, screen.Height, neighbor.Width, neighbor.Height);
+        switch (cross)
+        {
+            case PointerCross.Local local:
+                spot = local.Spot;
+                break;
+            case PointerCross.Entered entered:
+                spot = entered.Spot;
+                away = true;
+                AwayChanged?.Invoke(true);
+                Send(new PointerPacket(PointerKind.Enter, identity, entered.Spot.X, entered.Spot.Y, 0, 0, 0, false, 0), chosen);
+                Park(screen);
+                break;
+            case PointerCross.Remote remote:
+                spot = remote.Spot;
+                Send(new PointerPacket(PointerKind.Move, identity, remote.Spot.X, remote.Spot.Y, 0, 0, 0, false, 0), chosen);
+                Park(screen);
+                break;
+            case PointerCross.Returned returned:
+                spot = returned.Spot;
+                Send(new PointerPacket(PointerKind.Leave, identity, 0, 0, 0, 0, 0, false, 0), chosen);
+                away = false;
+                AwayChanged?.Invoke(false);
+                ReleaseClip();
+                Place(returned.Spot, screen);
+                break;
+        }
+    }
+
+    void NoteButton(byte button, bool down)
+    {
+        if (!away)
+        {
+            return;
+        }
+
+        if (down)
+        {
+            buttons.Add(button);
+        }
+        else
+        {
+            buttons.Remove(button);
+        }
+
+        var packet = new PointerPacket(PointerKind.Button, identity, spot.X, spot.Y, 0, 0, button, down, 0);
+        Send(packet, target);
+        if (!down)
+        {
+            Send(packet, target);
+        }
+    }
+
+    void ReleaseButtons()
+    {
+        var held = buttons.ToArray();
+        buttons.Clear();
+        foreach (var button in held)
+        {
+            var packet = new PointerPacket(PointerKind.Button, identity, spot.X, spot.Y, 0, 0, button, false, 0);
+            Send(packet, target);
+            Send(packet, target);
+        }
+    }
+
+    void ComeHome()
+    {
+        if (away)
+        {
+            ReleaseButtons();
+            Send(new PointerPacket(PointerKind.Leave, identity, 0, 0, 0, 0, 0, false, 0), target);
+            away = false;
+            spot = spot with { Remote = false };
+            AwayChanged?.Invoke(false);
+        }
+
+        ShowCursor();
+        receiving = false;
+        ReleaseClip();
+    }
+
+    void ReleaseLocalButtons()
+    {
+        var held = pressed.ToArray();
+        pressed.Clear();
+        if (!GetCursorPos(out var point))
+        {
+            point = default;
+        }
+
+        foreach (var button in held)
+        {
+            InjectButton(point.X, point.Y, button, false);
+        }
+    }
+
+    void InjectMove(int x, int y)
+    {
+        Interlocked.Increment(ref applying);
+        try
+        {
+            SetCursorPos(x, y);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref applying);
+        }
+    }
+
+    void InjectButton(int x, int y, byte button, bool down)
+    {
+        Interlocked.Increment(ref applying);
+        try
+        {
+            SetCursorPos(x, y);
+            var flags = button == 1
+                ? (down ? MouseRightDown : MouseRightUp)
+                : (down ? MouseLeftDown : MouseLeftUp);
+            var input = new Input { Type = Mouse, Mouse = new MouseInput { Flags = flags } };
+            SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+            if (down)
+            {
+                pressed.Add(button);
+            }
+            else
+            {
+                pressed.Remove(button);
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref applying);
+        }
+    }
+
+    void InjectScroll(int delta)
+    {
+        if (delta == 0)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref applying);
+        try
+        {
+            var input = new Input { Type = Mouse, Mouse = new MouseInput { Flags = MouseWheel, Data = unchecked((uint)(short)delta) } };
+            SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+        }
+        finally
+        {
+            Interlocked.Decrement(ref applying);
+        }
+    }
+
+    void Park(DesktopScreen screen)
+    {
+        var rect = new Rect
+        {
+            Left = screen.X + Math.Max(screen.Width - 1, 0),
+            Top = screen.Y,
+            Right = screen.X + Math.Max(screen.Width, 1),
+            Bottom = screen.Y + Math.Max(screen.Height, 1),
+        };
+        ClipCursor(ref rect);
+        SetCursorPos(rect.Left, screen.Y + Clamp(spot.Y, 0, Math.Max(screen.Height - 1, 0)));
+    }
+
+    void Place(PointerSpot next, DesktopScreen screen)
+    {
+        ReleaseClip();
+        SetCursorPos(screen.X + next.X, screen.Y + next.Y);
+    }
+
+    static void ReleaseClip() => ClipCursor(IntPtr.Zero);
+
+    void HideCursor()
+    {
+        if (cursorHidden)
+        {
+            return;
+        }
+
+        for (var step = 0; step < 32 && ShowCursor(false) >= 0; step++)
+        {
+        }
+
+        cursorHidden = true;
+    }
+
+    void ShowCursor()
+    {
+        if (!cursorHidden)
+        {
+            return;
+        }
+
+        for (var step = 0; step < 32 && ShowCursor(true) < 0; step++)
+        {
+        }
+
+        cursorHidden = false;
+    }
+
+    void Publish()
+    {
+        var found = neighbors.Values.OrderBy(item => item.Host, StringComparer.Ordinal).ToArray();
+        NeighborsChanged?.Invoke(found);
+    }
+
+    void OpenSocket()
+    {
+        if (socket is not null)
+        {
+            return;
+        }
+
+        UdpClient client;
+        try
+        {
+            client = new UdpClient();
+            client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            client.Client.Bind(new IPEndPoint(IPAddress.Any, PointerPacket.Port));
+            client.EnableBroadcast = true;
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        socket = client;
+        receiveCancel = new CancellationTokenSource();
+        var token = receiveCancel.Token;
+        _ = Task.Run(() => ReceiveLoop(client, token), token);
+    }
+
+    void CloseSocket()
+    {
+        receiveCancel?.Cancel();
+        receiveCancel = null;
+        socket?.Close();
+        socket = null;
+    }
+
+    void ReceiveLoop(UdpClient client, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                IPEndPoint remote = new(IPAddress.Any, 0);
+                var data = client.Receive(ref remote);
+                if (!PointerPacket.TryDecode(data, out var packet))
+                {
+                    continue;
+                }
+
+                Receive(packet, remote.Address.ToString());
+            }
+            catch (Exception)
+            {
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    void Send(PointerPacket packet, Guid? id)
+    {
+        if (socket is null)
+        {
+            return;
+        }
+
+        var bytes = packet.Encode();
+        if (id is Guid chosen && neighbors.TryGetValue(chosen, out var neighbor))
+        {
+            Send(bytes, neighbor.Host);
+            return;
+        }
+
+        Send(bytes, "255.255.255.255");
+        foreach (var neighbor in neighbors.Values)
+        {
+            Send(bytes, neighbor.Host);
+        }
+    }
+
+    void Send(byte[] bytes, string host)
+    {
+        if (socket is null || !IPAddress.TryParse(host, out var address))
+        {
+            return;
+        }
+
+        try
+        {
+            socket.Send(bytes, bytes.Length, new IPEndPoint(address, PointerPacket.Port));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    void StartInput()
+    {
+        if (inputThread is not null)
+        {
+            return;
+        }
+
+        lock (gate)
+        {
+            if (!enabled || inputThread is not null)
+            {
+                return;
+            }
+        }
+
+        running = true;
+        self = GCHandle.Alloc(this);
+        var ready = new ManualResetEventSlim(false);
+        inputThread = new Thread(() => InputLoop(ready)) { IsBackground = true, Name = "nexus.pointer" };
+        inputThread.Start();
+        ready.Wait(2000);
+    }
+
+    void StopInput()
+    {
+        running = false;
+        if (inputThreadId != 0)
+        {
+            PostThreadMessage(inputThreadId, 0x0012, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        inputThread?.Join(1000);
+        inputThread = null;
+        inputThreadId = 0;
+        if (self.IsAllocated)
+        {
+            self.Free();
+        }
+    }
+
+    void InputLoop(ManualResetEventSlim ready)
+    {
+        inputThreadId = GetCurrentThreadId();
+        windowProc = WindowProc;
+        var cls = new WndClass
+        {
+            WindowProc = Marshal.GetFunctionPointerForDelegate(windowProc),
+            Instance = GetModuleHandle(null),
+            ClassName = "NexusPointerInput",
+        };
+        RegisterClass(ref cls);
+        window = CreateWindowEx(0, cls.ClassName, "", 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, cls.Instance, IntPtr.Zero);
+        var device = new RawInputDevice
+        {
+            UsagePage = 0x01,
+            Usage = 0x02,
+            Flags = 0x00000100,
+            Target = window,
+        };
+        RegisterRawInputDevices(new[] { device }, 1, Marshal.SizeOf<RawInputDevice>());
+        hookProc = LowLevelMouse;
+        hook = SetWindowsHookEx(14, hookProc, GetModuleHandle(null), 0);
+        ready.Set();
+        while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0 && running)
+        {
+            TranslateMessage(ref message);
+            DispatchMessage(ref message);
+        }
+
+        if (hook != IntPtr.Zero)
+        {
+            UnhookWindowsHookEx(hook);
+            hook = IntPtr.Zero;
+        }
+
+        if (window != IntPtr.Zero)
+        {
+            DestroyWindow(window);
+            window = IntPtr.Zero;
+        }
+
+        ReleaseClip();
+    }
+
+    IntPtr LowLevelMouse(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0 && away && applying == 0 && !receiving)
+        {
+            return new IntPtr(1);
+        }
+
+        return CallNextHookEx(hook, code, wParam, lParam);
+    }
+
+    IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == 0x00FF)
+        {
+            ReadRaw(lParam);
+        }
+
+        return DefWindowProc(hwnd, msg, wParam, lParam);
+    }
+
+    void ReadRaw(IntPtr handle)
+    {
+        uint size = 0;
+        var header = Marshal.SizeOf<RawInputHeader>();
+        GetRawInputData(handle, 0x10000003, IntPtr.Zero, ref size, header);
+        if (size < header + 24)
+        {
+            return;
+        }
+
+        var buffer = new byte[size];
+        var written = size;
+        if (GetRawInputData(handle, 0x10000003, buffer, ref written, header) == uint.MaxValue)
+        {
+            return;
+        }
+
+        if (BitConverter.ToUInt32(buffer, 0) != 0)
+        {
+            return;
+        }
+
+        var flags = BitConverter.ToUInt16(buffer, header);
+        var buttonFlags = BitConverter.ToUInt16(buffer, header + 4);
+        var wheel = BitConverter.ToInt16(buffer, header + 6);
+        var x = BitConverter.ToInt32(buffer, header + 12);
+        var y = BitConverter.ToInt32(buffer, header + 16);
+        var relative = (flags & 0x0001) == 0;
+        if (!relative)
+        {
+            x = 0;
+            y = 0;
+        }
+
+        var scrolled = (buttonFlags & 0x0400) != 0 ? wheel : (short)0;
+        var buttonsOnly = (ushort)(buttonFlags & 0x00FF);
+        OnRaw(x, y, buttonsOnly, scrolled);
+    }
+
+    static DesktopScreen Screen()
+    {
+        var x = GetSystemMetrics(76);
+        var y = GetSystemMetrics(77);
+        var width = Math.Max(GetSystemMetrics(78), 1);
+        var height = Math.Max(GetSystemMetrics(79), 1);
+        return new DesktopScreen(x, y, width, height);
+    }
+
+    static int Clamp(int value, int low, int high) => Math.Min(Math.Max(value, low), Math.Max(low, high));
+
+    readonly record struct DesktopScreen(int X, int Y, int Width, int Height);
+
+    const uint Mouse = 0;
+    const uint MouseLeftDown = 0x0002;
+    const uint MouseLeftUp = 0x0004;
+    const uint MouseRightDown = 0x0008;
+    const uint MouseRightUp = 0x0010;
+    const uint MouseWheel = 0x0800;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Input
+    {
+        public uint Type;
+        public InputUnion Union;
+        public MouseInput Mouse
+        {
+            get => Union.Mouse;
+            set => Union.Mouse = value;
+        }
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    struct InputUnion
+    {
+        [FieldOffset(0)] public MouseInput Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseInput
+    {
+        public int X;
+        public int Y;
+        public uint Data;
+        public uint Flags;
+        public uint Time;
+        public IntPtr Extra;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RawInputDevice
+    {
+        public ushort UsagePage;
+        public ushort Usage;
+        public uint Flags;
+        public IntPtr Target;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RawInputHeader
+    {
+        public uint Type;
+        public uint Size;
+        public IntPtr Device;
+        public IntPtr WParam;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Msg
+    {
+        public IntPtr Hwnd;
+        public uint Message;
+        public IntPtr WParam;
+        public IntPtr LParam;
+        public uint Time;
+        public Point Point;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WndClass
+    {
+        public uint Style;
+        public IntPtr WindowProc;
+        public int ClassExtra;
+        public int WindowExtra;
+        public IntPtr Instance;
+        public IntPtr Icon;
+        public IntPtr Cursor;
+        public IntPtr Background;
+        public string? MenuName;
+        public string ClassName;
+    }
+
+    delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+    delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32.dll")]
+    static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    [DllImport("user32.dll")]
+    static extern bool ClipCursor(ref Rect rect);
+
+    [DllImport("user32.dll")]
+    static extern bool ClipCursor(IntPtr rect);
+
+    [DllImport("user32.dll")]
+    static extern int ShowCursor(bool show);
+
+    [DllImport("user32.dll")]
+    static extern bool GetCursorPos(out Point point);
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, int size);
+
+    [DllImport("user32.dll")]
+    static extern uint GetRawInputData(IntPtr raw, uint command, IntPtr data, ref uint size, int header);
+
+    [DllImport("user32.dll")]
+    static extern uint GetRawInputData(IntPtr raw, uint command, byte[] data, ref uint size, int header);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern ushort RegisterClass(ref WndClass cls);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateWindowEx(uint exStyle, string cls, string name, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll")]
+    static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr DefWindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern int GetMessage(out Msg message, IntPtr hwnd, uint min, uint max);
+
+    [DllImport("user32.dll")]
+    static extern bool TranslateMessage(ref Msg message);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr DispatchMessage(ref Msg message);
+
+    [DllImport("user32.dll")]
+    static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentThreadId();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr GetModuleHandle(string? name);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
+
+    [DllImport("user32.dll")]
+    static extern bool UnhookWindowsHookEx(IntPtr hook);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+}
