@@ -9,7 +9,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const CHUNK: usize = 64 * 1024;
-pub const MAX_FILES: u32 = 8192;
+pub const MAX_FILES: u32 = 100_000;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TransferError {

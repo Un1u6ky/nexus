@@ -711,10 +711,10 @@ async fn receive_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer,
     if request.file_count == 0 || request.file_count > MAX_FILES || request.total_bytes > MAX_FILE_BYTES {
         return Err(NexusError::InvalidArgument("transfer limits".into()));
     }
-    receive_one(link, shared, request, peer.info.device_id).await
+    receive_one(link, shared, request, peer).await
 }
 
-async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferRequestBody, peer_id: Uuid) -> Result<(), NexusError> {
+async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferRequestBody, peer: &VerifiedPeer) -> Result<(), NexusError> {
     let mut metas = Vec::new();
     for _ in 0..request.file_count {
         match recv(link).await? {
@@ -723,15 +723,17 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
         }
     }
     let label = metas.first().map(|m| m.filename.clone()).unwrap_or_default();
-    (shared.emit)(NexusEvent::TransferRequested {
-        device_id: peer_id,
-        transfer_id: request.transfer_id,
-        name: label,
-        bytes: request.total_bytes,
-    });
-    let accept = if shared.auto_accept_files {
+    let decision = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint);
+    let trusted = shared.auto_accept_files || decision == TrustDecision::Trusted;
+    let accept = if trusted {
         !stop_requested(shared, request.transfer_id)
     } else {
+        (shared.emit)(NexusEvent::TransferRequested {
+            device_id: peer.info.device_id,
+            transfer_id: request.transfer_id,
+            name: label,
+            bytes: request.total_bytes,
+        });
         let (tx, rx) = oneshot::channel();
         shared.file_wait.lock().expect("files").insert(request.transfer_id, tx);
         let mut rx = rx;
@@ -785,20 +787,21 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
     let save_dir = shared.save_dir.lock().expect("save").clone();
     let pace = std::time::Instant::now();
     fs::create_dir_all(&save_dir).map_err(|e| NexusError::Io(e.to_string()))?;
-    let mut partials: Vec<Option<PathBuf>> = Vec::new();
-    let mut writers: Vec<Option<ChunkWriter>> = Vec::new();
+    let mut partials: Vec<Option<PathBuf>> = Vec::with_capacity(metas.len());
+    let mut writers: Vec<Option<ChunkWriter>> = Vec::with_capacity(metas.len());
+    let mut sealed: Vec<Option<String>> = Vec::with_capacity(metas.len());
     for meta in &metas {
         if meta.mime_type == "inode/directory" {
-            let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
-            fs::create_dir_all(&dest).map_err(|e| NexusError::Io(e.to_string()))?;
             writers.push(None);
             partials.push(None);
+            sealed.push(None);
             continue;
         }
-        let partial = partial_path(&save_dir, request.transfer_id, meta.file_index);
-        writers.push(Some(ChunkWriter::create(&partial, meta.size).map_err(|e| NexusError::Io(e.to_string()))?));
-        partials.push(Some(partial));
+        partials.push(Some(partial_path(&save_dir, request.transfer_id, meta.file_index)));
+        writers.push(None);
+        sealed.push(None);
     }
+    let mut done = 0u64;
     let outcome = async {
         let mut quiet = std::time::Instant::now();
         loop {
@@ -828,12 +831,28 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
             };
             match incoming {
                 ProtocolMessage::FileChunk(chunk) => {
-                    let writer = writers
-                        .get_mut(chunk.file_index as usize)
-                        .and_then(|slot| slot.as_mut())
-                        .ok_or_else(|| NexusError::Protocol("bad file index".into()))?;
-                    writer.write(chunk.offset, &chunk.data).map_err(|e| NexusError::Io(e.to_string()))?;
-                    let done: u64 = writers.iter().filter_map(|slot| slot.as_ref().map(|w| w.written)).sum();
+                    let index = chunk.file_index as usize;
+                    if index >= writers.len() || partials[index].is_none() {
+                        return Err(NexusError::Protocol("bad file index".into()));
+                    }
+                    if writers[index].is_none() {
+                        let partial = partials[index].as_ref().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                        writers[index] = Some(ChunkWriter::create(partial, metas[index].size).map_err(|e| NexusError::Io(e.to_string()))?);
+                    }
+                    let finished = {
+                        let writer = writers[index].as_mut().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                        writer.write(chunk.offset, &chunk.data).map_err(|e| NexusError::Io(e.to_string()))?;
+                        done += chunk.data.len() as u64;
+                        writer.written == metas[index].size
+                    };
+                    if finished {
+                        let hex = writers[index]
+                            .take()
+                            .ok_or_else(|| NexusError::Protocol("missing file".into()))?
+                            .finish(&metas[index].sha256)
+                            .map_err(|_| NexusError::HashMismatch)?;
+                        sealed[index] = Some(hex);
+                    }
                     let (speed_bps, eta_ms) = pace_of(pace, done, request.total_bytes);
                     (shared.emit)(NexusEvent::TransferProgress {
                         transfer_id: request.transfer_id,
@@ -848,14 +867,26 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
                     let mut seals = Vec::with_capacity(metas.len());
                     for (index, meta) in metas.iter().enumerate() {
                         if meta.mime_type == "inode/directory" {
+                            let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+                            fs::create_dir_all(&dest).map_err(|e| NexusError::Io(e.to_string()))?;
                             seals.push(meta.sha256.clone());
                             continue;
                         }
-                        let hex = writers[index]
-                            .take()
-                            .ok_or_else(|| NexusError::Protocol("missing file".into()))?
-                            .finish(&meta.sha256)
-                            .map_err(|_| NexusError::HashMismatch)?;
+                        let hex = if let Some(hex) = sealed[index].clone() {
+                            hex
+                        } else if meta.size == 0 {
+                            let partial = partials[index].as_ref().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                            ChunkWriter::create(partial, 0)
+                                .map_err(|e| NexusError::Io(e.to_string()))?
+                                .finish(&meta.sha256)
+                                .map_err(|_| NexusError::HashMismatch)?
+                        } else {
+                            writers[index]
+                                .take()
+                                .ok_or_else(|| NexusError::Protocol("missing file".into()))?
+                                .finish(&meta.sha256)
+                                .map_err(|_| NexusError::HashMismatch)?
+                        };
                         let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
                         if let Some(parent) = dest.parent() {
                             fs::create_dir_all(parent).map_err(|e| NexusError::Io(e.to_string()))?;
