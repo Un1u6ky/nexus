@@ -1067,14 +1067,7 @@ public sealed partial class MainWindow : Window
 
         if (entry.Png is { Length: > 0 } png)
         {
-            try
-            {
-                clipboard.NoteClipboardWrite(() => PutBitmap(png));
-            }
-            catch (Exception)
-            {
-                clipboard.ReceiveImage(png);
-            }
+            clipboard.ReceiveImage(png);
         }
         else if (!string.IsNullOrEmpty(entry.Text))
         {

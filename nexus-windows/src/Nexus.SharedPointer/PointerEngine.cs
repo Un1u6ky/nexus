@@ -616,9 +616,9 @@ public sealed class PointerEngine : IDisposable
         }
 
         Send(bytes, "255.255.255.255");
-        foreach (var neighbor in neighbors.Values)
+        foreach (var peer in neighbors.Values)
         {
-            Send(bytes, neighbor.Host);
+            Send(bytes, peer.Host);
         }
     }
 
