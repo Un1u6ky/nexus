@@ -101,4 +101,10 @@ board.changeCount += 1
 sync.poll()
 check(images == [photo, photo], "copying that photo again sends it")
 
+sync.setWatching(false)
+board.image = Data([1, 2, 3])
+board.changeCount += 1
+sync.poll()
+check(images == [photo, photo], "a photo while clipboard sync is off is not sent")
+
 print("clipboard sync tests passed")

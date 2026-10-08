@@ -27,6 +27,9 @@ check(backFromRight == .returned(PointerSpot(remote: false, x: 0, y: 25)), "the 
 let held = PointerEdge.step(PointerSpot(remote: true, x: 10, y: 10), dx: 3, dy: -100, localWidth: 100, localHeight: 50, remoteWidth: 80, remoteHeight: 40)
 check(held == .remote(PointerSpot(remote: true, x: 13, y: 0)), "the pointer stays on the other screen until it crosses back")
 
+let mainScreen = PointerEdge.step(PointerSpot(remote: false, x: 2559, y: 1260), dx: 1, dy: 0, localWidth: 2560, localHeight: 1440, remoteWidth: 1920, remoteHeight: 1440)
+check(mainScreen == .entered(PointerSpot(remote: true, x: 0, y: 720)), "the pointer lands at the middle of the main screen, not a taller desktop")
+
 let id = UUID()
 let packet = PointerPacket(kind: .button, id: id, x: 4, y: 9, width: 80, height: 40, button: 1, down: false, scroll: -3)
 check(PointerPacket.decode(packet.encode()) == packet, "a pointer packet survives the wire")

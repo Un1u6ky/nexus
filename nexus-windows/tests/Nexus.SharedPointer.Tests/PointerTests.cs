@@ -1,0 +1,68 @@
+using Nexus.SharedPointer;
+using Xunit;
+
+namespace Nexus.SharedPointer.Tests;
+
+public class PointerTests
+{
+    [Fact]
+    public void CrossingLandsAtTheMiddleOfTheOtherScreen()
+    {
+        var entered = PointerEdge.Step(new PointerSpot(false, 99, 10), 1, 0, 100, 50, 80, 40);
+        var spot = Assert.IsType<PointerCross.Entered>(entered).Spot;
+        Assert.Equal(new PointerSpot(true, 0, 20), spot);
+    }
+
+    [Fact]
+    public void AFastMoveKeepsTheDistancePastTheEdge()
+    {
+        var entered = PointerEdge.Step(new PointerSpot(false, 99, 10), 5, 0, 100, 50, 80, 40);
+        var spot = Assert.IsType<PointerCross.Entered>(entered).Spot;
+        Assert.Equal(new PointerSpot(true, 4, 20), spot);
+    }
+
+    [Fact]
+    public void ComingHomeLandsAtTheMiddleOfTheMainScreen()
+    {
+        var returned = PointerEdge.Step(new PointerSpot(true, 0, 10), -1, 0, 100, 50, 80, 40);
+        var spot = Assert.IsType<PointerCross.Returned>(returned).Spot;
+        Assert.Equal(new PointerSpot(false, 98, 25), spot);
+    }
+
+    [Fact]
+    public void ThePointerStaysOnTheOtherScreenUntilItCrossesBack()
+    {
+        var held = PointerEdge.Step(new PointerSpot(true, 10, 10), 3, -100, 100, 50, 80, 40);
+        var spot = Assert.IsType<PointerCross.Remote>(held).Spot;
+        Assert.Equal(new PointerSpot(true, 13, 0), spot);
+    }
+
+    [Fact]
+    public void CrossingUsesTheMainScreenHeightRatherThanATallerDesktop()
+    {
+        const int mainHeight = 1440;
+        var entered = PointerEdge.Step(new PointerSpot(false, 2559, 1260), 1, 0, 2560, mainHeight, 1920, mainHeight);
+        var spot = Assert.IsType<PointerCross.Entered>(entered).Spot;
+        Assert.Equal(0, spot.X);
+        Assert.Equal(mainHeight / 2, spot.Y);
+        Assert.NotEqual(2520 / 2, spot.Y);
+    }
+
+    [Fact]
+    public void APointerPacketSurvivesTheWire()
+    {
+        var id = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+        var packet = new PointerPacket(PointerKind.Button, id, 4, 9, 80, 40, 1, false, -3);
+        Assert.True(PointerPacket.TryDecode(packet.Encode(), out var decoded));
+        Assert.Equal(packet, decoded);
+    }
+
+    [Fact]
+    public void AShortOrForeignPacketIsIgnored()
+    {
+        Assert.False(PointerPacket.TryDecode(new byte[8], out _));
+        var bytes = new PointerPacket(PointerKind.Hello, Guid.NewGuid(), 0, 0, 100, 100, 0, false, 0).Encode();
+        bytes[0] = (byte)'X';
+        Assert.False(PointerPacket.TryDecode(bytes, out _));
+    }
+}
