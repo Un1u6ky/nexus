@@ -16,6 +16,7 @@ using Nexus.RemoteDesktop;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using WinRT.Interop;
 
 namespace Nexus.App;
@@ -81,6 +82,7 @@ public sealed partial class MainWindow : Window
         windowReady = true;
         clipboard.SetWatching(ClipboardEnabled.IsOn);
         clipboard.LocalCopy += SendLocalClipboard;
+        clipboard.LocalImage += SendLocalImage;
         model.ClipboardArrived += text =>
         {
             if (!ClipboardEnabled.IsOn)
@@ -89,7 +91,32 @@ public sealed partial class MainWindow : Window
             }
 
             clipboard.Receive(text);
-            DispatcherQueue.TryEnqueue(() => ClipboardBody.Text = text);
+            DispatcherQueue.TryEnqueue(() => ShowClipboardText(text));
+        };
+        model.ClipboardImageArrived += path =>
+        {
+            if (!ClipboardEnabled.IsOn)
+            {
+                TryDelete(path);
+                return;
+            }
+
+            byte[]? png = null;
+            try
+            {
+                png = File.ReadAllBytes(path);
+            }
+            catch (Exception)
+            {
+            }
+
+            TryDelete(path);
+            if (png is null || png.Length == 0)
+            {
+                return;
+            }
+
+            DispatcherQueue.TryEnqueue(() => PlaceIncomingPhoto(png));
         };
         Activated += StartOnce;
     }
@@ -726,7 +753,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ClipboardBody.Text = text;
+        ShowClipboardText(text);
         Task.Run(() =>
         {
             foreach (var device in targets)
@@ -742,6 +769,109 @@ public sealed partial class MainWindow : Window
                 }
             }
         });
+    }
+
+    private void SendLocalImage(byte[] png)
+    {
+        DispatcherQueue.TryEnqueue(() => DeliverLocalImage(png));
+    }
+
+    private void DeliverLocalImage(byte[] png)
+    {
+        if (!ClipboardEnabled.IsOn)
+        {
+            return;
+        }
+
+        model.Refresh();
+        var targets = model.Devices.Where(device => device.Trust == TrustState.Trusted).Select(device => device.DeviceId).ToArray();
+        if (targets.Length == 0)
+        {
+            return;
+        }
+
+        ShowPhoto(png);
+        Task.Run(() =>
+        {
+            foreach (var device in targets)
+            {
+                try
+                {
+                    model.SendClipboardImage(device, png);
+                }
+                catch (Exception exception)
+                {
+                    var message = exception is NexusException nexus ? nexus.UserMessage : exception.Message;
+                    DispatcherQueue.TryEnqueue(() => ErrorText.Text = message);
+                }
+            }
+        });
+    }
+
+    private void PlaceIncomingPhoto(byte[] png)
+    {
+        ShowPhoto(png);
+        try
+        {
+            clipboard.NoteClipboardWrite(() => PutBitmap(png));
+        }
+        catch (Exception)
+        {
+            clipboard.ReceiveImage(png);
+        }
+    }
+
+    private void ShowClipboardText(string text)
+    {
+        ClipboardPhoto.Visibility = Visibility.Collapsed;
+        ClipboardBody.Text = text;
+    }
+
+    private async void ShowPhoto(byte[] png)
+    {
+        ClipboardBody.Text = "Photo";
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            var writer = new DataWriter(stream);
+            writer.WriteBytes(png);
+            await writer.StoreAsync();
+            writer.DetachStream();
+            stream.Seek(0);
+            var image = new BitmapImage();
+            await image.SetSourceAsync(stream);
+            ClipboardPhoto.Source = image;
+            ClipboardPhoto.Visibility = Visibility.Visible;
+        }
+        catch (Exception)
+        {
+            ClipboardPhoto.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private static void PutBitmap(byte[] png)
+    {
+        var stream = new InMemoryRandomAccessStream();
+        var writer = new DataWriter(stream);
+        writer.WriteBytes(png);
+        writer.StoreAsync().GetAwaiter().GetResult();
+        writer.DetachStream();
+        stream.Seek(0);
+        var package = new DataPackage();
+        package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
+        Clipboard.SetContent(package);
+        Clipboard.Flush();
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private void SyncClipboard()

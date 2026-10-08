@@ -213,9 +213,12 @@
                 </StackPanel>
                 <StackPanel x:Name="ClipboardPeerPanel" Grid.Row="1" Visibility="Collapsed" Spacing="12">
                     <TextBlock x:Name="ClipboardPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                    <TextBlock x:Name="ClipboardHint" Text="Copy with Ctrl+C. Paste on a trusted computer with its usual Paste." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="ClipboardHint" Text="Copy text or a photo with Ctrl+C. Paste on a trusted computer with its usual Paste." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                     <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="ClipboardBody" Text="Nothing synced yet." TextWrapping="WrapWholeWords" IsTextSelectionEnabled="True" />
+                        <StackPanel Spacing="8">
+                            <Image x:Name="ClipboardPhoto" MaxHeight="280" Stretch="Uniform" HorizontalAlignment="Left" Visibility="Collapsed" />
+                            <TextBlock x:Name="ClipboardBody" Text="Nothing synced yet." TextWrapping="WrapWholeWords" IsTextSelectionEnabled="True" />
+                        </StackPanel>
                     </ScrollViewer>
                 </StackPanel>
             </Grid>

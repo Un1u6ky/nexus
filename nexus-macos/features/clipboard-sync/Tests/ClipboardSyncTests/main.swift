@@ -11,16 +11,27 @@ func check(_ condition: Bool, _ message: String) {
 final class FakeClipboard: ClipboardSurface {
     var changeCount = 1
     var text: String?
+    var image: Data?
 
     func readText() -> String? { text }
 
     func writeText(_ text: String) {
         self.text = text
+        image = nil
+        changeCount += 1
+    }
+
+    func readImage() -> Data? { image }
+
+    func writeImage(_ data: Data) {
+        image = data
+        text = nil
         changeCount += 1
     }
 
     func userCopies(_ text: String) {
         self.text = text
+        image = nil
         changeCount += 1
     }
 }
@@ -46,7 +57,9 @@ check(watch.observe("third") == nil && watch.lastText == "second", "closing the 
 let board = FakeClipboard()
 let sync = ClipboardBoard(surface: board, pollsAutomatically: false)
 var sent: [String] = []
-sync.onLocalCopy = { sent.append($0) }
+sync.onLocalCopy = { payload in
+    if case .text(let text) = payload { sent.append(text) }
+}
 sync.setWatching(false)
 board.userCopies("while closed")
 sync.poll()
@@ -70,5 +83,22 @@ check(sent == ["command c", "from windows"], "copying that text again after the 
 
 sync.receive("")
 check(board.text == "from windows", "an empty incoming text does not clear the pasteboard")
+
+let photo = Data([9, 8, 7])
+board.image = photo
+board.changeCount += 1
+var images: [Data] = []
+sync.onLocalCopy = { payload in
+    if case .image(let data) = payload { images.append(data) }
+}
+sync.poll()
+check(images == [photo], "a copied photo is sent")
+sync.receiveImage(photo)
+sync.poll()
+check(images == [photo], "the photo just written from the network is not sent back")
+board.image = photo
+board.changeCount += 1
+sync.poll()
+check(images == [photo, photo], "copying that photo again sends it")
 
 print("clipboard sync tests passed")

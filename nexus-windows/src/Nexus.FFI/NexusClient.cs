@@ -48,6 +48,7 @@ public abstract record NexusEvent
     public sealed record Cancelled(Guid TransferId) : NexusEvent;
     public sealed record Error(string Message) : NexusEvent;
     public sealed record Clipboard(Guid Id, string Text) : NexusEvent;
+    public sealed record ClipboardImage(Guid Id, string Path) : NexusEvent;
     public sealed record Other : NexusEvent;
 }
 
@@ -260,6 +261,12 @@ public sealed class NexusClient : IDisposable
         Check(NexusNative.SendClipboard(Handle, ref id, text));
     }
 
+    public void SendClipboardImage(byte[] png, Guid peer)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        Check(NexusNative.SendClipboardImage(Handle, ref id, png, (nuint)png.Length));
+    }
+
     public string SendFile(string path, Guid peer)
     {
         var id = NexusNative.WriteUuid(peer);
@@ -372,6 +379,7 @@ public sealed class NexusClient : IDisposable
             11 => new NexusEvent.PairingCompleted(device),
             12 => new NexusEvent.Cancelled(transfer),
             13 => new NexusEvent.Clipboard(device, message),
+            14 => new NexusEvent.ClipboardImage(device, message),
             _ => new NexusEvent.Other(),
         };
         try
@@ -602,6 +610,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_clipboard")]
     public static extern Result SendClipboard(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_clipboard_image")]
+    public static extern Result SendClipboardImage(IntPtr core, ref Uuid peer, byte[] bytes, nuint len);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_capabilities")]
     public static extern Result SetCapabilities(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string names);

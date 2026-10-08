@@ -33,6 +33,7 @@ pub const NEXUS_EVENT_TRUST_CHANGED: i32 = 10;
 pub const NEXUS_EVENT_PAIRING_COMPLETED: i32 = 11;
 pub const NEXUS_EVENT_TRANSFER_CANCELLED: i32 = 12;
 pub const NEXUS_EVENT_CLIPBOARD: i32 = 13;
+pub const NEXUS_EVENT_CLIPBOARD_IMAGE: i32 = 14;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -175,6 +176,7 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::PairingCompleted { .. } => NEXUS_EVENT_PAIRING_COMPLETED,
         NexusEvent::TransferCancelled { .. } => NEXUS_EVENT_TRANSFER_CANCELLED,
         NexusEvent::ClipboardReceived { .. } => NEXUS_EVENT_CLIPBOARD,
+        NexusEvent::ClipboardImageReceived { .. } => NEXUS_EVENT_CLIPBOARD_IMAGE,
         _ => NEXUS_EVENT_OTHER,
     }
 }
@@ -211,6 +213,9 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::Error { message } => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), message.clone(), 0, 0, 0, -1),
         NexusEvent::ClipboardReceived { device_id, text } => {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), text.clone(), 0, 0, 0, -1)
+        }
+        NexusEvent::ClipboardImageReceived { device_id, path } => {
+            (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), path.clone(), 0, 0, 0, -1)
         }
         _ => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1),
     };
@@ -421,6 +426,23 @@ pub unsafe extern "C" fn nexus_send_clipboard(core: *mut NexusCore, peer: *const
         Err(err) => return fail(err),
     };
     match (*core).node.send_clipboard(uuid_from(&*peer), &text) {
+        Ok(()) => ok(),
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_send_clipboard_image(
+    core: *mut NexusCore,
+    peer: *const NexusUuid,
+    bytes: *const u8,
+    len: usize,
+) -> NexusResult {
+    if core.is_null() || peer.is_null() || (bytes.is_null() && len != 0) {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let data = if len == 0 { &[] } else { std::slice::from_raw_parts(bytes, len) };
+    match (*core).node.send_clipboard_image(uuid_from(&*peer), data) {
         Ok(()) => ok(),
         Err(err) => fail(err),
     }

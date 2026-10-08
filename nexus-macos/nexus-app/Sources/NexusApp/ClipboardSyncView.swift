@@ -1,3 +1,4 @@
+import AppKit
 import NexusCore
 import SwiftUI
 
@@ -48,16 +49,26 @@ struct ClipboardSyncView: View {
                     Text("Pair a computer in File transfer. A copy on this Mac then goes to its clipboard.")
                         .foregroundStyle(.secondary)
                 } else if peers.count == 1, let peer = peers.first {
-                    Text("Copy with Command+C. Paste on \(peer.deviceName) with its usual Paste.")
+                    Text("Copy text or a photo with Command+C. Paste on \(peer.deviceName) with its usual Paste.")
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Copy with Command+C. Paste on a trusted computer with its usual Paste.")
+                    Text("Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste.")
                         .foregroundStyle(.secondary)
                 }
                 ScrollView {
-                    Text(model.clipboardText.isEmpty ? "Nothing synced yet." : model.clipboardText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                    if let data = model.clipboardPreview, let image = NSImage(data: data) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
+                            Text("Photo")
+                        }
+                    } else {
+                        Text(model.clipboardText.isEmpty ? "Nothing synced yet." : model.clipboardText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
                 }
                 if let status = model.statusMessage, !status.isEmpty {
                     Text(status)

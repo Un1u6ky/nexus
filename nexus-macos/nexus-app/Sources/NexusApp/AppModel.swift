@@ -46,6 +46,7 @@ final class AppModel: ObservableObject {
     @Published var area: AppArea = .fileTransfer
     @Published var plannedFeature: PlannedFeature?
     @Published var clipboardText = ""
+    @Published var clipboardPreview: Data?
     @Published var clipboardEnabled = true {
         didSet {
             guard clipboardEnabled != oldValue else { return }
@@ -84,9 +85,14 @@ final class AppModel: ObservableObject {
         if UserDefaults.standard.object(forKey: "Nexus.clipboardEnabled") != nil {
             clipboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.clipboardEnabled")
         }
-        clipboard.onLocalCopy = { [weak self] text in
+        clipboard.onLocalCopy = { [weak self] payload in
             Task { @MainActor in
-                self?.sendClipboard(text)
+                switch payload {
+                case .text(let text):
+                    self?.sendClipboard(text)
+                case .image(let data):
+                    self?.sendClipboardImage(data)
+                }
             }
         }
     }
@@ -174,6 +180,7 @@ final class AppModel: ObservableObject {
             return
         }
         clipboardText = text
+        clipboardPreview = nil
         statusMessage = nil
         for device in targets {
             let deviceId = device.deviceId
@@ -197,6 +204,46 @@ final class AppModel: ObservableObject {
                     }
                 } catch {
                     let message = (error as? NexusError)?.userMessage ?? "The clipboard could not be sent."
+                    await MainActor.run { self.statusMessage = message }
+                }
+            }
+        }
+    }
+
+    func sendClipboardImage(_ data: Data) {
+        guard clipboardEnabled else { return }
+        let targets = devices.filter { $0.trust == .trusted }
+        guard !targets.isEmpty else { return }
+        guard !data.isEmpty, data.count <= 200 * 1024 * 1024 else {
+            statusMessage = "That photo is too large to sync."
+            return
+        }
+        clipboardPreview = data
+        clipboardText = ""
+        statusMessage = nil
+        for device in targets {
+            let deviceId = device.deviceId
+            let client = client
+            let bytes = data
+            Task.detached {
+                do {
+                    guard let client else { return }
+                    do {
+                        try client.sendClipboardImage(bytes, to: deviceId)
+                    } catch let error as NexusError {
+                        let retry: Bool
+                        switch error {
+                        case .invalidArgument(let message), .io(let message):
+                            retry = message.contains("not connected") || message.contains("session closed")
+                        default:
+                            retry = false
+                        }
+                        guard retry else { throw error }
+                        let peer = try client.connectDevice(deviceId)
+                        try client.sendClipboardImage(bytes, to: peer)
+                    }
+                } catch {
+                    let message = (error as? NexusError)?.userMessage ?? "The photo could not be sent."
                     await MainActor.run { self.statusMessage = message }
                 }
             }
@@ -463,6 +510,16 @@ final class AppModel: ObservableObject {
             guard clipboardEnabled else { break }
             clipboard.receive(text)
             clipboardText = text
+            clipboardPreview = nil
+        case .clipboardImage(_, let path):
+            guard clipboardEnabled else { break }
+            let url = URL(fileURLWithPath: path)
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                clipboard.receiveImage(data)
+                clipboardPreview = data
+                clipboardText = ""
+            }
+            try? FileManager.default.removeItem(at: url)
         case .other:
             break
         }

@@ -37,6 +37,7 @@ public sealed class SessionModel : IDisposable
     public Guid LocalId { get; private set; }
     public string RelayAddress { get; private set; } = "";
     public event Action<string>? ClipboardArrived;
+    public event Action<string>? ClipboardImageArrived;
 
     public string RelayStatus { get; private set; } = "Relay is off.";
     public int HostedRelayPort { get; private set; }
@@ -213,6 +214,30 @@ public sealed class SessionModel : IDisposable
         {
             var peer = core.ConnectDevice(deviceId);
             core.SendClipboard(text, peer);
+        }
+    }
+
+    public void SendClipboardImage(Guid deviceId, byte[] png)
+    {
+        if (client is null)
+        {
+            throw new InvalidOperationException("Nexus is not running.");
+        }
+
+        if (png.Length == 0 || png.Length > 200 * 1024 * 1024)
+        {
+            throw new InvalidOperationException("That photo is too large to sync.");
+        }
+
+        var core = client;
+        try
+        {
+            core.SendClipboardImage(png, deviceId);
+        }
+        catch (NexusException exception) when ((exception.Status == 4 || exception.Status == 5) && (exception.Message.Contains("not connected", StringComparison.Ordinal) || exception.Message.Contains("session closed", StringComparison.Ordinal)))
+        {
+            var peer = core.ConnectDevice(deviceId);
+            core.SendClipboardImage(png, peer);
         }
     }
 
@@ -599,6 +624,8 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.Clipboard clipboard when clipboard.Text.Length > 0:
                 dispatcher.TryEnqueue(() => ClipboardArrived?.Invoke(clipboard.Text));
+            case NexusEvent.ClipboardImage image when image.Path.Length > 0:
+                dispatcher.TryEnqueue(() => ClipboardImageArrived?.Invoke(image.Path));
                 break;
             case NexusEvent.Error error when error.Message.Length > 0:
                 Note(error.Message);

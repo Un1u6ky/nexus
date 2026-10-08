@@ -26,6 +26,7 @@ pub mod ty {
     pub const FILE_TRANSFER_COMPLETE: u16 = 0x0106;
     pub const FILE_TRANSFER_CANCEL: u16 = 0x0107;
     pub const CLIPBOARD_TEXT: u16 = 0x0201;
+    pub const CLIPBOARD_IMAGE: u16 = 0x0202;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +38,7 @@ pub struct Frame {
 }
 
 pub fn max_payload(message_type: u16) -> u32 {
-    if message_type == ty::FILE_CHUNK {
+    if message_type == ty::FILE_CHUNK || message_type == ty::CLIPBOARD_IMAGE {
         MAX_CHUNK_PAYLOAD
     } else {
         MAX_CONTROL

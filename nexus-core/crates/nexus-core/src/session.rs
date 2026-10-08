@@ -10,7 +10,7 @@ use base64::Engine;
 use nexus_protocol::{
     canonical_hello, canonical_pair_request, canonical_pair_response, decode_message, encode_message, fingerprint,
     random_bytes, sign_p256, verify_p256, CapabilitiesBody, ErrorBody, FileChunk, FileMetadataBody,
-    ClipboardTextBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
+    ClipboardImageChunk, ClipboardTextBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
 use nexus_transfer::{
@@ -47,6 +47,12 @@ pub struct Shared {
     pub break_link: Arc<AtomicBool>,
     pub advertised: Arc<Mutex<Vec<Capability>>>,
     pub links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
+    pub clipboard_images: Arc<Mutex<HashMap<Uuid, ClipboardImagePart>>>,
+}
+
+pub(crate) struct ClipboardImagePart {
+    total: u64,
+    data: Vec<u8>,
 }
 
 pub enum Command {
@@ -56,6 +62,10 @@ pub enum Command {
     },
     SendClipboard {
         text: String,
+        ack: oneshot::Sender<Result<(), NexusError>>,
+    },
+    SendClipboardImage {
+        bytes: Vec<u8>,
         ack: oneshot::Sender<Result<(), NexusError>>,
     },
     Ping {
@@ -197,6 +207,12 @@ async fn drive(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, command
             let _ = ack.send(result);
             broken
         }
+        Command::SendClipboardImage { bytes, ack } => {
+            let result = push_clipboard_image(link, peer, &bytes).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
         Command::Ping { ack } => {
             let result = ping(link).await;
             let broken = result.as_ref().err().is_some_and(link_closed);
@@ -219,6 +235,69 @@ async fn push_clipboard(link: &mut TlsLink, peer: &VerifiedPeer, text: &str) -> 
         return Err(NexusError::InvalidArgument("clipboard is not in the common set".into()));
     }
     send_msg(link, ProtocolMessage::ClipboardText(ClipboardTextBody { text: text.to_string() })).await
+}
+
+pub const MAX_CLIPBOARD_IMAGE: usize = 200 * 1024 * 1024;
+
+async fn push_clipboard_image(link: &mut TlsLink, peer: &VerifiedPeer, bytes: &[u8]) -> Result<(), NexusError> {
+    if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD_IMAGE {
+        return Err(NexusError::InvalidArgument("clipboard photo is empty or too large".into()));
+    }
+    if !peer.info.common.iter().any(|item| item == "clipboard") {
+        return Err(NexusError::InvalidArgument("clipboard is not in the common set".into()));
+    }
+    let id = Uuid::new_v4();
+    let total = bytes.len() as u64;
+    let mut offset = 0u64;
+    while (offset as usize) < bytes.len() {
+        let end = ((offset as usize) + nexus_protocol::MAX_CHUNK_DATA as usize).min(bytes.len());
+        let chunk = ClipboardImageChunk {
+            id,
+            offset,
+            total,
+            data: bytes[offset as usize..end].to_vec(),
+        };
+        send_msg(link, ProtocolMessage::ClipboardImage(chunk)).await?;
+        offset = end as u64;
+    }
+    Ok(())
+}
+
+fn absorb_clipboard_image(parts: &mut HashMap<Uuid, ClipboardImagePart>, chunk: ClipboardImageChunk) -> Option<Vec<u8>> {
+    if chunk.total == 0 || chunk.total > MAX_CLIPBOARD_IMAGE as u64 || chunk.data.is_empty() {
+        parts.remove(&chunk.id);
+        return None;
+    }
+    if chunk.offset == 0 {
+        parts.insert(chunk.id, ClipboardImagePart { total: chunk.total, data: Vec::new() });
+    }
+    let Some(part) = parts.get_mut(&chunk.id) else {
+        return None;
+    };
+    if part.total != chunk.total || chunk.offset as usize != part.data.len() {
+        parts.remove(&chunk.id);
+        return None;
+    }
+    if part.data.len() as u64 + chunk.data.len() as u64 > part.total {
+        parts.remove(&chunk.id);
+        return None;
+    }
+    part.data.extend_from_slice(&chunk.data);
+    if part.data.len() as u64 == part.total {
+        return parts.remove(&chunk.id).map(|part| part.data);
+    }
+    None
+}
+
+fn publish_clipboard_image(shared: &Shared, device: Uuid, bytes: &[u8]) {
+    let path = std::env::temp_dir().join(format!("nexus-clipboard-{}.png", Uuid::new_v4()));
+    if std::fs::write(&path, bytes).is_err() {
+        return;
+    }
+    (shared.emit)(NexusEvent::ClipboardImageReceived {
+        device_id: device,
+        path: path.to_string_lossy().into_owned(),
+    });
 }
 
 pub async fn transfer_session(
@@ -526,6 +605,16 @@ async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &Verif
                     device_id: peer.info.device_id,
                     text: body.text,
                 });
+            }
+            Ok(())
+        }
+        ProtocolMessage::ClipboardImage(chunk) => {
+            if peer.info.common.iter().any(|item| item == "clipboard") {
+                let mut parts = shared.clipboard_images.lock().expect("clipboard images");
+                if let Some(bytes) = absorb_clipboard_image(&mut parts, chunk) {
+                    drop(parts);
+                    publish_clipboard_image(shared, peer.info.device_id, &bytes);
+                }
             }
             Ok(())
         }

@@ -149,6 +149,7 @@ impl Inner {
             break_link: Arc::clone(&self.break_link),
             advertised: Arc::clone(&self.advertised),
             links: Arc::clone(&self.links),
+            clipboard_images: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 }
@@ -636,6 +637,29 @@ impl NexusNode {
         let (ack_tx, ack_rx) = oneshot::channel();
         tx.send(Command::SendClipboard {
             text: text.to_string(),
+            ack: ack_tx,
+        })
+        .map_err(|_| NexusError::Io("session closed".into()))?;
+        self.runtime
+            .block_on(ack_rx)
+            .map_err(|_| NexusError::Io("session closed".into()))?
+    }
+
+    pub fn send_clipboard_image(&self, peer: Uuid, bytes: &[u8]) -> Result<(), NexusError> {
+        if bytes.is_empty() || bytes.len() > session::MAX_CLIPBOARD_IMAGE {
+            return Err(NexusError::InvalidArgument("clipboard photo is empty or too large".into()));
+        }
+        let tx = self
+            .inner
+            .links
+            .lock()
+            .expect("links")
+            .get(&peer)
+            .cloned()
+            .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
+        let (ack_tx, ack_rx) = oneshot::channel();
+        tx.send(Command::SendClipboardImage {
+            bytes: bytes.to_vec(),
             ack: ack_tx,
         })
         .map_err(|_| NexusError::Io("session closed".into()))?;

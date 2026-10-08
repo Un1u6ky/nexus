@@ -72,4 +72,8 @@ pub enum NexusEvent {
         device_id: Uuid,
         text: String,
     },
+    ClipboardImageReceived {
+        device_id: Uuid,
+        path: String,
+    },
 }

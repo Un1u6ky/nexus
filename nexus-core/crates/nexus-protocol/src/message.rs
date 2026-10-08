@@ -147,6 +147,44 @@ pub struct ClipboardTextBody {
     pub text: String,
 }
 
+/// One piece of a PNG. The header is 32 bytes: id, offset, total. The rest is PNG bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardImageChunk {
+    pub id: Uuid,
+    pub offset: u64,
+    pub total: u64,
+    pub data: Vec<u8>,
+}
+
+impl ClipboardImageChunk {
+    pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
+        if self.data.len() > frame::MAX_CHUNK_DATA as usize {
+            return Err(ProtocolError::TooLarge);
+        }
+        let mut out = Vec::with_capacity(32 + self.data.len());
+        out.extend_from_slice(self.id.as_bytes());
+        out.extend_from_slice(&self.offset.to_be_bytes());
+        out.extend_from_slice(&self.total.to_be_bytes());
+        out.extend_from_slice(&self.data);
+        Ok(out)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < 32 || bytes.len() > 32 + frame::MAX_CHUNK_DATA as usize {
+            return Err(ProtocolError::Malformed);
+        }
+        let id = Uuid::from_bytes(bytes[0..16].try_into().unwrap());
+        let offset = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+        let total = u64::from_be_bytes(bytes[24..32].try_into().unwrap());
+        Ok(Self {
+            id,
+            offset,
+            total,
+            data: bytes[32..].to_vec(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferCompleteBody {
@@ -173,6 +211,7 @@ pub enum ProtocolMessage {
     FileTransferComplete(FileTransferCompleteBody),
     FileTransferCancel(FileTransferCompleteBody),
     ClipboardText(ClipboardTextBody),
+    ClipboardImage(ClipboardImageChunk),
 }
 
 impl ProtocolMessage {
@@ -195,6 +234,7 @@ impl ProtocolMessage {
             Self::FileTransferComplete(_) => ty::FILE_TRANSFER_COMPLETE,
             Self::FileTransferCancel(_) => ty::FILE_TRANSFER_CANCEL,
             Self::ClipboardText(_) => ty::CLIPBOARD_TEXT,
+            Self::ClipboardImage(_) => ty::CLIPBOARD_IMAGE,
         }
     }
 }
@@ -216,6 +256,7 @@ pub fn encode_message(message: &ProtocolMessage) -> Result<Vec<u8>, ProtocolErro
         | ProtocolMessage::FileTransferComplete(b)
         | ProtocolMessage::FileTransferCancel(b) => json(b)?,
         ProtocolMessage::ClipboardText(b) => json(b)?,
+        ProtocolMessage::ClipboardImage(b) => b.encode()?,
     };
     frame::encode_frame(&Frame {
         version: frame::VERSION,
@@ -245,6 +286,7 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
         ty::FILE_TRANSFER_COMPLETE => ProtocolMessage::FileTransferComplete(from_json(p)?),
         ty::FILE_TRANSFER_CANCEL => ProtocolMessage::FileTransferCancel(from_json(p)?),
         ty::CLIPBOARD_TEXT => ProtocolMessage::ClipboardText(from_json(p)?),
+        ty::CLIPBOARD_IMAGE => ProtocolMessage::ClipboardImage(ClipboardImageChunk::decode(p)?),
         other => return Err(ProtocolError::UnknownType(other)),
     })
 }
@@ -268,6 +310,21 @@ mod tests {
         reader.push(&bytes[frame::HEADER_LEN + 4..]);
         let frame = reader.next_frame().unwrap().unwrap();
         assert_eq!(decode_message(&frame).unwrap(), ProtocolMessage::FileChunk(chunk));
+    }
+
+    #[test]
+    fn clipboard_image_round_trip() {
+        let chunk = ClipboardImageChunk {
+            id: Uuid::nil(),
+            offset: 0,
+            total: 3,
+            data: vec![1, 2, 3],
+        };
+        let bytes = encode_message(&ProtocolMessage::ClipboardImage(chunk.clone())).unwrap();
+        let mut reader = frame::FrameReader::default();
+        reader.push(&bytes);
+        let frame = reader.next_frame().unwrap().unwrap();
+        assert_eq!(decode_message(&frame).unwrap(), ProtocolMessage::ClipboardImage(chunk));
     }
 
     #[test]

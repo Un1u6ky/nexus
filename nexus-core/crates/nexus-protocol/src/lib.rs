@@ -8,7 +8,7 @@ mod sign;
 pub use error::ProtocolError;
 pub use frame::{decode_frame, encode_frame, try_decode, Frame, FrameReader, HEADER_LEN, MAGIC, MAX_CHUNK_DATA, MAX_CONTROL, VERSION};
 pub use message::{
-    decode_message, encode_message, CapabilitiesBody, ClipboardTextBody, DeviceInfoBody, ErrorBody, FileChunk, FileMetadataBody,
+    decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, ErrorBody, FileChunk, FileMetadataBody,
     FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
     ProtocolMessage, TrustRevokeBody,
 };
