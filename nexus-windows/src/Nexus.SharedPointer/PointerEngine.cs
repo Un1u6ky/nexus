@@ -38,8 +38,9 @@ public sealed class PointerEngine : IDisposable
     IntPtr window;
     IntPtr hook;
     GCHandle self;
-    HookProc? hookProc;
-    WndProc? windowProc;
+    static PointerEngine? activeEngine;
+    static readonly WndProc ClassProc = DispatchWindow;
+    static readonly HookProc ClassHook = DispatchHook;
 
     public event Action<IReadOnlyList<PointerNeighbor>>? NeighborsChanged;
     public event Action<bool>? AwayChanged;
@@ -315,7 +316,7 @@ public sealed class PointerEngine : IDisposable
             if (leavingLeft || leavingRight)
             {
                 spot = new PointerSpot(false, leavingLeft ? 0 : Math.Max(screen.Width - 1, 0), Clamp(localY, 0, screen.Height - 1));
-                Drive(dx, dy, screen);
+                Drive(leavingLeft ? -1 : 1, 0, screen);
             }
             else
             {
@@ -679,21 +680,29 @@ public sealed class PointerEngine : IDisposable
 
     void StartInput()
     {
-        if (inputThread is not null)
+        if (inputThread is { IsAlive: true })
         {
             return;
         }
 
+        inputThread = null;
+
         lock (gate)
         {
-            if (!enabled || inputThread is not null)
+            if (!enabled || inputThread is { IsAlive: true })
             {
                 return;
             }
+
+            inputThread = null;
         }
 
         running = true;
-        self = GCHandle.Alloc(this);
+        if (!self.IsAllocated)
+        {
+            self = GCHandle.Alloc(this);
+        }
+
         var ready = new ManualResetEventSlim(false);
         inputThread = new Thread(() => InputLoop(ready)) { IsBackground = true, Name = "nexus.pointer" };
         inputThread.Start();
@@ -703,12 +712,17 @@ public sealed class PointerEngine : IDisposable
     void StopInput()
     {
         running = false;
+        var thread = inputThread;
         if (inputThreadId != 0)
         {
             PostThreadMessage(inputThreadId, 0x0012, IntPtr.Zero, IntPtr.Zero);
         }
 
-        inputThread?.Join(1000);
+        if (thread is not null && !thread.Join(2000))
+        {
+            return;
+        }
+
         inputThread = null;
         inputThreadId = 0;
         if (self.IsAllocated)
@@ -719,46 +733,106 @@ public sealed class PointerEngine : IDisposable
 
     void InputLoop(ManualResetEventSlim ready)
     {
-        inputThreadId = GetCurrentThreadId();
-        windowProc = WindowProc;
-        var cls = new WndClass
+        var instance = GetModuleHandle(null);
+        try
         {
-            WindowProc = Marshal.GetFunctionPointerForDelegate(windowProc),
-            Instance = GetModuleHandle(null),
-            ClassName = "NexusPointerInput",
-        };
-        RegisterClass(ref cls);
-        window = CreateWindowEx(0, cls.ClassName, "", 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, cls.Instance, IntPtr.Zero);
-        var device = new RawInputDevice
+            inputThreadId = GetCurrentThreadId();
+            Volatile.Write(ref activeEngine, this);
+            var cls = new WndClass
+            {
+                WindowProc = Marshal.GetFunctionPointerForDelegate(ClassProc),
+                Instance = instance,
+                ClassName = ClassName,
+            };
+            if (RegisterClass(ref cls) == 0 && Marshal.GetLastWin32Error() != 1410)
+            {
+                return;
+            }
+
+            window = CreateWindowEx(0, ClassName, "", 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, instance, IntPtr.Zero);
+            if (window == IntPtr.Zero)
+            {
+                return;
+            }
+
+            var device = new RawInputDevice
+            {
+                UsagePage = 0x01,
+                Usage = 0x02,
+                Flags = 0x00000100,
+                Target = window,
+            };
+            RegisterRawInputDevices(new[] { device }, 1, Marshal.SizeOf<RawInputDevice>());
+            hook = SetWindowsHookEx(14, ClassHook, instance, 0);
+            ready.Set();
+            while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0 && running)
+            {
+                TranslateMessage(ref message);
+                DispatchMessage(ref message);
+            }
+        }
+        catch (Exception)
         {
-            UsagePage = 0x01,
-            Usage = 0x02,
-            Flags = 0x00000100,
-            Target = window,
-        };
-        RegisterRawInputDevices(new[] { device }, 1, Marshal.SizeOf<RawInputDevice>());
-        hookProc = LowLevelMouse;
-        hook = SetWindowsHookEx(14, hookProc, GetModuleHandle(null), 0);
-        ready.Set();
-        while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0 && running)
+        }
+        finally
         {
-            TranslateMessage(ref message);
-            DispatchMessage(ref message);
+            if (hook != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(hook);
+                hook = IntPtr.Zero;
+            }
+
+            if (window != IntPtr.Zero)
+            {
+                DestroyWindow(window);
+                window = IntPtr.Zero;
+            }
+
+            UnregisterClass(ClassName, instance);
+            ReleaseClip();
+            if (ReferenceEquals(Volatile.Read(ref activeEngine), this))
+            {
+                Volatile.Write(ref activeEngine, null);
+            }
+
+            ready.Set();
+        }
+    }
+
+    static IntPtr DispatchWindow(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        var engine = Volatile.Read(ref activeEngine);
+        if (engine is null)
+        {
+            return DefWindowProc(hwnd, msg, wParam, lParam);
         }
 
-        if (hook != IntPtr.Zero)
+        try
         {
-            UnhookWindowsHookEx(hook);
-            hook = IntPtr.Zero;
+            return engine.WindowProc(hwnd, msg, wParam, lParam);
+        }
+        catch (Exception)
+        {
+            return DefWindowProc(hwnd, msg, wParam, lParam);
+        }
+    }
+
+    static IntPtr DispatchHook(int code, IntPtr wParam, IntPtr lParam)
+    {
+        var engine = Volatile.Read(ref activeEngine);
+        if (engine is null)
+        {
+            return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
         }
 
-        if (window != IntPtr.Zero)
+        try
         {
-            DestroyWindow(window);
-            window = IntPtr.Zero;
+            return engine.LowLevelMouse(code, wParam, lParam);
         }
-
-        ReleaseClip();
+        catch (Exception)
+        {
+            return CallNextHookEx(engine.hook, code, wParam, lParam);
+        }
     }
 
     IntPtr LowLevelMouse(int code, IntPtr wParam, IntPtr lParam)
@@ -849,6 +923,7 @@ public sealed class PointerEngine : IDisposable
 
     readonly record struct DesktopScreen(int X, int Y, int Width, int Height);
 
+    const string ClassName = "NexusPointerInput";
     const uint Mouse = 0;
     const uint MouseLeftDown = 0x0002;
     const uint MouseLeftUp = 0x0004;
@@ -978,8 +1053,11 @@ public sealed class PointerEngine : IDisposable
     [DllImport("user32.dll")]
     static extern uint GetRawInputData(IntPtr raw, uint command, byte[] data, ref uint size, int header);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern ushort RegisterClass(ref WndClass cls);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool UnregisterClass(string className, IntPtr instance);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr CreateWindowEx(uint exStyle, string cls, string name, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);

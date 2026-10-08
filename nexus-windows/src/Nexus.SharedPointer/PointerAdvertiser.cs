@@ -6,6 +6,7 @@ sealed class PointerAdvertiser : IDisposable
 {
     readonly object gate = new();
     Registration? active;
+    static readonly RegisterCallback CompleteCallback = OnComplete;
 
     public void Publish(string name, Guid id, int port)
     {
@@ -48,7 +49,7 @@ sealed class PointerAdvertiser : IDisposable
                 return;
             }
 
-            registration.Callback = OnComplete;
+            registration.Callback = CompleteCallback;
             registration.CallbackHandle = GCHandle.Alloc(registration.Callback);
             registration.Self = GCHandle.Alloc(registration);
             registration.Request = Marshal.AllocHGlobal(48);

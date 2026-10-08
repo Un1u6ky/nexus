@@ -22,11 +22,19 @@ public class PointerTests
     }
 
     [Fact]
+    public void LeavingTheLeftEdgeAppearsOnTheRightOfTheOtherScreen()
+    {
+        var entered = PointerEdge.Step(new PointerSpot(false, 0, 10), -1, 0, 100, 50, 80, 40);
+        var spot = Assert.IsType<PointerCross.Entered>(entered).Spot;
+        Assert.Equal(new PointerSpot(true, 79, 20), spot);
+    }
+
+    [Fact]
     public void ComingHomeLandsAtTheMiddleOfTheMainScreen()
     {
         var returned = PointerEdge.Step(new PointerSpot(true, 0, 10), -1, 0, 100, 50, 80, 40);
         var spot = Assert.IsType<PointerCross.Returned>(returned).Spot;
-        Assert.Equal(new PointerSpot(false, 98, 25), spot);
+        Assert.Equal(new PointerSpot(false, 99, 25), spot);
     }
 
     [Fact]
