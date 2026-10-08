@@ -208,8 +208,8 @@ async fn drive(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, command
             broken
         }
         Command::SendClipboardImage { bytes, ack } => {
-            let result = push_clipboard_image(link, peer, &bytes).await;
-            let broken = result.as_ref().err().is_some_and(link_closed);
+            let result = push_clipboard_image(link, shared, peer, &bytes).await;
+            let broken = result.as_ref().err().is_some_and(|err| link_closed(err) || matches!(err, NexusError::Protocol(_)));
             let _ = ack.send(result);
             broken
         }
@@ -238,8 +238,9 @@ async fn push_clipboard(link: &mut TlsLink, peer: &VerifiedPeer, text: &str) -> 
 }
 
 pub const MAX_CLIPBOARD_IMAGE: usize = 200 * 1024 * 1024;
+const IMAGE_BURST: usize = 1024 * 1024;
 
-async fn push_clipboard_image(link: &mut TlsLink, peer: &VerifiedPeer, bytes: &[u8]) -> Result<(), NexusError> {
+async fn push_clipboard_image(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, bytes: &[u8]) -> Result<(), NexusError> {
     if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD_IMAGE {
         return Err(NexusError::InvalidArgument("clipboard photo is empty or too large".into()));
     }
@@ -248,19 +249,43 @@ async fn push_clipboard_image(link: &mut TlsLink, peer: &VerifiedPeer, bytes: &[
     }
     let id = Uuid::new_v4();
     let total = bytes.len() as u64;
-    let mut offset = 0u64;
-    while (offset as usize) < bytes.len() {
-        let end = ((offset as usize) + nexus_protocol::MAX_CHUNK_DATA as usize).min(bytes.len());
-        let chunk = ClipboardImageChunk {
-            id,
-            offset,
-            total,
-            data: bytes[offset as usize..end].to_vec(),
-        };
-        send_msg(link, ProtocolMessage::ClipboardImage(chunk)).await?;
-        offset = end as u64;
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        drain_session(link, shared, peer).await?;
+        let mut burst = Vec::with_capacity(IMAGE_BURST + nexus_protocol::MAX_CHUNK_DATA as usize);
+        offset = take_image_burst(&mut burst, id, total, bytes, offset, IMAGE_BURST)?;
+        link.write_raw(&burst).await.map_err(|e| NexusError::Io(e.to_string()))?;
     }
     Ok(())
+}
+
+fn take_image_burst(out: &mut Vec<u8>, id: Uuid, total: u64, bytes: &[u8], offset: usize, limit: usize) -> Result<usize, NexusError> {
+    let mut next = offset;
+    while next < bytes.len() && out.len() < limit {
+        let end = (next + nexus_protocol::MAX_CHUNK_DATA as usize).min(bytes.len());
+        let frame = encode_message(&ProtocolMessage::ClipboardImage(ClipboardImageChunk {
+            id,
+            offset: next as u64,
+            total,
+            data: bytes[next..end].to_vec(),
+        }))
+        .map_err(|e| NexusError::Protocol(e.to_string()))?;
+        if !out.is_empty() && out.len() + frame.len() > limit {
+            break;
+        }
+        out.extend_from_slice(&frame);
+        next = end;
+    }
+    Ok(next)
+}
+
+async fn drain_session(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer) -> Result<(), NexusError> {
+    loop {
+        match recv_for(link, Duration::from_millis(0)).await? {
+            Some(message) => handle_server_message(link, shared, peer, message).await?,
+            None => return Ok(()),
+        }
+    }
 }
 
 fn absorb_clipboard_image(parts: &mut HashMap<Uuid, ClipboardImagePart>, chunk: ClipboardImageChunk) -> Option<Vec<u8>> {
@@ -1152,6 +1177,32 @@ fn decode_hex32(text: &str) -> Result<[u8; 32], NexusError> {
 #[cfg(test)]
 mod tests {
     use super::quiet_disconnect;
+
+    #[test]
+    fn a_photo_goes_out_as_one_burst_of_many_chunks() {
+        use nexus_protocol::{decode_message, try_decode, ProtocolMessage};
+        use uuid::Uuid;
+
+        let bytes = vec![7u8; 200_000];
+        let id = Uuid::new_v4();
+        let mut burst = Vec::new();
+        let next = super::take_image_burst(&mut burst, id, bytes.len() as u64, &bytes, 0, super::IMAGE_BURST).unwrap();
+        assert_eq!(next, bytes.len());
+        let mut rest = burst.as_slice();
+        let mut got = Vec::new();
+        let mut frames = 0usize;
+        while !rest.is_empty() {
+            let (frame, len) = try_decode(rest).unwrap().unwrap();
+            rest = &rest[len..];
+            frames += 1;
+            match decode_message(&frame).unwrap() {
+                ProtocolMessage::ClipboardImage(chunk) => got.extend_from_slice(&chunk.data),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert!(frames > 1);
+        assert_eq!(got, bytes);
+    }
 
     #[test]
     fn hangup_after_a_finished_transfer_is_not_a_failure() {
