@@ -8,6 +8,13 @@ import NexusFeatureMenu
 import NexusFileTransfer
 import SwiftUI
 
+struct ClipboardHistoryItem: Identifiable {
+    let id: UUID
+    let text: String?
+    let image: Data?
+    let thumbnail: NSImage?
+}
+
 enum AppArea: String, CaseIterable, Identifiable {
     case fileTransfer = "File transfer"
     case remoteDesktop = "Remote desktop"
@@ -47,6 +54,7 @@ final class AppModel: ObservableObject {
     @Published var plannedFeature: PlannedFeature?
     @Published var clipboardText = ""
     @Published var clipboardPreview: Data?
+    @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var clipboardEnabled = true {
         didSet {
             guard clipboardEnabled != oldValue else { return }
@@ -179,8 +187,7 @@ final class AppModel: ObservableObject {
             statusMessage = "That text is too long to sync."
             return
         }
-        clipboardText = text
-        clipboardPreview = nil
+        rememberClipboardText(text)
         statusMessage = nil
         for device in targets {
             let deviceId = device.deviceId
@@ -218,8 +225,7 @@ final class AppModel: ObservableObject {
             statusMessage = "That photo is too large to sync."
             return
         }
-        clipboardPreview = data
-        clipboardText = ""
+        rememberClipboardImage(data)
         statusMessage = nil
         for device in targets {
             let deviceId = device.deviceId
@@ -248,6 +254,68 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func copyClipboardItem(_ id: UUID) {
+        guard let index = clipboardHistory.firstIndex(where: { $0.id == id }) else { return }
+        let item = clipboardHistory[index]
+        if index != 0 {
+            var next = clipboardHistory
+            next.remove(at: index)
+            next.insert(item, at: 0)
+            clipboardHistory = next
+        }
+        if let image = item.image, !image.isEmpty {
+            clipboard.receiveImage(image)
+            clipboardPreview = image
+            clipboardText = ""
+        } else if let text = item.text, !text.isEmpty {
+            clipboard.receive(text)
+            clipboardText = text
+            clipboardPreview = nil
+        }
+        statusMessage = nil
+    }
+
+    private func rememberClipboardText(_ text: String) {
+        if clipboardHistory.first?.image == nil, clipboardHistory.first?.text == text {
+            clipboardText = text
+            clipboardPreview = nil
+            return
+        }
+        var next = clipboardHistory
+        next.insert(ClipboardHistoryItem(id: UUID(), text: text, image: nil, thumbnail: nil), at: 0)
+        clipboardHistory = Self.trimmed(next)
+        clipboardText = text
+        clipboardPreview = nil
+    }
+
+    private func rememberClipboardImage(_ data: Data) {
+        if let latest = clipboardHistory.first?.image, latest == data {
+            clipboardPreview = data
+            clipboardText = ""
+            return
+        }
+        var next = clipboardHistory
+        next.insert(ClipboardHistoryItem(id: UUID(), text: nil, image: data, thumbnail: Self.thumbnail(data)), at: 0)
+        clipboardHistory = Self.trimmed(next)
+        clipboardPreview = data
+        clipboardText = ""
+    }
+
+    private static func trimmed(_ items: [ClipboardHistoryItem]) -> [ClipboardHistoryItem] {
+        items.count > 30 ? Array(items.prefix(30)) : items
+    }
+
+    private static func thumbnail(_ data: Data) -> NSImage? {
+        guard let source = NSImage(data: data), source.size.width > 0, source.size.height > 0 else { return nil }
+        let scale = min(280 / source.size.width, 120 / source.size.height, 1)
+        let target = NSSize(width: max(1, floor(source.size.width * scale)), height: max(1, floor(source.size.height * scale)))
+        let thumb = NSImage(size: target)
+        thumb.lockFocus()
+        source.draw(in: NSRect(origin: .zero, size: target), from: NSRect(origin: .zero, size: source.size), operation: .copy, fraction: 1)
+        thumb.unlockFocus()
+        return thumb
     }
 
     func watchFilePaste(_ on: Bool) {
@@ -509,15 +577,13 @@ final class AppModel: ObservableObject {
         case .clipboard(_, let text):
             guard clipboardEnabled else { break }
             clipboard.receive(text)
-            clipboardText = text
-            clipboardPreview = nil
+            rememberClipboardText(text)
         case .clipboardImage(_, let path):
             guard clipboardEnabled else { break }
             let url = URL(fileURLWithPath: path)
             if let data = try? Data(contentsOf: url), !data.isEmpty {
                 clipboard.receiveImage(data)
-                clipboardPreview = data
-                clipboardText = ""
+                rememberClipboardImage(data)
             }
             try? FileManager.default.removeItem(at: url)
         case .other:

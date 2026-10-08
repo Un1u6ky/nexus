@@ -49,32 +49,45 @@ struct ClipboardSyncView: View {
                     Text("Pair a computer in File transfer. A copy on this Mac then goes to its clipboard.")
                         .foregroundStyle(.secondary)
                 } else if peers.count == 1, let peer = peers.first {
-                    Text("Copy text or a photo with Command+C. Paste on \(peer.deviceName) with its usual Paste.")
+                    Text("Copy text or a photo with Command+C. Paste on \(peer.deviceName) with its usual Paste. Recent copies stay here.")
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste.")
+                    Text("Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here.")
                         .foregroundStyle(.secondary)
                 }
-                ScrollView {
-                    if let data = model.clipboardPreview, let image = NSImage(data: data) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Image(nsImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
-                            Text("Photo")
-                        }
-                    } else {
-                        Text(model.clipboardText.isEmpty ? "Nothing synced yet." : model.clipboardText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
+                if model.clipboardHistory.isEmpty {
+                    if model.clipboardEnabled, !peers.isEmpty {
+                        Text("Nothing copied yet.")
+                            .foregroundStyle(.secondary)
                     }
+                    Spacer()
+                } else {
+                    List {
+                        ForEach(model.clipboardHistory) { item in
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if let thumbnail = item.thumbnail {
+                                        Image(nsImage: thumbnail)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(maxWidth: 280, maxHeight: 120, alignment: .leading)
+                                    }
+                                    Text(item.text ?? "Photo")
+                                        .lineLimit(4)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                Button("Copy") { model.copyClipboardItem(item.id) }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if let status = model.statusMessage, !status.isEmpty {
                     Text(status)
                         .foregroundStyle(.red)
                 }
-                Spacer()
             }
             .padding(28)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

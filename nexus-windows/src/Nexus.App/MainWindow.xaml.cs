@@ -910,9 +910,16 @@ public sealed partial class MainWindow : Window
             clipboardHistory.Insert(0, entry);
         }
 
-        if (entry.Png is { Length: > 0 })
+        if (entry.Png is { Length: > 0 } png)
         {
-            clipboard.ReceiveImage(entry.Png);
+            try
+            {
+                clipboard.NoteClipboardWrite(() => PutBitmap(png));
+            }
+            catch (Exception)
+            {
+                clipboard.ReceiveImage(png);
+            }
         }
         else if (!string.IsNullOrEmpty(entry.Text))
         {
