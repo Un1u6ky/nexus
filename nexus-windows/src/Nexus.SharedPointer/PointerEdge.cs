@@ -34,7 +34,7 @@ public static class PointerEdge
                 return new PointerCross.Entered(new PointerSpot(
                     true,
                     Clamp(nextX - localWidth, 0, remoteWidth - 1),
-                    Clamp(nextY, 0, remoteHeight - 1)));
+                    Middle(remoteHeight)));
             }
 
             return new PointerCross.Local(new PointerSpot(false, Clamp(nextX, 0, localWidth - 1), nextY));
@@ -47,11 +47,13 @@ public static class PointerEdge
             return new PointerCross.Returned(new PointerSpot(
                 false,
                 Clamp(localWidth - 1 + remoteX, 0, localWidth - 1),
-                Clamp(remoteY, 0, localHeight - 1)));
+                Middle(localHeight)));
         }
 
         return new PointerCross.Remote(new PointerSpot(true, Clamp(remoteX, 0, remoteWidth - 1), remoteY));
     }
 
     static int Clamp(int value, int low, int high) => Math.Min(Math.Max(value, low), Math.Max(low, high));
+
+    static int Middle(int height) => Math.Max(height, 1) / 2;
 }

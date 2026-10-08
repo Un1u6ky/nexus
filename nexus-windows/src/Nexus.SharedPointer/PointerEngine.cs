@@ -29,6 +29,7 @@ public sealed class PointerEngine : IDisposable
     long lastHeard;
     long lastRemote;
     int applying;
+    int rawDepth;
     UdpClient? socket;
     CancellationTokenSource? receiveCancel;
     Thread? inputThread;
@@ -307,7 +308,7 @@ public sealed class PointerEngine : IDisposable
 
             var localX = point.X - screen.X;
             var localY = point.Y - screen.Y;
-            if (localX >= screen.Width - 1 && dx > 0)
+            if (localY >= 0 && localY < screen.Height && localX >= screen.Width - 1 && dx > 0)
             {
                 spot = new PointerSpot(false, Math.Max(screen.Width - 1, 0), Clamp(localY, 0, screen.Height - 1));
                 Drive(dx, dy, screen);
@@ -365,7 +366,6 @@ public sealed class PointerEngine : IDisposable
             case PointerCross.Remote remote:
                 spot = remote.Spot;
                 Send(new PointerPacket(PointerKind.Move, identity, remote.Spot.X, remote.Spot.Y, 0, 0, 0, false, 0), chosen);
-                Park(screen);
                 break;
             case PointerCross.Returned returned:
                 spot = returned.Spot;
@@ -505,21 +505,39 @@ public sealed class PointerEngine : IDisposable
 
     void Park(DesktopScreen screen)
     {
+        var x = screen.X + Math.Max(screen.Width - 1, 0);
+        var y = screen.Y + Math.Max(screen.Height, 1) / 2;
         var rect = new Rect
         {
-            Left = screen.X + Math.Max(screen.Width - 1, 0),
+            Left = x,
             Top = screen.Y,
-            Right = screen.X + Math.Max(screen.Width, 1),
+            Right = x + 1,
             Bottom = screen.Y + Math.Max(screen.Height, 1),
         };
-        ClipCursor(ref rect);
-        SetCursorPos(rect.Left, screen.Y + Clamp(spot.Y, 0, Math.Max(screen.Height - 1, 0)));
+        Interlocked.Increment(ref applying);
+        try
+        {
+            ClipCursor(ref rect);
+            SetCursorPos(x, y);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref applying);
+        }
     }
 
     void Place(PointerSpot next, DesktopScreen screen)
     {
-        ReleaseClip();
-        SetCursorPos(screen.X + next.X, screen.Y + next.Y);
+        Interlocked.Increment(ref applying);
+        try
+        {
+            ReleaseClip();
+            SetCursorPos(screen.X + next.X, screen.Y + next.Y);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref applying);
+        }
     }
 
     static void ReleaseClip() => ClipCursor(IntPtr.Zero);
@@ -774,6 +792,24 @@ public sealed class PointerEngine : IDisposable
 
     void ReadRaw(IntPtr handle)
     {
+        if (Interlocked.Increment(ref rawDepth) > 1)
+        {
+            Interlocked.Decrement(ref rawDepth);
+            return;
+        }
+
+        try
+        {
+            ReadRawOnce(handle);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref rawDepth);
+        }
+    }
+
+    void ReadRawOnce(IntPtr handle)
+    {
         uint size = 0;
         var header = Marshal.SizeOf<RawInputHeader>();
         GetRawInputData(handle, 0x10000003, IntPtr.Zero, ref size, header);
@@ -813,11 +849,9 @@ public sealed class PointerEngine : IDisposable
 
     static DesktopScreen Screen()
     {
-        var x = GetSystemMetrics(76);
-        var y = GetSystemMetrics(77);
-        var width = Math.Max(GetSystemMetrics(78), 1);
-        var height = Math.Max(GetSystemMetrics(79), 1);
-        return new DesktopScreen(x, y, width, height);
+        var width = Math.Max(GetSystemMetrics(0), 1);
+        var height = Math.Max(GetSystemMetrics(1), 1);
+        return new DesktopScreen(0, 0, width, height);
     }
 
     static int Clamp(int value, int low, int high) => Math.Min(Math.Max(value, low), Math.Max(low, high));

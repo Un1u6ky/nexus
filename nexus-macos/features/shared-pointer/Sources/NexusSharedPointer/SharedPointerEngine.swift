@@ -179,7 +179,7 @@ public final class SharedPointerEngine {
             if away {
                 drive(dx: dx, dy: dy, screen: screen)
                 swallow = true
-            } else if event.location.x >= screen.maxX - 1, dx > 0 {
+            } else if event.location.y >= screen.minY, event.location.y < screen.minY + CGFloat(screen.height), event.location.x >= screen.maxX - 1, dx > 0 {
                 spot = PointerSpot(remote: false, x: screen.width - 1, y: Self.clamp(Int(event.location.y - screen.minY), 0, screen.height - 1))
                 drive(dx: dx, dy: dy, screen: screen)
                 swallow = away
@@ -344,7 +344,8 @@ public final class SharedPointerEngine {
     }
 
     private func park(_ screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
-        CGWarpMouseCursorPosition(CGPoint(x: screen.maxX - 1, y: screen.minY + CGFloat(spot.y)))
+        let mid = screen.minY + CGFloat(screen.height / 2)
+        CGWarpMouseCursorPosition(CGPoint(x: screen.maxX - 1, y: mid))
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
@@ -518,18 +519,8 @@ public final class SharedPointerEngine {
     }
 
     private static func screen() -> (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat) {
-        var count: UInt32 = 0
-        CGGetActiveDisplayList(0, nil, &count)
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(max(count, 1)))
-        CGGetActiveDisplayList(count, &ids, &count)
-        var union = CGRect.null
-        for id in ids.prefix(Int(count)) {
-            union = union.union(CGDisplayBounds(id))
-        }
-        if union.isNull || union.width < 1 || union.height < 1 {
-            union = CGDisplayBounds(CGMainDisplayID())
-        }
-        return (max(Int(union.width), 1), max(Int(union.height), 1), union.minX, union.minY, union.maxX)
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        return (max(Int(bounds.width), 1), max(Int(bounds.height), 1), bounds.minX, bounds.minY, bounds.maxX)
     }
 
     private static func clamp(_ value: Int, _ low: Int, _ high: Int) -> Int {

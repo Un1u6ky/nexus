@@ -40,7 +40,7 @@ public enum PointerEdge {
                 let landed = PointerSpot(
                     remote: true,
                     x: clamp(nextX - localWidth, 0, remoteWidth - 1),
-                    y: clamp(nextY, 0, remoteHeight - 1)
+                    y: middle(remoteHeight)
                 )
                 return .entered(landed)
             }
@@ -52,7 +52,7 @@ public enum PointerEdge {
             let landed = PointerSpot(
                 remote: false,
                 x: clamp(localWidth - 1 + nextX, 0, localWidth - 1),
-                y: clamp(nextY, 0, localHeight - 1)
+                y: middle(localHeight)
             )
             return .returned(landed)
         }
@@ -61,5 +61,9 @@ public enum PointerEdge {
 
     private static func clamp(_ value: Int, _ low: Int, _ high: Int) -> Int {
         min(max(value, low), max(low, high))
+    }
+
+    private static func middle(_ height: Int) -> Int {
+        max(height, 1) / 2
     }
 }
