@@ -1,4 +1,5 @@
 import NexusCore
+import NexusSharedPointer
 import SwiftUI
 
 struct SharedPointerView: View {
@@ -51,10 +52,9 @@ struct SharedPointerView: View {
                     Text("Pair a computer in File transfer. The pointer can then leave either side of this screen.")
                         .foregroundStyle(.secondary)
                 } else if let peer = peers.first(where: { $0.deviceId == model.pointerTarget }) ?? (peers.count == 1 ? peers.first : nil) {
-                    let seen = model.pointerNeighbors.contains { $0.id == peer.deviceId }
-                    Text(seen
-                        ? "Move the pointer off the left or right edge. It appears on the opposite side of \(peer.deviceName). Come back through the far edge of that screen."
-                        : "\(peer.deviceName) has shared pointer turned off.")
+                    let heard = model.pointerNeighbors.contains { $0.id == peer.deviceId }
+                    let announced = model.pointerAnnounced.contains(peer.deviceId)
+                    Text(PointerStatus.text(name: peer.deviceName, announced: announced, heard: heard))
                         .foregroundStyle(.secondary)
                     if model.pointerAway {
                         Text("The pointer is on \(peer.deviceName).")

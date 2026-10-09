@@ -58,6 +58,7 @@ final class AppModel: ObservableObject {
     @Published var clipboardPreview: Data?
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var pointerNeighbors: [PointerNeighbor] = []
+    @Published var pointerAnnounced: Set<UUID> = []
     @Published var pointerTarget: UUID?
     @Published var pointerAway = false
     @Published var pointerNeedsAccessibility = false
@@ -110,6 +111,11 @@ final class AppModel: ObservableObject {
         pointer.onNeighbors = { [weak self] neighbors in
             Task { @MainActor in
                 self?.pointerNeighbors = neighbors
+            }
+        }
+        pointer.onAnnounced = { [weak self] ids in
+            Task { @MainActor in
+                self?.pointerAnnounced = ids
             }
         }
         pointer.onAway = { [weak self] away in

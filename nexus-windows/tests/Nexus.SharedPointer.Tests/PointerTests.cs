@@ -66,6 +66,14 @@ public class PointerTests
     }
 
     [Fact]
+    public void AFoundNeighborWaitsForTheScreenUntilTheHelloArrives()
+    {
+        Assert.Equal("Mac has shared pointer turned off.", PointerStatus.Text("Mac", false, false));
+        Assert.Equal("Mac is on. Waiting for its screen size.", PointerStatus.Text("Mac", true, false));
+        Assert.Contains("opposite side of Mac", PointerStatus.Text("Mac", false, true));
+    }
+
+    [Fact]
     public void AShortOrForeignPacketIsIgnored()
     {
         Assert.False(PointerPacket.TryDecode(new byte[8], out _));

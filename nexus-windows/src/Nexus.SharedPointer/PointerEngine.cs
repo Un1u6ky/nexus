@@ -17,6 +17,8 @@ public sealed class PointerEngine : IDisposable
     readonly HashSet<byte> buttons = new();
     readonly HashSet<byte> pressed = new();
     readonly PointerAdvertiser advertiser = new();
+    readonly PointerBrowser browser = new();
+    readonly Dictionary<Guid, string> discovered = new();
     Guid identity;
     Guid? target;
     bool enabled;
@@ -43,7 +45,13 @@ public sealed class PointerEngine : IDisposable
     static readonly HookProc ClassHook = DispatchHook;
 
     public event Action<IReadOnlyList<PointerNeighbor>>? NeighborsChanged;
+    public event Action<IReadOnlyList<Guid>>? AnnouncedChanged;
     public event Action<bool>? AwayChanged;
+
+    public PointerEngine()
+    {
+        browser.Found += NoteDiscovered;
+    }
 
     public void SetEnabled(bool on, Guid id, string name)
     {
@@ -71,6 +79,8 @@ public sealed class PointerEngine : IDisposable
         if (on)
         {
             advertiser.Publish(label, id, PointerPacket.Port);
+            browser.SelfId = id;
+            browser.Start();
             lock (inputGate)
             {
                 StartInput();
@@ -81,10 +91,18 @@ public sealed class PointerEngine : IDisposable
             {
                 if (!enabled)
                 {
-                    return;
+                    mine = -1;
                 }
+                else
+                {
+                    mine = ++generation;
+                }
+            }
 
-                mine = ++generation;
+            if (mine < 0)
+            {
+                browser.Stop();
+                return;
             }
 
             _ = Task.Run(() => TickLoop(mine));
@@ -92,6 +110,7 @@ public sealed class PointerEngine : IDisposable
         }
 
         advertiser.Stop();
+        browser.Stop();
         lock (inputGate)
         {
             StopInput();
@@ -122,6 +141,7 @@ public sealed class PointerEngine : IDisposable
 
     public void SetTrusted(IEnumerable<Guid> ids)
     {
+        Guid[] announced;
         lock (gate)
         {
             trusted.Clear();
@@ -146,7 +166,11 @@ public sealed class PointerEngine : IDisposable
             {
                 Publish();
             }
+
+            announced = AnnouncedIds();
         }
+
+        AnnouncedChanged?.Invoke(announced);
     }
 
     public void SetTarget(Guid? id)
@@ -167,6 +191,7 @@ public sealed class PointerEngine : IDisposable
     {
         SetEnabled(false, identity, "");
         advertiser.Dispose();
+        browser.Dispose();
     }
 
     void TickLoop(int mine)
@@ -660,6 +685,41 @@ public sealed class PointerEngine : IDisposable
         {
             Once(host);
         }
+
+        foreach (var pair in discovered)
+        {
+            if (trusted.Contains(pair.Key))
+            {
+                Once(pair.Value);
+            }
+        }
+    }
+
+    void NoteDiscovered(IReadOnlyList<PointerService> found)
+    {
+        Guid[] announced;
+        lock (gate)
+        {
+            discovered.Clear();
+            foreach (var service in found)
+            {
+                if (service.Id == Guid.Empty || service.Id == identity || string.IsNullOrWhiteSpace(service.Host))
+                {
+                    continue;
+                }
+
+                discovered[service.Id] = service.Host;
+            }
+
+            announced = AnnouncedIds();
+        }
+
+        AnnouncedChanged?.Invoke(announced);
+    }
+
+    Guid[] AnnouncedIds()
+    {
+        return discovered.Keys.Where(id => trusted.Contains(id) && id != identity).ToArray();
     }
 
     void Send(byte[] bytes, string host)

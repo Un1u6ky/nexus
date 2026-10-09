@@ -1,0 +1,13 @@
+import Foundation
+
+public enum PointerStatus {
+    public static func text(name: String, announced: Bool, heard: Bool) -> String {
+        if heard {
+            return "Move the pointer off the left or right edge. It appears on the opposite side of \(name). Come back through the far edge of that screen."
+        }
+        if announced {
+            return "\(name) is on. Waiting for its screen size."
+        }
+        return "\(name) has shared pointer turned off."
+    }
+}

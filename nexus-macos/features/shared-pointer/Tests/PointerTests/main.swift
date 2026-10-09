@@ -34,4 +34,8 @@ let id = UUID()
 let packet = PointerPacket(kind: .button, id: id, x: 4, y: 9, width: 80, height: 40, button: 1, down: false, scroll: -3)
 check(PointerPacket.decode(packet.encode()) == packet, "a pointer packet survives the wire")
 
+check(PointerStatus.text(name: "Mac", announced: false, heard: false) == "Mac has shared pointer turned off.", "a missing pointer record stays off")
+check(PointerStatus.text(name: "Mac", announced: true, heard: false) == "Mac is on. Waiting for its screen size.", "a pointer record waits for the screen size")
+check(PointerStatus.text(name: "Mac", announced: false, heard: true).contains("opposite side of Mac"), "a hello is enough to cross")
+
 print("shared pointer tests passed")

@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
     private readonly PointerEngine pointer = new();
     private readonly ObservableCollection<PointerPeer> pointerPeers = new();
     private readonly HashSet<Guid> pointerSeen = new();
+    private readonly HashSet<Guid> pointerFound = new();
     private readonly ObservableCollection<ClipboardPeer> clipboardPeers = new();
     private readonly ObservableCollection<ClipboardEntry> clipboardHistory = new();
     private readonly NexusTray? tray;
@@ -93,6 +94,7 @@ public sealed partial class MainWindow : Window
         LoadClipboardSwitch();
         LoadPointerSwitch();
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
+        pointer.AnnouncedChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerAnnounced(items));
         pointer.AwayChanged += away => DispatcherQueue.TryEnqueue(() =>
         {
             pointerAway = away;
@@ -795,6 +797,17 @@ public sealed partial class MainWindow : Window
         ShowPointerPanel();
     }
 
+    private void RememberPointerAnnounced(IReadOnlyList<Guid> items)
+    {
+        pointerFound.Clear();
+        foreach (var item in items)
+        {
+            pointerFound.Add(item);
+        }
+
+        ShowPointerPanel();
+    }
+
     private void SyncPointer()
     {
         var peers = model.Devices
@@ -849,9 +862,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        PointerHint.Text = pointerSeen.Contains(peer.Id)
-            ? $"Move the pointer off the left or right edge. It appears on the opposite side of {peer.Name}. Come back through the far edge of that screen."
-            : $"{peer.Name} has shared pointer turned off.";
+        PointerHint.Text = PointerStatus.Text(peer.Name, pointerFound.Contains(peer.Id), pointerSeen.Contains(peer.Id));
     }
 
     private void RefreshClipboard(object sender, RoutedEventArgs e) => model.Refresh();

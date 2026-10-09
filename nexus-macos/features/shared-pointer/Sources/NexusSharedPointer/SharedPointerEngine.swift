@@ -20,6 +20,7 @@ public struct PointerNeighbor: Identifiable, Equatable {
 
 public final class SharedPointerEngine {
     public var onNeighbors: (([PointerNeighbor]) -> Void)?
+    public var onAnnounced: ((Set<UUID>) -> Void)?
     public var onAway: ((Bool) -> Void)?
     public var onAccessibility: ((Bool) -> Void)?
     public private(set) var needsAccessibility = false
@@ -31,6 +32,8 @@ public final class SharedPointerEngine {
     private var name = "Mac"
     private var trusted: Set<UUID> = []
     private var hosts: [UUID: String] = [:]
+    private var announced: [UUID: String] = [:]
+    private let browser = PointerBrowser()
     private var target: UUID?
     private var neighbors: [UUID: PointerNeighbor] = [:]
     private var heard: [UUID: TimeInterval] = [:]
@@ -73,6 +76,7 @@ public final class SharedPointerEngine {
                 self.advertise()
                 self.startTap()
                 self.startTimer()
+                self.scheduleBrowse(true)
             } else {
                 self.comeHome()
                 self.stopTap()
@@ -82,7 +86,10 @@ public final class SharedPointerEngine {
                 self.timer = nil
                 self.closeSocket()
                 self.neighbors.removeAll()
+                self.announced.removeAll()
                 self.publish()
+                self.publishAnnounced()
+                self.scheduleBrowse(false)
             }
         }
     }
@@ -106,6 +113,7 @@ public final class SharedPointerEngine {
             }
             self.neighbors = self.neighbors.filter { ids.contains($0.key) }
             self.publish()
+            self.publishAnnounced()
         }
     }
 
@@ -466,6 +474,47 @@ public final class SharedPointerEngine {
         for host in hosts.values {
             once(host)
         }
+        for (id, host) in announced where trusted.contains(id) {
+            once(host)
+        }
+    }
+
+    private func scheduleBrowse(_ on: Bool) {
+        let id = identity
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if on {
+                self.browser.selfID = id
+                self.browser.onPeers = { [weak self] peers in
+                    self?.queue.async { self?.noteServices(peers) }
+                }
+                self.browser.start()
+            } else {
+                self.browser.onPeers = nil
+                self.browser.stop()
+            }
+        }
+    }
+
+    private func noteServices(_ peers: [PointerService]) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard enabled else {
+            announced.removeAll()
+            publishAnnounced()
+            return
+        }
+        var next: [UUID: String] = [:]
+        for peer in peers where peer.id != identity {
+            next[peer.id] = peer.host
+        }
+        announced = next
+        publishAnnounced()
+    }
+
+    private func publishAnnounced() {
+        let ids = Set(announced.filter { trusted.contains($0.key) && $0.key != identity }.keys)
+        DispatchQueue.main.async { [weak self] in self?.onAnnounced?(ids) }
     }
 
     private func send(_ bytes: [UInt8], host: String) {
