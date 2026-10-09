@@ -89,6 +89,44 @@ public class ClipboardSyncTests
         }
     }
 
+    [Fact]
+    public void ACopiedJpegOrPngFileBecomesPng()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nexus-clipboard-file-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var jpeg = Path.Combine(root, "photo.jpg");
+            File.WriteAllBytes(jpeg, Convert.FromBase64String(SampleJpeg));
+            var png = ClipboardFileImage.ToPng(jpeg);
+            Assert.NotNull(png);
+            Assert.Equal(new byte[] { 137, 80, 78, 71 }, png!.Take(4));
+
+            var pngFile = Path.Combine(root, "photo.png");
+            File.WriteAllBytes(pngFile, png);
+            var again = ClipboardFileImage.ToPng(pngFile);
+            Assert.NotNull(again);
+            Assert.Equal(new byte[] { 137, 80, 78, 71 }, again!.Take(4));
+
+            var text = Path.Combine(root, "note.txt");
+            File.WriteAllText(text, "hello");
+            Assert.Null(ClipboardFileImage.ToPng(text));
+            Assert.Null(ClipboardFileImage.ToPng(Path.Combine(root, "missing.jpeg")));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    const string SampleJpeg = "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD4z8MeGNGuvDWkzTaTYzTSWkLvJJbIzMxQEkkjkk96KKK+Yn8b9T92w38CHovyR//Z";
+
     static NexusClient Client(string root, string name)
     {
         var data = Path.Combine(root, name);

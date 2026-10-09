@@ -15,7 +15,12 @@ public sealed class ClipboardPeer
 public sealed class ClipboardBoard : IDisposable
 {
     const uint CfUnicodeText = 13;
+    const uint CfHdrop = 15;
     const uint GmemMoveable = 0x0002;
+    static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp",
+    };
 
     readonly object gate = new();
     System.Threading.Timer? timer;
@@ -299,6 +304,7 @@ public sealed class ClipboardBoard : IDisposable
             return null;
         }
 
+        var open = true;
         try
         {
             var png = CopyFormat(PngFormat);
@@ -307,13 +313,58 @@ public sealed class ClipboardBoard : IDisposable
                 return png;
             }
 
+            var file = SingleImageFile();
             var dib = CopyFormat(8);
+            CloseClipboard();
+            open = false;
+            if (file is not null)
+            {
+                var encoded = ClipboardFileImage.ToPng(file);
+                if (encoded is { Length: > 0 })
+                {
+                    return encoded;
+                }
+            }
+
             return dib is null ? null : DibToPng(dib);
         }
         finally
         {
-            CloseClipboard();
+            if (open)
+            {
+                CloseClipboard();
+            }
         }
+    }
+
+    static string? SingleImageFile()
+    {
+        var drop = GetClipboardData(CfHdrop);
+        if (drop == IntPtr.Zero || DragQueryFile(drop, 0xFFFFFFFF, null, 0) != 1)
+        {
+            return null;
+        }
+
+        var length = (int)DragQueryFile(drop, 0, null, 0);
+        if (length <= 0 || length > 32767)
+        {
+            return null;
+        }
+
+        var buffer = new StringBuilder(length + 1);
+        if (DragQueryFile(drop, 0, buffer, buffer.Capacity) == 0)
+        {
+            return null;
+        }
+
+        var path = buffer.ToString();
+        var extension = Path.GetExtension(path);
+        if (extension.Length < 2 || !ImageExtensions.Contains(extension[1..]))
+        {
+            return null;
+        }
+
+        return path;
     }
 
     static byte[]? CopyFormat(uint format)
@@ -518,6 +569,9 @@ public sealed class ClipboardBoard : IDisposable
 
         return ~crc;
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder? path, int capacity);
 
     [DllImport("user32.dll")]
     static extern bool OpenClipboard(IntPtr owner);

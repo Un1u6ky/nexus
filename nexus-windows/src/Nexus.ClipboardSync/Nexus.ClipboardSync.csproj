@@ -6,4 +6,7 @@
     <RootNamespace>Nexus.ClipboardSync</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Nexus.ClipboardSync.Tests" />
+  </ItemGroup>
 </Project>
