@@ -20,8 +20,10 @@ public enum DesktopPacketKind : byte
 public sealed class DesktopPacket
 {
     public const int HeaderSize = 28;
-    public const int MaxPayload = 1400;
-    public const int ShardSize = 1398;
+    public const int SealOverhead = 28;
+    public const int MaxDatagram = 1400;
+    public const int MaxPayload = MaxDatagram - HeaderSize - SealOverhead;
+    public const int ShardSize = MaxPayload - 2;
     public const int FecGroup = 8;
     public const ushort KeyframeFlag = 1;
     public const ushort PictureFlag = 2;
@@ -289,6 +291,9 @@ public struct FrameAssembler
 
     public uint? CurrentFrameId => active ? frameId : null;
     public bool ReplacedUnfinishedFrame { get; private set; }
+    public uint ReplacedId { get; private set; }
+    public bool ReplacedKeyframe { get; private set; }
+    public string ReplacedMissing { get; private set; } = "";
 
     public AssembledFrame? Ingest(DesktopPacket packet)
     {
@@ -300,7 +305,14 @@ public struct FrameAssembler
         ReplacedUnfinishedFrame = false;
         if (!sawFrame || Newer(packet.FrameId, latestId))
         {
-            ReplacedUnfinishedFrame = active;
+            if (active)
+            {
+                ReplacedUnfinishedFrame = true;
+                ReplacedId = frameId;
+                ReplacedKeyframe = isKeyframe;
+                ReplacedMissing = Missing();
+            }
+
             Begin(packet);
             sawFrame = true;
             latestId = packet.FrameId;
@@ -380,6 +392,20 @@ public struct FrameAssembler
             Timestamp = timestamp,
             Payload = payload,
         };
+    }
+
+    string Missing()
+    {
+        var holes = new List<int>();
+        for (var index = 0; index < got.Length; index++)
+        {
+            if (!got[index])
+            {
+                holes.Add(index);
+            }
+        }
+
+        return string.Join(',', holes);
     }
 
     void Recover()

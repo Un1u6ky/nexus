@@ -17,6 +17,7 @@ public sealed class DesktopHost : IDisposable
     uint sessionId;
     uint frameId;
     uint lastMouse;
+    uint lastReveal = uint.MaxValue;
     bool running;
     Thread? receiveThread;
     Thread? captureThread;
@@ -87,6 +88,7 @@ public sealed class DesktopHost : IDisposable
         capture?.RequestKeyframe();
         if (address is not null)
         {
+            DesktopLog.Line("host", "accept", "key=0");
             socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session, Payload = key }, address);
         }
     }
@@ -216,8 +218,11 @@ public sealed class DesktopHost : IDisposable
                 key = sessionKey;
             }
 
+            var keyBit = encoded.Keyframe ? 1 : 0;
+            DesktopLog.Line("host", "encode", $"frame={id} key={keyBit} bytes={encoded.Payload.Length} w={encoded.Width} h={encoded.Height}");
             if (address is null || key is not { Length: 32 })
             {
+                DesktopLog.Line("host", "drop", $"frame={id} key={keyBit} reason=no-key");
                 continue;
             }
 
@@ -231,9 +236,12 @@ public sealed class DesktopHost : IDisposable
                 {
                     socket.Send(DesktopGuard.Protect(packets[index], key), address);
                 }
+
+                DesktopLog.Line("host", "send", $"frame={id} key={keyBit} packets={packets.Length} to={address}");
             }
             catch (Exception)
             {
+                DesktopLog.Line("host", "drop", $"frame={id} key={keyBit} reason=socket");
             }
         }
     }
@@ -253,6 +261,16 @@ public sealed class DesktopHost : IDisposable
                 var opened = DesktopGuard.Reveal(packet, SessionKey());
                 if (opened is null)
                 {
+                    if (packet.Kind == DesktopPacketKind.RequestKeyframe)
+                    {
+                        DesktopLog.Line("host", "drop", "key=1 reason=reveal");
+                    }
+                    else if (packet.Kind is DesktopPacketKind.Video or DesktopPacketKind.Parity or DesktopPacketKind.Parity2 && packet.FrameId != lastReveal)
+                    {
+                        lastReveal = packet.FrameId;
+                        DesktopLog.Line("host", "drop", $"frame={packet.FrameId} key={(packet.IsKeyframe ? 1 : 0)} reason=reveal");
+                    }
+
                     continue;
                 }
 
@@ -275,6 +293,7 @@ public sealed class DesktopHost : IDisposable
                 bool same;
                 bool known;
                 uint session;
+                DesktopLog.Line("host", "hello", "key=0");
                 Guid? caller = CallerId(packet.Payload);
                 var peerKey = PeerPublic(packet.Payload);
                 if (caller is Guid id && peerKey is not null)
@@ -292,6 +311,12 @@ public sealed class DesktopHost : IDisposable
                         {
                             sessionKey = secret;
                         }
+
+                        DesktopLog.Line("host", "agree", "key=0");
+                    }
+                    else
+                    {
+                        DesktopLog.Line("host", "drop", "key=0 reason=agree");
                     }
                 }
 
@@ -331,6 +356,7 @@ public sealed class DesktopHost : IDisposable
 
                 break;
             case DesktopPacketKind.RequestKeyframe:
+                DesktopLog.Line("host", "keyframe", "key=1");
                 capture?.RequestKeyframe();
                 break;
             case DesktopPacketKind.MouseMove:

@@ -71,13 +71,10 @@ public sealed class SessionModel : IDisposable
             return null;
         }
 
-        var record = Trusted.FirstOrDefault(item => item.DeviceId == id);
-        if (record is null || record.PublicKeyFingerprint.Length == 0)
-        {
-            return null;
-        }
-
-        if (!SHA256.HashData(peerPublic).AsSpan().SequenceEqual(record.PublicKeyFingerprint))
+        var hash = SHA256.HashData(peerPublic);
+        var record = Trusted.FirstOrDefault(item => item.DeviceId == id && item.PublicKeyFingerprint.AsSpan().SequenceEqual(hash))
+            ?? Trusted.FirstOrDefault(item => item.PublicKeyFingerprint.Length > 0 && item.PublicKeyFingerprint.AsSpan().SequenceEqual(hash));
+        if (record is null)
         {
             return null;
         }

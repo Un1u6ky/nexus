@@ -226,12 +226,15 @@ public sealed class DesktopCapture : IDisposable
             return;
         }
 
+        bool key;
         lock (gate)
         {
+            key = forceKeyframe;
             published++;
         }
 
         encodeReady.Set();
+        DesktopLog.Line("host", "capture", "key=" + (key ? "1" : "0"));
     }
 
     bool Due(long now)
@@ -439,7 +442,6 @@ public sealed class DesktopCapture : IDisposable
                 var target = held == nv12 && nv12Spare != IntPtr.Zero ? nv12Spare : nv12;
                 Blit(texture, target, width, height);
                 cursor.DrawNv12(device, context, texture, target, Width, Height, width, height);
-                Com.Flush(context);
                 shown = target;
             }
 
@@ -642,6 +644,7 @@ public sealed class DesktopCapture : IDisposable
                 return null;
             }
 
+            Com.Flush(context);
             held = shown;
             var buffer = Mf.CreateDxgiBuffer(held);
             sample = Mf.CreateSample(buffer);

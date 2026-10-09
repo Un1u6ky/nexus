@@ -18,7 +18,9 @@ public struct DesktopPacket {
     public static let magic = [UInt8]("NXRD".utf8)
     public static let version: UInt8 = 1
     public static let headerSize = 28
-    public static let maxPayload = 1400
+    public static let maxDatagram = 1400
+    public static let sealOverhead = 28
+    public static let maxPayload = maxDatagram - headerSize - sealOverhead
     public static let fecGroup = 8
     public static let shardSize = maxPayload - 2
     public static let keyframeFlag: UInt16 = 1
@@ -359,6 +361,8 @@ public struct FrameAssembler {
     public private(set) var droppedID: UInt32 = 0
     public private(set) var droppedGot = 0
     public private(set) var droppedCount = 0
+    public private(set) var droppedKeyframe = false
+    public private(set) var droppedMissing = ""
 
     public mutating func ingest(_ packet: DesktopPacket) -> AssembledFrame? {
         guard packet.kind == .video || packet.kind == .parity || packet.kind == .parity2, packet.fragmentCount > 0, packet.fragmentCount <= 4096, packet.fragmentIndex < packet.fragmentCount else {
@@ -372,6 +376,8 @@ public struct FrameAssembler {
                 droppedID = frameID
                 droppedGot = received
                 droppedCount = Int(count)
+                droppedKeyframe = isKeyframe
+                droppedMissing = got.enumerated().compactMap { $0.element ? nil : String($0.offset) }.joined(separator: ",")
             }
             if sawFrame, packet.frameID != latestID &+ 1 {
                 skippedFrame = true

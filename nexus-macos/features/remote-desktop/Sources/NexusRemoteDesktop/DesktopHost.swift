@@ -132,6 +132,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
         if let address {
             allowed.remember(id, host: DesktopSocket.host(address))
+            DesktopLog.write(role: "host", event: "accept", "key=0")
             socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: key), to: address)
         }
         scheduleEncode(becauseNewFrame: false)
@@ -166,7 +167,12 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             latestImage = image
             if sendingPicture { frameWaiting = true }
+            let viewing = destination != nil
+            let captureKey = forceKeyframe ? 1 : 0
             lock.unlock()
+            if viewing {
+                DesktopLog.write(role: "host", event: "capture", "key=\(captureKey)")
+            }
             scheduleEncode(becauseNewFrame: true)
         } else {
             scheduleEncode(becauseNewFrame: false)
@@ -442,10 +448,23 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let height = UInt16(clamping: captureHeight)
         let key = sessionKey
         lock.unlock()
-        guard let address, let key, key.count == 32 else { return }
-        let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: keyframe && !sets.isEmpty, payload: payload)
-        for packet in packets {
-            socket.send(DesktopGuard.protect(packet, key: key), to: address)
+        let marked = keyframe && !sets.isEmpty
+        let keyBit = marked ? 1 : 0
+        DesktopLog.write(role: "host", event: "encode", "frame=\(id) key=\(keyBit) bytes=\(payload.count) w=\(width) h=\(height)")
+        guard let address, let key, key.count == 32 else {
+            DesktopLog.write(role: "host", event: "drop", "frame=\(id) key=\(keyBit) reason=no-key")
+            return
+        }
+        let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: marked, payload: payload)
+        var failed = false
+        for packet in packets where !socket.send(DesktopGuard.protect(packet, key: key), to: address) {
+            failed = true
+        }
+        let port = UInt16(bigEndian: address.sin_port)
+        if failed {
+            DesktopLog.write(role: "host", event: "drop", "frame=\(id) key=\(keyBit) reason=socket")
+        } else {
+            DesktopLog.write(role: "host", event: "send", "frame=\(id) key=\(keyBit) packets=\(packets.count) to=\(DesktopSocket.host(address)):\(port)")
         }
     }
 
@@ -505,20 +524,49 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private func receive(_ packet: DesktopPacket, from address: sockaddr_in) {
         lock.lock()
         let key = sessionKey
+        let currentAgree = agree
         lock.unlock()
-        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
+        guard let packet = DesktopGuard.reveal(packet, key: key) else {
+            if packet.kind == .requestKeyframe {
+                DesktopLog.write(role: "host", event: "drop", "key=1 reason=reveal")
+            }
+            return
+        }
         switch packet.kind {
         case .hello:
-            lock.lock()
-            if let current = destination, Self.sameViewer(current, address) {
-                lock.unlock()
-                return
-            }
+            DesktopLog.write(role: "host", event: "hello", "key=0")
             let host = DesktopSocket.host(address)
+            lock.lock()
             let peer = knownPeers.first { $0.host == host }
+            lock.unlock()
             let caller = Self.callerID(packet.payload) ?? peer?.id
-            if let caller, let peerKey = Self.peerPublic(packet.payload), let secret = agree?(caller, peerKey), secret.count == 32 {
-                sessionKey = secret
+            var learned: Data?
+            if let caller, let peerKey = Self.peerPublic(packet.payload), let secret = currentAgree?(caller, peerKey), secret.count == 32 {
+                learned = secret
+            }
+            lock.lock()
+            if let learned {
+                let firstKey = sessionKey?.count != 32
+                sessionKey = learned
+                if firstKey {
+                    forceKeyframe = true
+                    pendingEncode = true
+                }
+                DesktopLog.write(role: "host", event: "agree", "key=0")
+            } else if Self.peerPublic(packet.payload) != nil {
+                DesktopLog.write(role: "host", event: "drop", "key=0 reason=agree")
+            }
+            if let current = destination, Self.sameViewer(current, address) {
+                let again = sessionKey?.count == 32
+                let session = sessionID
+                let reply = localPublic ?? Data()
+                lock.unlock()
+                if again, reply.count == 65 {
+                    DesktopLog.write(role: "host", event: "accept", "key=0")
+                    socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: reply), to: address)
+                    scheduleEncode(becauseNewFrame: false)
+                }
+                return
             }
             let known = allowed.known(caller, host: host)
             let busy = destination != nil
@@ -540,6 +588,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
             }
         case .requestKeyframe:
+            DesktopLog.write(role: "host", event: "keyframe", "key=1")
             lock.lock()
             forceKeyframe = true
             pendingEncode = true
