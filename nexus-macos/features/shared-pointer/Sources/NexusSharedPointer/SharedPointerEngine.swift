@@ -45,6 +45,7 @@ public final class SharedPointerEngine {
     private var lastHeard: TimeInterval = 0
     private var lastRemote: TimeInterval = 0
     private var cursorHidden = false
+    private var cursorLocked = false
     private var socket: Int32 = -1
     private var receiveThread: Thread?
     private var running = false
@@ -267,6 +268,7 @@ public final class SharedPointerEngine {
             spot.remote = false
             onAway?(false)
         }
+        releaseCursor()
         showCursor()
         receiving = false
     }
@@ -364,19 +366,30 @@ public final class SharedPointerEngine {
     private func park(_ screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
         let mid = screen.minY + CGFloat(screen.height / 2)
         let x = exitedLeft ? screen.minX : screen.maxX - 1
-        warp(CGPoint(x: x, y: mid))
+        moveCursor(CGPoint(x: x, y: mid), connected: false)
     }
 
     private func place(_ spot: PointerSpot, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
-        warp(CGPoint(x: screen.minX + CGFloat(spot.x), y: screen.minY + CGFloat(spot.y)))
+        moveCursor(CGPoint(x: screen.minX + CGFloat(spot.x), y: screen.minY + CGFloat(spot.y)), connected: true)
     }
 
     private func warp(_ point: CGPoint) {
+        moveCursor(point, connected: true)
+    }
+
+    private func moveCursor(_ point: CGPoint, connected: Bool) {
         CGWarpMouseCursorPosition(point)
-        CGAssociateMouseAndMouseCursorPosition(1)
+        CGAssociateMouseAndMouseCursorPosition(connected ? 1 : 0)
+        cursorLocked = !connected
         let display = CGMainDisplayID()
         CGDisplayHideCursor(display)
         CGDisplayShowCursor(display)
+    }
+
+    private func releaseCursor() {
+        guard cursorLocked else { return }
+        CGAssociateMouseAndMouseCursorPosition(1)
+        cursorLocked = false
     }
 
     private func showCursor() {

@@ -70,12 +70,13 @@ public struct PointerPacket: Equatable {
         var button: UInt8 = 0
         var down: Int32 = 0
         var scroll: Int32 = 0
+        let count = bytes.count
         let status = bytes.withUnsafeMutableBufferPointer { input in
             idBytes.withUnsafeMutableBufferPointer { idBuffer in
                 guard let bytesPointer = input.baseAddress, let idPointer = idBuffer.baseAddress else { return Int32(4) }
                 return nexus_pointer_decode(
                     bytesPointer,
-                    bytes.count,
+                    count,
                     &kind,
                     idPointer,
                     &x,
