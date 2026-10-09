@@ -460,10 +460,7 @@ public final class SharedPointerEngine {
     }
 
     private func announce(width: Int, height: Int) {
-        lock.lock()
-        let key = localPublic
-        lock.unlock()
-        guard let key, key.count == 65, socket >= 0 else { return }
+        guard let key = localPublic, key.count == 65, socket >= 0 else { return }
         let bytes = [UInt8](PointerSeal.announce(id: identity, width: width, height: height, publicKey: key))
         var sent = Set<String>()
         func once(_ host: String) {
