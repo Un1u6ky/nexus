@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use nexus_protocol::{
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
 use nexus_transfer::{
-    bundle_hash, collect_tree, hash_file, sanitize_relative, unique_path, ChunkWriter, CHUNK, MAX_FILES,
+    bundle_hash, collect_tree, hash_file, sanitize_relative, unique_path, ChunkWriter, OutgoingItem, CHUNK, MAX_FILES,
 };
 use nexus_transport::{read_frame, TlsLink, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
 use tokio::sync::{mpsc, oneshot};
@@ -99,30 +99,7 @@ pub async fn client_session(
     remember(&shared, &peer, &host, port);
     retain(&shared, peer.info.device_id);
     let _ = ready.send(Ok(peer.info.device_id));
-    loop {
-        tokio::select! {
-            command = commands.recv() => {
-                match command {
-                    Some(command) => {
-                        if drive(&mut link, &shared, &peer, command).await {
-                            break;
-                        }
-                    }
-                    None => break,
-                }
-            }
-            incoming = recv_idle(&mut link) => {
-                match incoming {
-                    Ok(message) => {
-                        if handle_server_message(&mut link, &shared, &peer, message).await.is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-    }
+    run_session(&mut link, &shared, &peer, &mut commands, true, false).await;
     release(&shared, peer.info.device_id);
 }
 
@@ -138,37 +115,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     retain(&shared, peer.info.device_id);
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
     shared.links.lock().expect("links").insert(peer.info.device_id, cmd_tx.clone());
-    let mut commands_open = true;
-    loop {
-        tokio::select! {
-            command = cmd_rx.recv(), if commands_open => {
-                match command {
-                    Some(command) => {
-                        if drive(&mut link, &shared, &peer, command).await {
-                            break;
-                        }
-                    }
-                    None => commands_open = false,
-                }
-            }
-            incoming = recv_idle(&mut link) => {
-                match incoming {
-                    Ok(message) => {
-                        if handle_server_message(&mut link, &shared, &peer, message).await.is_err() {
-                            break;
-                        }
-                    }
-                    Err(err) => {
-                        let text = err.to_string();
-                        if !quiet_disconnect(&text) {
-                            (shared.emit)(NexusEvent::Error { message: text });
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    run_session(&mut link, &shared, &peer, &mut cmd_rx, false, true).await;
     drop_link(&shared, peer.info.device_id, &cmd_tx);
     release(&shared, peer.info.device_id);
 }
@@ -193,13 +140,198 @@ fn drop_link(shared: &Shared, id: Uuid, ours: &mpsc::UnboundedSender<Command>) {
     }
 }
 
-async fn drive(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, command: Command) -> bool {
+struct Lane {
+    image: Option<ImageSend>,
+    file: Option<FileSend>,
+    waiting: VecDeque<Command>,
+    prefer_file: bool,
+}
+
+struct ImageSend {
+    id: Uuid,
+    bytes: Vec<u8>,
+    offset: usize,
+    ack: oneshot::Sender<Result<(), NexusError>>,
+}
+
+impl Lane {
+    fn busy(&self) -> bool {
+        self.image.is_some() || self.file.is_some()
+    }
+
+    fn take_ready(&mut self) -> Option<Command> {
+        let index = self.waiting.iter().position(|command| match command {
+            Command::SendClipboardImage { .. } => self.image.is_none(),
+            Command::SendFile { .. } => self.file.is_none(),
+            Command::SendClipboard { .. } | Command::Ping { .. } | Command::Close => true,
+        })?;
+        self.waiting.remove(index)
+    }
+
+    fn abandon(&mut self, err: NexusError) {
+        if let Some(image) = self.image.take() {
+            let _ = image.ack.send(Err(err.clone()));
+        }
+        if let Some(file) = self.file.take() {
+            if let Some(ack) = file.ack {
+                let _ = ack.send(Err(err.clone()));
+            }
+        }
+        while let Some(command) = self.waiting.pop_front() {
+            fail_command(command, err.clone());
+        }
+    }
+}
+
+fn fail_command(command: Command, err: NexusError) {
+    match command {
+        Command::SendFile { ack, .. } => {
+            let _ = ack.send(Err(err));
+        }
+        Command::SendClipboard { ack, .. } => {
+            let _ = ack.send(Err(err));
+        }
+        Command::SendClipboardImage { ack, .. } => {
+            let _ = ack.send(Err(err));
+        }
+        Command::Ping { ack } => {
+            let _ = ack.send(Err(err));
+        }
+        Command::Close => {}
+    }
+}
+
+async fn run_session(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+    exit_when_commands_end: bool,
+    report_incoming: bool,
+) {
+    let mut lane = Lane {
+        image: None,
+        file: None,
+        waiting: VecDeque::new(),
+        prefer_file: true,
+    };
+    let mut open = true;
+    loop {
+        if let Some(command) = lane.take_ready() {
+            if handle_command(link, shared, peer, &mut lane, command).await {
+                break;
+            }
+            continue;
+        }
+        if lane.busy() {
+            tokio::select! {
+                biased;
+                command = commands.recv(), if open => {
+                    match command {
+                        Some(command) => {
+                            if handle_command(link, shared, peer, &mut lane, command).await {
+                                break;
+                            }
+                        }
+                        None => {
+                            open = false;
+                            if exit_when_commands_end {
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ = std::future::ready(()) => {
+                    if step_lane(link, shared, peer, &mut lane).await {
+                        break;
+                    }
+                }
+            }
+        } else if open {
+            tokio::select! {
+                command = commands.recv() => {
+                    match command {
+                        Some(command) => {
+                            if handle_command(link, shared, peer, &mut lane, command).await {
+                                break;
+                            }
+                        }
+                        None => {
+                            open = false;
+                            if exit_when_commands_end {
+                                break;
+                            }
+                        }
+                    }
+                }
+                incoming = recv_idle(link) => {
+                    if !note_incoming(link, shared, peer, incoming, report_incoming).await {
+                        break;
+                    }
+                }
+            }
+        } else {
+            match recv_idle(link).await {
+                Ok(message) => {
+                    if handle_server_message(link, shared, peer, message).await.is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    if report_incoming {
+                        let text = err.to_string();
+                        if !quiet_disconnect(&text) {
+                            (shared.emit)(NexusEvent::Error { message: text });
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    lane.abandon(NexusError::Io("connection closed".into()));
+}
+
+async fn note_incoming(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    incoming: Result<ProtocolMessage, NexusError>,
+    report_incoming: bool,
+) -> bool {
+    match incoming {
+        Ok(message) => handle_server_message(link, shared, peer, message).await.is_ok(),
+        Err(err) => {
+            if report_incoming {
+                let text = err.to_string();
+                if !quiet_disconnect(&text) {
+                    (shared.emit)(NexusEvent::Error { message: text });
+                }
+            }
+            false
+        }
+    }
+}
+
+async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, lane: &mut Lane, command: Command) -> bool {
     match command {
         Command::SendFile { path, ack } => {
-            let result = send_path(link, shared, peer, &path).await;
-            let broken = result.as_ref().err().is_some_and(link_closed);
-            let _ = ack.send(result);
-            broken
+            if lane.file.is_some() {
+                lane.waiting.push_back(Command::SendFile { path, ack });
+                return false;
+            }
+            match begin_file(link, shared, peer, &path).await {
+                Ok(mut file) => {
+                    file.ack = Some(ack);
+                    lane.file = Some(file);
+                    false
+                }
+                Err(err) => {
+                    let broken = link_closed(&err);
+                    let _ = ack.send(Err(err));
+                    broken
+                }
+            }
         }
         Command::SendClipboard { text, ack } => {
             let result = push_clipboard(link, peer, &text).await;
@@ -208,10 +340,20 @@ async fn drive(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, command
             broken
         }
         Command::SendClipboardImage { bytes, ack } => {
-            let result = push_clipboard_image(link, shared, peer, &bytes).await;
-            let broken = result.as_ref().err().is_some_and(|err| link_closed(err) || matches!(err, NexusError::Protocol(_)));
-            let _ = ack.send(result);
-            broken
+            if lane.image.is_some() {
+                lane.waiting.push_back(Command::SendClipboardImage { bytes, ack });
+                return false;
+            }
+            if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD_IMAGE {
+                let _ = ack.send(Err(NexusError::InvalidArgument("clipboard photo is empty or too large".into())));
+                return false;
+            }
+            if !peer.info.common.iter().any(|item| item == "clipboard") {
+                let _ = ack.send(Err(NexusError::InvalidArgument("clipboard is not in the common set".into())));
+                return false;
+            }
+            lane.image = Some(ImageSend { id: Uuid::new_v4(), bytes, offset: 0, ack });
+            false
         }
         Command::Ping { ack } => {
             let result = ping(link).await;
@@ -221,6 +363,66 @@ async fn drive(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, command
         }
         Command::Close => true,
     }
+}
+
+async fn step_lane(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, lane: &mut Lane) -> bool {
+    let run_file = lane.file.is_some() && (lane.prefer_file || lane.image.is_none());
+    if run_file {
+        lane.prefer_file = false;
+        let sending = lane.file.as_mut().expect("file");
+        match step_file(link, shared, peer, sending).await {
+            Ok(None) => false,
+            Ok(Some(seal)) => {
+                if let Some(file) = lane.file.take() {
+                    if let Some(ack) = file.ack {
+                        let _ = ack.send(Ok(seal));
+                    }
+                }
+                false
+            }
+            Err(err) => {
+                let broken = link_closed(&err);
+                if let Some(file) = lane.file.take() {
+                    if let Some(ack) = file.ack {
+                        let _ = ack.send(Err(err));
+                    }
+                }
+                broken
+            }
+        }
+    } else if lane.image.is_some() {
+        lane.prefer_file = lane.file.is_some();
+        let image = lane.image.as_mut().expect("image");
+        match step_image(link, shared, peer, image).await {
+            Ok(false) => false,
+            Ok(true) => {
+                if let Some(image) = lane.image.take() {
+                    let _ = image.ack.send(Ok(()));
+                }
+                false
+            }
+            Err(err) => {
+                let broken = link_closed(&err) || matches!(err, NexusError::Protocol(_));
+                if let Some(image) = lane.image.take() {
+                    let _ = image.ack.send(Err(err));
+                }
+                broken
+            }
+        }
+    } else {
+        false
+    }
+}
+
+async fn step_image(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, image: &mut ImageSend) -> Result<bool, NexusError> {
+    drain_session(link, shared, peer).await?;
+    if image.offset >= image.bytes.len() {
+        return Ok(true);
+    }
+    let mut burst = Vec::with_capacity(IMAGE_BURST + nexus_protocol::MAX_CHUNK_DATA as usize);
+    image.offset = take_image_burst(&mut burst, image.id, image.bytes.len() as u64, &image.bytes, image.offset, IMAGE_BURST)?;
+    link.write_raw(&burst).await.map_err(|e| NexusError::Io(e.to_string()))?;
+    Ok(image.offset >= image.bytes.len())
 }
 
 fn link_closed(err: &NexusError) -> bool {
@@ -239,25 +441,6 @@ async fn push_clipboard(link: &mut TlsLink, peer: &VerifiedPeer, text: &str) -> 
 
 pub const MAX_CLIPBOARD_IMAGE: usize = 200 * 1024 * 1024;
 const IMAGE_BURST: usize = 1024 * 1024;
-
-async fn push_clipboard_image(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, bytes: &[u8]) -> Result<(), NexusError> {
-    if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD_IMAGE {
-        return Err(NexusError::InvalidArgument("clipboard photo is empty or too large".into()));
-    }
-    if !peer.info.common.iter().any(|item| item == "clipboard") {
-        return Err(NexusError::InvalidArgument("clipboard is not in the common set".into()));
-    }
-    let id = Uuid::new_v4();
-    let total = bytes.len() as u64;
-    let mut offset = 0usize;
-    while offset < bytes.len() {
-        drain_session(link, shared, peer).await?;
-        let mut burst = Vec::with_capacity(IMAGE_BURST + nexus_protocol::MAX_CHUNK_DATA as usize);
-        offset = take_image_burst(&mut burst, id, total, bytes, offset, IMAGE_BURST)?;
-        link.write_raw(&burst).await.map_err(|e| NexusError::Io(e.to_string()))?;
-    }
-    Ok(())
-}
 
 fn take_image_burst(out: &mut Vec<u8>, id: Uuid, total: u64, bytes: &[u8], offset: usize, limit: usize) -> Result<usize, NexusError> {
     let mut next = offset;
@@ -621,7 +804,7 @@ fn verify_pair_response(public_key: &PublicKeyBytes, body: &PairResponseBody, no
     verify_p256(public_key, &message, &signature).map_err(|e| NexusError::Protocol(e.to_string()))
 }
 
-async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
+async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
     match message {
         ProtocolMessage::Ping(body) => send_msg(link, ProtocolMessage::Pong(body)).await,
         ProtocolMessage::ClipboardText(body) => {
@@ -643,6 +826,15 @@ async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &Verif
             }
             Ok(())
         }
+        _ => Ok(()),
+    }
+}
+
+async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
+    if matches!(message, ProtocolMessage::Ping(_) | ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_)) {
+        return handle_side(link, shared, peer, message).await;
+    }
+    match message {
         ProtocolMessage::FileTransferRequest(body) => receive_files(link, shared, peer, body).await,
         ProtocolMessage::TrustRevoke(_) => {
             shared.trust.lock().expect("trust").remove(peer.info.device_id);
@@ -663,7 +855,30 @@ async fn ping(link: &mut TlsLink) -> Result<(), NexusError> {
     }
 }
 
+struct FileSend {
+    transfer_id: Uuid,
+    items: Vec<OutgoingItem>,
+    seal: String,
+    label: String,
+    total: u64,
+    done: u64,
+    pace: std::time::Instant,
+    index: usize,
+    offset: u64,
+    reader: Option<File>,
+    ack: Option<oneshot::Sender<Result<String, NexusError>>>,
+}
+
 async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<String, NexusError> {
+    let mut sending = begin_file(link, shared, peer, path).await?;
+    loop {
+        if let Some(seal) = step_file(link, shared, peer, &mut sending).await? {
+            return Ok(seal);
+        }
+    }
+}
+
+async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<FileSend, NexusError> {
     if !peer.info.common.iter().any(|c| c == "file-transfer") {
         return Err(NexusError::Unsupported);
     }
@@ -713,7 +928,7 @@ async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pat
         )
         .await?;
     }
-    match recv(link).await? {
+    match recv_skipping_side(link, shared, peer).await? {
         ProtocolMessage::FileTransferAccept(_) => {}
         ProtocolMessage::FileTransferReject(_) => return Err(NexusError::Rejected),
         _ => return Err(NexusError::Protocol("expected accept".into())),
@@ -729,68 +944,113 @@ async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pat
         speed_bps: 0,
         eta_ms: if total == 0 { 0 } else { -1 },
     });
-    let mut done = 0u64;
-    for (index, item) in items.iter().enumerate() {
-        if item.directory {
-            continue;
+    Ok(FileSend {
+        transfer_id,
+        items,
+        seal,
+        label,
+        total,
+        done: 0,
+        pace,
+        index: 0,
+        offset: 0,
+        reader: None,
+        ack: None,
+    })
+}
+
+async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sending: &mut FileSend) -> Result<Option<String>, NexusError> {
+    let mut buf = vec![0u8; CHUNK];
+    let mut filled = 0usize;
+    loop {
+        if filled >= IMAGE_BURST {
+            return Ok(None);
         }
-        if stop_requested(shared, transfer_id) {
-            return cancel_send(link, shared, transfer_id, &seal).await;
+        if shared.break_link.swap(false, Ordering::Relaxed) {
+            return Err(NexusError::Io("connection closed".into()));
         }
-        if peer_cancelled(link, shared, transfer_id).await? {
+        if stop_requested(shared, sending.transfer_id) {
+            return cancel_send(link, shared, sending.transfer_id, &sending.seal).await.map(|_| None);
+        }
+        if drain_transfer_side(link, shared, peer, sending.transfer_id).await? {
             return Err(NexusError::Cancelled);
         }
-        let mut file = File::open(&item.path).map_err(|e| NexusError::Io(e.to_string()))?;
-        let mut offset = 0u64;
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            if shared.break_link.swap(false, Ordering::Relaxed) {
-                return Err(NexusError::Io("connection closed".into()));
+        if sending.reader.is_none() {
+            if sending.index >= sending.items.len() {
+                return finish_file(link, shared, peer, sending).await.map(Some);
             }
-            if stop_requested(shared, transfer_id) {
-                return cancel_send(link, shared, transfer_id, &seal).await;
+            if sending.items[sending.index].directory {
+                sending.index += 1;
+                continue;
             }
-            if peer_cancelled(link, shared, transfer_id).await? {
+            let path = sending.items[sending.index].path.clone();
+            sending.reader = Some(File::open(&path).map_err(|e| NexusError::Io(e.to_string()))?);
+            sending.offset = 0;
+        }
+        let n = sending.reader.as_mut().expect("reader").read(&mut buf).map_err(|e| NexusError::Io(e.to_string()))?;
+        if n == 0 {
+            sending.reader = None;
+            sending.index += 1;
+            continue;
+        }
+        let index = sending.index as u32;
+        let offset = sending.offset;
+        send_msg(
+            link,
+            ProtocolMessage::FileChunk(FileChunk {
+                transfer_id: sending.transfer_id,
+                file_index: index,
+                offset,
+                data: buf[..n].to_vec(),
+            }),
+        )
+        .await?;
+        sending.offset += n as u64;
+        sending.done += n as u64;
+        filled += n;
+        let (speed_bps, eta_ms) = pace_of(sending.pace, sending.done, sending.total);
+        (shared.emit)(NexusEvent::TransferProgress {
+            transfer_id: sending.transfer_id,
+            name: sending.label.clone(),
+            bytes_done: sending.done,
+            bytes_total: sending.total,
+            speed_bps,
+            eta_ms,
+        });
+    }
+}
+
+async fn finish_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sending: &FileSend) -> Result<String, NexusError> {
+    send_msg(
+        link,
+        ProtocolMessage::FileTransferComplete(FileTransferCompleteBody {
+            transfer_id: sending.transfer_id,
+            sha256: sending.seal.clone(),
+        }),
+    )
+    .await?;
+    loop {
+        match recv_skipping_side(link, shared, peer).await? {
+            ProtocolMessage::FileTransferComplete(body) if body.sha256.eq_ignore_ascii_case(&sending.seal) => {
+                (shared.emit)(NexusEvent::TransferCompleted {
+                    transfer_id: sending.transfer_id,
+                    sha256: sending.seal.clone(),
+                });
+                return Ok(sending.seal.clone());
+            }
+            ProtocolMessage::Error(body) => {
+                (shared.emit)(NexusEvent::TransferFailed {
+                    transfer_id: sending.transfer_id,
+                    message: body.message.clone(),
+                });
+                return Err(NexusError::Protocol(body.message));
+            }
+            ProtocolMessage::FileTransferCancel(_) => {
+                (shared.emit)(NexusEvent::TransferCancelled { transfer_id: sending.transfer_id });
                 return Err(NexusError::Cancelled);
             }
-            let n = file.read(&mut buf).map_err(|e| NexusError::Io(e.to_string()))?;
-            if n == 0 {
-                break;
-            }
-            send_msg(
-                link,
-                ProtocolMessage::FileChunk(FileChunk {
-                    transfer_id,
-                    file_index: index as u32,
-                    offset,
-                    data: buf[..n].to_vec(),
-                }),
-            )
-            .await?;
-            offset += n as u64;
-            done += n as u64;
-            let (speed_bps, eta_ms) = pace_of(pace, done, total);
-            (shared.emit)(NexusEvent::TransferProgress {
-                transfer_id,
-                name: label.clone(),
-                bytes_done: done,
-                bytes_total: total,
-                speed_bps,
-                eta_ms,
-            });
+            _ => return Err(NexusError::Protocol("expected complete".into())),
         }
-    }
-    send_msg(link, ProtocolMessage::FileTransferComplete(FileTransferCompleteBody { transfer_id, sha256: seal.clone() })).await?;
-    match recv(link).await? {
-        ProtocolMessage::FileTransferComplete(body) if body.sha256.eq_ignore_ascii_case(&seal) => {
-            (shared.emit)(NexusEvent::TransferCompleted { transfer_id, sha256: seal.clone() });
-            Ok(seal)
-        }
-        ProtocolMessage::Error(body) => {
-            (shared.emit)(NexusEvent::TransferFailed { transfer_id, message: body.message.clone() });
-            Err(NexusError::Protocol(body.message))
-        }
-        _ => Err(NexusError::Protocol("expected complete".into())),
     }
 }
 
@@ -798,14 +1058,31 @@ fn stop_requested(shared: &Shared, id: Uuid) -> bool {
     shared.cancel.load(Ordering::Relaxed) || shared.cancelled.lock().expect("cancelled").contains(&id)
 }
 
-async fn peer_cancelled(link: &mut TlsLink, shared: &Shared, transfer_id: Uuid) -> Result<bool, NexusError> {
-    match recv_for(link, Duration::from_millis(0)).await? {
-        Some(ProtocolMessage::FileTransferCancel(_)) => {
-            (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
-            Ok(true)
+async fn drain_transfer_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, transfer_id: Uuid) -> Result<bool, NexusError> {
+    loop {
+        match recv_for(link, Duration::from_millis(0)).await? {
+            Some(ProtocolMessage::FileTransferCancel(_)) => {
+                (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
+                return Ok(true);
+            }
+            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_))) => {
+                handle_side(link, shared, peer, message).await?;
+            }
+            Some(_) => return Err(NexusError::Protocol("unexpected transfer frame".into())),
+            None => return Ok(false),
         }
-        Some(_) => Err(NexusError::Protocol("unexpected transfer frame".into())),
-        None => Ok(false),
+    }
+}
+
+async fn recv_skipping_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer) -> Result<ProtocolMessage, NexusError> {
+    loop {
+        let message = recv(link).await?;
+        match message {
+            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_)) => {
+                handle_side(link, shared, peer, side).await?;
+            }
+            other => return Ok(other),
+        }
     }
 }
 
@@ -1055,6 +1332,9 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
                     .await?;
                     (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
                     return Err(NexusError::Cancelled);
+                }
+                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_)) => {
+                    handle_side(link, shared, peer, side).await?;
                 }
                 _ => return Err(NexusError::Protocol("unexpected transfer frame".into())),
             }

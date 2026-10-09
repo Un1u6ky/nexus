@@ -1224,6 +1224,57 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_yields_the_link_so_a_file_can_start() {
+        let server = Arc::new(temp_node("mix-s", true));
+        server.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+        let port = server.start().unwrap();
+        let client = temp_node("mix-c", true);
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+        let client_id = client.identity().device_id;
+        client.connect("127.0.0.1", port).unwrap();
+        let started = Instant::now();
+        while !server.peers().iter().any(|peer| peer.device_id == client_id) {
+            if started.elapsed() > Duration::from_secs(2) {
+                panic!("server did not see the client");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let file = server.inner.config.data_dir.join("side.bin");
+        std::fs::write(&file, vec![4u8; 8 * 1024 * 1024]).unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let started_tx = Mutex::new(started_tx);
+        let release_rx = Mutex::new(release_rx);
+        let once = AtomicBool::new(false);
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if !matches!(event, NexusEvent::TransferStarted { .. }) || once.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            let _ = started_tx.lock().expect("started").send(());
+            let _ = release_rx.lock().expect("release").recv();
+        })));
+        let sending = Arc::clone(&server);
+        let file_thread = thread::spawn(move || sending.send_file(client_id, &file));
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let photo = vec![5u8; 4 * 1024 * 1024];
+        let pasting = Arc::clone(&server);
+        let photo_thread = thread::spawn(move || pasting.send_clipboard_image(client_id, &photo));
+        thread::sleep(Duration::from_millis(50));
+        release_tx.send(()).unwrap();
+        photo_thread.join().unwrap().unwrap();
+        file_thread.join().unwrap().unwrap();
+        let events = client.events();
+        let photo_at = events.iter().position(|event| matches!(event, NexusEvent::ClipboardImageReceived { .. }));
+        let done_at = events.iter().position(|event| matches!(event, NexusEvent::TransferCompleted { .. }));
+        let progressed = events.iter().any(|event| matches!(event, NexusEvent::TransferProgress { bytes_done, .. } if *bytes_done > 0));
+        assert!(progressed);
+        assert!(photo_at.unwrap() < done_at.unwrap());
+        assert_eq!(std::fs::read(client.inner.config.save_dir.join("side.bin")).unwrap().len(), 8 * 1024 * 1024);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
     fn two_transfers_overlap() {
         let server = temp_node("many-s", true);
         let port = server.start().unwrap();
