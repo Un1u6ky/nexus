@@ -31,6 +31,9 @@ public final class SharedPointerEngine {
     private var identity = UUID()
     private var name = "Mac"
     private var trusted: Set<UUID> = []
+    private var localPublic: Data?
+    private var agree: ((UUID, Data) -> Data?)?
+    private var secrets: [UUID: Data] = [:]
     private var hosts: [UUID: String] = [:]
     private var announced: [UUID: String] = [:]
     private let browser = PointerBrowser()
@@ -101,6 +104,13 @@ public final class SharedPointerEngine {
             defer { self.lock.unlock() }
             self.hosts = found.filter { !$0.value.isEmpty }
         }
+    }
+
+    public func setCipher(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {
+        lock.lock()
+        localPublic = publicKey?.count == 65 ? publicKey : nil
+        self.agree = agree
+        lock.unlock()
     }
 
     public func setTrusted(_ ids: Set<UUID>) {
@@ -449,8 +459,54 @@ public final class SharedPointerEngine {
         }
     }
 
+    private func announce(width: Int, height: Int) {
+        lock.lock()
+        let key = localPublic
+        lock.unlock()
+        guard let key, key.count == 65, socket >= 0 else { return }
+        let bytes = [UInt8](PointerSeal.announce(id: identity, width: width, height: height, publicKey: key))
+        var sent = Set<String>()
+        func once(_ host: String) {
+            guard sent.insert(host).inserted else { return }
+            send(bytes, host: host)
+        }
+        once("255.255.255.255")
+        for neighbor in neighbors.values { once(neighbor.host) }
+        for host in hosts.values { once(host) }
+        for (id, host) in announced where trusted.contains(id) { once(host) }
+    }
+
+    private func rememberKey(_ id: UUID, publicKey: Data) {
+        lock.lock()
+        let current = agree
+        lock.unlock()
+        guard let secret = current?(id, publicKey), secret.count == 32 else { return }
+        lock.lock()
+        secrets[id] = secret
+        lock.unlock()
+    }
+
+    private func openSealed(_ data: Data) -> PointerPacket? {
+        lock.lock()
+        let keys = Array(secrets.values)
+        lock.unlock()
+        for key in keys {
+            if let plain = PointerSeal.open(key: key, data: data), let packet = PointerPacket.decode(plain) {
+                return packet
+            }
+        }
+        return nil
+    }
+
+    private static func hostText(_ address: sockaddr_in) -> String {
+        var host = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        var copy = address.sin_addr
+        inet_ntop(AF_INET, &copy, &host, socklen_t(INET_ADDRSTRLEN))
+        return String(cString: host)
+    }
+
     private func receiveLoop() {
-        var buffer = [UInt8](repeating: 0, count: 64)
+            var buffer = [UInt8](repeating: 0, count: 256)
         while running, socket >= 0 {
             var address = sockaddr_in()
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -459,7 +515,17 @@ public final class SharedPointerEngine {
                     recvfrom(socket, &buffer, buffer.count, 0, raw, &length)
                 }
             }
-            guard count >= PointerPacket.size, let packet = PointerPacket.decode(Data(buffer.prefix(count))) else { continue }
+            guard count > 0 else { continue }
+            let data = Data(buffer.prefix(count))
+            if let announced = PointerSeal.readAnnouncement(data) {
+                rememberKey(announced.id, publicKey: announced.publicKey)
+                if announced.width > 0, announced.height > 0 {
+                    let hello = PointerPacket(kind: .hello, id: announced.id, width: announced.width, height: announced.height)
+                    queue.async { self.receive(hello, host: Self.hostText(address)) }
+                }
+                continue
+            }
+            guard let packet = openSealed(data) else { continue }
             var host = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             var copy = address.sin_addr
             inet_ntop(AF_INET, &copy, &host, socklen_t(INET_ADDRSTRLEN))
@@ -470,8 +536,13 @@ public final class SharedPointerEngine {
 
     private func send(_ packet: PointerPacket, to id: UUID?) {
         guard socket >= 0 else { return }
-        let bytes = [UInt8](packet.encode())
-        if let id, let neighbor = neighbors[id] {
+        if packet.kind == .hello {
+            announce(width: packet.width, height: packet.height)
+            return
+        }
+        guard let id, let key = secrets[id], let sealed = PointerSeal.seal(key: key, packet: packet.encode()) else { return }
+        let bytes = [UInt8](sealed)
+        if let neighbor = neighbors[id] {
             send(bytes, host: neighbor.host)
             return
         }

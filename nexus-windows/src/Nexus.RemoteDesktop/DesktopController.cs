@@ -13,6 +13,8 @@ public sealed class DesktopController : IDisposable
     DesktopPeer? viewedPeer;
     long viewingMissingSince;
     int opening;
+    byte[]? localPublic;
+    Func<Guid, byte[], byte[]?>? agree;
 
     public bool Sharing { get; private set; }
     public int FramesPerSecond { get; private set; } = 60;
@@ -45,6 +47,14 @@ public sealed class DesktopController : IDisposable
 
             Changed?.Invoke();
         };
+    }
+
+    public void SetIdentity(byte[]? publicKey, Func<Guid, byte[], byte[]?>? agreeWith)
+    {
+        localPublic = publicKey is { Length: 65 } ? publicKey : null;
+        agree = agreeWith;
+        host?.SetIdentity(localPublic, agree);
+        viewer?.SetIdentity(localPublic, agree);
     }
 
     public void Browse(Guid? id)
@@ -82,6 +92,7 @@ public sealed class DesktopController : IDisposable
             try
             {
                 session = new DesktopHost();
+                session.SetIdentity(localPublic, agree);
                 session.SetPeers(Peers);
                 session.Hello += peerName => Hello?.Invoke(peerName);
                 var port = session.Start(FramesPerSecond);
@@ -201,6 +212,7 @@ public sealed class DesktopController : IDisposable
     {
         viewer?.Close();
         var opened = new DesktopViewer();
+        opened.SetIdentity(localPublic, agree);
         opened.Status += text =>
         {
             Status = text;
@@ -219,7 +231,7 @@ public sealed class DesktopController : IDisposable
         Changed?.Invoke();
         try
         {
-            opened.Open(peer.Host, peer.Port, selfId);
+            opened.Open(peer.Host, peer.Port, selfId, peer.Id);
             DesktopWindow.Show(opened, "Remote Desktop");
         }
         catch (Exception exception)

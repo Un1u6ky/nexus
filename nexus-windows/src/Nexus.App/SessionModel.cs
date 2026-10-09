@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Nexus.DeviceDiscovery;
 using Nexus.LocalNetworkDiscovery;
@@ -51,6 +52,46 @@ public sealed class SessionModel : IDisposable
     public IReadOnlyList<TransferSnapshot> Transfers => transfers.Values.ToList();
     public event Action? Changed;
     public NearbyDevice? Selected => selected;
+    public byte[]? DevicePublicKey()
+    {
+        try
+        {
+            return client?.PublicKey();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public byte[]? AgreeUdp(Guid id, byte[] peerPublic)
+    {
+        if (client is null || peerPublic.Length != 65)
+        {
+            return null;
+        }
+
+        var record = Trusted.FirstOrDefault(item => item.DeviceId == id);
+        if (record is null || record.PublicKeyFingerprint.Length == 0)
+        {
+            return null;
+        }
+
+        if (!SHA256.HashData(peerPublic).AsSpan().SequenceEqual(record.PublicKeyFingerprint))
+        {
+            return null;
+        }
+
+        try
+        {
+            return client.Agree(peerPublic);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     public Func<PairingPrompt, Task<bool>>? PromptAsync { get; set; }
     public Func<IncomingOffer, Task<IncomingDecision>>? IncomingAsync { get; set; }
 

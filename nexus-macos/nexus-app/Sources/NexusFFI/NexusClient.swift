@@ -160,6 +160,28 @@ public final class NexusClient: @unchecked Sendable {
         nexus_core_destroy(core)
     }
 
+    public func devicePublicKey() throws -> Data {
+        guard let core else { throw NexusError.io("Nexus could not read this Mac.") }
+        var bytes = [UInt8](repeating: 0, count: 65)
+        let result = bytes.withUnsafeMutableBufferPointer { buffer in
+            nexus_device_public_key(core, buffer.baseAddress)
+        }
+        try check(result)
+        return Data(bytes)
+    }
+
+    public func agree(peer: Data) throws -> Data {
+        guard let core, peer.count == 65 else { throw NexusError.io("Nexus could not read this Mac.") }
+        var output = [UInt8](repeating: 0, count: 32)
+        let result = peer.withUnsafeBytes { raw in
+            output.withUnsafeMutableBufferPointer { buffer in
+                nexus_agree(core, raw.bindMemory(to: UInt8.self).baseAddress, peer.count, buffer.baseAddress)
+            }
+        }
+        try check(result)
+        return Data(output)
+    }
+
     public func identity() throws -> (id: UUID, name: String, fingerprint: String) {
         var text: UnsafeMutablePointer<CChar>?
         try check(nexus_identity_text(core, &text))

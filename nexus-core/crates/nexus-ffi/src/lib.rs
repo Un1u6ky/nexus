@@ -499,6 +499,31 @@ pub unsafe extern "C" fn nexus_decide_pairing(core: *mut NexusCore, device: *con
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nexus_device_public_key(core: *mut NexusCore, out_key: *mut u8) -> NexusResult {
+    if core.is_null() || out_key.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let key = (*core).node.public_key_bytes();
+    std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_agree(core: *mut NexusCore, peer: *const u8, peer_len: usize, out_key: *mut u8) -> NexusResult {
+    if core.is_null() || peer.is_null() || out_key.is_null() || peer_len != 65 {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let peer = std::slice::from_raw_parts(peer, peer_len);
+    match (*core).node.agree(peer) {
+        Ok(key) => {
+            std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nexus_identity_text(core: *mut NexusCore, out_text: *mut *mut c_char) -> NexusResult {
     if core.is_null() || out_text.is_null() {
         return fail(NexusError::InvalidArgument("null argument".into()));

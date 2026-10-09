@@ -8,6 +8,7 @@ use p256::ecdsa::SigningKey;
 use p256::pkcs8::DecodePrivateKey;
 use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use uuid::Uuid;
 
 use crate::capability::{self, Capability};
@@ -77,6 +78,16 @@ pub struct Identity {
 impl Identity {
     pub fn public_key_fingerprint(&self) -> String {
         hex::encode(fingerprint(&self.public_key))
+    }
+
+    /// Shared secret for the screen and pointer UDP channels. The peer key must be the trusted device key.
+    pub fn agree(&self, peer: &[u8]) -> Result<[u8; 32], NexusError> {
+        let public = p256::PublicKey::from_sec1_bytes(peer).map_err(|_| NexusError::Protocol("bad public key".into()))?;
+        let shared = p256::ecdh::diffie_hellman(self.signing.as_nonzero_scalar(), public.as_affine());
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(shared.raw_secret_bytes());
+        hasher.update(b"nexus-udp-v1");
+        Ok(hasher.finalize().into())
     }
 }
 
@@ -295,5 +306,15 @@ mod tests {
         assert_eq!(again.key_pkcs8, created.key_pkcs8);
         secret::discard(&created.device_id.to_string());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_devices_agree_on_one_udp_secret() {
+        let left = IdentityStore::generate("Left").unwrap();
+        let right = IdentityStore::generate("Right").unwrap();
+        let forward = left.agree(&right.public_key).unwrap();
+        let back = right.agree(&left.public_key).unwrap();
+        assert_eq!(forward, back);
+        assert_ne!(forward, [0; 32]);
     }
 }

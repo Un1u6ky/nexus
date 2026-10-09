@@ -14,6 +14,10 @@ public sealed class PointerEngine : IDisposable
     readonly Dictionary<Guid, long> heard = new();
     readonly Dictionary<Guid, string> hosts = new();
     readonly HashSet<Guid> trusted = new();
+    readonly object cipherGate = new();
+    readonly Dictionary<Guid, byte[]> secrets = new();
+    byte[]? localPublic;
+    Func<Guid, byte[], byte[]?>? agree;
     readonly HashSet<byte> buttons = new();
     readonly HashSet<byte> pressed = new();
     readonly PointerAdvertiser advertiser = new();
@@ -136,6 +140,15 @@ public sealed class PointerEngine : IDisposable
                     hosts[id] = host;
                 }
             }
+        }
+    }
+
+    public void SetCipher(byte[]? publicKey, Func<Guid, byte[], byte[]?>? agreeWith)
+    {
+        lock (cipherGate)
+        {
+            localPublic = publicKey is { Length: 65 } ? publicKey : null;
+            agree = agreeWith;
         }
     }
 
@@ -635,12 +648,24 @@ public sealed class PointerEngine : IDisposable
             {
                 IPEndPoint remote = new(IPAddress.Any, 0);
                 var data = client.Receive(ref remote);
-                if (!PointerPacket.TryDecode(data, out var packet))
+                var host = remote.Address.ToString();
+                if (PointerSeal.ReadAnnouncement(data, out var announced, out var width, out var height, out var publicKey))
+                {
+                    RememberKey(announced, publicKey);
+                    if (width > 0 && height > 0)
+                    {
+                        Receive(new PointerPacket(PointerKind.Hello, announced, 0, 0, width, height, 0, false, 0), host);
+                    }
+
+                    continue;
+                }
+
+                if (!TryOpen(data, out var packet))
                 {
                     continue;
                 }
 
-                Receive(packet, remote.Address.ToString());
+                Receive(packet, host);
             }
             catch (Exception)
             {
@@ -652,6 +677,98 @@ public sealed class PointerEngine : IDisposable
         }
     }
 
+    void Announce(int width, int height)
+    {
+        byte[]? key;
+        lock (cipherGate)
+        {
+            key = localPublic;
+        }
+
+        if (key is not { Length: 65 } || socket is null)
+        {
+            return;
+        }
+
+        var bytes = PointerSeal.Announce(identity, width, height, key);
+        var sent = new HashSet<string>(StringComparer.Ordinal);
+        void Once(string host)
+        {
+            if (sent.Add(host))
+            {
+                Send(bytes, host);
+            }
+        }
+
+        Once("255.255.255.255");
+        foreach (var peer in neighbors.Values)
+        {
+            Once(peer.Host);
+        }
+
+        foreach (var host in hosts.Values)
+        {
+            Once(host);
+        }
+
+        foreach (var pair in discovered)
+        {
+            if (trusted.Contains(pair.Key))
+            {
+                Once(pair.Value);
+            }
+        }
+    }
+
+    void RememberKey(Guid id, byte[] publicKey)
+    {
+        Func<Guid, byte[], byte[]?>? current;
+        lock (cipherGate)
+        {
+            current = agree;
+        }
+
+        var secret = current?.Invoke(id, publicKey);
+        if (secret is not { Length: 32 })
+        {
+            return;
+        }
+
+        lock (cipherGate)
+        {
+            secrets[id] = secret;
+        }
+    }
+
+    bool TrySecret(Guid id, out byte[] key)
+    {
+        lock (cipherGate)
+        {
+            return secrets.TryGetValue(id, out key!);
+        }
+    }
+
+    bool TryOpen(byte[] data, out PointerPacket packet)
+    {
+        packet = default;
+        byte[][] keys;
+        lock (cipherGate)
+        {
+            keys = secrets.Values.ToArray();
+        }
+
+        foreach (var key in keys)
+        {
+            var plain = PointerSeal.Open(key, data);
+            if (plain is not null && PointerPacket.TryDecode(plain, out packet))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     void Send(PointerPacket packet, Guid? id)
     {
         if (socket is null)
@@ -659,8 +776,19 @@ public sealed class PointerEngine : IDisposable
             return;
         }
 
-        var bytes = packet.Encode();
-        if (id is Guid chosen && neighbors.TryGetValue(chosen, out var neighbor))
+        if (packet.Kind == PointerKind.Hello)
+        {
+            Announce(packet.Width, packet.Height);
+            return;
+        }
+
+        if (id is not Guid chosen || !TrySecret(chosen, out var key))
+        {
+            return;
+        }
+
+        var bytes = PointerSeal.Seal(key, packet.Encode());
+        if (neighbors.TryGetValue(chosen, out var neighbor))
         {
             Send(bytes, neighbor.Host);
             return;

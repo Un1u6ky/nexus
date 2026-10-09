@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import Darwin
 import NexusClipboardSync
 import NexusCore
@@ -611,6 +612,30 @@ final class AppModel: ObservableObject {
         if let identity = localIdentity() {
             pointer.setEnabled(sharedPointerEnabled, id: identity.id, name: identity.name)
         }
+        pushUdpIdentity()
+    }
+
+    private var installDesktop: ((Data, @escaping (UUID, Data) -> Data?) -> Void)?
+
+    func bindDesktop(_ install: @escaping (Data, @escaping (UUID, Data) -> Data?) -> Void) {
+        installDesktop = install
+        pushUdpIdentity()
+    }
+
+    private func pushUdpIdentity() {
+        guard let key = try? client?.devicePublicKey() else { return }
+        let agree: (UUID, Data) -> Data? = { [weak self] id, peer in
+            self?.agreeUdp(id: id, peer: peer)
+        }
+        installDesktop?(key, agree)
+        pointer.setCipher(publicKey: key, agree: agree)
+    }
+
+    private func agreeUdp(id: UUID, peer: Data) -> Data? {
+        guard peer.count == 65, let client,
+              let record = trusted.first(where: { $0.deviceId == id }),
+              Data(SHA256.hash(data: peer)) == record.publicKeyFingerprint else { return nil }
+        return try? client.agree(peer: peer)
     }
 
     func selectPointer(_ id: UUID) {

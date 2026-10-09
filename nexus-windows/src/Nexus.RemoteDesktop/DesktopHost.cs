@@ -20,7 +20,11 @@ public sealed class DesktopHost : IDisposable
     bool running;
     Thread? receiveThread;
     Thread? captureThread;
+    Thread? encodeThread;
     List<DesktopPeer> peers = new();
+    byte[]? localPublic;
+    byte[]? sessionKey;
+    Func<Guid, byte[], byte[]?>? agree;
 
     public event Action<string>? Hello;
 
@@ -32,9 +36,20 @@ public sealed class DesktopHost : IDisposable
         running = true;
         receiveThread = new Thread(ReceiveLoop) { IsBackground = true, Name = "nexus-desktop-host" };
         captureThread = new Thread(CaptureLoop) { IsBackground = true, Name = "nexus-desktop-capture" };
+        encodeThread = new Thread(EncodeLoop) { IsBackground = true, Name = "nexus-desktop-encode" };
         receiveThread.Start();
         captureThread.Start();
+        encodeThread.Start();
         return port;
+    }
+
+    public void SetIdentity(byte[]? publicKey, Func<Guid, byte[], byte[]?>? agreeWith)
+    {
+        lock (gate)
+        {
+            localPublic = publicKey is { Length: 65 } ? publicKey : null;
+            agree = agreeWith;
+        }
     }
 
     public void SetPeers(IReadOnlyList<DesktopPeer> found)
@@ -52,6 +67,7 @@ public sealed class DesktopHost : IDisposable
         IPEndPoint? address;
         Guid? id;
         uint session;
+        byte[] key;
         lock (gate)
         {
             address = pending;
@@ -60,6 +76,7 @@ public sealed class DesktopHost : IDisposable
             pending = null;
             pendingId = null;
             session = sessionId;
+            key = localPublic ?? Array.Empty<byte>();
         }
 
         if (address is not null)
@@ -70,7 +87,7 @@ public sealed class DesktopHost : IDisposable
         capture?.RequestKeyframe();
         if (address is not null)
         {
-            socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session }, address);
+            socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session, Payload = key }, address);
         }
     }
 
@@ -95,6 +112,7 @@ public sealed class DesktopHost : IDisposable
     public void Dispose()
     {
         running = false;
+        capture?.Wake();
         IPEndPoint? ending;
         uint endingSession;
         lock (gate)
@@ -117,6 +135,7 @@ public sealed class DesktopHost : IDisposable
         }
 
         var captureDone = captureThread?.Join(TimeSpan.FromSeconds(5)) ?? true;
+        var encodeDone = encodeThread?.Join(TimeSpan.FromSeconds(5)) ?? true;
         var receiveDone = receiveThread?.Join(TimeSpan.FromSeconds(2)) ?? true;
         if (receiveDone)
         {
@@ -129,7 +148,7 @@ public sealed class DesktopHost : IDisposable
             }
         }
 
-        if (captureDone)
+        if (captureDone && encodeDone)
         {
             try
             {
@@ -145,7 +164,6 @@ public sealed class DesktopHost : IDisposable
 
     void CaptureLoop()
     {
-        var bufferSession = sessionId;
         while (running)
         {
             bool sending;
@@ -154,10 +172,25 @@ public sealed class DesktopHost : IDisposable
                 sending = destination is not null;
             }
 
+            try
+            {
+                capture?.Grab(sending);
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    void EncodeLoop()
+    {
+        var bufferSession = sessionId;
+        while (running)
+        {
             EncodedFrame? encoded;
             try
             {
-                encoded = capture?.Grab(sending);
+                encoded = capture?.EncodeNext();
             }
             catch (Exception)
             {
@@ -177,7 +210,13 @@ public sealed class DesktopHost : IDisposable
                 id = frameId++;
             }
 
-            if (address is null)
+            byte[]? key;
+            lock (gate)
+            {
+                key = sessionKey;
+            }
+
+            if (address is null || key is not { Length: 32 })
             {
                 continue;
             }
@@ -190,7 +229,7 @@ public sealed class DesktopHost : IDisposable
                     : DesktopPacket.ProtectedVideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload);
                 for (var index = 0; index < packets.Length && running; index++)
                 {
-                    socket.Send(packets[index], address);
+                    socket.Send(DesktopGuard.Protect(packets[index], key), address);
                 }
             }
             catch (Exception)
@@ -211,7 +250,13 @@ public sealed class DesktopHost : IDisposable
                     continue;
                 }
 
-                Receive(packet, remote);
+                var opened = DesktopGuard.Reveal(packet, SessionKey());
+                if (opened is null)
+                {
+                    continue;
+                }
+
+                Receive(opened, remote);
             }
             catch (Exception)
             {
@@ -231,6 +276,25 @@ public sealed class DesktopHost : IDisposable
                 bool known;
                 uint session;
                 Guid? caller = CallerId(packet.Payload);
+                var peerKey = PeerPublic(packet.Payload);
+                if (caller is Guid id && peerKey is not null)
+                {
+                    Func<Guid, byte[], byte[]?>? current;
+                    lock (gate)
+                    {
+                        current = agree;
+                    }
+
+                    var secret = current?.Invoke(id, peerKey);
+                    if (secret is { Length: 32 })
+                    {
+                        lock (gate)
+                        {
+                            sessionKey = secret;
+                        }
+                    }
+                }
+
                 lock (gate)
                 {
                     same = destination is not null && destination.Address.Equals(remote.Address) && destination.Port == remote.Port;
@@ -301,15 +365,33 @@ public sealed class DesktopHost : IDisposable
         return peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address))?.Id;
     }
 
+    byte[]? SessionKey()
+    {
+        lock (gate)
+        {
+            return sessionKey;
+        }
+    }
+
     static Guid? CallerId(byte[] payload)
     {
-        if (payload.Length == 0)
+        if (payload.Length < 36)
         {
             return null;
         }
 
-        var text = Encoding.UTF8.GetString(payload);
+        var text = Encoding.UTF8.GetString(payload, 0, 36);
         return Guid.TryParse(text, out var id) ? id : null;
+    }
+
+    static byte[]? PeerPublic(byte[] payload)
+    {
+        if (payload.Length < 101)
+        {
+            return null;
+        }
+
+        return payload[36..101];
     }
 
     static bool SameAddress(string host, IPAddress address)

@@ -11,6 +11,7 @@ public enum DesktopPacketKind: UInt8 {
     case reject = 8
     case scroll = 9
     case parity = 10
+    case parity2 = 11
 }
 
 public struct DesktopPacket {
@@ -159,6 +160,7 @@ public struct DesktopPacket {
             let group = Array(data[index..<end])
             packets.append(contentsOf: group)
             packets.append(parityPacket(group))
+            packets.append(parityPacket2(group))
             index = end
         }
         return packets
@@ -196,6 +198,37 @@ public struct DesktopPacket {
         )
     }
 
+    static func parityPacket2(_ group: [DesktopPacket]) -> DesktopPacket {
+        let first = group[0]
+        var length = 0
+        var finalLength = shardSize
+        for packet in group {
+            length = max(length, packet.payload.count)
+            if Int(packet.fragmentIndex) + 1 == Int(packet.fragmentCount) {
+                finalLength = packet.payload.count
+            }
+        }
+        var mixed = [UInt8](repeating: 0, count: length)
+        for packet in group {
+            let coef = Gf256.exp[Int(packet.fragmentIndex) - Int(first.fragmentIndex)]
+            Gf256.xorMul(&mixed, [UInt8](packet.payload), coef)
+        }
+        var payload = Data([UInt8((finalLength >> 8) & 0xFF), UInt8(finalLength & 0xFF)])
+        payload.append(contentsOf: mixed)
+        return DesktopPacket(
+            kind: .parity2,
+            flags: first.flags,
+            session: first.session,
+            frameID: first.frameID,
+            fragmentIndex: first.fragmentIndex,
+            fragmentCount: first.fragmentCount,
+            timestamp: first.timestamp,
+            width: first.width,
+            height: first.height,
+            payload: payload
+        )
+    }
+
     static func restore(payload: Data, parts: [Data], groupStart: Int, groupEnd: Int, missing: Int, frameCount: Int) -> Data? {
         guard payload.count >= 2 else { return nil }
         let bytes = [UInt8](payload)
@@ -212,6 +245,82 @@ public struct DesktopPacket {
         }
         let length = missing == frameCount - 1 ? min(declared, recovered.count) : min(shardSize, recovered.count)
         return Data(recovered.prefix(length))
+    }
+
+    static func restoreOne(payload: Data, parts: [Data], groupStart: Int, groupEnd: Int, missing: Int, frameCount: Int) -> Data? {
+        guard payload.count >= 2 else { return nil }
+        let bytes = [UInt8](payload)
+        let declared = (Int(bytes[0]) << 8) | Int(bytes[1])
+        var mixed = Array(bytes.dropFirst(2))
+        for index in groupStart..<groupEnd where index != missing {
+            Gf256.xorMul(&mixed, [UInt8](parts[index]), Gf256.exp[index - groupStart])
+        }
+        let inverse = Gf256.inv(Gf256.exp[missing - groupStart])
+        for offset in mixed.indices {
+            mixed[offset] = Gf256.mul(mixed[offset], inverse)
+        }
+        let length = missing == frameCount - 1 ? min(declared, mixed.count) : min(shardSize, mixed.count)
+        return Data(mixed.prefix(length))
+    }
+
+    static func restoreTwo(xor: Data, mixed: Data, parts: [Data], groupStart: Int, groupEnd: Int, left: Int, right: Int, frameCount: Int) -> (Data, Data)? {
+        guard xor.count >= 2, mixed.count >= 2, left >= 0, right >= 0 else { return nil }
+        let bytes = [UInt8](xor)
+        let declared = (Int(bytes[0]) << 8) | Int(bytes[1])
+        var sum = Array(bytes.dropFirst(2))
+        var weighted = Array([UInt8](mixed).dropFirst(2))
+        for index in groupStart..<groupEnd where index != left && index != right {
+            let part = [UInt8](parts[index])
+            if sum.count < part.count { sum.append(contentsOf: repeatElement(0, count: part.count - sum.count)) }
+            for offset in part.indices { sum[offset] ^= part[offset] }
+            Gf256.xorMul(&weighted, part, Gf256.exp[index - groupStart])
+        }
+        let leftCoef = Gf256.exp[left - groupStart]
+        let rightCoef = Gf256.exp[right - groupStart]
+        let denom = Gf256.inv(leftCoef ^ rightCoef)
+        let width = max(sum.count, weighted.count)
+        var leftBytes = [UInt8](repeating: 0, count: width)
+        var rightBytes = [UInt8](repeating: 0, count: width)
+        for offset in 0..<width {
+            let p: UInt8 = offset < sum.count ? sum[offset] : 0
+            let q: UInt8 = offset < weighted.count ? weighted[offset] : 0
+            leftBytes[offset] = Gf256.mul(q ^ Gf256.mul(p, rightCoef), denom)
+            rightBytes[offset] = p ^ leftBytes[offset]
+        }
+        let leftLength = left == frameCount - 1 ? min(declared, leftBytes.count) : min(shardSize, leftBytes.count)
+        let rightLength = right == frameCount - 1 ? min(declared, rightBytes.count) : min(shardSize, rightBytes.count)
+        return (Data(leftBytes.prefix(leftLength)), Data(rightBytes.prefix(rightLength)))
+    }
+}
+
+enum Gf256 {
+    static let exp: [UInt8] = {
+        var table = [UInt8](repeating: 0, count: 512)
+        var value = 1
+        for index in 0..<255 {
+            table[index] = UInt8(value)
+            value <<= 1
+            if value & 0x100 != 0 { value ^= 0x11d }
+        }
+        for index in 255..<512 { table[index] = table[index - 255] }
+        return table
+    }()
+    static let log: [UInt8] = {
+        var table = [UInt8](repeating: 0, count: 256)
+        for index in 0..<255 { table[Int(exp[index])] = UInt8(index) }
+        return table
+    }()
+
+    static func mul(_ left: UInt8, _ right: UInt8) -> UInt8 {
+        if left == 0 || right == 0 { return 0 }
+        return exp[Int(log[Int(left)]) + Int(log[Int(right)])]
+    }
+
+    static func inv(_ value: UInt8) -> UInt8 { exp[255 - Int(log[Int(value)])] }
+
+    static func xorMul(_ acc: inout [UInt8], _ part: [UInt8], _ coef: UInt8) {
+        if acc.count < part.count { acc.append(contentsOf: repeatElement(0, count: part.count - acc.count)) }
+        for offset in part.indices { acc[offset] ^= mul(part[offset], coef) }
     }
 }
 
@@ -240,6 +349,7 @@ public struct FrameAssembler {
     private var height: UInt16 = 0
     private var timestamp: UInt32 = 0
     private var parity: [Int: Data] = [:]
+    private var parity2: [Int: Data] = [:]
 
     public init() {}
 
@@ -251,7 +361,7 @@ public struct FrameAssembler {
     public private(set) var droppedCount = 0
 
     public mutating func ingest(_ packet: DesktopPacket) -> AssembledFrame? {
-        guard packet.kind == .video || packet.kind == .parity, packet.fragmentCount > 0, packet.fragmentCount <= 4096, packet.fragmentIndex < packet.fragmentCount else {
+        guard packet.kind == .video || packet.kind == .parity || packet.kind == .parity2, packet.fragmentCount > 0, packet.fragmentCount <= 4096, packet.fragmentIndex < packet.fragmentCount else {
             return nil
         }
         if !sawFrame || newer(packet.frameID, than: latestID) {
@@ -274,6 +384,8 @@ public struct FrameAssembler {
         }
         if packet.kind == .parity {
             parity[Int(packet.fragmentIndex)] = packet.payload
+        } else if packet.kind == .parity2 {
+            parity2[Int(packet.fragmentIndex)] = packet.payload
         } else {
             let index = Int(packet.fragmentIndex)
             if !got[index] {
@@ -309,6 +421,16 @@ public struct FrameAssembler {
                 got[missing[0]] = true
                 parts[missing[0]] = restored
                 received += 1
+            } else if missing.count == 1, let payload = parity2[start], let restored = DesktopPacket.restoreOne(payload: payload, parts: parts, groupStart: start, groupEnd: end, missing: missing[0], frameCount: Int(count)) {
+                got[missing[0]] = true
+                parts[missing[0]] = restored
+                received += 1
+            } else if missing.count == 2, let first = parity[start], let second = parity2[start], let pair = DesktopPacket.restoreTwo(xor: first, mixed: second, parts: parts, groupStart: start, groupEnd: end, left: missing[0], right: missing[1], frameCount: Int(count)) {
+                got[missing[0]] = true
+                got[missing[1]] = true
+                parts[missing[0]] = pair.0
+                parts[missing[1]] = pair.1
+                received += 2
             }
             start = end
         }
@@ -321,6 +443,7 @@ public struct FrameAssembler {
         got = Array(repeating: false, count: Int(packet.fragmentCount))
         parts = Array(repeating: Data(), count: Int(packet.fragmentCount))
         parity = [:]
+        parity2 = [:]
         received = 0
         isKeyframe = packet.isKeyframe
         isPicture = packet.isPicture

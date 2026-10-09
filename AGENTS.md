@@ -55,13 +55,13 @@ Remote desktop is a separate UDP channel. It does not use NXS1, TLS, or the file
 | --------- | ------------------------ | --------------------------------------------------- |
 | Protocol  | NXS1                     | NXRD, magic `NXRD`, version 1, 28-byte header       |
 | Discovery | mDNS `_nexus._tcp`       | `_nexusrd._udp`                                     |
-| Transport | TCP + TLS                | Cleartext UDP on the LAN                            |
+| Transport | TCP + TLS                | UDP on the LAN, sealed with the device key          |
 | Code      | `nexus-core`, `NexusFFI` | `nexus-macos/features/remote-desktop`, `Nexus.RemoteDesktop` |
 
 
-The Windows host sends the shared screen as hardware HEVC from one NV12 texture. The picture flag stays clear on that path. VideoToolbox HEVC encode and the Windows HEVC decode path stay in the tree. A JPEG picture packet is still shown if one arrives. One lost UDP fragment drops the whole frame unless the parity packet for that group can restore it.
+The Windows host sends the shared screen as hardware HEVC. Capture writes one NV12 texture while the encoder reads the other, so a slow encoder does not stop the next capture. The picture flag stays clear on that path. VideoToolbox HEVC encode and the Windows HEVC decode path stay in the tree. A JPEG picture packet is still shown if one arrives. Each group of fragments has two parity packets, so one or two lost fragments can be rebuilt. The picture and the pointer packet are sealed with the two device keys. A keyframe is still sent about once an hour unless the viewer asks for one.
 
-Out of scope unless a request says otherwise: audio, clipboard, encrypting the picture, more than the main display, iOS/Android/Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
+Out of scope unless a request says otherwise: audio, clipboard, more than the main display, iOS/Android/Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
 
 ## Working on the code
 

@@ -694,6 +694,14 @@ impl NexusNode {
         self.inner.break_link.store(true, Ordering::Relaxed);
     }
 
+    pub fn public_key_bytes(&self) -> [u8; 65] {
+        self.inner.identity.public_key
+    }
+
+    pub fn agree(&self, peer: &[u8]) -> Result<[u8; 32], NexusError> {
+        self.inner.identity.agree(peer)
+    }
+
     pub fn identity(&self) -> IdentityInfo {
         let id = &self.inner.identity;
         IdentityInfo {

@@ -41,6 +41,10 @@ final class DesktopViewer {
     var onStatus: ((String) -> Void)?
     var onStopped: (() -> Void)?
     var localID: UUID?
+    private var remoteID: UUID?
+    private var localPublic: Data?
+    private var sessionKey: Data?
+    private var agree: ((UUID, Data) -> Data?)?
     private var accepted = false
     private var socket: DesktopSocket?
     private var host: sockaddr_in?
@@ -60,7 +64,14 @@ final class DesktopViewer {
     private var irapFrames: Set<UInt32> = []
     private let lock = NSLock()
 
-    func open(host: String, port: UInt16) throws {
+    func setIdentity(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {
+        lock.lock()
+        localPublic = publicKey?.count == 65 ? publicKey : nil
+        self.agree = agree
+        lock.unlock()
+    }
+
+    func open(host: String, port: UInt16, remoteID: UUID? = nil) throws {
         let socket = try DesktopSocket()
         _ = try socket.bind()
         guard let address = DesktopSocket.address(host: host, port: port) else {
@@ -73,7 +84,9 @@ final class DesktopViewer {
         let token = generation
         running = true
         lock.unlock()
-        let payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
+        self.remoteID = remoteID
+        var payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
+        if let localPublic, localPublic.count == 65 { payload.append(localPublic) }
         socket.send(DesktopPacket(kind: .hello, payload: payload), to: address)
         let thread = Thread { [weak self] in
             while let self, self.isSession(token) {
@@ -155,13 +168,27 @@ final class DesktopViewer {
 
     private func send(_ packet: DesktopPacket) {
         guard let socket, let host else { return }
-        socket.send(packet, to: host)
+        lock.lock()
+        let key = sessionKey
+        lock.unlock()
+        if packet.kind != .hello, key?.count != 32 { return }
+        socket.send(DesktopGuard.protect(packet, key: key), to: host)
     }
 
     private func receive(_ packet: DesktopPacket) {
+        lock.lock()
+        let key = sessionKey
+        lock.unlock()
+        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
         switch packet.kind {
         case .accept:
             accepted = true
+            if packet.payload.count == 65, let remoteID, let secret = agree?(remoteID, packet.payload), secret.count == 32 {
+                lock.lock()
+                sessionKey = secret
+                lock.unlock()
+                requestKeyframe()
+            }
             DispatchQueue.main.async { [weak self] in self?.onStatus?("Connected.") }
         case .reject:
             let connected = accepted
@@ -173,7 +200,7 @@ final class DesktopViewer {
                     self?.onStatus?("The other computer declined the screen.")
                 }
             }
-        case .video, .parity:
+        case .video, .parity, .parity2:
             if let frame = assembler.ingest(packet) {
                 if frame.width != 0 { frameWidth = Int(frame.width) }
                 if frame.height != 0 { frameHeight = Int(frame.height) }
