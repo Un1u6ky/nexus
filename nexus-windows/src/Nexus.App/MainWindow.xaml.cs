@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -34,6 +36,9 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<Guid> pointerFound = new();
     private readonly ObservableCollection<ClipboardPeer> clipboardPeers = new();
     private readonly ObservableCollection<ClipboardEntry> clipboardHistory = new();
+    private readonly object clipboardHistoryGate = new();
+    private (string? Text, byte[]? Png)[]? pendingClipboardHistory;
+    private bool clipboardHistoryWriting;
     private readonly NexusTray? tray;
     private bool exitRequested;
     private int shownLogLines;
@@ -90,6 +95,7 @@ public sealed partial class MainWindow : Window
         DesktopList.ItemsSource = desktopPeers;
         ClipboardList.ItemsSource = clipboardPeers;
         ClipboardHistory.ItemsSource = clipboardHistory;
+        LoadClipboardHistory();
         PointerList.ItemsSource = pointerPeers;
         LoadClipboardSwitch();
         LoadPointerSwitch();
@@ -1026,6 +1032,7 @@ public sealed partial class MainWindow : Window
         }
 
         ShowClipboardPanel();
+        SaveClipboardHistory();
     }
 
     private async void LoadClipboardPhoto(ClipboardEntry entry, byte[] png)
@@ -1077,6 +1084,7 @@ public sealed partial class MainWindow : Window
         {
             clipboardHistory.RemoveAt(index);
             clipboardHistory.Insert(0, entry);
+            SaveClipboardHistory();
         }
 
         if (entry.Png is { Length: > 0 } png)
@@ -1087,6 +1095,144 @@ public sealed partial class MainWindow : Window
         {
             clipboard.Receive(entry.Text);
         }
+    }
+
+    private void LoadClipboardHistory()
+    {
+        try
+        {
+            var directory = ClipboardHistoryDirectory();
+            var index = Path.Combine(directory, "index.json");
+            if (!File.Exists(index))
+            {
+                return;
+            }
+
+            var records = JsonSerializer.Deserialize<List<ClipboardHistoryRecord>>(File.ReadAllText(index));
+            if (records is null)
+            {
+                return;
+            }
+
+            foreach (var record in records.Take(10))
+            {
+                if (!string.IsNullOrEmpty(record.Image))
+                {
+                    var name = Path.GetFileName(record.Image);
+                    if (!string.Equals(name, record.Image, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var path = Path.Combine(directory, name);
+                    if (!File.Exists(path))
+                    {
+                        continue;
+                    }
+
+                    var png = File.ReadAllBytes(path);
+                    if (png.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var entry = new ClipboardEntry(null, png);
+                    clipboardHistory.Add(entry);
+                    LoadClipboardPhoto(entry, png);
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(record.Text))
+                {
+                    clipboardHistory.Add(new ClipboardEntry(record.Text, null));
+                }
+            }
+
+            ShowClipboardPanel();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void SaveClipboardHistory()
+    {
+        var snapshot = clipboardHistory
+            .Take(10)
+            .Select(entry => (entry.Text, entry.Png?.ToArray()))
+            .ToArray();
+        lock (clipboardHistoryGate)
+        {
+            pendingClipboardHistory = snapshot;
+            if (clipboardHistoryWriting)
+            {
+                return;
+            }
+
+            clipboardHistoryWriting = true;
+        }
+
+        Task.Run(WriteClipboardHistory);
+    }
+
+    private void WriteClipboardHistory()
+    {
+        while (true)
+        {
+            (string? Text, byte[]? Png)[] snapshot;
+            lock (clipboardHistoryGate)
+            {
+                if (pendingClipboardHistory is null)
+                {
+                    clipboardHistoryWriting = false;
+                    return;
+                }
+
+                snapshot = pendingClipboardHistory;
+                pendingClipboardHistory = null;
+            }
+
+            try
+            {
+                var directory = ClipboardHistoryDirectory();
+                Directory.CreateDirectory(directory);
+                var records = new List<ClipboardHistoryRecord>();
+                var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (var index = 0; index < snapshot.Length; index++)
+                {
+                    var (text, png) = snapshot[index];
+                    if (png is { Length: > 0 })
+                    {
+                        var name = index + ".png";
+                        File.WriteAllBytes(Path.Combine(directory, name), png);
+                        records.Add(new ClipboardHistoryRecord { Image = name });
+                        keep.Add(name);
+                    }
+                    else if (!string.IsNullOrEmpty(text))
+                    {
+                        records.Add(new ClipboardHistoryRecord { Text = text });
+                    }
+                }
+
+                foreach (var file in Directory.EnumerateFiles(directory, "*.png"))
+                {
+                    if (!keep.Contains(Path.GetFileName(file)))
+                    {
+                        TryDelete(file);
+                    }
+                }
+
+                File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(records));
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private static string ClipboardHistoryDirectory()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "clipboard-history");
     }
 
     private static void TryDelete(string path)
@@ -1368,6 +1514,15 @@ public sealed partial class MainWindow : Window
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder? path, int capacity);
+}
+
+public sealed class ClipboardHistoryRecord
+{
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+
+    [JsonPropertyName("image")]
+    public string? Image { get; set; }
 }
 
 public sealed class ClipboardEntry : INotifyPropertyChanged

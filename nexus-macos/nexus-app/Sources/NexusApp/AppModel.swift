@@ -57,6 +57,7 @@ final class AppModel: ObservableObject {
     @Published var clipboardText = ""
     @Published var clipboardPreview: Data?
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
+    private let clipboardHistoryQueue = DispatchQueue(label: "nexus.clipboard.history")
     @Published var pointerNeighbors: [PointerNeighbor] = []
     @Published var pointerAnnounced: Set<UUID> = []
     @Published var pointerTarget: UUID?
@@ -155,6 +156,7 @@ final class AppModel: ObservableObject {
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support")
         let dataDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
         self.dataDirectory = dataDirectory
+        loadClipboardHistory()
         do {
             let client = try NexusClient(
                 dataDirectory: dataDirectory,
@@ -302,6 +304,7 @@ final class AppModel: ObservableObject {
             next.remove(at: index)
             next.insert(item, at: 0)
             clipboardHistory = next
+            saveClipboardHistory()
         }
         if let image = item.image, !image.isEmpty {
             clipboard.receiveImage(image)
@@ -326,6 +329,7 @@ final class AppModel: ObservableObject {
         clipboardHistory = Self.trimmed(next)
         clipboardText = text
         clipboardPreview = nil
+        saveClipboardHistory()
     }
 
     private func rememberClipboardImage(_ data: Data) {
@@ -339,6 +343,69 @@ final class AppModel: ObservableObject {
         clipboardHistory = Self.trimmed(next)
         clipboardPreview = data
         clipboardText = ""
+        saveClipboardHistory()
+    }
+
+    private struct StoredClipboardItem: Codable {
+        var text: String?
+        var image: String?
+    }
+
+    private struct StoredClipboardCopy: Sendable {
+        var text: String?
+        var image: Data?
+    }
+
+    private func loadClipboardHistory() {
+        let index = dataDirectory.appendingPathComponent("clipboard-history/index.json")
+        guard let data = try? Data(contentsOf: index),
+              let records = try? JSONDecoder().decode([StoredClipboardItem].self, from: data) else { return }
+        let directory = index.deletingLastPathComponent()
+        var items: [ClipboardHistoryItem] = []
+        for record in records.prefix(10) {
+            if let name = record.image, name == (name as NSString).lastPathComponent {
+                let file = directory.appendingPathComponent(name)
+                guard let png = try? Data(contentsOf: file), !png.isEmpty else { continue }
+                items.append(ClipboardHistoryItem(id: UUID(), text: nil, image: png, thumbnail: Self.thumbnail(png)))
+            } else if let text = record.text, !text.isEmpty {
+                items.append(ClipboardHistoryItem(id: UUID(), text: text, image: nil, thumbnail: nil))
+            }
+        }
+        clipboardHistory = items
+    }
+
+    private func saveClipboardHistory() {
+        let copies = clipboardHistory.prefix(10).map { StoredClipboardCopy(text: $0.text, image: $0.image) }
+        let directory = dataDirectory.appendingPathComponent("clipboard-history", isDirectory: true)
+        clipboardHistoryQueue.async {
+            Self.writeClipboardHistory(copies, to: directory)
+        }
+    }
+
+    nonisolated private static func writeClipboardHistory(_ copies: [StoredClipboardCopy], to directory: URL) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var records: [StoredClipboardItem] = []
+            var keep = Set<String>()
+            for (index, copy) in copies.enumerated() {
+                if let image = copy.image, !image.isEmpty {
+                    let name = "\(index).png"
+                    try image.write(to: directory.appendingPathComponent(name), options: .atomic)
+                    records.append(StoredClipboardItem(text: nil, image: name))
+                    keep.insert(name)
+                } else if let text = copy.text, !text.isEmpty {
+                    records.append(StoredClipboardItem(text: text, image: nil))
+                }
+            }
+            if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+                for file in files where file.pathExtension == "png" && !keep.contains(file.lastPathComponent) {
+                    try? FileManager.default.removeItem(at: file)
+                }
+            }
+            let data = try JSONEncoder().encode(records)
+            try data.write(to: directory.appendingPathComponent("index.json"), options: .atomic)
+        } catch {
+        }
     }
 
     private static func trimmed(_ items: [ClipboardHistoryItem]) -> [ClipboardHistoryItem] {
