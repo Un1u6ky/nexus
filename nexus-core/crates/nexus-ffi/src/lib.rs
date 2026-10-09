@@ -10,6 +10,8 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 
 use nexus_core::{NexusError, NexusEvent, NexusNode, NodeConfig};
+
+mod pointer;
 use uuid::Uuid;
 
 pub const NEXUS_OK: i32 = 0;

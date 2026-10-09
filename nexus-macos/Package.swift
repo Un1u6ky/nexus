@@ -82,7 +82,7 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("ApplicationServices"),
-            ]
+            ] + linkNexus
         ),
         .target(
             name: "NexusFeatureMenu",

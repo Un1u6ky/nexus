@@ -132,6 +132,45 @@ uint16_t nexus_relay_port(const NexusCore *core);
 NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port, uint16_t relay_port);
 void nexus_cancel_transfer(NexusCore *core, const NexusUuid *transfer);
 
+/* Shared pointer. The 40-byte packet and the edge landing. Capture and input stay on the platform. */
+int nexus_pointer_step(
+    int remote,
+    int x,
+    int y,
+    int dx,
+    int dy,
+    int local_width,
+    int local_height,
+    int remote_width,
+    int remote_height,
+    int *out_kind,
+    int *out_remote,
+    int *out_x,
+    int *out_y);
+int nexus_pointer_encode(
+    int kind,
+    const uint8_t *id,
+    int x,
+    int y,
+    int width,
+    int height,
+    uint8_t button,
+    int down,
+    int scroll,
+    uint8_t *out);
+int nexus_pointer_decode(
+    const uint8_t *bytes,
+    size_t len,
+    int *out_kind,
+    uint8_t *out_id,
+    int *out_x,
+    int *out_y,
+    int *out_width,
+    int *out_height,
+    uint8_t *out_button,
+    int *out_down,
+    int *out_scroll);
+
 #ifdef __cplusplus
 }
 #endif

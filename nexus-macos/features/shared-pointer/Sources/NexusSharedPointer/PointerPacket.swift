@@ -37,56 +37,71 @@ public struct PointerPacket: Equatable {
 
     public func encode() -> Data {
         var bytes = [UInt8](repeating: 0, count: Self.size)
-        bytes.replaceSubrange(0..<4, with: [UInt8]("NXSP".utf8))
-        bytes[4] = 1
-        bytes[5] = kind.rawValue
-        bytes[6] = button
-        bytes[7] = down ? 1 : 0
-        let raw = withUnsafeBytes(of: id.uuid) { Array($0) }
-        bytes.replaceSubrange(8..<24, with: raw)
-        write(UInt16(clamping: x), at: 24, into: &bytes)
-        write(UInt16(clamping: y), at: 26, into: &bytes)
-        write(UInt16(clamping: width), at: 28, into: &bytes)
-        write(UInt16(clamping: height), at: 30, into: &bytes)
-        write(Int16(clamping: scroll), at: 32, into: &bytes)
+        var raw = withUnsafeBytes(of: id.uuid) { Array($0) }
+        raw.withUnsafeMutableBufferPointer { idBuffer in
+            bytes.withUnsafeMutableBufferPointer { output in
+                guard let idPointer = idBuffer.baseAddress, let out = output.baseAddress else { return }
+                _ = nexus_pointer_encode(
+                    Int32(kind.rawValue),
+                    idPointer,
+                    pointerInt(x),
+                    pointerInt(y),
+                    pointerInt(width),
+                    pointerInt(height),
+                    button,
+                    down ? 1 : 0,
+                    pointerInt(scroll),
+                    out
+                )
+            }
+        }
         return Data(bytes)
     }
 
     public static func decode(_ data: Data) -> PointerPacket? {
         guard data.count >= size else { return nil }
-        let bytes = [UInt8](data.prefix(size))
-        guard bytes.prefix(4).elementsEqual([UInt8]("NXSP".utf8)), bytes[4] == 1 else { return nil }
-        guard let kind = PointerKind(rawValue: bytes[5]) else { return nil }
-        let id = bytes.withUnsafeBytes { raw in
-            raw.loadUnaligned(fromByteOffset: 8, as: uuid_t.self)
+        var bytes = [UInt8](data.prefix(size))
+        var idBytes = [UInt8](repeating: 0, count: 16)
+        var kind: Int32 = 0
+        var x: Int32 = 0
+        var y: Int32 = 0
+        var width: Int32 = 0
+        var height: Int32 = 0
+        var button: UInt8 = 0
+        var down: Int32 = 0
+        var scroll: Int32 = 0
+        let status = bytes.withUnsafeMutableBufferPointer { input in
+            idBytes.withUnsafeMutableBufferPointer { idBuffer in
+                guard let bytesPointer = input.baseAddress, let idPointer = idBuffer.baseAddress else { return Int32(4) }
+                return nexus_pointer_decode(
+                    bytesPointer,
+                    bytes.count,
+                    &kind,
+                    idPointer,
+                    &x,
+                    &y,
+                    &width,
+                    &height,
+                    &button,
+                    &down,
+                    &scroll
+                )
+            }
+        }
+        guard status == 0, let parsed = PointerKind(rawValue: UInt8(kind)), idBytes.count == 16 else { return nil }
+        let uuid = idBytes.withUnsafeBytes { raw in
+            raw.loadUnaligned(as: uuid_t.self)
         }
         return PointerPacket(
-            kind: kind,
-            id: UUID(uuid: id),
-            x: Int(readU16(bytes, 24)),
-            y: Int(readU16(bytes, 26)),
-            width: Int(readU16(bytes, 28)),
-            height: Int(readU16(bytes, 30)),
-            button: bytes[6],
-            down: bytes[7] == 1,
-            scroll: Int(readI16(bytes, 32))
+            kind: parsed,
+            id: UUID(uuid: uuid),
+            x: Int(x),
+            y: Int(y),
+            width: Int(width),
+            height: Int(height),
+            button: button,
+            down: down == 1,
+            scroll: Int(scroll)
         )
     }
-}
-
-private func write(_ value: UInt16, at offset: Int, into bytes: inout [UInt8]) {
-    bytes[offset] = UInt8(value >> 8)
-    bytes[offset + 1] = UInt8(value & 0xff)
-}
-
-private func write(_ value: Int16, at offset: Int, into bytes: inout [UInt8]) {
-    write(UInt16(bitPattern: value), at: offset, into: &bytes)
-}
-
-private func readU16(_ bytes: [UInt8], _ offset: Int) -> UInt16 {
-    UInt16(bytes[offset]) << 8 | UInt16(bytes[offset + 1])
-}
-
-private func readI16(_ bytes: [UInt8], _ offset: Int) -> Int16 {
-    Int16(bitPattern: readU16(bytes, offset))
 }

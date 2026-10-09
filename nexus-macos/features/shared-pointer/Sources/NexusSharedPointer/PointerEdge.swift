@@ -29,57 +29,34 @@ public enum PointerEdge {
         remoteWidth: Int,
         remoteHeight: Int
     ) -> PointerCross {
-        let localWidth = max(localWidth, 1)
-        let localHeight = max(localHeight, 1)
-        let remoteWidth = max(remoteWidth, 1)
-        let remoteHeight = max(remoteHeight, 1)
-        if !spot.remote {
-            let nextY = clamp(spot.y + dy, 0, localHeight - 1)
-            let nextX = spot.x + dx
-            if nextX >= localWidth {
-                let landed = PointerSpot(
-                    remote: true,
-                    x: clamp(nextX - localWidth, 0, remoteWidth - 1),
-                    y: middle(remoteHeight)
-                )
-                return .entered(landed)
-            }
-            if nextX < 0 {
-                let landed = PointerSpot(
-                    remote: true,
-                    x: clamp(remoteWidth + nextX, 0, remoteWidth - 1),
-                    y: middle(remoteHeight)
-                )
-                return .entered(landed)
-            }
-            return .local(PointerSpot(remote: false, x: clamp(nextX, 0, localWidth - 1), y: nextY))
+        var kind: Int32 = 0
+        var remote: Int32 = 0
+        var x: Int32 = 0
+        var y: Int32 = 0
+        let status = nexus_pointer_step(
+            spot.remote ? 1 : 0,
+            pointerInt(spot.x),
+            pointerInt(spot.y),
+            pointerInt(dx),
+            pointerInt(dy),
+            pointerInt(localWidth),
+            pointerInt(localHeight),
+            pointerInt(remoteWidth),
+            pointerInt(remoteHeight),
+            &kind,
+            &remote,
+            &x,
+            &y
+        )
+        let landed = PointerSpot(remote: remote != 0, x: Int(x), y: Int(y))
+        if status != 0 {
+            return .local(spot)
         }
-        let nextY = clamp(spot.y + dy, 0, remoteHeight - 1)
-        let nextX = spot.x + dx
-        if nextX < 0 {
-            let landed = PointerSpot(
-                remote: false,
-                x: clamp(localWidth + nextX, 0, localWidth - 1),
-                y: middle(localHeight)
-            )
-            return .returned(landed)
+        switch kind {
+        case 1: return .entered(landed)
+        case 2: return .remote(landed)
+        case 3: return .returned(landed)
+        default: return .local(landed)
         }
-        if nextX >= remoteWidth {
-            let landed = PointerSpot(
-                remote: false,
-                x: clamp(nextX - remoteWidth, 0, localWidth - 1),
-                y: middle(localHeight)
-            )
-            return .returned(landed)
-        }
-        return .remote(PointerSpot(remote: true, x: clamp(nextX, 0, remoteWidth - 1), y: nextY))
-    }
-
-    private static func clamp(_ value: Int, _ low: Int, _ high: Int) -> Int {
-        min(max(value, low), max(low, high))
-    }
-
-    private static func middle(_ height: Int) -> Int {
-        max(height, 1) / 2
     }
 }

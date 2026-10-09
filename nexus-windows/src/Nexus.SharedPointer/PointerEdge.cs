@@ -21,55 +21,23 @@ public static class PointerEdge
         int remoteWidth,
         int remoteHeight)
     {
-        localWidth = Math.Max(localWidth, 1);
-        localHeight = Math.Max(localHeight, 1);
-        remoteWidth = Math.Max(remoteWidth, 1);
-        remoteHeight = Math.Max(remoteHeight, 1);
-        if (!spot.Remote)
+        int kind = 0;
+        int remote = 0;
+        int x = 0;
+        int y = 0;
+        var status = PointerNative.Step(spot.Remote ? 1 : 0, spot.X, spot.Y, dx, dy, localWidth, localHeight, remoteWidth, remoteHeight, ref kind, ref remote, ref x, ref y);
+        var landed = new PointerSpot(remote != 0, x, y);
+        if (status != 0)
         {
-            var nextY = Clamp(spot.Y + dy, 0, localHeight - 1);
-            var nextX = spot.X + dx;
-            if (nextX >= localWidth)
-            {
-                return new PointerCross.Entered(new PointerSpot(
-                    true,
-                    Clamp(nextX - localWidth, 0, remoteWidth - 1),
-                    Middle(remoteHeight)));
-            }
-
-            if (nextX < 0)
-            {
-                return new PointerCross.Entered(new PointerSpot(
-                    true,
-                    Clamp(remoteWidth + nextX, 0, remoteWidth - 1),
-                    Middle(remoteHeight)));
-            }
-
-            return new PointerCross.Local(new PointerSpot(false, Clamp(nextX, 0, localWidth - 1), nextY));
+            return new PointerCross.Local(spot);
         }
 
-        var remoteY = Clamp(spot.Y + dy, 0, remoteHeight - 1);
-        var remoteX = spot.X + dx;
-        if (remoteX < 0)
+        return kind switch
         {
-            return new PointerCross.Returned(new PointerSpot(
-                false,
-                Clamp(localWidth + remoteX, 0, localWidth - 1),
-                Middle(localHeight)));
-        }
-
-        if (remoteX >= remoteWidth)
-        {
-            return new PointerCross.Returned(new PointerSpot(
-                false,
-                Clamp(remoteX - remoteWidth, 0, localWidth - 1),
-                Middle(localHeight)));
-        }
-
-        return new PointerCross.Remote(new PointerSpot(true, Clamp(remoteX, 0, remoteWidth - 1), remoteY));
+            1 => new PointerCross.Entered(landed),
+            2 => new PointerCross.Remote(landed),
+            3 => new PointerCross.Returned(landed),
+            _ => new PointerCross.Local(landed),
+        };
     }
-
-    static int Clamp(int value, int low, int high) => Math.Min(Math.Max(value, low), Math.Max(low, high));
-
-    static int Middle(int height) => Math.Max(height, 1) / 2;
 }
