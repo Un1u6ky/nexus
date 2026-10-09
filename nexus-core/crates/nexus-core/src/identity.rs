@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::capability::{self, Capability};
 use crate::error::NexusError;
+use crate::secret::{self, Seal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -88,8 +89,13 @@ struct IdentityFile {
     platform_version: String,
     protocol_version: u8,
     public_key: String,
-    private_key_pkcs8: String,
     certificate_der: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_key_pkcs8: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_key_protected: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_key_store: Option<String>,
 }
 
 pub struct IdentityStore;
@@ -133,15 +139,15 @@ impl IdentityStore {
     fn load(path: &Path) -> Result<Identity, NexusError> {
         let text = fs::read_to_string(path).map_err(|e| NexusError::Io(e.to_string()))?;
         let file: IdentityFile = serde_json::from_str(&text).map_err(|e| NexusError::Io(e.to_string()))?;
-        let pkcs8 = b64_decode(&file.private_key_pkcs8)?;
-        let signing = SigningKey::from_pkcs8_der(&pkcs8).map_err(|e| NexusError::Io(e.to_string()))?;
+        let revealed = reveal(&file)?;
+        let signing = SigningKey::from_pkcs8_der(&revealed.key).map_err(|e| NexusError::Io(e.to_string()))?;
         let public_key = public_key_of(&signing).map_err(|e| NexusError::Protocol(e.to_string()))?;
         let stored_public = b64_decode(&file.public_key)?;
         if stored_public.as_slice() != public_key {
             return Err(NexusError::Io("identity public key does not match the private key".into()));
         }
         let certificate_der = b64_decode(&file.certificate_der)?;
-        Ok(Identity {
+        let identity = Identity {
             device_id: file.device_id,
             device_name: file.device_name,
             platform: Platform::parse(&file.platform),
@@ -152,8 +158,12 @@ impl IdentityStore {
             public_key,
             cert_fingerprint: fingerprint(&certificate_der),
             certificate_der,
-            key_pkcs8: pkcs8,
-        })
+            key_pkcs8: revealed.key,
+        };
+        if revealed.migrate {
+            Self::save(path, &identity)?;
+        }
+        Ok(identity)
     }
 
     pub fn update_device_name(data_dir: &Path, name: &str) -> Result<(), NexusError> {
@@ -161,14 +171,20 @@ impl IdentityStore {
             return Err(NexusError::InvalidArgument("device name must be 1 to 64 bytes".into()));
         }
         let path = data_dir.join("identity.json");
-        let text = fs::read_to_string(&path).map_err(|e| NexusError::Io(e.to_string()))?;
-        let mut file: IdentityFile = serde_json::from_str(&text).map_err(|e| NexusError::Io(e.to_string()))?;
-        file.device_name = name.to_string();
-        let text = serde_json::to_string_pretty(&file).map_err(|e| NexusError::Io(e.to_string()))?;
-        write_private(&path, text.as_bytes())
+        let mut identity = Self::load(&path)?;
+        identity.device_name = name.to_string();
+        Self::save(&path, &identity)
     }
 
     fn save(path: &Path, identity: &Identity) -> Result<(), NexusError> {
+        let (private_key_pkcs8, private_key_protected, private_key_store) = match secret::seal(&identity.device_id.to_string(), &identity.key_pkcs8)? {
+            #[cfg(windows)]
+            Seal::Protected(blob) => (None, Some(b64(&blob)), None),
+            #[cfg(target_os = "macos")]
+            Seal::Keychain => (None, None, Some("keychain".to_string())),
+            #[cfg(not(any(windows, target_os = "macos")))]
+            Seal::Clear(bytes) => (Some(b64(&bytes)), None, None),
+        };
         let file = IdentityFile {
             device_id: identity.device_id,
             device_name: identity.device_name.clone(),
@@ -176,12 +192,32 @@ impl IdentityStore {
             platform_version: identity.platform_version.clone(),
             protocol_version: identity.protocol_version,
             public_key: b64(&identity.public_key),
-            private_key_pkcs8: b64(&identity.key_pkcs8),
             certificate_der: b64(&identity.certificate_der),
+            private_key_pkcs8,
+            private_key_protected,
+            private_key_store,
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| NexusError::Io(e.to_string()))?;
         write_private(path, text.as_bytes())
     }
+}
+
+struct Revealed {
+    key: Vec<u8>,
+    migrate: bool,
+}
+
+fn reveal(file: &IdentityFile) -> Result<Revealed, NexusError> {
+    if let Some(protected) = &file.private_key_protected {
+        return Ok(Revealed { key: secret::open_protected(&b64_decode(protected)?)?, migrate: false });
+    }
+    if file.private_key_store.as_deref() == Some("keychain") {
+        return Ok(Revealed { key: secret::open_keychain(&file.device_id.to_string())?, migrate: false });
+    }
+    if let Some(clear) = &file.private_key_pkcs8 {
+        return Ok(Revealed { key: b64_decode(clear)?, migrate: secret::protects() });
+    }
+    Err(NexusError::Io("the device key is missing".into()))
 }
 
 fn b64(bytes: &[u8]) -> String {
@@ -218,6 +254,46 @@ mod tests {
         assert_eq!(first.device_id, second.device_id);
         assert_eq!(first.public_key, second.public_key);
         assert!(first.capabilities == vec![Capability::FileTransfer]);
+        if secret::protects() {
+            let text = fs::read_to_string(dir.join("identity.json")).unwrap();
+            assert!(!text.contains("privateKeyPkcs8"));
+            assert!(!text.contains(&b64(&first.key_pkcs8)));
+        }
+        secret::discard(&first.device_id.to_string());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_clear_text_key_is_moved_out_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("nexus-id-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let created = IdentityStore::generate("Desk").unwrap();
+        let legacy = IdentityFile {
+            device_id: created.device_id,
+            device_name: created.device_name.clone(),
+            platform: created.platform.as_str().into(),
+            platform_version: created.platform_version.clone(),
+            protocol_version: created.protocol_version,
+            public_key: b64(&created.public_key),
+            certificate_der: b64(&created.certificate_der),
+            private_key_pkcs8: Some(b64(&created.key_pkcs8)),
+            private_key_protected: None,
+            private_key_store: None,
+        };
+        let path = dir.join("identity.json");
+        let text = serde_json::to_string_pretty(&legacy).unwrap();
+        write_private(&path, text.as_bytes()).unwrap();
+        let loaded = IdentityStore::load(&path).unwrap();
+        assert_eq!(loaded.device_id, created.device_id);
+        assert_eq!(loaded.public_key, created.public_key);
+        let saved = fs::read_to_string(&path).unwrap();
+        if secret::protects() {
+            assert!(!saved.contains("privateKeyPkcs8"));
+            assert!(!saved.contains(&b64(&created.key_pkcs8)));
+        }
+        let again = IdentityStore::load(&path).unwrap();
+        assert_eq!(again.key_pkcs8, created.key_pkcs8);
+        secret::discard(&created.device_id.to_string());
         let _ = fs::remove_dir_all(dir);
     }
 }

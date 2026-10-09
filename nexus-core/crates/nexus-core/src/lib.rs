@@ -1,5 +1,5 @@
 //! Nexus node: identity, trust, session, and the feature surface.
-//! Platform UIs are not linked here. Keychain and DPAPI are future adapters.
+//! Platform UIs are not linked here. The device private key is sealed with DPAPI on Windows and the login keychain on Mac.
 
 mod capability;
 mod error;
@@ -9,6 +9,7 @@ mod identity;
 mod node;
 mod permissions;
 mod relay;
+mod secret;
 mod session;
 mod trust;
 

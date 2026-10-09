@@ -55,4 +55,14 @@ public static extern IntPtr nexus_core_create(
 public static extern void nexus_core_destroy(IntPtr core);
 ```
 
-Тот же заголовок подходит для CsWin32. Подключение SwiftUI и WinUI к этой библиотеке — отдельные фазы, не эта работа.
+Тот же заголовок подходит для CsWin32. Окна Mac и Windows уже вызывают его.
+
+## Общий курсор
+
+`nexus_pointer_step`, `nexus_pointer_encode` и `nexus_pointer_decode` не требуют `NexusCore`. Они не выделяют память, которую нужно освобождать. Захват мыши и постановка курсора через границу не проходят.
+
+`nexus_pointer_step` принимает текущую точку, сдвиг и размеры двух экранов. `out_kind`: `0` остался на этом экране, `1` перешёл, `2` движется на другом, `3` вернулся. `out_remote` — `0` или `1`. Координаты — `out_x` и `out_y`.
+
+`nexus_pointer_encode` пишет 40 байт в `out`. `id` — 16 байт уже в порядке пакета. `nexus_pointer_decode` читает их обратно. Короткий или чужой пакет даёт `NEXUS_PROTOCOL`. Пустой указатель даёт `NEXUS_INVALID_ARGUMENT`.
+
+Проверка формулы — `cargo test -p nexus-ffi pointer::`.
