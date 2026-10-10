@@ -150,6 +150,13 @@ sealed class DesktopCursor : IDisposable
     long lastMouseUpdate;
     bool failed;
 
+    public void Place(int x, int y)
+    {
+        pointerX = x;
+        pointerY = y;
+        visible = true;
+    }
+
     public void Read(IntPtr duplication, IntPtr info)
     {
         var updated = Marshal.ReadInt64(info, 8);

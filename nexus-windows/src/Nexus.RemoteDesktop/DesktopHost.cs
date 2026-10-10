@@ -356,8 +356,11 @@ public sealed class DesktopHost : IDisposable
 
                 break;
             case DesktopPacketKind.RequestKeyframe:
-                DesktopLog.Line("host", "keyframe", "key=1");
-                capture?.RequestKeyframe();
+                if (capture?.RequestKeyframeFromViewer() == true)
+                {
+                    DesktopLog.Line("host", "keyframe", "key=1");
+                }
+
                 break;
             case DesktopPacketKind.MouseMove:
                 if (!Accepted(remote) || !FrameAssembler.Newer(packet.FrameId, lastMouse))
@@ -459,7 +462,10 @@ public sealed class DesktopHost : IDisposable
         }
 
         var point = DesktopPointer.DisplayPosition(packet.Width, packet.Height, capture.Width, capture.Height, capture.Monitor);
-        DesktopInput.Move((int)Math.Round(point.X), (int)Math.Round(point.Y));
+        var x = (int)Math.Round(point.X);
+        var y = (int)Math.Round(point.Y);
+        capture.PlacePointer(x, y);
+        DesktopInput.Move(x, y);
     }
 
     void Apply(DesktopPacket packet)
@@ -477,6 +483,7 @@ public sealed class DesktopHost : IDisposable
             case DesktopPacketKind.MouseButton:
                 var button = packet.Payload.Length > 0 ? packet.Payload[0] : (byte)0;
                 var down = packet.Payload.Length > 1 && packet.Payload[1] == 1;
+                capture.ExpectChange();
                 DesktopInput.Button(x, y, button, down);
                 break;
             case DesktopPacketKind.Key:
@@ -488,6 +495,7 @@ public sealed class DesktopHost : IDisposable
                 var code = (ushort)((packet.Payload[0] << 8) | packet.Payload[1]);
                 if (MacKeys.TryMacToVirtualKey(code, out var virtualKey))
                 {
+                    capture.ExpectChange();
                     DesktopInput.Key(virtualKey, packet.Payload[2] == 1);
                 }
 
@@ -499,6 +507,7 @@ public sealed class DesktopHost : IDisposable
                 }
 
                 var delta = (short)((packet.Payload[0] << 8) | packet.Payload[1]);
+                capture.ExpectChange();
                 DesktopInput.Scroll(delta);
                 break;
         }

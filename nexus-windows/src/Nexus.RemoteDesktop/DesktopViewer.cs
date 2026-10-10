@@ -21,6 +21,8 @@ public sealed class DesktopViewer : IDisposable
     volatile bool interrupted;
     long nextHello;
     long lastVideo;
+    long keyframeRequestedAt;
+    bool keyframeWaiting;
     Guid? localId;
     Guid? peerId;
     byte[]? localPublic;
@@ -155,6 +157,10 @@ public sealed class DesktopViewer : IDisposable
             }
 
             DesktopLog.Line("viewer", "show", $"frame={frame.Id} key={shownKey}");
+            if (frame.IsKeyframe)
+            {
+                keyframeWaiting = false;
+            }
 
             if (last)
             {
@@ -376,6 +382,14 @@ public sealed class DesktopViewer : IDisposable
 
     void RequestKeyframe()
     {
+        var now = Environment.TickCount64;
+        if (keyframeWaiting && now - keyframeRequestedAt < 1000)
+        {
+            return;
+        }
+
+        keyframeWaiting = true;
+        keyframeRequestedAt = now;
         DesktopLog.Line("viewer", "keyframe", "key=1");
         Send(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe });
     }

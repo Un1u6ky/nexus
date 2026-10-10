@@ -16,6 +16,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var sessionID: UInt32 = 0
     private var frameID: UInt32 = 0
     private var forceKeyframe = true
+    private var lastViewerKeyframe = Date.distantPast
     private var compression: VTCompressionSession?
     private var transfer: VTPixelTransferSession?
     private var pixelPool: CVPixelBufferPool?
@@ -401,8 +402,16 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: keyframeInterval))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 60 * 60))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitsPerSecond))
+        Self.setFrameLimit(session, framesPerSecond: framesPerSecond, bytes: Self.frameBudget(framesPerSecond))
+    }
+
+    private static func frameBudget(_ framesPerSecond: Int32) -> Int {
         let window = 1.0 / Double(max(framesPerSecond, 1))
-        let bytes = Int(Double(bitsPerSecond) / 8.0 * window)
+        return max(Int(50_000_000.0 / 8.0 * window), 1)
+    }
+
+    private static func setFrameLimit(_ session: VTCompressionSession, framesPerSecond: Int32, bytes: Int) {
+        let window = 1.0 / Double(max(framesPerSecond, 1))
         let limits = [NSNumber(value: max(bytes, 1)), NSNumber(value: window)] as CFArray
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
     }
@@ -588,12 +597,19 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
             }
         case .requestKeyframe:
-            DesktopLog.write(role: "host", event: "keyframe", "key=1")
+            let now = Date()
             lock.lock()
-            forceKeyframe = true
-            pendingEncode = true
+            let accept = now.timeIntervalSince(lastViewerKeyframe) >= 1
+            if accept {
+                lastViewerKeyframe = now
+                forceKeyframe = true
+                pendingEncode = true
+            }
             lock.unlock()
-            scheduleEncode(becauseNewFrame: false)
+            if accept {
+                DesktopLog.write(role: "host", event: "keyframe", "key=1")
+                scheduleEncode(becauseNewFrame: false)
+            }
         case .mouseMove:
             guard controls(address), newer(packet.frameID, than: lastMouse) else { return }
             lastMouse = packet.frameID

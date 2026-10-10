@@ -246,7 +246,7 @@ final class DesktopViewer {
     private func requestKeyframe() {
         let now = ContinuousClock.now
         lock.lock()
-        if waitingForKeyframe, let keyframeRequestedAt, milliseconds(since: keyframeRequestedAt) < 200 {
+        if waitingForKeyframe, let keyframeRequestedAt, milliseconds(since: keyframeRequestedAt) < 1000 {
             lock.unlock()
             return
         }

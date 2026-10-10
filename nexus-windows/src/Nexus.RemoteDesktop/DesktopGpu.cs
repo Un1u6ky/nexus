@@ -29,6 +29,8 @@ public sealed class DesktopCapture : IDisposable
     IntPtr held;
     int published;
     int taken;
+    bool newer;
+    long urgentUntil;
     IntPtr videoDevice;
     IntPtr videoContext;
     IntPtr processor;
@@ -39,10 +41,11 @@ public sealed class DesktopCapture : IDisposable
     int processorInHeight;
     bool running = true;
     bool forceKeyframe = true;
+    bool streamed;
+    long lastViewerKeyframe;
     bool haveFrame;
     bool asyncEncoder;
     bool encoderStarted;
-    bool streamed;
     bool pendingInput;
     bool pendingOutput;
     readonly ManualResetEventSlim eventDone = new(false);
@@ -94,6 +97,22 @@ public sealed class DesktopCapture : IDisposable
         }
     }
 
+    public bool RequestKeyframeFromViewer()
+    {
+        lock (gate)
+        {
+            var now = Environment.TickCount64;
+            if (now - lastViewerKeyframe < 1000)
+            {
+                return false;
+            }
+
+            lastViewerKeyframe = now;
+            forceKeyframe = true;
+            return true;
+        }
+    }
+
     public void SetFrameRate(int rate)
     {
         var next = rate >= 120 ? 120 : 60;
@@ -126,7 +145,11 @@ public sealed class DesktopCapture : IDisposable
             var hr = Com.Acquire(duplication, (uint)Math.Max(1, 1000 / Rate()), info, out resource);
             if (hr == unchecked((int)0x887A0027))
             {
-                Publish(sending, Stopwatch.GetTimestamp());
+                if (!PictureQueued())
+                {
+                    Publish(sending, Stopwatch.GetTimestamp());
+                }
+
                 return null;
             }
 
@@ -150,15 +173,21 @@ public sealed class DesktopCapture : IDisposable
                 {
                     cursor.Read(duplication, info);
                     haveFrame = Store(texture);
+                    now = Stopwatch.GetTimestamp();
+                    if (PictureQueued())
+                    {
+                        NoteNewer();
+                    }
+                    else
+                    {
+                        encode = sending && haveFrame && (Urgent(now) || Due(now));
+                    }
                 }
                 finally
                 {
                     Com.Release(texture);
                 }
             }
-
-            now = Stopwatch.GetTimestamp();
-            encode = sending && haveFrame && Due(now);
         }
         finally
         {
@@ -181,6 +210,16 @@ public sealed class DesktopCapture : IDisposable
         }
 
         return null;
+    }
+
+    public void PlacePointer(int x, int y) => cursor.Place(x, y);
+
+    public void ExpectChange()
+    {
+        lock (gate)
+        {
+            urgentUntil = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 5;
+        }
     }
 
     public void Wake() => encodeReady.Set();
@@ -209,19 +248,53 @@ public sealed class DesktopCapture : IDisposable
             {
                 return null;
             }
-
-            mine = published;
         }
 
         ApplyRate();
         var frame = FinishEncode(Stopwatch.GetTimestamp());
-        taken = mine;
+        bool again;
+        lock (gate)
+        {
+            taken = published;
+            again = newer;
+            newer = false;
+        }
+
+        if (again)
+        {
+            Publish(true, Stopwatch.GetTimestamp(), immediate: true);
+        }
+
         return frame;
     }
 
-    void Publish(bool sending, long now)
+    bool PictureQueued()
     {
-        if (!sending || !haveFrame || !Due(now))
+        lock (gate)
+        {
+            return published != taken;
+        }
+    }
+
+    bool Urgent(long now)
+    {
+        lock (gate)
+        {
+            return urgentUntil != 0 && now < urgentUntil;
+        }
+    }
+
+    void NoteNewer()
+    {
+        lock (gate)
+        {
+            newer = true;
+        }
+    }
+
+    void Publish(bool sending, long now, bool immediate = false)
+    {
+        if (!sending || !haveFrame || (!immediate && !Due(now)))
         {
             return;
         }
