@@ -112,6 +112,68 @@ public class PacketTests
     }
 
     [Fact]
+    public void TwoMissingPiecesAreRestoredFromBothSparePackets()
+    {
+        var bulky = new byte[DesktopPacket.ShardSize * 3 + 10];
+        for (var index = 0; index < bulky.Length; index++)
+        {
+            bulky[index] = (byte)(index * 17);
+        }
+
+        var packets = DesktopPacket.ProtectedVideoPackets(7, 8, 80, 64, 64, true, bulky);
+        var assembler = new FrameAssembler();
+        AssembledFrame? restored = null;
+        var dropped = 0;
+        foreach (var packet in packets)
+        {
+            if (packet.Kind == DesktopPacketKind.Video && dropped < 2)
+            {
+                dropped++;
+                continue;
+            }
+
+            restored = assembler.Ingest(packet) ?? restored;
+        }
+
+        Assert.Equal(2, dropped);
+        Assert.Equal(bulky, restored?.Payload);
+    }
+
+    [Fact]
+    public void OneMissingPieceIsRestoredWhenTheFirstSpareIsLost()
+    {
+        var bulky = new byte[DesktopPacket.ShardSize * 2 + 40];
+        for (var index = 0; index < bulky.Length; index++)
+        {
+            bulky[index] = (byte)(index * 17);
+        }
+
+        var packets = DesktopPacket.ProtectedVideoPackets(7, 8, 80, 64, 64, true, bulky);
+        var assembler = new FrameAssembler();
+        AssembledFrame? restored = null;
+        var droppedVideo = false;
+        var droppedParity = false;
+        foreach (var packet in packets)
+        {
+            if (packet.Kind == DesktopPacketKind.Video && !droppedVideo)
+            {
+                droppedVideo = true;
+                continue;
+            }
+
+            if (packet.Kind == DesktopPacketKind.Parity && !droppedParity)
+            {
+                droppedParity = true;
+                continue;
+            }
+
+            restored = assembler.Ingest(packet) ?? restored;
+        }
+
+        Assert.Equal(bulky, restored?.Payload);
+    }
+
+    [Fact]
     public void PictureFlagSurvivesReassembly()
     {
         var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };

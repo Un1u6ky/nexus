@@ -55,6 +55,7 @@ public static class DesktopWindow
     static void Run(DesktopViewer viewer, string title, ManualResetEventSlim ready)
     {
         var hwnd = IntPtr.Zero;
+        var joined = Mf.JoinApartment();
         try
         {
             ready.Set();
@@ -115,12 +116,21 @@ public static class DesktopWindow
                 if (viewer.Interrupted && !closing)
                 {
                     closing = true;
+                    viewer.ReleasePicture();
                     DestroyWindow(hwnd);
                 }
             }
         }
         catch (Exception)
         {
+            try
+            {
+                viewer.ReleasePicture();
+            }
+            catch (Exception)
+            {
+            }
+
             if (hwnd != IntPtr.Zero)
             {
                 DestroyWindow(hwnd);
@@ -140,6 +150,26 @@ public static class DesktopWindow
             }
 
             ready.Set();
+        }
+        finally
+        {
+            try
+            {
+                viewer.Close();
+            }
+            catch (Exception)
+            {
+            }
+
+            if (ReferenceEquals(active, viewer))
+            {
+                active = null;
+            }
+
+            if (joined)
+            {
+                Mf.LeaveApartment();
+            }
         }
     }
 
@@ -354,6 +384,7 @@ public static class DesktopWindow
                 viewer.Resize(Lo(lParam), Hi(lParam));
                 return IntPtr.Zero;
             case WmClose:
+                viewer.ReleasePicture();
                 DestroyWindow(hwnd);
                 return IntPtr.Zero;
             case WmDestroy:

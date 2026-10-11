@@ -16,12 +16,21 @@ public sealed class EncodedFrame
 public sealed class DesktopCapture : IDisposable
 {
     readonly object gate = new();
+    readonly object draw = new();
+    readonly AutoResetEvent encodeReady = new(false);
     readonly DesktopCursor cursor = new();
     IntPtr device;
     IntPtr context;
     IntPtr duplication;
     IntPtr output1;
     IntPtr nv12;
+    IntPtr nv12Spare;
+    IntPtr shown;
+    IntPtr held;
+    int published;
+    int taken;
+    bool newer;
+    long urgentUntil;
     IntPtr videoDevice;
     IntPtr videoContext;
     IntPtr processor;
@@ -32,10 +41,11 @@ public sealed class DesktopCapture : IDisposable
     int processorInHeight;
     bool running = true;
     bool forceKeyframe = true;
+    bool streamed;
+    long lastViewerKeyframe;
     bool haveFrame;
     bool asyncEncoder;
     bool encoderStarted;
-    bool streamed;
     bool pendingInput;
     bool pendingOutput;
     readonly ManualResetEventSlim eventDone = new(false);
@@ -87,6 +97,22 @@ public sealed class DesktopCapture : IDisposable
         }
     }
 
+    public bool RequestKeyframeFromViewer()
+    {
+        lock (gate)
+        {
+            var now = Environment.TickCount64;
+            if (now - lastViewerKeyframe < 1000)
+            {
+                return false;
+            }
+
+            lastViewerKeyframe = now;
+            forceKeyframe = true;
+            return true;
+        }
+    }
+
     public void SetFrameRate(int rate)
     {
         var next = rate >= 120 ? 120 : 60;
@@ -109,7 +135,6 @@ public sealed class DesktopCapture : IDisposable
             return null;
         }
 
-        ApplyRate();
         var info = Marshal.AllocHGlobal(128);
         var acquired = false;
         var encode = false;
@@ -120,7 +145,12 @@ public sealed class DesktopCapture : IDisposable
             var hr = Com.Acquire(duplication, (uint)Math.Max(1, 1000 / Rate()), info, out resource);
             if (hr == unchecked((int)0x887A0027))
             {
-                return EncodeHeld(sending);
+                if (!PictureQueued())
+                {
+                    Publish(sending, Stopwatch.GetTimestamp());
+                }
+
+                return null;
             }
 
             if (hr == unchecked((int)0x887A0026))
@@ -143,15 +173,21 @@ public sealed class DesktopCapture : IDisposable
                 {
                     cursor.Read(duplication, info);
                     haveFrame = Store(texture);
+                    now = Stopwatch.GetTimestamp();
+                    if (PictureQueued())
+                    {
+                        NoteNewer();
+                    }
+                    else
+                    {
+                        encode = sending && haveFrame && (Urgent(now) || Due(now));
+                    }
                 }
                 finally
                 {
                     Com.Release(texture);
                 }
             }
-
-            now = Stopwatch.GetTimestamp();
-            encode = sending && haveFrame && Due(now);
         }
         finally
         {
@@ -168,23 +204,107 @@ public sealed class DesktopCapture : IDisposable
             Marshal.FreeHGlobal(info);
         }
 
-        return encode ? FinishEncode(now) : null;
+        if (encode)
+        {
+            Publish(sending, now);
+        }
+
+        return null;
     }
 
-    EncodedFrame? EncodeHeld(bool sending)
+    public void PlacePointer(int x, int y) => cursor.Place(x, y);
+
+    public void ExpectChange()
     {
-        if (!sending || !haveFrame || nv12 == IntPtr.Zero)
+        lock (gate)
+        {
+            urgentUntil = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 5;
+        }
+    }
+
+    public void Wake() => encodeReady.Set();
+
+    public EncodedFrame? EncodeNext()
+    {
+        if (!running)
         {
             return null;
         }
 
-        var now = Stopwatch.GetTimestamp();
-        if (!Due(now))
+        int mine;
+        lock (gate)
+        {
+            mine = published;
+        }
+
+        if (mine == taken && (!encodeReady.WaitOne(50) || !running))
         {
             return null;
         }
 
-        return FinishEncode(now);
+        lock (gate)
+        {
+            if (published == taken)
+            {
+                return null;
+            }
+        }
+
+        ApplyRate();
+        var frame = FinishEncode(Stopwatch.GetTimestamp());
+        bool again;
+        lock (gate)
+        {
+            taken = published;
+            again = newer;
+            newer = false;
+        }
+
+        if (again)
+        {
+            Publish(true, Stopwatch.GetTimestamp(), immediate: true);
+        }
+
+        return frame;
+    }
+
+    bool PictureQueued()
+    {
+        lock (gate)
+        {
+            return published != taken;
+        }
+    }
+
+    bool Urgent(long now)
+    {
+        lock (gate)
+        {
+            return urgentUntil != 0 && now < urgentUntil;
+        }
+    }
+
+    void NoteNewer()
+    {
+        lock (gate)
+        {
+            newer = true;
+        }
+    }
+
+    void Publish(bool sending, long now, bool immediate = false)
+    {
+        if (!sending || !haveFrame || (!immediate && !Due(now)))
+        {
+            return;
+        }
+
+        lock (gate)
+        {
+            published++;
+        }
+
+        encodeReady.Set();
     }
 
     bool Due(long now)
@@ -228,8 +348,13 @@ public sealed class DesktopCapture : IDisposable
 
         try
         {
-            ReleaseEncoder();
-            OpenEncoder();
+            lock (draw)
+            {
+                held = IntPtr.Zero;
+                ReleaseEncoder();
+                OpenEncoder();
+            }
+
             lock (gate)
             {
                 forceKeyframe = true;
@@ -275,6 +400,8 @@ public sealed class DesktopCapture : IDisposable
         Com.Release(ref processor);
         Com.Release(ref processorEnum);
         Com.Release(ref nv12);
+        Com.Release(ref nv12Spare);
+        encodeReady.Dispose();
         Com.Release(ref videoContext);
         Com.Release(ref videoDevice);
         Com.Release(ref duplication);
@@ -300,8 +427,13 @@ public sealed class DesktopCapture : IDisposable
             nv12 = Com.CreateColorTexture(device, Width, Height, 103);
         }
 
+        if (nv12Spare == IntPtr.Zero)
+        {
+            nv12Spare = Com.CreateColorTexture(device, Width, Height, 103);
+        }
+
         encoder = Mf.OpenHevcEncoder();
-        if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero || nv12 == IntPtr.Zero || encoder == IntPtr.Zero)
+        if (videoDevice == IntPtr.Zero || videoContext == IntPtr.Zero || nv12 == IntPtr.Zero || nv12Spare == IntPtr.Zero || encoder == IntPtr.Zero)
         {
             throw new DesktopException("The hardware encoder could not start.");
         }
@@ -375,9 +507,14 @@ public sealed class DesktopCapture : IDisposable
 
         try
         {
-            Blit(texture, width, height);
-            cursor.DrawNv12(device, context, texture, nv12, Width, Height, width, height);
-            Com.Flush(context);
+            lock (draw)
+            {
+                var target = held == nv12 && nv12Spare != IntPtr.Zero ? nv12Spare : nv12;
+                Blit(texture, target, width, height);
+                cursor.DrawNv12(device, context, texture, target, Width, Height, width, height);
+                shown = target;
+            }
+
             return true;
         }
         catch (DesktopException)
@@ -386,11 +523,11 @@ public sealed class DesktopCapture : IDisposable
         }
     }
 
-    void Blit(IntPtr texture, int width, int height)
+    void Blit(IntPtr texture, IntPtr target, int width, int height)
     {
         EnsureProcessor(width, height);
         var input = Com.CreateInputView(videoDevice, texture, processorEnum, 0);
-        var output = Com.CreateOutputView(videoDevice, nv12, processorEnum);
+        var output = Com.CreateOutputView(videoDevice, target, processorEnum);
         try
         {
             var source = new Rect { Right = width, Bottom = height };
@@ -463,8 +600,12 @@ public sealed class DesktopCapture : IDisposable
         {
             try
             {
-                ReleaseEncoder();
-                OpenEncoder();
+                lock (draw)
+                {
+                    held = IntPtr.Zero;
+                    ReleaseEncoder();
+                    OpenEncoder();
+                }
             }
             catch (DesktopException)
             {
@@ -523,8 +664,13 @@ public sealed class DesktopCapture : IDisposable
     {
         try
         {
-            ReleaseEncoder();
-            OpenEncoder();
+            lock (draw)
+            {
+                held = IntPtr.Zero;
+                ReleaseEncoder();
+                OpenEncoder();
+            }
+
             lock (gate)
             {
                 forceKeyframe = true;
@@ -549,51 +695,65 @@ public sealed class DesktopCapture : IDisposable
             }
         }
 
-        var buffer = Mf.CreateDxgiBuffer(nv12);
-        var sample = Mf.CreateSample(buffer);
-        Com.Release(buffer);
-        try
+        if (asyncEncoder && !WaitEncoder(601))
         {
+            if (!pendingOutput)
+            {
+                return null;
+            }
+
+            pendingOutput = false;
+            return TakeOutput(out keyframe);
+        }
+
+        IntPtr sample;
+        lock (draw)
+        {
+            if (shown == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            Com.Flush(context);
+            held = shown;
+            var buffer = Mf.CreateDxgiBuffer(held);
+            sample = Mf.CreateSample(buffer);
+            Com.Release(buffer);
             var duration = 10_000_000L / Math.Max(Rate(), 1);
             Com.SetSampleTime(sample, mediaTime);
             Com.SetSampleDuration(sample, duration);
             if (force)
             {
                 Com.SetUint32(sample, Mf.CleanPoint, 1);
-            }
-
-            if (asyncEncoder && !WaitEncoder(601))
-            {
-                if (!pendingOutput)
-                {
-                    return null;
-                }
-
-                pendingOutput = false;
-                return TakeOutput(out keyframe);
-            }
-
-            if (force)
-            {
                 Com.ForceKey(encoder);
             }
 
             if (Com.ProcessInput(encoder, sample) < 0)
             {
+                Com.Release(sample);
+                held = IntPtr.Zero;
                 return null;
             }
         }
-        finally
-        {
-            Com.Release(sample);
-        }
 
+        Com.Release(sample);
         if (asyncEncoder && !WaitEncoder(602))
         {
+            lock (draw)
+            {
+                held = IntPtr.Zero;
+            }
+
             return null;
         }
 
-        return TakeOutput(out keyframe);
+        var packed = TakeOutput(out keyframe);
+        lock (draw)
+        {
+            held = IntPtr.Zero;
+        }
+
+        return packed;
     }
 
     byte[]? TakeOutput(out bool keyframe)
@@ -653,6 +813,14 @@ public sealed class DesktopCapture : IDisposable
             eventFailed = false;
             eventPending = false;
             eventDone.Reset();
+        }
+
+        if (encoder != IntPtr.Zero)
+        {
+            Com.Message(encoder, 0x10000002, IntPtr.Zero);
+            Com.Message(encoder, 0, IntPtr.Zero);
+            Com.Message(encoder, 0x10000001, IntPtr.Zero);
+            Com.Message(encoder, 0x10000004, IntPtr.Zero);
         }
 
         Com.Release(ref encoder);
@@ -1333,16 +1501,30 @@ public sealed class DesktopPicture : IDisposable
 
     public void Dispose()
     {
+        if (decoder != IntPtr.Zero)
+        {
+            Com.Message(decoder, 0x10000002, IntPtr.Zero);
+            Com.Message(decoder, 0, IntPtr.Zero);
+            Com.Message(decoder, 0x10000001, IntPtr.Zero);
+            Com.Message(decoder, 0x10000004, IntPtr.Zero);
+        }
+
         Com.Release(ref latest);
         Com.Release(ref processor);
         Com.Release(ref processorEnum);
         Com.Release(ref decoder);
         Com.Release(ref manager);
+        if (context != IntPtr.Zero)
+        {
+            Com.Flush(context);
+        }
+
         Com.Release(ref videoContext);
         Com.Release(ref videoDevice);
         Com.Release(ref swapChain);
         Com.Release(ref context);
         Com.Release(ref device);
+        hwnd = IntPtr.Zero;
     }
 
     bool prepared;
@@ -1935,6 +2117,14 @@ static class Mf
     public static readonly Guid NominalRange = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
     static bool started;
 
+    public static bool JoinApartment()
+    {
+        var result = CoInitializeEx(IntPtr.Zero, 2);
+        return result >= 0;
+    }
+
+    public static void LeaveApartment() => CoUninitialize();
+
     public static void Startup()
     {
         if (started)
@@ -2282,6 +2472,9 @@ static class Mf
 
     [DllImport("ole32.dll")]
     static extern int CoInitializeEx(IntPtr reserved, uint coinit);
+
+    [DllImport("ole32.dll")]
+    static extern void CoUninitialize();
 
     [DllImport("mfplat.dll")]
     static extern int MFStartup(uint version, uint flags);

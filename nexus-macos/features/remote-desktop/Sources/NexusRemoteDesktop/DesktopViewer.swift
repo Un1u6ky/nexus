@@ -41,6 +41,10 @@ final class DesktopViewer {
     var onStatus: ((String) -> Void)?
     var onStopped: (() -> Void)?
     var localID: UUID?
+    private var remoteID: UUID?
+    private var localPublic: Data?
+    private var sessionKey: Data?
+    private var agree: ((UUID, Data) -> Data?)?
     private var accepted = false
     private var socket: DesktopSocket?
     private var host: sockaddr_in?
@@ -60,7 +64,14 @@ final class DesktopViewer {
     private var irapFrames: Set<UInt32> = []
     private let lock = NSLock()
 
-    func open(host: String, port: UInt16) throws {
+    func setIdentity(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {
+        lock.lock()
+        localPublic = publicKey?.count == 65 ? publicKey : nil
+        self.agree = agree
+        lock.unlock()
+    }
+
+    func open(host: String, port: UInt16, remoteID: UUID? = nil) throws {
         let socket = try DesktopSocket()
         _ = try socket.bind()
         guard let address = DesktopSocket.address(host: host, port: port) else {
@@ -73,7 +84,9 @@ final class DesktopViewer {
         let token = generation
         running = true
         lock.unlock()
-        let payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
+        self.remoteID = remoteID
+        var payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
+        if let localPublic, localPublic.count == 65 { payload.append(localPublic) }
         socket.send(DesktopPacket(kind: .hello, payload: payload), to: address)
         let thread = Thread { [weak self] in
             while let self, self.isSession(token) {
@@ -155,13 +168,27 @@ final class DesktopViewer {
 
     private func send(_ packet: DesktopPacket) {
         guard let socket, let host else { return }
-        socket.send(packet, to: host)
+        lock.lock()
+        let key = sessionKey
+        lock.unlock()
+        if packet.kind != .hello, key?.count != 32 { return }
+        socket.send(DesktopGuard.protect(packet, key: key), to: host)
     }
 
     private func receive(_ packet: DesktopPacket) {
+        lock.lock()
+        let key = sessionKey
+        lock.unlock()
+        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
         switch packet.kind {
         case .accept:
             accepted = true
+            if packet.payload.count == 65, let remoteID, let secret = agree?(remoteID, packet.payload), secret.count == 32 {
+                lock.lock()
+                sessionKey = secret
+                lock.unlock()
+                requestKeyframe()
+            }
             DispatchQueue.main.async { [weak self] in self?.onStatus?("Connected.") }
         case .reject:
             let connected = accepted
@@ -173,12 +200,12 @@ final class DesktopViewer {
                     self?.onStatus?("The other computer declined the screen.")
                 }
             }
-        case .video, .parity:
+        case .video, .parity, .parity2:
             if let frame = assembler.ingest(packet) {
                 if frame.width != 0 { frameWidth = Int(frame.width) }
                 if frame.height != 0 { frameHeight = Int(frame.height) }
                 if frame.isPicture {
-                    showPicture(frame.payload)
+                    showPicture(frame)
                     return
                 }
                 if assembler.replacedUnfinishedFrame || assembler.skippedFrame {
@@ -197,7 +224,7 @@ final class DesktopViewer {
     private func requestKeyframe() {
         let now = ContinuousClock.now
         lock.lock()
-        if waitingForKeyframe, let keyframeRequestedAt, milliseconds(since: keyframeRequestedAt) < 200 {
+        if waitingForKeyframe, let keyframeRequestedAt, milliseconds(since: keyframeRequestedAt) < 1000 {
             lock.unlock()
             return
         }
@@ -214,12 +241,17 @@ final class DesktopViewer {
         lock.unlock()
     }
 
-    private func showPicture(_ data: Data) {
+    private func showPicture(_ frame: AssembledFrame) {
+        let data = frame.payload
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return
+        }
         let width = image.width
         let height = image.height
-        guard width > 1, height > 1 else { return }
+        guard width > 1, height > 1 else {
+            return
+        }
         let attributes: [CFString: Any] = [
             kCVPixelBufferCGImageCompatibilityKey: true,
             kCVPixelBufferCGBitmapContextCompatibilityKey: true,
@@ -227,7 +259,9 @@ final class DesktopViewer {
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ]
         var buffer: CVPixelBuffer?
-        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &buffer) == kCVReturnSuccess, let buffer else { return }
+        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &buffer) == kCVReturnSuccess, let buffer else {
+            return
+        }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(buffer),
@@ -239,7 +273,9 @@ final class DesktopViewer {
                 bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-              ) else { return }
+              ) else {
+            return
+        }
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
@@ -249,29 +285,32 @@ final class DesktopViewer {
     }
 
     private func decode(_ frame: AssembledFrame) {
-        guard let unpacked = HevcAccessUnit.accessUnit(frame.payload) else {
+        func fail() {
             requestKeyframe()
+        }
+        guard let unpacked = HevcAccessUnit.accessUnit(frame.payload) else {
+            fail()
             return
         }
         let irap = !unpacked.sets.isEmpty || Self.isIrap(unpacked.sample)
         if irap, needsKeyframe, unpacked.sets.isEmpty, !reopenDecoder() {
-            requestKeyframe()
+            fail()
             return
         }
         if !unpacked.sets.isEmpty {
             guard prepare(sets: unpacked.sets) else {
-                requestKeyframe()
+                fail()
                 return
             }
         }
         guard let format, let decompression else {
-            requestKeyframe()
+            fail()
             return
         }
         let sample = unpacked.sample
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: sample.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: sample.count, flags: 0, blockBufferOut: &block) == kCMBlockBufferNoErr, let block else {
-            requestKeyframe()
+            fail()
             return
         }
         sample.withUnsafeBytes { raw in
@@ -283,7 +322,7 @@ final class DesktopViewer {
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: CMTimeValue(frame.timestamp), timescale: 1000), decodeTimeStamp: .invalid)
         var buffer: CMSampleBuffer?
         guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &buffer) == noErr, let buffer else {
-            requestKeyframe()
+            fail()
             return
         }
         if irap {
@@ -294,7 +333,7 @@ final class DesktopViewer {
         var flags = VTDecodeInfoFlags()
         let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: [], frameRefcon: UnsafeMutableRawPointer(bitPattern: UInt(frame.id) &+ 1), infoFlagsOut: &flags)
         if status != noErr {
-            requestKeyframe()
+            fail()
         }
     }
 

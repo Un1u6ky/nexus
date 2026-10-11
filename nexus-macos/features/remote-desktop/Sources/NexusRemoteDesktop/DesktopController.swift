@@ -16,6 +16,8 @@ public final class DesktopController: ObservableObject {
     private var host: DesktopHost?
     private var hostSocket: DesktopSocket?
     private let viewer = DesktopViewer()
+    private var localPublic: Data?
+    private var agree: ((UUID, Data) -> Data?)?
     private let mirror = DesktopMirror()
     private let mirrorFrames = FrameStore()
     private var mirroring = false
@@ -67,6 +69,13 @@ public final class DesktopController: ObservableObject {
         browser.refresh()
     }
 
+    public func setIdentity(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {
+        localPublic = publicKey?.count == 65 ? publicKey : nil
+        self.agree = agree
+        host?.setIdentity(publicKey: localPublic, agree: agree)
+        viewer.setIdentity(publicKey: localPublic, agree: agree)
+    }
+
     public func browse(selfID: UUID?) {
         self.selfID = selfID
         browser.selfID = selfID
@@ -89,6 +98,7 @@ public final class DesktopController: ObservableObject {
                 return
             }
             let session = DesktopHost(socket: socket)
+            session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.setPeers(peers)
             session.onHello = { [weak self] name in
@@ -152,7 +162,8 @@ public final class DesktopController: ObservableObject {
             self?.objectWillChange.send()
         }
         do {
-            try viewer.open(host: peer.host, port: peer.port)
+            viewer.setIdentity(publicKey: localPublic, agree: agree)
+            try viewer.open(host: peer.host, port: peer.port, remoteID: peer.id)
         } catch {
             status = error.localizedDescription
             viewing = false

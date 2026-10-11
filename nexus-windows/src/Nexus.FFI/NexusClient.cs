@@ -122,6 +122,20 @@ public sealed class NexusClient : IDisposable
 
     public ushort ListeningPort => NexusNative.Port(Handle);
 
+    public byte[] PublicKey()
+    {
+        var key = new byte[65];
+        Check(NexusNative.PublicKey(Handle, key));
+        return key;
+    }
+
+    public byte[] Agree(byte[] peerPublic)
+    {
+        var secret = new byte[32];
+        Check(NexusNative.Agree(Handle, peerPublic, (nuint)peerPublic.Length, secret));
+        return secret;
+    }
+
     public (Guid Id, string Name, string Fingerprint) Identity()
     {
         var text = Take(NexusNative.Identity(Handle, out var pointer), pointer);
@@ -568,6 +582,12 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_identity_text")]
     public static extern Result Identity(IntPtr core, out IntPtr text);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_device_public_key")]
+    public static extern Result PublicKey(IntPtr core, byte[] key);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_agree")]
+    public static extern Result Agree(IntPtr core, byte[] peer, nuint peerLength, byte[] key);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_trusted_text")]
     public static extern Result Trusted(IntPtr core, out IntPtr text);

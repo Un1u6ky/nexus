@@ -158,6 +158,8 @@ int nexus_pointer_encode(
     int down,
     int scroll,
     uint8_t *out);
+NexusResult nexus_device_public_key(NexusCore *core, uint8_t *out_key);
+NexusResult nexus_agree(NexusCore *core, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
 int nexus_pointer_decode(
     const uint8_t *bytes,
     size_t len,

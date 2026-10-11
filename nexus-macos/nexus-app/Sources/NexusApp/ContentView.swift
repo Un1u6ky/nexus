@@ -40,6 +40,11 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            model.bindDesktop { key, agree in
+                desktop.setIdentity(publicKey: key, agree: agree)
+            }
+        }
         .task { model.start() }
         .sheet(item: $model.pairingPrompt) { prompt in
             PairingSheet(prompt: prompt, allow: model.allowPairing, reject: model.rejectPairing)

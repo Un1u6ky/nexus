@@ -16,6 +16,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var sessionID: UInt32 = 0
     private var frameID: UInt32 = 0
     private var forceKeyframe = true
+    private var lastViewerKeyframe = Date.distantPast
     private var compression: VTCompressionSession?
     private var transfer: VTPixelTransferSession?
     private var pixelPool: CVPixelBufferPool?
@@ -32,6 +33,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastMouse: UInt32 = 0
     private var appliedInput: Set<UInt32> = []
     private var knownPeers: [DesktopPeer] = []
+    private var localPublic: Data?
+    private var sessionKey: Data?
+    private var agree: ((UUID, Data) -> Data?)?
     private var keyFlags = CGEventFlags()
     private var framesPerSecond: Int32 = 60
     private var capturePaused = false
@@ -40,6 +44,13 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     init(socket: DesktopSocket) {
         self.socket = socket
+    }
+
+    func setIdentity(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {
+        lock.lock()
+        localPublic = publicKey?.count == 65 ? publicKey : nil
+        self.agree = agree
+        lock.unlock()
     }
 
     func setPeers(_ peers: [DesktopPeer]) {
@@ -112,16 +123,23 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock()
         let address = pending
         let id = pendingID
+        if let address {
+            allowed.remember(id, host: DesktopSocket.host(address))
+        }
+        guard sessionKey?.count == 32 else {
+            lock.unlock()
+            return
+        }
         destination = pending
         pending = nil
         pendingID = nil
         forceKeyframe = true
         pendingEncode = true
         let session = sessionID
+        let key = localPublic ?? Data()
         lock.unlock()
         if let address {
-            allowed.remember(id, host: DesktopSocket.host(address))
-            socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session), to: address)
+            socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: key), to: address)
         }
         scheduleEncode(becauseNewFrame: false)
     }
@@ -384,8 +402,16 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: keyframeInterval))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 60 * 60))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitsPerSecond))
+        Self.setFrameLimit(session, framesPerSecond: framesPerSecond, bytes: Self.frameBudget(framesPerSecond))
+    }
+
+    private static func frameBudget(_ framesPerSecond: Int32) -> Int {
         let window = 1.0 / Double(max(framesPerSecond, 1))
-        let bytes = Int(Double(bitsPerSecond) / 8.0 * window)
+        return max(Int(50_000_000.0 / 8.0 * window), 1)
+    }
+
+    private static func setFrameLimit(_ session: VTCompressionSession, framesPerSecond: Int32, bytes: Int) {
+        let window = 1.0 / Double(max(framesPerSecond, 1))
         let limits = [NSNumber(value: max(bytes, 1)), NSNumber(value: window)] as CFArray
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
     }
@@ -429,11 +455,13 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         frameID &+= 1
         let width = UInt16(clamping: captureWidth)
         let height = UInt16(clamping: captureHeight)
+        let key = sessionKey
         lock.unlock()
-        guard let address else { return }
-        let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: keyframe && !sets.isEmpty, payload: payload)
+        let marked = keyframe && !sets.isEmpty
+        guard let address, let key, key.count == 32 else { return }
+        let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: marked, payload: payload)
         for packet in packets {
-            socket.send(packet, to: address)
+            socket.send(DesktopGuard.protect(packet, key: key), to: address)
         }
     }
 
@@ -491,16 +519,42 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func receive(_ packet: DesktopPacket, from address: sockaddr_in) {
+        lock.lock()
+        let key = sessionKey
+        let currentAgree = agree
+        lock.unlock()
+        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
         switch packet.kind {
         case .hello:
+            let host = DesktopSocket.host(address)
             lock.lock()
+            let peer = knownPeers.first { $0.host == host }
+            lock.unlock()
+            let caller = Self.callerID(packet.payload) ?? peer?.id
+            var learned: Data?
+            if let caller, let peerKey = Self.peerPublic(packet.payload), let secret = currentAgree?(caller, peerKey), secret.count == 32 {
+                learned = secret
+            }
+            lock.lock()
+            if let learned {
+                let firstKey = sessionKey?.count != 32
+                sessionKey = learned
+                if firstKey {
+                    forceKeyframe = true
+                    pendingEncode = true
+                }
+            }
             if let current = destination, Self.sameViewer(current, address) {
+                let again = sessionKey?.count == 32
+                let session = sessionID
+                let reply = localPublic ?? Data()
                 lock.unlock()
+                if again, reply.count == 65 {
+                    socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: reply), to: address)
+                    scheduleEncode(becauseNewFrame: false)
+                }
                 return
             }
-            let host = DesktopSocket.host(address)
-            let peer = knownPeers.first { $0.host == host }
-            let caller = Self.callerID(packet.payload) ?? peer?.id
             let known = allowed.known(caller, host: host)
             let busy = destination != nil
             if busy, !known {
@@ -514,18 +568,26 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             pendingID = caller
             let name = peer?.name ?? "A Mac"
             pendingName = name
+            let keyed = sessionKey?.count == 32
             lock.unlock()
-            if known {
+            if known, keyed {
                 allow()
             } else if fresh {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
             }
         case .requestKeyframe:
+            let now = Date()
             lock.lock()
-            forceKeyframe = true
-            pendingEncode = true
+            let accept = now.timeIntervalSince(lastViewerKeyframe) >= 1
+            if accept {
+                lastViewerKeyframe = now
+                forceKeyframe = true
+                pendingEncode = true
+            }
             lock.unlock()
-            scheduleEncode(becauseNewFrame: false)
+            if accept {
+                scheduleEncode(becauseNewFrame: false)
+            }
         case .mouseMove:
             guard controls(address), newer(packet.frameID, than: lastMouse) else { return }
             lastMouse = packet.frameID
@@ -543,8 +605,15 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private static func callerID(_ payload: Data) -> UUID? {
-        guard !payload.isEmpty, let text = String(data: payload, encoding: .utf8) else { return nil }
-        return UUID(uuidString: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard payload.count >= 36, let text = String(data: payload.prefix(36), encoding: .utf8) else { return nil }
+        return UUID(uuidString: text)
+    }
+
+    private static func peerPublic(_ payload: Data) -> Data? {
+        guard payload.count >= 101 else { return nil }
+        let start = payload.index(payload.startIndex, offsetBy: 36)
+        let end = payload.index(start, offsetBy: 65)
+        return Data(payload[start..<end])
     }
 
     private func controls(_ address: sockaddr_in) -> Bool {

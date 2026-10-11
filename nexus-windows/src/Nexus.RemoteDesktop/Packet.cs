@@ -14,13 +14,16 @@ public enum DesktopPacketKind : byte
     Reject = 8,
     Scroll = 9,
     Parity = 10,
+    Parity2 = 11,
 }
 
 public sealed class DesktopPacket
 {
     public const int HeaderSize = 28;
-    public const int MaxPayload = 1400;
-    public const int ShardSize = 1398;
+    public const int SealOverhead = 28;
+    public const int MaxDatagram = 1400;
+    public const int MaxPayload = MaxDatagram - HeaderSize - SealOverhead;
+    public const int ShardSize = MaxPayload - 2;
     public const int FecGroup = 8;
     public const ushort KeyframeFlag = 1;
     public const ushort PictureFlag = 2;
@@ -156,6 +159,7 @@ public sealed class DesktopPacket
             var group = video[groupStart..groupEnd];
             packets.AddRange(group);
             packets.Add(ParityPacket(group));
+            packets.Add(ParityPacket2(group));
             groupStart = groupEnd;
         }
 
@@ -206,6 +210,50 @@ public sealed class DesktopPacket
             Payload = spare,
         };
     }
+
+    static DesktopPacket ParityPacket2(DesktopPacket[] group)
+    {
+        var first = group[0];
+        var length = 0;
+        var finalLength = ShardSize;
+        foreach (var packet in group)
+        {
+            if (packet.Payload.Length > length)
+            {
+                length = packet.Payload.Length;
+            }
+
+            if (packet.FragmentIndex + 1 == packet.FragmentCount)
+            {
+                finalLength = packet.Payload.Length;
+            }
+        }
+
+        var mixed = new byte[length];
+        foreach (var packet in group)
+        {
+            var coef = Gf256.Exp[packet.FragmentIndex - first.FragmentIndex];
+            Gf256.XorMul(ref mixed, packet.Payload, coef);
+        }
+
+        var spare = new byte[2 + mixed.Length];
+        spare[0] = (byte)(finalLength >> 8);
+        spare[1] = (byte)finalLength;
+        mixed.CopyTo(spare, 2);
+        return new DesktopPacket
+        {
+            Kind = DesktopPacketKind.Parity2,
+            Flags = first.Flags,
+            Session = first.Session,
+            FrameId = first.FrameId,
+            FragmentIndex = first.FragmentIndex,
+            FragmentCount = first.FragmentCount,
+            Timestamp = first.Timestamp,
+            Width = first.Width,
+            Height = first.Height,
+            Payload = spare,
+        };
+    }
 }
 
 public sealed class AssembledFrame
@@ -235,6 +283,7 @@ public struct FrameAssembler
     ushort height;
     uint timestamp;
     Dictionary<int, byte[]> parity = new();
+    Dictionary<int, byte[]> parity2 = new();
 
     public FrameAssembler()
     {
@@ -242,10 +291,13 @@ public struct FrameAssembler
 
     public uint? CurrentFrameId => active ? frameId : null;
     public bool ReplacedUnfinishedFrame { get; private set; }
+    public uint ReplacedId { get; private set; }
+    public bool ReplacedKeyframe { get; private set; }
+    public string ReplacedMissing { get; private set; } = "";
 
     public AssembledFrame? Ingest(DesktopPacket packet)
     {
-        if (packet.Kind is not DesktopPacketKind.Video and not DesktopPacketKind.Parity || packet.FragmentCount == 0 || packet.FragmentCount > 4096 || packet.FragmentIndex >= packet.FragmentCount)
+        if (packet.Kind is not DesktopPacketKind.Video and not DesktopPacketKind.Parity and not DesktopPacketKind.Parity2 || packet.FragmentCount == 0 || packet.FragmentCount > 4096 || packet.FragmentIndex >= packet.FragmentCount)
         {
             return null;
         }
@@ -253,7 +305,14 @@ public struct FrameAssembler
         ReplacedUnfinishedFrame = false;
         if (!sawFrame || Newer(packet.FrameId, latestId))
         {
-            ReplacedUnfinishedFrame = active;
+            if (active)
+            {
+                ReplacedUnfinishedFrame = true;
+                ReplacedId = frameId;
+                ReplacedKeyframe = isKeyframe;
+                ReplacedMissing = Missing();
+            }
+
             Begin(packet);
             sawFrame = true;
             latestId = packet.FrameId;
@@ -266,6 +325,10 @@ public struct FrameAssembler
         if (packet.Kind == DesktopPacketKind.Parity)
         {
             parity[packet.FragmentIndex] = packet.Payload;
+        }
+        else if (packet.Kind == DesktopPacketKind.Parity2)
+        {
+            parity2[packet.FragmentIndex] = packet.Payload;
         }
         else
         {
@@ -331,6 +394,20 @@ public struct FrameAssembler
         };
     }
 
+    string Missing()
+    {
+        var holes = new List<int>();
+        for (var index = 0; index < got.Length; index++)
+        {
+            if (!got[index])
+            {
+                holes.Add(index);
+            }
+        }
+
+        return string.Join(',', holes);
+    }
+
     void Recover()
     {
         var start = 0;
@@ -355,6 +432,24 @@ public struct FrameAssembler
                 got[missing] = true;
                 parts[missing] = restored;
                 received++;
+            }
+            else if (holes == 1 && parity2.TryGetValue(start, out var mixed) && RestoreOne(mixed, start, end, missing) is byte[] fromSecond)
+            {
+                got[missing] = true;
+                parts[missing] = fromSecond;
+                received++;
+            }
+            else if (holes == 2 && parity.TryGetValue(start, out var first) && parity2.TryGetValue(start, out var second))
+            {
+                var pair = MissingPair(start, end);
+                if (RestoreTwo(first, second, start, end, pair.A, pair.B) is (byte[] left, byte[] right))
+                {
+                    got[pair.A] = true;
+                    got[pair.B] = true;
+                    parts[pair.A] = left;
+                    parts[pair.B] = right;
+                    received += 2;
+                }
             }
 
             start = end;
@@ -391,6 +486,116 @@ public struct FrameAssembler
             }
         }
 
+        return Trim(recovered, missing, declared);
+    }
+
+    (int A, int B) MissingPair(int groupStart, int groupEnd)
+    {
+        var first = -1;
+        var second = -1;
+        for (var index = groupStart; index < groupEnd; index++)
+        {
+            if (got[index])
+            {
+                continue;
+            }
+
+            if (first < 0)
+            {
+                first = index;
+            }
+            else
+            {
+                second = index;
+            }
+        }
+
+        return (first, second);
+    }
+
+    byte[]? RestoreOne(byte[] payload, int groupStart, int groupEnd, int missing)
+    {
+        if (payload.Length < 2)
+        {
+            return null;
+        }
+
+        var declared = (payload[0] << 8) | payload[1];
+        var mixed = payload[2..].ToArray();
+        for (var index = groupStart; index < groupEnd; index++)
+        {
+            if (index == missing)
+            {
+                continue;
+            }
+
+            Gf256.XorMul(ref mixed, parts[index], Gf256.Exp[index - groupStart]);
+        }
+
+        var inverse = Gf256.Inv(Gf256.Exp[missing - groupStart]);
+        for (var offset = 0; offset < mixed.Length; offset++)
+        {
+            mixed[offset] = Gf256.Mul(mixed[offset], inverse);
+        }
+
+        return Trim(mixed, missing, declared);
+    }
+
+    (byte[] Left, byte[] Right)? RestoreTwo(byte[] xor, byte[] mixed, int groupStart, int groupEnd, int leftIndex, int rightIndex)
+    {
+        if (xor.Length < 2 || mixed.Length < 2 || leftIndex < 0 || rightIndex < 0)
+        {
+            return null;
+        }
+
+        var declared = (xor[0] << 8) | xor[1];
+        var sum = xor[2..].ToArray();
+        var weighted = mixed[2..].ToArray();
+        for (var index = groupStart; index < groupEnd; index++)
+        {
+            if (index == leftIndex || index == rightIndex)
+            {
+                continue;
+            }
+
+            XorInto(ref sum, parts[index]);
+            Gf256.XorMul(ref weighted, parts[index], Gf256.Exp[index - groupStart]);
+        }
+
+        var leftCoef = Gf256.Exp[leftIndex - groupStart];
+        var rightCoef = Gf256.Exp[rightIndex - groupStart];
+        var denom = Gf256.Inv((byte)(leftCoef ^ rightCoef));
+        var width = Math.Max(sum.Length, weighted.Length);
+        var left = new byte[width];
+        var right = new byte[width];
+        for (var offset = 0; offset < width; offset++)
+        {
+            var p = offset < sum.Length ? sum[offset] : (byte)0;
+            var q = offset < weighted.Length ? weighted[offset] : (byte)0;
+            left[offset] = Gf256.Mul((byte)(q ^ Gf256.Mul(p, rightCoef)), denom);
+            right[offset] = (byte)(p ^ left[offset]);
+        }
+
+        return (Trim(left, leftIndex, declared), Trim(right, rightIndex, declared));
+    }
+
+    static void XorInto(ref byte[] acc, byte[] part)
+    {
+        if (acc.Length < part.Length)
+        {
+            var grown = new byte[part.Length];
+            acc.CopyTo(grown, 0);
+            acc = grown;
+        }
+
+        for (var offset = 0; offset < part.Length; offset++)
+        {
+            acc[offset] ^= part[offset];
+        }
+    }
+
+    byte[] Trim(byte[] recovered, int missing, int declared)
+    {
         var length = missing == count - 1 ? Math.Min(declared, recovered.Length) : Math.Min(DesktopPacket.ShardSize, recovered.Length);
         return recovered[..length];
     }
@@ -409,6 +614,7 @@ public struct FrameAssembler
 
         received = 0;
         parity.Clear();
+        parity2.Clear();
         isKeyframe = packet.IsKeyframe;
         isPicture = packet.IsPicture;
         width = packet.Width;
@@ -476,5 +682,58 @@ public static class VideoPayload
         }
 
         return (sets, data[offset..]);
+    }
+}
+
+static class Gf256
+{
+    public static readonly byte[] Exp = new byte[512];
+    static readonly byte[] Log = new byte[256];
+
+    static Gf256()
+    {
+        var value = 1;
+        for (var index = 0; index < 255; index++)
+        {
+            Exp[index] = (byte)value;
+            Log[value] = (byte)index;
+            value <<= 1;
+            if ((value & 0x100) != 0)
+            {
+                value ^= 0x11d;
+            }
+        }
+
+        for (var index = 255; index < 512; index++)
+        {
+            Exp[index] = Exp[index - 255];
+        }
+    }
+
+    public static byte Mul(byte left, byte right)
+    {
+        if (left == 0 || right == 0)
+        {
+            return 0;
+        }
+
+        return Exp[Log[left] + Log[right]];
+    }
+
+    public static byte Inv(byte value) => Exp[255 - Log[value]];
+
+    public static void XorMul(ref byte[] acc, byte[] part, byte coef)
+    {
+        if (acc.Length < part.Length)
+        {
+            var grown = new byte[part.Length];
+            acc.CopyTo(grown, 0);
+            acc = grown;
+        }
+
+        for (var offset = 0; offset < part.Length; offset++)
+        {
+            acc[offset] ^= Mul(part[offset], coef);
+        }
     }
 }

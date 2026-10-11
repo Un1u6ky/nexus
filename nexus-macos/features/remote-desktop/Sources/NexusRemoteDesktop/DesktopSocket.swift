@@ -36,18 +36,20 @@ final class DesktopSocket {
         return UInt16(bigEndian: actual.sin_port)
     }
 
-    func send(_ packet: DesktopPacket, to address: sockaddr_in) {
+    @discardableResult
+    func send(_ packet: DesktopPacket, to address: sockaddr_in) -> Bool {
         var address = address
         if address.sin_len == 0 { address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size) }
         let bytes = packet.encode()
-        bytes.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            _ = withUnsafePointer(to: &address) { pointer in
+        let sent = bytes.withUnsafeBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return -1 }
+            return withUnsafePointer(to: &address) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { rawAddress in
                     Darwin.sendto(fd, base, raw.count, 0, rawAddress, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
         }
+        return sent >= 0
     }
 
     func sendVectors(_ vectors: [iovec], to address: sockaddr_in) {

@@ -19,7 +19,13 @@ public sealed class DesktopViewer : IDisposable
     volatile bool interrupted;
     long nextHello;
     long lastVideo;
+    long keyframeRequestedAt;
+    bool keyframeWaiting;
     Guid? localId;
+    Guid? peerId;
+    byte[]? localPublic;
+    byte[]? sessionKey;
+    Func<Guid, byte[], byte[]?>? agree;
 
     public event Action<string>? Status;
     public event Action? Picture;
@@ -29,7 +35,16 @@ public sealed class DesktopViewer : IDisposable
 
     public bool HasRecentVideo(int milliseconds) => lastVideo != 0 && Environment.TickCount64 - Volatile.Read(ref lastVideo) < milliseconds;
 
-    public void Open(string hostAddress, ushort port, Guid? caller = null)
+    public void SetIdentity(byte[]? publicKey, Func<Guid, byte[], byte[]?>? agreeWith)
+    {
+        lock (gate)
+        {
+            localPublic = publicKey is { Length: 65 } ? publicKey : null;
+            agree = agreeWith;
+        }
+    }
+
+    public void Open(string hostAddress, ushort port, Guid? caller = null, Guid? remoteId = null)
     {
         Close();
         if (!IPAddress.TryParse(hostAddress, out var address))
@@ -38,6 +53,7 @@ public sealed class DesktopViewer : IDisposable
         }
 
         localId = caller;
+        peerId = remoteId;
 
         var opened = new DesktopSocket();
         opened.Bind();
@@ -69,7 +85,7 @@ public sealed class DesktopViewer : IDisposable
             return;
         }
 
-        if (!accepted && Environment.TickCount64 >= nextHello)
+        if (sessionKey is not { Length: 32 } && Environment.TickCount64 >= nextHello)
         {
             Send(HelloPacket());
             nextHello = Environment.TickCount64 + 500;
@@ -130,6 +146,11 @@ public sealed class DesktopViewer : IDisposable
 
                 RequestKeyframe();
                 return;
+            }
+
+            if (frame.IsKeyframe)
+            {
+                keyframeWaiting = false;
             }
 
             if (last)
@@ -204,14 +225,19 @@ public sealed class DesktopViewer : IDisposable
         });
     }
 
+    public void ReleasePicture()
+    {
+        picture.Dispose();
+        picture = new DesktopPicture();
+    }
+
     public void Close()
     {
         running = false;
         socket?.Dispose();
         socket = null;
         host = null;
-        picture.Dispose();
-        picture = new DesktopPicture();
+        ReleasePicture();
     }
 
     public void Dispose() => Close();
@@ -223,7 +249,21 @@ public sealed class DesktopViewer : IDisposable
             case DesktopPacketKind.Accept:
                 accepted = true;
                 naturalScroll = (packet.Flags & DesktopPacket.NaturalScrollFlag) != 0;
+                if (packet.Payload.Length == 65 && peerId is Guid remote)
+                {
+                    var secret = agree?.Invoke(remote, packet.Payload);
+                    if (secret is { Length: 32 })
+                    {
+                        sessionKey = secret;
+                    }
+                }
+
                 Status?.Invoke("Connected.");
+                if (sessionKey is { Length: 32 })
+                {
+                    RequestKeyframe();
+                }
+
                 break;
             case DesktopPacketKind.Reject:
                 if (accepted)
@@ -239,6 +279,14 @@ public sealed class DesktopViewer : IDisposable
                 break;
             case DesktopPacketKind.Video:
             case DesktopPacketKind.Parity:
+            case DesktopPacketKind.Parity2:
+                var revealed = DesktopGuard.Reveal(packet, sessionKey);
+                if (revealed is null)
+                {
+                    return;
+                }
+
+                packet = revealed;
                 Volatile.Write(ref lastVideo, Environment.TickCount64);
                 if (packet.Width != 0)
                 {
@@ -291,13 +339,34 @@ public sealed class DesktopViewer : IDisposable
 
     DesktopPacket HelloPacket()
     {
-        var payload = localId is Guid id ? Encoding.UTF8.GetBytes(id.ToString("D")) : Array.Empty<byte>();
-        return new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = payload };
+        var payload = new List<byte>();
+        if (localId is Guid id)
+        {
+            payload.AddRange(Encoding.UTF8.GetBytes(id.ToString("D")));
+        }
+
+        if (localPublic is { Length: 65 })
+        {
+            payload.AddRange(localPublic);
+        }
+
+        return new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = payload.ToArray() };
     }
 
     public void AskKeyframe() => RequestKeyframe();
 
-    void RequestKeyframe() => Send(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe });
+    void RequestKeyframe()
+    {
+        var now = Environment.TickCount64;
+        if (keyframeWaiting && now - keyframeRequestedAt < 1000)
+        {
+            return;
+        }
+
+        keyframeWaiting = true;
+        keyframeRequestedAt = now;
+        Send(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe });
+    }
 
     uint NextSequence()
     {
@@ -315,6 +384,11 @@ public sealed class DesktopViewer : IDisposable
             return;
         }
 
-        socket.Send(packet, host);
+        if (packet.Kind is not DesktopPacketKind.Hello && sessionKey is not { Length: 32 })
+        {
+            return;
+        }
+
+        socket.Send(DesktopGuard.Protect(packet, sessionKey), host);
     }
 }

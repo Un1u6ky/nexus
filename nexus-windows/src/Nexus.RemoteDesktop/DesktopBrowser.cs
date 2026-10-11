@@ -376,10 +376,13 @@ internal sealed class DesktopPeerTable
 public sealed class DesktopBrowser : IDisposable
 {
     readonly DesktopPeerTable table = new();
-    BrowseCallback? browseCallback;
+    readonly BrowseCallback browseCallback;
+    readonly ResolveCallback resolveCallback;
     GCHandle browseHandle;
     IntPtr request;
     IntPtr queryName;
+    IntPtr retiredRequest;
+    IntPtr retiredName;
     DnsCancel cancel;
     Timer? refresh;
     int alive;
@@ -388,6 +391,12 @@ public sealed class DesktopBrowser : IDisposable
     bool started;
     long dropAt;
     long nextSweep;
+
+    public DesktopBrowser()
+    {
+        browseCallback = OnBrowse;
+        resolveCallback = OnResolve;
+    }
 
     public Guid? SelfId { get; set; }
     public event Action<IReadOnlyList<DesktopPeer>>? PeersChanged;
@@ -425,8 +434,10 @@ public sealed class DesktopBrowser : IDisposable
     public void Start()
     {
         Stop();
-        browseCallback = OnBrowse;
-        browseHandle = GCHandle.Alloc(browseCallback);
+        if (!browseHandle.IsAllocated)
+        {
+            browseHandle = GCHandle.Alloc(browseCallback);
+        }
         generation = 1;
         queryName = Marshal.StringToHGlobalUni("_nexusrd._udp.local");
         request = Marshal.AllocHGlobal(32);
@@ -472,17 +483,27 @@ public sealed class DesktopBrowser : IDisposable
             queryName = IntPtr.Zero;
         }
 
-        if (browseHandle.IsAllocated)
-        {
-            browseHandle.Free();
-        }
-
-        browseCallback = null;
+        ReleaseRetired();
         table.Clear();
         Publish();
     }
 
     public void Dispose() => Stop();
+
+    void ReleaseRetired()
+    {
+        if (retiredRequest != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(retiredRequest);
+            retiredRequest = IntPtr.Zero;
+        }
+
+        if (retiredName != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(retiredName);
+            retiredName = IntPtr.Zero;
+        }
+    }
 
     void OnBrowse(int status, IntPtr context, IntPtr record)
     {
@@ -610,25 +631,11 @@ public sealed class DesktopBrowser : IDisposable
             started = false;
         }
 
-        if (request != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(request);
-            request = IntPtr.Zero;
-        }
-
-        if (queryName != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(queryName);
-            queryName = IntPtr.Zero;
-        }
-
-        if (browseHandle.IsAllocated)
-        {
-            browseHandle.Free();
-        }
-
-        browseCallback = OnBrowse;
-        browseHandle = GCHandle.Alloc(browseCallback);
+        ReleaseRetired();
+        retiredRequest = request;
+        retiredName = queryName;
+        request = IntPtr.Zero;
+        queryName = IntPtr.Zero;
         queryName = Marshal.StringToHGlobalUni("_nexusrd._udp.local");
         request = Marshal.AllocHGlobal(32);
         Marshal.WriteInt32(request, 0, 1);
@@ -650,7 +657,7 @@ public sealed class DesktopBrowser : IDisposable
             return;
         }
 
-        var state = new ResolveState { Callback = OnResolve, InstanceName = instanceName, Started = Environment.TickCount64, Watch = watch, Wave = table.Wave };
+        var state = new ResolveState { Callback = resolveCallback, InstanceName = instanceName, Started = Environment.TickCount64, Watch = watch, Wave = table.Wave };
         state.Name = Marshal.StringToHGlobalUni(instanceName);
         state.Request = Marshal.AllocHGlobal(32);
         state.Handle = GCHandle.Alloc(state);
