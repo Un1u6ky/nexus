@@ -25,6 +25,7 @@ public static class DesktopWindow
     static WndProc? proc;
     static DesktopViewer? active;
     static ScreenMirror? local;
+    static readonly HashSet<ushort> SwallowUp = new();
 
     public static void ShowLocal(ScreenMirror session, string title)
     {
@@ -373,12 +374,9 @@ public static class DesktopWindow
             case WmKeyUp:
             case WmSysKeyDown:
             case WmSysKeyUp:
-                var virtualKey = (ushort)(wParam.ToInt64() & 0xFFFF);
-                if (MacKeys.TryVirtualKeyToMac(virtualKey, out var mac))
-                {
-                    viewer.Key(mac, message is WmKeyDown or WmSysKeyDown);
-                }
-
+                var down = message is WmKeyDown or WmSysKeyDown;
+                var repeat = (lParam.ToInt64() & (1L << 30)) != 0;
+                TypeKey(viewer, SpecificKey((ushort)(wParam.ToInt64() & 0xFFFF), lParam), down, repeat);
                 return IntPtr.Zero;
             case WmSize:
                 viewer.Resize(Lo(lParam), Hi(lParam));
@@ -393,6 +391,127 @@ public static class DesktopWindow
         }
 
         return DefWindowProc(hwnd, message, wParam, lParam);
+    }
+
+    static void TypeKey(DesktopViewer viewer, ushort virtualKey, bool down, bool repeat)
+    {
+        if (!down && SwallowUp.Remove(virtualKey))
+        {
+            return;
+        }
+
+        if (down)
+        {
+            SwallowUp.Remove(virtualKey);
+        }
+
+        var modifiers = CurrentModifiers();
+        if (down && !repeat && MacKeys.IsLanguageSwitch(virtualKey, modifiers))
+        {
+            ReleaseGesture(viewer, modifiers);
+            RememberGesture(modifiers);
+            viewer.Key(MacKeys.Language, true);
+            viewer.Key(MacKeys.Language, false);
+            return;
+        }
+
+        if (!MacKeys.TryVirtualKeyToMac(virtualKey, out var mac))
+        {
+            return;
+        }
+
+        viewer.Key(mac, down, down ? modifiers : CurrentModifiers());
+    }
+
+    static void ReleaseGesture(DesktopViewer viewer, byte modifiers)
+    {
+        if ((modifiers & MacKeys.Shift) != 0)
+        {
+            viewer.Key(0x38, false);
+        }
+
+        if ((modifiers & MacKeys.Control) != 0)
+        {
+            viewer.Key(0x3B, false);
+        }
+
+        if ((modifiers & MacKeys.Option) != 0)
+        {
+            viewer.Key(0x3A, false);
+        }
+
+        if ((modifiers & MacKeys.Command) != 0)
+        {
+            viewer.Key(0x37, false);
+        }
+    }
+
+    static void RememberGesture(byte modifiers)
+    {
+        if ((modifiers & MacKeys.Shift) != 0)
+        {
+            SwallowUp.Add(0x10);
+            SwallowUp.Add(0xA0);
+            SwallowUp.Add(0xA1);
+        }
+
+        if ((modifiers & MacKeys.Option) != 0)
+        {
+            SwallowUp.Add(0x12);
+            SwallowUp.Add(0xA4);
+            SwallowUp.Add(0xA5);
+        }
+
+        if ((modifiers & MacKeys.Command) != 0)
+        {
+            SwallowUp.Add(0x5B);
+            SwallowUp.Add(0x5C);
+        }
+    }
+
+    static byte CurrentModifiers()
+    {
+        byte mask = 0;
+        if (Pressed(0x10) || Pressed(0xA0) || Pressed(0xA1))
+        {
+            mask |= MacKeys.Shift;
+        }
+
+        if (Pressed(0x11) || Pressed(0xA2) || Pressed(0xA3))
+        {
+            mask |= MacKeys.Control;
+        }
+
+        if (Pressed(0x12) || Pressed(0xA4) || Pressed(0xA5))
+        {
+            mask |= MacKeys.Option;
+        }
+
+        if (Pressed(0x5B) || Pressed(0x5C))
+        {
+            mask |= MacKeys.Command;
+        }
+
+        if ((GetKeyState(0x14) & 1) != 0)
+        {
+            mask |= MacKeys.Caps;
+        }
+
+        return mask;
+    }
+
+    static bool Pressed(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
+    static ushort SpecificKey(ushort virtualKey, IntPtr lParam)
+    {
+        if (virtualKey is not (0x10 or 0x11 or 0x12))
+        {
+            return virtualKey;
+        }
+
+        var scan = (uint)((lParam.ToInt64() >> 16) & 0xFF);
+        var mapped = MapVirtualKey(scan, 3);
+        return mapped == 0 ? virtualKey : (ushort)mapped;
     }
 
     static void Point(IntPtr hwnd, IntPtr lParam, out int x, out int y, out int width, out int height)
@@ -457,6 +576,15 @@ public static class DesktopWindow
 
     [DllImport("user32.dll")]
     static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int virtualKey);
+
+    [DllImport("user32.dll")]
+    static extern short GetKeyState(int virtualKey);
+
+    [DllImport("user32.dll")]
+    static extern uint MapVirtualKey(uint code, uint mapType);
 
     [DllImport("user32.dll")]
     static extern bool DestroyWindow(IntPtr hwnd);

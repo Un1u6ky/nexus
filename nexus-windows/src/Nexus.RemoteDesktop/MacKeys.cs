@@ -21,7 +21,18 @@ public static class MacKeys
         [0x52] = 0x60, [0x53] = 0x61, [0x54] = 0x62, [0x55] = 0x63, [0x56] = 0x64,
         [0x57] = 0x65, [0x58] = 0x66, [0x59] = 0x67, [0x5B] = 0x68, [0x5C] = 0x69,
         [0x41] = 0x6E, [0x43] = 0x6A, [0x45] = 0x6B, [0x4B] = 0x6F, [0x4E] = 0x6D, [0x4C] = 0x0D,
+        [0x36] = 0x5C, [0x0A] = 0xE2, [0x72] = 0x2D, [0x47] = 0x90,
+        [0x69] = 0x7C, [0x6B] = 0x7D, [0x71] = 0x7E, [0x6A] = 0x7F,
+        [0x40] = 0x80, [0x4F] = 0x81, [0x50] = 0x82, [0x5A] = 0x83,
+        [0x48] = 0xAF, [0x49] = 0xAE, [0x4A] = 0xAD,
     };
+
+    public const byte Shift = 1;
+    public const byte Control = 2;
+    public const byte Option = 4;
+    public const byte Command = 8;
+    public const byte Caps = 16;
+    public const ushort Language = 0x3F;
 
     static readonly Dictionary<ushort, ushort> VkToMac = BuildReverse();
 
@@ -36,11 +47,23 @@ public static class MacKeys
         map[0xA0] = 0x38;
         map[0xA2] = 0x3B;
         map[0xA4] = 0x3A;
-        map[0x5C] = 0x37;
         return map;
     }
 
     public static bool TryMacToVirtualKey(ushort mac, out ushort virtualKey) => MacToVk.TryGetValue(mac, out virtualKey);
 
     public static bool TryVirtualKeyToMac(ushort virtualKey, out ushort mac) => VkToMac.TryGetValue(virtualKey, out mac);
+
+    public static bool IsLanguageSwitch(ushort virtualKey, byte modifiers)
+    {
+        var relevant = (byte)(modifiers & 0x0F);
+        if (virtualKey == 0x20 && relevant == Command)
+        {
+            return true;
+        }
+
+        var alt = virtualKey is 0x12 or 0xA4 or 0xA5;
+        var shift = virtualKey is 0x10 or 0xA0 or 0xA1;
+        return (alt || shift) && relevant == (Shift | Option);
+    }
 }

@@ -236,8 +236,8 @@ public final class DesktopController: ObservableObject {
         viewer.button(button, down: down, viewX: viewX, viewY: viewY, viewWidth: viewWidth, viewHeight: viewHeight)
     }
 
-    public func key(_ code: UInt16, down: Bool) {
-        viewer.key(code, down: down)
+    public func key(_ code: UInt16, down: Bool, modifiers: UInt8 = 0) {
+        viewer.key(code, down: down, modifiers: modifiers)
     }
 
     public func scroll(_ delta: Int16) {

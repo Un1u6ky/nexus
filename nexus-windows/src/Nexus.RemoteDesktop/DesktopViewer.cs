@@ -189,7 +189,7 @@ public sealed class DesktopViewer : IDisposable
         });
     }
 
-    public void Key(ushort code, bool down)
+    public void Key(ushort code, bool down, byte modifiers = 0)
     {
         if (!accepted)
         {
@@ -200,7 +200,7 @@ public sealed class DesktopViewer : IDisposable
         {
             Kind = DesktopPacketKind.Key,
             FrameId = NextSequence(),
-            Payload = new byte[] { (byte)(code >> 8), (byte)code, (byte)(down ? 1 : 0) },
+            Payload = new byte[] { (byte)(code >> 8), (byte)code, (byte)(down ? 1 : 0), modifiers },
         });
     }
 

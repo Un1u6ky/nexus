@@ -1,6 +1,57 @@
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Foundation
+
+enum KeyModifiers {
+    static let shift: UInt8 = 1
+    static let control: UInt8 = 2
+    static let option: UInt8 = 4
+    static let command: UInt8 = 8
+    static let caps: UInt8 = 16
+    static let language: UInt16 = 0x3F
+
+    static func eventFlags(_ mask: UInt8) -> CGEventFlags {
+        var flags = CGEventFlags()
+        if mask & shift != 0 { flags.insert(.maskShift) }
+        if mask & control != 0 { flags.insert(.maskControl) }
+        if mask & option != 0 { flags.insert(.maskAlternate) }
+        if mask & command != 0 { flags.insert(.maskCommand) }
+        if mask & caps != 0 { flags.insert(.maskAlphaShift) }
+        return flags
+    }
+}
+
+private enum InputSources {
+    static func selectNext() {
+        guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return }
+        guard let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() else { return }
+        let count = CFArrayGetCount(list)
+        var enabled: [TISInputSource] = []
+        for index in 0..<count {
+            guard let pointer = CFArrayGetValueAtIndex(list, index) else { continue }
+            let source = Unmanaged<TISInputSource>.fromOpaque(pointer).takeUnretainedValue()
+            if keyboard(source) { enabled.append(source) }
+        }
+        guard enabled.count > 1 else { return }
+        let currentID = identifier(current)
+        let currentIndex = enabled.firstIndex { identifier($0) == currentID } ?? 0
+        TISSelectInputSource(enabled[(currentIndex + 1) % enabled.count])
+    }
+
+    private static func identifier(_ source: TISInputSource) -> String? {
+        guard let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
+    }
+
+    private static func keyboard(_ source: TISInputSource) -> Bool {
+        guard let category = TISGetInputSourceProperty(source, kTISPropertyInputSourceCategory) else { return false }
+        let name = Unmanaged<CFString>.fromOpaque(category).takeUnretainedValue()
+        if CFStringCompare(name, kTISCategoryKeyboardInputSource, []) != .compareEqualTo { return false }
+        guard let select = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsSelectCapable) else { return false }
+        return CFBooleanGetValue(unsafeBitCast(select, to: CFBoolean.self))
+    }
+}
 
 enum DesktopControl {
     private static let source: CGEventSource? = {
@@ -74,6 +125,10 @@ enum DesktopControl {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
         event.flags = flags
         event.post(tap: .cghidEventTap)
+    }
+
+    static func selectNextLanguage() {
+        InputSources.selectNext()
     }
 
     static func scroll(delta: Int32) {

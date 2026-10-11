@@ -43,24 +43,91 @@ static class DesktopInput
         SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
     }
 
-    public static void Key(ushort virtualKey, bool down)
+    static byte applied;
+
+    public static void Key(ushort virtualKey, bool down, byte modifiers = 0)
     {
         if (!Interactive())
         {
             return;
         }
 
-        var input = new Input
+        if (IsModifier(virtualKey))
         {
-            Type = Keyboard,
-            Key = new KeyInput
-            {
-                VirtualKey = virtualKey,
-                Flags = down ? 0 : KeyUp,
-            },
-        };
-        SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+            applied = modifiers;
+        }
+        else
+        {
+            Sync(modifiers);
+        }
+
+        Send(virtualKey, down);
     }
+
+    public static void NextLanguage()
+    {
+        if (!Interactive())
+        {
+            return;
+        }
+
+        Sync(0);
+        SendMany((0x5B, true), (0x20, true), (0x20, false), (0x5B, false));
+    }
+
+    static bool IsModifier(ushort virtualKey) => virtualKey is 0x10 or 0x11 or 0x12 or 0x14 or 0x5B or 0x5C or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
+
+    static void Sync(byte modifiers)
+    {
+        Hold(MacKeys.Shift, 0xA0, modifiers);
+        Hold(MacKeys.Control, 0xA2, modifiers);
+        Hold(MacKeys.Option, 0xA4, modifiers);
+        Hold(MacKeys.Command, 0x5B, modifiers);
+    }
+
+    static void Hold(byte bit, ushort virtualKey, byte modifiers)
+    {
+        var want = (modifiers & bit) != 0;
+        var have = (applied & bit) != 0;
+        if (want == have)
+        {
+            return;
+        }
+
+        Send(virtualKey, want);
+        applied = want ? (byte)(applied | bit) : (byte)(applied & ~bit);
+    }
+
+    static void Send(ushort virtualKey, bool down) => SendMany((virtualKey, down));
+
+    static void SendMany(params (ushort VirtualKey, bool Down)[] keys)
+    {
+        var inputs = new Input[keys.Length];
+        for (var index = 0; index < keys.Length; index++)
+        {
+            var (virtualKey, down) = keys[index];
+            var flags = down ? 0u : KeyUp;
+            if (Extended(virtualKey))
+            {
+                flags |= ExtendedKey;
+            }
+
+            inputs[index] = new Input
+            {
+                Type = Keyboard,
+                Key = new KeyInput
+                {
+                    VirtualKey = virtualKey,
+                    Scan = (ushort)MapVirtualKey(virtualKey, 0),
+                    Flags = flags,
+                },
+            };
+        }
+
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+    }
+
+    static bool Extended(ushort virtualKey) => virtualKey is 0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x2D or 0x2E or 0x5B or 0x5C or 0x6F or 0xA3 or 0xA5;
 
     public static void Scroll(short delta)
     {
@@ -89,8 +156,13 @@ static class DesktopInput
     [DllImport("user32.dll")]
     static extern bool SetCursorPos(int x, int y);
 
+    const uint ExtendedKey = 0x0001;
+
     [DllImport("user32.dll")]
     static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    [DllImport("user32.dll")]
+    static extern uint MapVirtualKey(uint code, uint mapType);
 
     [DllImport("kernel32.dll")]
     static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);

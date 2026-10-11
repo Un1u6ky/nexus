@@ -656,7 +656,13 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             guard bytes.count >= 3 else { return }
             let code = CGKeyCode(readU16(bytes, 0))
             let down = bytes[2] == 1
-            if let flag = modifierFlag(code) {
+            if code == KeyModifiers.language {
+                if down { DesktopControl.selectNextLanguage() }
+                return
+            }
+            if bytes.count >= 4 {
+                keyFlags = KeyModifiers.eventFlags(bytes[3])
+            } else if let flag = modifierFlag(code) {
                 if down { keyFlags.insert(flag) } else { keyFlags.remove(flag) }
             }
             DesktopControl.key(code: code, down: down, flags: keyFlags)

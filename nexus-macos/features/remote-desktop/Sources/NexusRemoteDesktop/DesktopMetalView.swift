@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreVideo
 import Metal
 import MetalKit
@@ -36,11 +37,22 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
     private var commandQueue: MTLCommandQueue?
 
     public override var acceptsFirstResponder: Bool { true }
+    private var globeTap: CFMachPort?
+    private var globeSource: CFRunLoopSource?
+    private var heldModifiers = Set<UInt16>()
+    private var functionHeld = false
+    private var functionChord = false
+    private var swallowUp = Set<UInt16>()
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.acceptsMouseMovedEvents = true
         window?.makeFirstResponder(self)
+        if window == nil {
+            stopGlobeTap()
+        } else {
+            startGlobeTap()
+        }
         guard let device else { return }
         commandQueue = device.makeCommandQueue()
         CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache)
@@ -145,7 +157,10 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
 
     public override func mouseMoved(with event: NSEvent) { point(event) }
     public override func mouseDragged(with event: NSEvent) { point(event) }
-    public override func mouseDown(with event: NSEvent) { button(0, down: true, event) }
+    public override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        button(0, down: true, event)
+    }
     public override func mouseUp(with event: NSEvent) { button(0, down: false, event) }
     public override func rightMouseDown(with event: NSEvent) { button(1, down: true, event) }
     public override func rightMouseUp(with event: NSEvent) { button(1, down: false, event) }
@@ -154,13 +169,161 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
         controller?.scroll(Int16(clamping: Int(event.scrollingDeltaY.rounded())))
     }
 
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, event.type == .keyDown else { return false }
+        let flags = chordFlags(event)
+        guard flags.contains(.command) || flags.contains(.control) else { return false }
+        if event.keyCode == 0x31, flags == .control {
+            switchLanguage(swallow: 0x31)
+            return true
+        }
+        type(event, down: true)
+        return true
+    }
+
     public override func keyDown(with event: NSEvent) {
-        controller?.key(event.keyCode, down: true)
+        if event.keyCode == 0x31, chordFlags(event) == .control {
+            switchLanguage(swallow: 0x31)
+            return
+        }
+        type(event, down: true)
     }
 
     public override func keyUp(with event: NSEvent) {
-        controller?.key(event.keyCode, down: false)
+        if swallowUp.remove(event.keyCode) != nil { return }
+        type(event, down: false)
     }
+
+    public override func flagsChanged(with event: NSEvent) {
+        let code = event.keyCode
+        if code == KeyModifiers.language {
+            noteGlobe(event.modifierFlags.contains(.function))
+            return
+        }
+        if code == 0x39 {
+            let mask = mask(event)
+            controller?.key(code, down: true, modifiers: mask)
+            controller?.key(code, down: false, modifiers: mask)
+            return
+        }
+        guard let down = modifierIsDown(code, event.modifierFlags) else {
+            controller?.key(code, down: true, modifiers: mask(event))
+            controller?.key(code, down: false, modifiers: mask(event))
+            return
+        }
+        if down == heldModifiers.contains(code) { return }
+        if down { heldModifiers.insert(code) } else { heldModifiers.remove(code) }
+        controller?.key(code, down: down, modifiers: mask(event))
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        releaseHeldModifiers()
+        return super.resignFirstResponder()
+    }
+
+    private func type(_ event: NSEvent, down: Bool) {
+        if down, event.modifierFlags.contains(.function) { functionChord = true }
+        controller?.key(event.keyCode, down: down, modifiers: mask(event))
+    }
+
+    private func noteGlobe(_ down: Bool) {
+        if down {
+            functionHeld = true
+            functionChord = false
+            return
+        }
+        let chord = functionChord
+        let wasHeld = functionHeld
+        functionHeld = false
+        functionChord = false
+        if wasHeld, !chord { switchLanguage(swallow: nil) }
+    }
+
+    private func switchLanguage(swallow: UInt16?) {
+        releaseHeldModifiers()
+        if let swallow { swallowUp.insert(swallow) }
+        controller?.key(KeyModifiers.language, down: true, modifiers: 0)
+        controller?.key(KeyModifiers.language, down: false, modifiers: 0)
+    }
+
+    private func releaseHeldModifiers() {
+        let codes = heldModifiers
+        heldModifiers.removeAll()
+        for code in codes {
+            controller?.key(code, down: false, modifiers: 0)
+        }
+    }
+
+    private func chordFlags(_ event: NSEvent) -> NSEvent.ModifierFlags {
+        event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
+    }
+
+    private func mask(_ event: NSEvent) -> UInt8 {
+        let flags = event.modifierFlags
+        var mask: UInt8 = 0
+        if flags.contains(.shift) { mask |= KeyModifiers.shift }
+        if flags.contains(.control) { mask |= KeyModifiers.control }
+        if flags.contains(.option) { mask |= KeyModifiers.option }
+        if flags.contains(.command) { mask |= KeyModifiers.command }
+        if flags.contains(.capsLock) { mask |= KeyModifiers.caps }
+        return mask
+    }
+
+    private func modifierIsDown(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool? {
+        switch code {
+        case 0x38, 0x3C: flags.contains(.shift)
+        case 0x3B, 0x3E: flags.contains(.control)
+        case 0x3A, 0x3D: flags.contains(.option)
+        case 0x37, 0x36: flags.contains(.command)
+        default: nil
+        }
+    }
+
+    private func startGlobeTap() {
+        guard globeTap == nil, DesktopControl.isTrusted else { return }
+        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        let user = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, user in
+            guard let user else { return Unmanaged.passUnretained(event) }
+            let view = Unmanaged<DesktopMTKView>.fromOpaque(user).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let tap = view.globeTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                return Unmanaged.passUnretained(event)
+            }
+            return view.globe(type: type, event: event)
+        }, userInfo: user) else { return }
+        globeTap = tap
+        globeSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        if let globeSource { CFRunLoopAddSource(CFRunLoopGetMain(), globeSource, .commonModes) }
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private func stopGlobeTap() {
+        if let globeTap { CGEvent.tapEnable(tap: globeTap, enable: false) }
+        if let globeSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), globeSource, .commonModes) }
+        globeTap = nil
+        globeSource = nil
+    }
+
+    private func globe(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        guard window?.firstResponder === self else { return Unmanaged.passUnretained(event) }
+        let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        if code == KeyModifiers.language {
+            let down = event.flags.contains(.maskSecondaryFn) || type == .keyDown
+            if type == .keyUp { noteGlobe(false) } else { noteGlobe(down) }
+            return nil
+        }
+        let flags = event.flags
+        let controlSpace = code == 0x31 && flags.contains(.maskControl) && !flags.contains(.maskCommand) && !flags.contains(.maskAlternate) && !flags.contains(.maskShift)
+        if controlSpace {
+            if type == .keyDown { switchLanguage(swallow: nil) }
+            return nil
+        }
+        if type == .keyDown, functionHeld { functionChord = true }
+        return Unmanaged.passUnretained(event)
+    }
+
+    deinit { stopGlobeTap() }
 
     private func point(_ event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)

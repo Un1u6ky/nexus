@@ -464,10 +464,23 @@ public sealed class DesktopHost : IDisposable
                 }
 
                 var code = (ushort)((packet.Payload[0] << 8) | packet.Payload[1]);
+                var down = packet.Payload[2] == 1;
+                var modifiers = packet.Payload.Length >= 4 ? packet.Payload[3] : (byte)0;
+                if (code == MacKeys.Language)
+                {
+                    if (down)
+                    {
+                        capture.ExpectChange();
+                        DesktopInput.NextLanguage();
+                    }
+
+                    break;
+                }
+
                 if (MacKeys.TryMacToVirtualKey(code, out var virtualKey))
                 {
                     capture.ExpectChange();
-                    DesktopInput.Key(virtualKey, packet.Payload[2] == 1);
+                    DesktopInput.Key(virtualKey, down, modifiers);
                 }
 
                 break;

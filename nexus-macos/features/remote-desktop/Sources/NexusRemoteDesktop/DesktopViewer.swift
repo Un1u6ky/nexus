@@ -144,11 +144,12 @@ final class DesktopViewer {
         send(DesktopPacket(kind: .mouseButton, frameID: nextSequence(), width: point.x, height: point.y, payload: Data([button, down ? 1 : 0])))
     }
 
-    func key(_ code: UInt16, down: Bool) {
+    func key(_ code: UInt16, down: Bool, modifiers: UInt8 = 0) {
         guard accepted else { return }
         var big = code.bigEndian
         var payload = Data(bytes: &big, count: 2)
         payload.append(down ? 1 : 0)
+        payload.append(modifiers)
         send(DesktopPacket(kind: .key, frameID: nextSequence(), payload: payload))
     }
 
