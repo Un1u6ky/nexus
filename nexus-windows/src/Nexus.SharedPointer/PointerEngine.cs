@@ -393,7 +393,7 @@ public sealed class PointerEngine : IDisposable
             return;
         }
 
-        var cross = PointerEdge.Step(spot, dx, dy, screen.Width, screen.Height, neighbor.Width, neighbor.Height);
+        var cross = PointerEdge.Step(spot, dx, dy, screen.Width, screen.Height, neighbor.Width, neighbor.Height, exitedLeft);
         switch (cross)
         {
             case PointerCross.Local local:

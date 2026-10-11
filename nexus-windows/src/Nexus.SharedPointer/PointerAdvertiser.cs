@@ -50,7 +50,6 @@ sealed class PointerAdvertiser : IDisposable
             }
 
             registration.Callback = CompleteCallback;
-            registration.CallbackHandle = GCHandle.Alloc(registration.Callback);
             registration.Self = GCHandle.Alloc(registration);
             registration.Request = Marshal.AllocHGlobal(48);
             Marshal.WriteInt32(registration.Request, 0, 1);
@@ -144,11 +143,6 @@ sealed class PointerAdvertiser : IDisposable
             registration.Instance = IntPtr.Zero;
         }
 
-        if (registration.CallbackHandle.IsAllocated)
-        {
-            registration.CallbackHandle.Free();
-        }
-
         if (registration.Self.IsAllocated)
         {
             registration.Self.Free();
@@ -158,7 +152,6 @@ sealed class PointerAdvertiser : IDisposable
     sealed class Registration
     {
         public RegisterCallback? Callback;
-        public GCHandle CallbackHandle;
         public GCHandle Self;
         public IntPtr Instance;
         public IntPtr Request;

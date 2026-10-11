@@ -27,7 +27,8 @@ public enum PointerEdge {
         localWidth: Int,
         localHeight: Int,
         remoteWidth: Int,
-        remoteHeight: Int
+        remoteHeight: Int,
+        homeRight: Bool = false
     ) -> PointerCross {
         var kind: Int32 = 0
         var remote: Int32 = 0
@@ -43,6 +44,7 @@ public enum PointerEdge {
             pointerInt(localHeight),
             pointerInt(remoteWidth),
             pointerInt(remoteHeight),
+            homeRight ? 1 : 0,
             &kind,
             &remote,
             &x,

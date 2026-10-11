@@ -14,6 +14,8 @@ sealed class PointerBrowser : IDisposable
     GCHandle browseHandle;
     IntPtr request;
     IntPtr queryName;
+    IntPtr retiredRequest;
+    IntPtr retiredName;
     DnsCancel cancel;
     Timer? refresh;
     int alive;
@@ -36,10 +38,14 @@ sealed class PointerBrowser : IDisposable
     public void Start()
     {
         Stop();
+        if (!browseHandle.IsAllocated)
+        {
+            browseHandle = GCHandle.Alloc(browseCallback);
+        }
+
         generation = 1;
         queryName = Marshal.StringToHGlobalUni("_nexusptr._udp.local");
         request = Marshal.AllocHGlobal(32);
-        browseHandle = GCHandle.Alloc(browseCallback);
         Marshal.WriteInt32(request, 0, 1);
         Marshal.WriteInt32(request, 4, 0);
         Marshal.WriteIntPtr(request, 8, queryName);
@@ -70,22 +76,11 @@ sealed class PointerBrowser : IDisposable
             started = false;
         }
 
-        if (request != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(request);
-            request = IntPtr.Zero;
-        }
-
-        if (queryName != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(queryName);
-            queryName = IntPtr.Zero;
-        }
-
-        if (browseHandle.IsAllocated)
-        {
-            browseHandle.Free();
-        }
+        ReleaseRetired();
+        retiredRequest = request;
+        retiredName = queryName;
+        request = IntPtr.Zero;
+        queryName = IntPtr.Zero;
 
         lock (gate)
         {
@@ -96,6 +91,21 @@ sealed class PointerBrowser : IDisposable
     }
 
     public void Dispose() => Stop();
+
+    void ReleaseRetired()
+    {
+        if (retiredRequest != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(retiredRequest);
+            retiredRequest = IntPtr.Zero;
+        }
+
+        if (retiredName != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(retiredName);
+            retiredName = IntPtr.Zero;
+        }
+    }
 
     void OnBrowse(int status, IntPtr context, IntPtr record)
     {
@@ -242,18 +252,11 @@ sealed class PointerBrowser : IDisposable
             started = false;
         }
 
-        if (request != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(request);
-            request = IntPtr.Zero;
-        }
-
-        if (queryName != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(queryName);
-            queryName = IntPtr.Zero;
-        }
-
+        ReleaseRetired();
+        retiredRequest = request;
+        retiredName = queryName;
+        request = IntPtr.Zero;
+        queryName = IntPtr.Zero;
         queryName = Marshal.StringToHGlobalUni("_nexusptr._udp.local");
         request = Marshal.AllocHGlobal(32);
         Marshal.WriteInt32(request, 0, 1);

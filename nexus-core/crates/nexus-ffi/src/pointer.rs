@@ -40,6 +40,7 @@ pub fn step(
     local_height: i32,
     remote_width: i32,
     remote_height: i32,
+    home_right: bool,
 ) -> Cross {
     let local_width = local_width.max(1);
     let local_height = local_height.max(1);
@@ -71,17 +72,24 @@ pub fn step(
 
     let next_y = clamp(spot.y + dy, 0, remote_height - 1);
     let next_x = spot.x + dx;
+    if home_right {
+        if next_x >= remote_width {
+            return Cross::Returned(Spot {
+                remote: false,
+                x: clamp(next_x - remote_width, 0, local_width - 1),
+                y: middle(local_height),
+            });
+        }
+        return Cross::Remote(Spot {
+            remote: true,
+            x: clamp(next_x, 0, remote_width - 1),
+            y: next_y,
+        });
+    }
     if next_x < 0 {
         return Cross::Returned(Spot {
             remote: false,
             x: clamp(local_width + next_x, 0, local_width - 1),
-            y: middle(local_height),
-        });
-    }
-    if next_x >= remote_width {
-        return Cross::Returned(Spot {
-            remote: false,
-            x: clamp(next_x - remote_width, 0, local_width - 1),
             y: middle(local_height),
         });
     }
@@ -168,6 +176,7 @@ pub unsafe extern "C" fn nexus_pointer_step(
     local_height: c_int,
     remote_width: c_int,
     remote_height: c_int,
+    home_right: c_int,
     out_kind: *mut c_int,
     out_remote: *mut c_int,
     out_x: *mut c_int,
@@ -184,6 +193,7 @@ pub unsafe extern "C" fn nexus_pointer_step(
         local_height,
         remote_width,
         remote_height,
+        home_right != 0,
     );
     let (kind, spot) = match cross {
         Cross::Local(spot) => (0, spot),
@@ -292,43 +302,47 @@ mod tests {
 
     #[test]
     fn crossing_lands_at_the_middle_of_the_other_screen() {
-        let entered = step(at(false, 99, 10), 1, 0, 100, 50, 80, 40);
+        let entered = step(at(false, 99, 10), 1, 0, 100, 50, 80, 40, false);
         assert_eq!(entered, Cross::Entered(at(true, 0, 20)));
     }
 
     #[test]
     fn a_fast_move_keeps_the_distance_past_the_edge() {
-        let entered = step(at(false, 99, 10), 5, 0, 100, 50, 80, 40);
+        let entered = step(at(false, 99, 10), 5, 0, 100, 50, 80, 40, false);
         assert_eq!(entered, Cross::Entered(at(true, 4, 20)));
     }
 
     #[test]
     fn leaving_the_left_edge_appears_on_the_right_of_the_other_screen() {
-        let entered = step(at(false, 0, 10), -1, 0, 100, 50, 80, 40);
+        let entered = step(at(false, 0, 10), -1, 0, 100, 50, 80, 40, false);
         assert_eq!(entered, Cross::Entered(at(true, 79, 20)));
     }
 
     #[test]
     fn coming_home_lands_at_the_middle_of_the_main_screen() {
-        let returned = step(at(true, 0, 10), -1, 0, 100, 50, 80, 40);
+        let returned = step(at(true, 0, 10), -1, 0, 100, 50, 80, 40, false);
         assert_eq!(returned, Cross::Returned(at(false, 99, 25)));
     }
 
     #[test]
     fn the_right_edge_of_the_other_screen_comes_home_on_the_left() {
-        let returned = step(at(true, 79, 10), 1, 0, 100, 50, 80, 40);
+        let returned = step(at(true, 79, 10), 1, 0, 100, 50, 80, 40, true);
         assert_eq!(returned, Cross::Returned(at(false, 0, 25)));
+        let held = step(at(true, 79, 10), 1, 0, 100, 50, 80, 40, false);
+        assert_eq!(held, Cross::Remote(at(true, 79, 10)));
+        let held_left = step(at(true, 0, 10), -1, 0, 100, 50, 80, 40, true);
+        assert_eq!(held_left, Cross::Remote(at(true, 0, 10)));
     }
 
     #[test]
     fn the_pointer_stays_on_the_other_screen_until_it_crosses_back() {
-        let held = step(at(true, 10, 10), 3, -100, 100, 50, 80, 40);
+        let held = step(at(true, 10, 10), 3, -100, 100, 50, 80, 40, false);
         assert_eq!(held, Cross::Remote(at(true, 13, 0)));
     }
 
     #[test]
     fn crossing_uses_the_main_screen_height() {
-        let entered = step(at(false, 2559, 1260), 1, 0, 2560, 1440, 1920, 1440);
+        let entered = step(at(false, 2559, 1260), 1, 0, 2560, 1440, 1920, 1440, false);
         assert_eq!(entered, Cross::Entered(at(true, 0, 720)));
     }
 
