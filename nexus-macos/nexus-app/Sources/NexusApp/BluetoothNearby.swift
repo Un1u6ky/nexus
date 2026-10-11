@@ -190,23 +190,45 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let head else { return [] }
         defer { freeifaddrs(head) }
-        var found: [Data] = []
+        var primary: [Data] = []
+        var extra: [Data] = []
         var cursor: UnsafeMutablePointer<ifaddrs>? = head
         while let item = cursor {
+            let name = String(cString: item.pointee.ifa_name)
             let flags = Int32(item.pointee.ifa_flags)
-            if flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let address = item.pointee.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET) {
+            if lanInterface(name), flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let address = item.pointee.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET) {
                 let bytes = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { pointer in
                     var ip = pointer.pointee.sin_addr
                     return withUnsafeBytes(of: &ip) { Data($0) }
                 }
-                if bytes.count == 4, bytes != Data([127, 0, 0, 1]), bytes != Data([0, 0, 0, 0]) {
-                    found.append(bytes)
+                if usableLan(bytes) {
+                    if name == "en0" {
+                        primary.append(bytes)
+                    } else {
+                        extra.append(bytes)
+                    }
                 }
             }
             cursor = item.pointee.ifa_next
-            if found.count == 8 { break }
         }
-        return found
+        return Array((primary + extra).prefix(8))
+    }
+
+    private static func lanInterface(_ name: String) -> Bool {
+        let name = name.lowercased()
+        if name == "lo" || (name.hasPrefix("lo") && name.dropFirst(2).first?.isNumber == true) { return false }
+        if name == "ap" || (name.hasPrefix("ap") && name.dropFirst(2).first?.isNumber == true) { return false }
+        let skip = ["awdl", "llw", "utun", "ipsec", "pdp_ip", "bridge", "gif", "stf", "vmnet", "anpi", "pktap"]
+        return !skip.contains { name.hasPrefix($0) }
+    }
+
+    private static func usableLan(_ bytes: Data) -> Bool {
+        guard bytes.count == 4 else { return false }
+        let a = bytes[0]
+        let b = bytes[1]
+        if a == 10 { return true }
+        if a == 172, (16...31).contains(b) { return true }
+        return a == 192 && b == 168
     }
 
     private static func platformName(_ code: UInt8) -> String {

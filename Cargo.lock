@@ -512,6 +512,7 @@ dependencies = [
 name = "nexus-discovery"
 version = "0.1.0"
 dependencies = [
+ "if-addrs",
  "mdns-sd",
  "thiserror",
  "uuid",

@@ -1,10 +1,10 @@
 # nexus-ios
 
-Экран-заглушка для iPhone. Сверху написано Nexus, слева меню из трёх полосок, справа шестерёнка настроек. Списки File transfer, Remote desktop, Nearby, Trusted и Log ничего не отправляют: ядро `nexus-core` сюда ещё не подключено.
+Приложение для iPhone. Ядро `nexus-core` подключено. В меню только File transfer и Clipboard sync. Удалённый стол и общий курсор на iPhone нет. Буфер уходит кнопкой Paste: в фоне iOS останавливает приложение, поэтому само оно копирование не видит.
 
-This is an iPhone screen stub. The top says Nexus, the left button opens a menu, and the gear opens settings. File transfer, Remote desktop, Nearby, Trusted, and Log do not send anything. `nexus-core` is not linked here yet.
+This is the iPhone app. `nexus-core` is linked. The menu has File transfer and Clipboard sync only. Remote desktop and the shared pointer are not on iPhone. Clipboard leaves with the Paste button, because iOS stops the app in the background and it cannot watch copies there.
 
-Нужны Xcode и iPhone с iOS 17 или новее. Command Line Tools, которыми собирается Mac-приложение, iPhone-сборку не делают.
+Нужны Xcode и iPhone с iOS 17 или новее. Command Line Tools, которыми собирается Mac-приложение, iPhone-сборку не делают. Перед первой сборкой Xcode сам собирает библиотеку ядра.
 
 ## Поставить на свой iPhone
 

@@ -191,9 +191,9 @@ impl IdentityStore {
         let (private_key_pkcs8, private_key_protected, private_key_store) = match secret::seal(&identity.device_id.to_string(), &identity.key_pkcs8)? {
             #[cfg(windows)]
             Seal::Protected(blob) => (None, Some(b64(&blob)), None),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             Seal::Keychain => (None, None, Some("keychain".to_string())),
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
             Seal::Clear(bytes) => (Some(b64(&bytes)), None, None),
         };
         let file = IdentityFile {

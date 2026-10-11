@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "AA0000000000000000000006"
+               BlueprintIdentifier = "BB0000000000000000000006"
                BuildableName = "Nexus.app"
                BlueprintName = "Nexus"
                ReferencedContainer = "container:Nexus.xcodeproj">
@@ -42,7 +42,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "AA0000000000000000000006"
+            BlueprintIdentifier = "BB0000000000000000000006"
             BuildableName = "Nexus.app"
             BlueprintName = "Nexus"
             ReferencedContainer = "container:Nexus.xcodeproj">
@@ -59,7 +59,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "AA0000000000000000000006"
+            BlueprintIdentifier = "BB0000000000000000000006"
             BuildableName = "Nexus.app"
             BlueprintName = "Nexus"
             ReferencedContainer = "container:Nexus.xcodeproj">

@@ -8,7 +8,7 @@ nexus/
 ├── nexus-cli       # Rust
 ├── nexus-macos     # SwiftUI
 ├── nexus-windows   # C#/WinUI
-├── nexus-ios       # SwiftUI screen stub
+├── nexus-ios       # SwiftUI app. File transfer and clipboard. Core is linked
 ├── nexus-android   # Kotlin screen stub
 └── nexus-linux     # C++/Qt placeholder
 ```
@@ -17,7 +17,7 @@ nexus/
 
 Один проект для передачи файлов между своими устройствами. Это не AirDrop и не протокол Apple. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
-`nexus-macos` и `nexus-windows` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. На iOS, Android и Linux пока только экраны-заглушки, без ядра.
+`nexus-macos`, `nexus-windows` и `nexus-ios` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. На Android и Linux пока только экраны-заглушки, без ядра.
 
 | Каталог | Что внутри |
 | --- | --- |
@@ -25,7 +25,7 @@ nexus/
 | `nexus-cli` | Команда `nexus` без окна |
 | `nexus-macos` | Существующее окно SwiftUI |
 | `nexus-windows` | Существующее окно WinUI 3 |
-| `nexus-ios` | Экран-заглушка SwiftUI. Ядро ещё не подключено. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md) |
+| `nexus-ios` | Приложение SwiftUI. Передача файлов и буфер обмена, ядро подключено. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md) |
 | `nexus-linux` | Окно-заглушка на C++ и Qt. К ядру не подключено |
 | `nexus-android` | Экран-заглушка на Kotlin. Ядро ещё не подключено. Как открыть: [nexus-android/README.md](nexus-android/README.md) |
 
@@ -109,7 +109,7 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 ### iOS
 
-Заглушка окна лежит в `nexus-ios` и открывается в Xcode. На телефон её ставит Run, отдельный IPA для своего iPhone не нужен. Ядро не подключено. Шаги: [nexus-ios/README.md](nexus-ios/README.md).
+Приложение лежит в `nexus-ios` и открывается в Xcode. На телефон его ставит Run, отдельный IPA для своего iPhone не нужен. Ядро подключено: передача файлов и буфер обмена. Шаги: [nexus-ios/README.md](nexus-ios/README.md).
 
 ### Linux
 
@@ -130,7 +130,7 @@ cmake --build build
 
 One project for sending files between your own devices. This is not AirDrop and not an Apple protocol. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
-`nexus-macos` and `nexus-windows` both call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. iOS, Android, and Linux are screen stubs and do not call the core yet.
+`nexus-macos`, `nexus-windows`, and `nexus-ios` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. Android and Linux are screen stubs and do not call the core yet.
 
 | Directory | What it holds |
 | --- | --- |
@@ -138,7 +138,7 @@ One project for sending files between your own devices. This is not AirDrop and 
 | `nexus-cli` | The `nexus` command, with no window |
 | `nexus-macos` | The existing SwiftUI window |
 | `nexus-windows` | The existing WinUI 3 window |
-| `nexus-ios` | SwiftUI screen stub. The core is not linked. Install notes: [nexus-ios/README.md](nexus-ios/README.md) |
+| `nexus-ios` | SwiftUI app. File transfer and clipboard sync, core linked. Install notes: [nexus-ios/README.md](nexus-ios/README.md) |
 | `nexus-linux` | A C++ and Qt placeholder window. It does not call the core |
 | `nexus-android` | Kotlin screen stub. The core is not linked. Open notes: [nexus-android/README.md](nexus-android/README.md) |
 
@@ -222,7 +222,7 @@ Firewall notes and the CLI: [nexus-windows/README.md](nexus-windows/README.md).
 
 ### iOS
 
-The window stub is in `nexus-ios` and opens in Xcode. Run installs it on a phone; a separate IPA is not required for your own iPhone. The core is not linked. Steps: [nexus-ios/README.md](nexus-ios/README.md).
+The app is in `nexus-ios` and opens in Xcode. Run installs it on a phone; a separate IPA is not required for your own iPhone. The core is linked for file transfer and clipboard sync. Steps: [nexus-ios/README.md](nexus-ios/README.md).
 
 ### Linux
 

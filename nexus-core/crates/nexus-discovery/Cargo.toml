@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+if-addrs = "0.13"
 mdns-sd.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

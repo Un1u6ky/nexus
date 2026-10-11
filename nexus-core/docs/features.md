@@ -6,18 +6,18 @@
 
 Статусы: реализовано, прототип, заглушка, не поддерживается, зависит от платформы, будущее.
 
-Реализованы передача файлов, синхронизация буфера между Mac и Windows, сессия, обнаружение, сопряжение, доверие, транспорт локальной сети, а также картинка удалённого стола и ввод между Mac и Windows. Ядро объявляет `file-transfer`, приложения Mac и Windows добавляют `clipboard`: устройство не рекламирует то, чего не умеет. Экран и ввод идут отдельным каналом и в список возможностей не входят. Имена в коде нейтральные. Аналогии с продуктами Apple остаются только в этом документе.
+Реализованы передача файлов и синхронизация буфера между Mac, Windows и iPhone, сессия, обнаружение, сопряжение, доверие, транспорт локальной сети, а также картинка удалённого стола и ввод между Mac и Windows. Ядро объявляет `file-transfer`, приложения Mac, Windows и iPhone добавляют `clipboard`: устройство не рекламирует то, чего не умеет. Экран и ввод идут отдельным каналом и в список возможностей не входят. Имена в коде нейтральные. Аналогии с продуктами Apple остаются только в этом документе.
 
 Разрешение запрашивает платформа. Ядро в этом случае возвращает `PermissionRequired`.
 
 
 | Фича                    | Статус               | Возможность            | Разрешение               | Транспорт                      | macOS                | Windows           | iOS                  | Android              | Linux                |
 | ----------------------- | -------------------- | ---------------------- | ------------------------ | ------------------------------ | -------------------- | ----------------- | -------------------- | -------------------- | -------------------- |
-| Session, pairing, trust | Реализовано          | —                      | —                        | TCP + TLS                      | да                   | да                | будущее              | будущее              | будущее              |
-| LAN discovery           | Реализовано          | —                      | локальная сеть           | mDNS `_nexus._tcp`             | да                   | да                | будущее              | будущее              | будущее              |
-| BLE discovery           | Зависит от платформы | —                      | bluetooth                | радио платформы, список в ядре | да                   | да                | будущее              | будущее              | будущее              |
-| File transfer           | Реализовано          | передача файлов        | чтение файлов            | TCP + TLS                      | да                   | да                | будущее              | будущее              | будущее              |
-| Clipboard sync          | Реализовано          | буфер обмена           | чтение буфера            | TCP + TLS                      | да                   | да                | будущее              | будущее              | будущее              |
+| Session, pairing, trust | Реализовано          | —                      | —                        | TCP + TLS                      | да                   | да                | да                   | будущее              | будущее              |
+| LAN discovery           | Реализовано          | —                      | локальная сеть           | mDNS `_nexus._tcp`             | да                   | да                | да                   | будущее              | будущее              |
+| BLE discovery           | Зависит от платформы | —                      | bluetooth                | радио платформы, список в ядре | да                   | да                | да                   | будущее              | будущее              |
+| File transfer           | Реализовано          | передача файлов        | чтение файлов            | TCP + TLS                      | да                   | да                | да                   | будущее              | будущее              |
+| Clipboard sync          | Реализовано          | буфер обмена           | чтение буфера            | TCP + TLS                      | да                   | да                | да                   | будущее              | будущее              |
 | Activity handoff        | Заглушка             | продолжение            | действие пользователя    | —                              | будущее              | будущее           | будущее              | будущее              | будущее              |
 | Remote camera           | Заглушка             | камера                 | камера                   | —                              | будущее              | будущее           | будущее              | будущее              | будущее              |
 | Remote audio            | Заглушка             | удалённый звук         | микрофон                 | —                              | будущее              | будущее           | будущее              | будущее              | будущее              |
@@ -53,18 +53,18 @@
 
 Statuses: Implemented, Prototype, Stub, Unsupported, PlatformSpecific, Future.
 
-Implemented covers file transfer, clipboard sync between Mac and Windows, the shared pointer between Mac and Windows, the session, discovery, pairing, trust, LAN transport, and the remote-desktop picture and input between Mac and Windows. The core advertises `file-transfer`, and the Mac and Windows apps add `clipboard`: a device does not advertise what it cannot do. The screen and input travel on a separate channel and are not capabilities. Names in code stay neutral. Analogies with Apple products stay in this document only.
+Implemented covers file transfer and clipboard sync between Mac, Windows, and iPhone, the shared pointer between Mac and Windows, the session, discovery, pairing, trust, LAN transport, and the remote-desktop picture and input between Mac and Windows. The core advertises `file-transfer`, and the Mac, Windows, and iPhone apps add `clipboard`: a device does not advertise what it cannot do. The screen and input travel on a separate channel and are not capabilities. Names in code stay neutral. Analogies with Apple products stay in this document only.
 
 The platform asks for permission. The core then returns `PermissionRequired`.
 
 
 | Feature                 | Status           | Capability       | Permission           | Transport                        | macOS            | Windows     | iOS              | Android          | Linux            |
 | ----------------------- | ---------------- | ---------------- | -------------------- | -------------------------------- | ---------------- | ----------- | ---------------- | ---------------- | ---------------- |
-| Session, pairing, trust | Implemented      | —                | —                    | TCP + TLS                        | yes              | yes         | future           | future           | future           |
-| LAN discovery           | Implemented      | —                | local-network        | mDNS `_nexus._tcp`               | yes              | yes         | future           | future           | future           |
-| BLE discovery           | PlatformSpecific | —                | bluetooth            | platform radio, list in the core | yes              | yes         | future           | future           | future           |
-| File transfer           | Implemented      | file-transfer    | filesystem.read      | TCP + TLS                        | yes              | yes         | future           | future           | future           |
-| Clipboard sync          | Implemented      | clipboard        | clipboard.read       | TCP + TLS                        | yes              | yes         | future           | future           | future           |
+| Session, pairing, trust | Implemented      | —                | —                    | TCP + TLS                        | yes              | yes         | yes              | future           | future           |
+| LAN discovery           | Implemented      | —                | local-network        | mDNS `_nexus._tcp`               | yes              | yes         | yes              | future           | future           |
+| BLE discovery           | PlatformSpecific | —                | bluetooth            | platform radio, list in the core | yes              | yes         | yes              | future           | future           |
+| File transfer           | Implemented      | file-transfer    | filesystem.read      | TCP + TLS                        | yes              | yes         | yes              | future           | future           |
+| Clipboard sync          | Implemented      | clipboard        | clipboard.read       | TCP + TLS                        | yes              | yes         | yes              | future           | future           |
 | Activity handoff        | Stub             | handoff          | user-activity        | —                                | future           | future      | future           | future           | future           |
 | Remote camera           | Stub             | camera           | camera               | —                                | future           | future      | future           | future           | future           |
 | Remote audio            | Stub             | remote-audio     | microphone           | —                                | future           | future      | future           | future           | future           |
