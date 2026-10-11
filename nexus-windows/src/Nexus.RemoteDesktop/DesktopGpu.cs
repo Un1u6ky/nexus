@@ -299,15 +299,12 @@ public sealed class DesktopCapture : IDisposable
             return;
         }
 
-        bool key;
         lock (gate)
         {
-            key = forceKeyframe;
             published++;
         }
 
         encodeReady.Set();
-        DesktopLog.Line("host", "capture", "key=" + (key ? "1" : "0"));
     }
 
     bool Due(long now)
@@ -816,6 +813,14 @@ public sealed class DesktopCapture : IDisposable
             eventFailed = false;
             eventPending = false;
             eventDone.Reset();
+        }
+
+        if (encoder != IntPtr.Zero)
+        {
+            Com.Message(encoder, 0x10000002, IntPtr.Zero);
+            Com.Message(encoder, 0, IntPtr.Zero);
+            Com.Message(encoder, 0x10000001, IntPtr.Zero);
+            Com.Message(encoder, 0x10000004, IntPtr.Zero);
         }
 
         Com.Release(ref encoder);
@@ -1496,16 +1501,30 @@ public sealed class DesktopPicture : IDisposable
 
     public void Dispose()
     {
+        if (decoder != IntPtr.Zero)
+        {
+            Com.Message(decoder, 0x10000002, IntPtr.Zero);
+            Com.Message(decoder, 0, IntPtr.Zero);
+            Com.Message(decoder, 0x10000001, IntPtr.Zero);
+            Com.Message(decoder, 0x10000004, IntPtr.Zero);
+        }
+
         Com.Release(ref latest);
         Com.Release(ref processor);
         Com.Release(ref processorEnum);
         Com.Release(ref decoder);
         Com.Release(ref manager);
+        if (context != IntPtr.Zero)
+        {
+            Com.Flush(context);
+        }
+
         Com.Release(ref videoContext);
         Com.Release(ref videoDevice);
         Com.Release(ref swapChain);
         Com.Release(ref context);
         Com.Release(ref device);
+        hwnd = IntPtr.Zero;
     }
 
     bool prepared;
@@ -2098,6 +2117,14 @@ static class Mf
     public static readonly Guid NominalRange = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
     static bool started;
 
+    public static bool JoinApartment()
+    {
+        var result = CoInitializeEx(IntPtr.Zero, 2);
+        return result >= 0;
+    }
+
+    public static void LeaveApartment() => CoUninitialize();
+
     public static void Startup()
     {
         if (started)
@@ -2445,6 +2472,9 @@ static class Mf
 
     [DllImport("ole32.dll")]
     static extern int CoInitializeEx(IntPtr reserved, uint coinit);
+
+    [DllImport("ole32.dll")]
+    static extern void CoUninitialize();
 
     [DllImport("mfplat.dll")]
     static extern int MFStartup(uint version, uint flags);

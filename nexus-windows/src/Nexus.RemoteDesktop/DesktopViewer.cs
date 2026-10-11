@@ -11,8 +11,6 @@ public sealed class DesktopViewer : IDisposable
     FrameAssembler assembler = new();
     DesktopPicture picture = new();
     uint sequence;
-    uint lastRecv = uint.MaxValue;
-    uint lastReveal = uint.MaxValue;
     int frameWidth;
     int frameHeight;
     bool running;
@@ -66,7 +64,6 @@ public sealed class DesktopViewer : IDisposable
         naturalScroll = false;
         interrupted = false;
         lastVideo = 0;
-        DesktopLog.Line("viewer", "hello", "key=0");
         opened.Send(HelloPacket(), host);
         nextHello = Environment.TickCount64 + 500;
     }
@@ -90,7 +87,6 @@ public sealed class DesktopViewer : IDisposable
 
         if (sessionKey is not { Length: 32 } && Environment.TickCount64 >= nextHello)
         {
-            DesktopLog.Line("viewer", "hello", "key=0");
             Send(HelloPacket());
             nextHello = Environment.TickCount64 + 500;
         }
@@ -125,10 +121,8 @@ public sealed class DesktopViewer : IDisposable
 
             var frame = ready[index];
             var last = index == ready.Count - 1;
-            var shownKey = frame.IsKeyframe ? 1 : 0;
             if (!picture.HasWindow)
             {
-                DesktopLog.Line("viewer", "drop", $"frame={frame.Id} key={shownKey} reason=window");
                 continue;
             }
 
@@ -136,7 +130,6 @@ public sealed class DesktopViewer : IDisposable
             {
                 if (last && picture.ShowJpeg(frame.Payload))
                 {
-                    DesktopLog.Line("viewer", "show", $"frame={frame.Id} key=0");
                     Picture?.Invoke();
                 }
 
@@ -145,7 +138,6 @@ public sealed class DesktopViewer : IDisposable
 
             if (!picture.Show(frame, last))
             {
-                DesktopLog.Line("viewer", "drop", $"frame={frame.Id} key={shownKey} reason=decode");
                 if (picture.NeedsGpuTexture)
                 {
                     Status?.Invoke("This PC has no hardware HEVC decoder.");
@@ -156,7 +148,6 @@ public sealed class DesktopViewer : IDisposable
                 return;
             }
 
-            DesktopLog.Line("viewer", "show", $"frame={frame.Id} key={shownKey}");
             if (frame.IsKeyframe)
             {
                 keyframeWaiting = false;
@@ -234,14 +225,19 @@ public sealed class DesktopViewer : IDisposable
         });
     }
 
+    public void ReleasePicture()
+    {
+        picture.Dispose();
+        picture = new DesktopPicture();
+    }
+
     public void Close()
     {
         running = false;
         socket?.Dispose();
         socket = null;
         host = null;
-        picture.Dispose();
-        picture = new DesktopPicture();
+        ReleasePicture();
     }
 
     public void Dispose() => Close();
@@ -253,18 +249,15 @@ public sealed class DesktopViewer : IDisposable
             case DesktopPacketKind.Accept:
                 accepted = true;
                 naturalScroll = (packet.Flags & DesktopPacket.NaturalScrollFlag) != 0;
-                var agreed = false;
                 if (packet.Payload.Length == 65 && peerId is Guid remote)
                 {
                     var secret = agree?.Invoke(remote, packet.Payload);
                     if (secret is { Length: 32 })
                     {
                         sessionKey = secret;
-                        agreed = true;
                     }
                 }
 
-                DesktopLog.Line("viewer", "accept", "key=0 agreed=" + (agreed ? "1" : "0"));
                 Status?.Invoke("Connected.");
                 if (sessionKey is { Length: 32 })
                 {
@@ -290,21 +283,10 @@ public sealed class DesktopViewer : IDisposable
                 var revealed = DesktopGuard.Reveal(packet, sessionKey);
                 if (revealed is null)
                 {
-                    if (packet.FrameId != lastReveal)
-                    {
-                        lastReveal = packet.FrameId;
-                        DesktopLog.Line("viewer", "drop", $"frame={packet.FrameId} key={(packet.IsKeyframe ? 1 : 0)} reason=reveal");
-                    }
-
                     return;
                 }
 
                 packet = revealed;
-                if (packet.FrameId != lastRecv)
-                {
-                    lastRecv = packet.FrameId;
-                    DesktopLog.Line("viewer", "recv", $"frame={packet.FrameId} key={(packet.IsKeyframe ? 1 : 0)}");
-                }
                 Volatile.Write(ref lastVideo, Environment.TickCount64);
                 if (packet.Width != 0)
                 {
@@ -317,17 +299,10 @@ public sealed class DesktopViewer : IDisposable
                 }
 
                 var frame = assembler.Ingest(packet);
-                if (assembler.ReplacedUnfinishedFrame)
-                {
-                    DesktopLog.Line("viewer", "drop", $"frame={assembler.ReplacedId} key={(assembler.ReplacedKeyframe ? 1 : 0)} reason=replaced missing={assembler.ReplacedMissing}");
-                }
-
                 if (frame is null)
                 {
                     return;
                 }
-
-                DesktopLog.Line("viewer", "frame", $"frame={frame.Id} key={(frame.IsKeyframe ? 1 : 0)} bytes={frame.Payload.Length}");
 
                 if (assembler.ReplacedUnfinishedFrame && !frame.IsKeyframe)
                 {
@@ -390,7 +365,6 @@ public sealed class DesktopViewer : IDisposable
 
         keyframeWaiting = true;
         keyframeRequestedAt = now;
-        DesktopLog.Line("viewer", "keyframe", "key=1");
         Send(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe });
     }
 

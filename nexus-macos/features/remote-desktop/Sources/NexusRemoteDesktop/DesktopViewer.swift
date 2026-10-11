@@ -53,8 +53,6 @@ final class DesktopViewer {
     private var format: CMVideoFormatDescription?
     private var decompression: VTDecompressionSession?
     private var inputSequence: UInt32 = 0
-    private var lastRecv: UInt32?
-    private var lastReveal: UInt32?
     private var frameWidth = 0
     private var frameHeight = 0
     private var generation: UInt64 = 0
@@ -89,7 +87,6 @@ final class DesktopViewer {
         self.remoteID = remoteID
         var payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
         if let localPublic, localPublic.count == 65 { payload.append(localPublic) }
-        DesktopLog.write(role: "viewer", event: "hello", "key=0")
         socket.send(DesktopPacket(kind: .hello, payload: payload), to: address)
         let thread = Thread { [weak self] in
             while let self, self.isSession(token) {
@@ -182,25 +179,16 @@ final class DesktopViewer {
         lock.lock()
         let key = sessionKey
         lock.unlock()
-        guard let packet = DesktopGuard.reveal(packet, key: key) else {
-            if packet.kind == .video || packet.kind == .parity || packet.kind == .parity2, lastReveal != packet.frameID {
-                lastReveal = packet.frameID
-                DesktopLog.write(role: "viewer", event: "drop", "frame=\(packet.frameID) key=\(packet.isKeyframe ? 1 : 0) reason=reveal")
-            }
-            return
-        }
+        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
         switch packet.kind {
         case .accept:
             accepted = true
-            var agreed = false
             if packet.payload.count == 65, let remoteID, let secret = agree?(remoteID, packet.payload), secret.count == 32 {
                 lock.lock()
                 sessionKey = secret
                 lock.unlock()
-                agreed = true
                 requestKeyframe()
             }
-            DesktopLog.write(role: "viewer", event: "accept", "key=0 agreed=\(agreed ? 1 : 0)")
             DispatchQueue.main.async { [weak self] in self?.onStatus?("Connected.") }
         case .reject:
             let connected = accepted
@@ -213,15 +201,7 @@ final class DesktopViewer {
                 }
             }
         case .video, .parity, .parity2:
-            if lastRecv != packet.frameID {
-                lastRecv = packet.frameID
-                DesktopLog.write(role: "viewer", event: "recv", "frame=\(packet.frameID) key=\(packet.isKeyframe ? 1 : 0)")
-            }
             if let frame = assembler.ingest(packet) {
-                if assembler.replacedUnfinishedFrame {
-                    DesktopLog.write(role: "viewer", event: "drop", "frame=\(assembler.droppedID) key=\(assembler.droppedKeyframe ? 1 : 0) reason=replaced missing=\(assembler.droppedMissing)")
-                }
-                DesktopLog.write(role: "viewer", event: "frame", "frame=\(frame.id) key=\(frame.isKeyframe ? 1 : 0) bytes=\(frame.payload.count)")
                 if frame.width != 0 { frameWidth = Int(frame.width) }
                 if frame.height != 0 { frameHeight = Int(frame.height) }
                 if frame.isPicture {
@@ -235,8 +215,6 @@ final class DesktopViewer {
                     }
                 }
                 decode(frame)
-            } else if assembler.replacedUnfinishedFrame {
-                DesktopLog.write(role: "viewer", event: "drop", "frame=\(assembler.droppedID) key=\(assembler.droppedKeyframe ? 1 : 0) reason=replaced missing=\(assembler.droppedMissing)")
             }
         default:
             break
@@ -253,7 +231,6 @@ final class DesktopViewer {
         waitingForKeyframe = true
         keyframeRequestedAt = now
         lock.unlock()
-        DesktopLog.write(role: "viewer", event: "keyframe", "key=1")
         send(DesktopPacket(kind: .requestKeyframe))
     }
 
@@ -266,18 +243,13 @@ final class DesktopViewer {
 
     private func showPicture(_ frame: AssembledFrame) {
         let data = frame.payload
-        func fail() {
-            DesktopLog.write(role: "viewer", event: "drop", "frame=\(frame.id) key=0 reason=decode")
-        }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            fail()
             return
         }
         let width = image.width
         let height = image.height
         guard width > 1, height > 1 else {
-            fail()
             return
         }
         let attributes: [CFString: Any] = [
@@ -288,7 +260,6 @@ final class DesktopViewer {
         ]
         var buffer: CVPixelBuffer?
         guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &buffer) == kCVReturnSuccess, let buffer else {
-            fail()
             return
         }
         CVPixelBufferLockBaseAddress(buffer, [])
@@ -303,7 +274,6 @@ final class DesktopViewer {
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else {
-            fail()
             return
         }
         context.translateBy(x: 0, y: CGFloat(height))
@@ -311,13 +281,11 @@ final class DesktopViewer {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         noteFrame()
         frames.store(buffer, width: width, height: height)
-        DesktopLog.write(role: "viewer", event: "show", "frame=\(frame.id) key=0")
         DispatchQueue.main.async { [weak self] in self?.onPicture?() }
     }
 
     private func decode(_ frame: AssembledFrame) {
         func fail() {
-            DesktopLog.write(role: "viewer", event: "drop", "frame=\(frame.id) key=\(frame.isKeyframe ? 1 : 0) reason=decode")
             requestKeyframe()
         }
         guard let unpacked = HevcAccessUnit.accessUnit(frame.payload) else {
@@ -430,7 +398,6 @@ final class DesktopViewer {
         lock.unlock()
         guard current else { return }
         guard status == noErr, let image else {
-            DesktopLog.write(role: "viewer", event: "drop", "frame=\(id ?? 0) key=\(recovered ? 1 : 0) reason=decode")
             requestKeyframe()
             return
         }
@@ -439,7 +406,6 @@ final class DesktopViewer {
             noteKeyframeArrived()
         }
         noteFrame()
-        DesktopLog.write(role: "viewer", event: "show", "frame=\(id ?? 0) key=\(recovered ? 1 : 0)")
         let width = CVPixelBufferGetWidth(image)
         let height = CVPixelBufferGetHeight(image)
         frames.store(image, width: width, height: height)

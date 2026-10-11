@@ -123,6 +123,13 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock()
         let address = pending
         let id = pendingID
+        if let address {
+            allowed.remember(id, host: DesktopSocket.host(address))
+        }
+        guard sessionKey?.count == 32 else {
+            lock.unlock()
+            return
+        }
         destination = pending
         pending = nil
         pendingID = nil
@@ -132,8 +139,6 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let key = localPublic ?? Data()
         lock.unlock()
         if let address {
-            allowed.remember(id, host: DesktopSocket.host(address))
-            DesktopLog.write(role: "host", event: "accept", "key=0")
             socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: key), to: address)
         }
         scheduleEncode(becauseNewFrame: false)
@@ -168,12 +173,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             latestImage = image
             if sendingPicture { frameWaiting = true }
-            let viewing = destination != nil
-            let captureKey = forceKeyframe ? 1 : 0
             lock.unlock()
-            if viewing {
-                DesktopLog.write(role: "host", event: "capture", "key=\(captureKey)")
-            }
             scheduleEncode(becauseNewFrame: true)
         } else {
             scheduleEncode(becauseNewFrame: false)
@@ -458,22 +458,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let key = sessionKey
         lock.unlock()
         let marked = keyframe && !sets.isEmpty
-        let keyBit = marked ? 1 : 0
-        DesktopLog.write(role: "host", event: "encode", "frame=\(id) key=\(keyBit) bytes=\(payload.count) w=\(width) h=\(height)")
-        guard let address, let key, key.count == 32 else {
-            DesktopLog.write(role: "host", event: "drop", "frame=\(id) key=\(keyBit) reason=no-key")
-            return
-        }
+        guard let address, let key, key.count == 32 else { return }
         let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: marked, payload: payload)
-        var failed = false
-        for packet in packets where !socket.send(DesktopGuard.protect(packet, key: key), to: address) {
-            failed = true
-        }
-        let port = UInt16(bigEndian: address.sin_port)
-        if failed {
-            DesktopLog.write(role: "host", event: "drop", "frame=\(id) key=\(keyBit) reason=socket")
-        } else {
-            DesktopLog.write(role: "host", event: "send", "frame=\(id) key=\(keyBit) packets=\(packets.count) to=\(DesktopSocket.host(address)):\(port)")
+        for packet in packets {
+            socket.send(DesktopGuard.protect(packet, key: key), to: address)
         }
     }
 
@@ -535,15 +523,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let key = sessionKey
         let currentAgree = agree
         lock.unlock()
-        guard let packet = DesktopGuard.reveal(packet, key: key) else {
-            if packet.kind == .requestKeyframe {
-                DesktopLog.write(role: "host", event: "drop", "key=1 reason=reveal")
-            }
-            return
-        }
+        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
         switch packet.kind {
         case .hello:
-            DesktopLog.write(role: "host", event: "hello", "key=0")
             let host = DesktopSocket.host(address)
             lock.lock()
             let peer = knownPeers.first { $0.host == host }
@@ -561,9 +543,6 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                     forceKeyframe = true
                     pendingEncode = true
                 }
-                DesktopLog.write(role: "host", event: "agree", "key=0")
-            } else if Self.peerPublic(packet.payload) != nil {
-                DesktopLog.write(role: "host", event: "drop", "key=0 reason=agree")
             }
             if let current = destination, Self.sameViewer(current, address) {
                 let again = sessionKey?.count == 32
@@ -571,7 +550,6 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 let reply = localPublic ?? Data()
                 lock.unlock()
                 if again, reply.count == 65 {
-                    DesktopLog.write(role: "host", event: "accept", "key=0")
                     socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: reply), to: address)
                     scheduleEncode(becauseNewFrame: false)
                 }
@@ -590,8 +568,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             pendingID = caller
             let name = peer?.name ?? "A Mac"
             pendingName = name
+            let keyed = sessionKey?.count == 32
             lock.unlock()
-            if known {
+            if known, keyed {
                 allow()
             } else if fresh {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
@@ -607,7 +586,6 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             lock.unlock()
             if accept {
-                DesktopLog.write(role: "host", event: "keyframe", "key=1")
                 scheduleEncode(becauseNewFrame: false)
             }
         case .mouseMove:
@@ -633,7 +611,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private static func peerPublic(_ payload: Data) -> Data? {
         guard payload.count >= 101 else { return nil }
-        return payload.subdata(in: 36..<101)
+        let start = payload.index(payload.startIndex, offsetBy: 36)
+        let end = payload.index(start, offsetBy: 65)
+        return Data(payload[start..<end])
     }
 
     private func controls(_ address: sockaddr_in) -> Bool {
