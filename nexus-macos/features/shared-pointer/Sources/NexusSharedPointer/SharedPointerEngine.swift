@@ -473,26 +473,22 @@ public final class SharedPointerEngine {
         for (id, host) in announced where trusted.contains(id) { once(host) }
     }
 
-    private func rememberKey(_ id: UUID, publicKey: Data) {
+    private func rememberKey(_ id: UUID, publicKey: Data) -> Bool {
         lock.lock()
         let current = agree
         lock.unlock()
-        guard let secret = current?(id, publicKey), secret.count == 32 else { return }
+        guard let secret = current?(id, publicKey), secret.count == 32 else { return false }
         lock.lock()
         secrets[id] = secret
         lock.unlock()
+        return true
     }
 
     private func openSealed(_ data: Data) -> PointerPacket? {
         lock.lock()
-        let keys = Array(secrets.values)
+        let keys = secrets
         lock.unlock()
-        for key in keys {
-            if let plain = PointerSeal.open(key: key, data: data), let packet = PointerPacket.decode(plain) {
-                return packet
-            }
-        }
-        return nil
+        return PointerPacket.openMatching(data, keys: keys)
     }
 
     private static func hostText(_ address: sockaddr_in) -> String {
@@ -515,8 +511,7 @@ public final class SharedPointerEngine {
             guard count > 0 else { continue }
             let data = Data(buffer.prefix(count))
             if let announced = PointerSeal.readAnnouncement(data) {
-                rememberKey(announced.id, publicKey: announced.publicKey)
-                if announced.width > 0, announced.height > 0 {
+                if rememberKey(announced.id, publicKey: announced.publicKey), announced.width > 0, announced.height > 0 {
                     let hello = PointerPacket(kind: .hello, id: announced.id, width: announced.width, height: announced.height)
                     queue.async { self.receive(hello, host: Self.hostText(address)) }
                 }

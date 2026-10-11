@@ -57,6 +57,22 @@ static class PointerSeal
         return output;
     }
 
+    public static bool TryOpen(IEnumerable<KeyValuePair<Guid, byte[]>> secrets, ReadOnlySpan<byte> data, out PointerPacket packet)
+    {
+        packet = default;
+        foreach (var pair in secrets)
+        {
+            var plain = Open(pair.Value, data);
+            if (plain is not null && PointerPacket.TryDecode(plain, out var opened) && opened.Id == pair.Key)
+            {
+                packet = opened;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static byte[]? Open(byte[] key, ReadOnlySpan<byte> data)
     {
         if (data.Length < 4 + 12 + 16 || !data[..4].SequenceEqual(Mark))

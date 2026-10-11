@@ -634,7 +634,7 @@ final class AppModel: ObservableObject {
     private func agreeUdp(id: UUID, peer: Data) -> Data? {
         guard peer.count == 65, let client else { return nil }
         let hash = Data(SHA256.hash(data: peer))
-        guard trusted.contains(where: { $0.publicKeyFingerprint == hash }) else { return nil }
+        guard trusted.contains(where: { $0.deviceId == id && $0.publicKeyFingerprint == hash }) else { return nil }
         return try? client.agree(peer: peer)
     }
 

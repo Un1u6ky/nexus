@@ -378,19 +378,16 @@ public sealed class DesktopBrowser : IDisposable
     readonly DesktopPeerTable table = new();
     readonly BrowseCallback browseCallback;
     readonly ResolveCallback resolveCallback;
+    readonly object retireGate = new();
+    readonly HashSet<string> resolving = new(StringComparer.OrdinalIgnoreCase);
     GCHandle browseHandle;
     IntPtr request;
     IntPtr queryName;
-    IntPtr retiredRequest;
-    IntPtr retiredName;
     DnsCancel cancel;
-    Timer? refresh;
     int alive;
     int generation;
     int closedGeneration;
     bool started;
-    long dropAt;
-    long nextSweep;
 
     public DesktopBrowser()
     {
@@ -403,7 +400,7 @@ public sealed class DesktopBrowser : IDisposable
     public event Action<string, long>? ServiceGone;
     public event Action<string, long>? ServiceFound;
 
-    public void RefreshSeen() => BeginSweep();
+    public void RefreshSeen() => Publish();
 
     public void Forget(Guid id)
     {
@@ -433,11 +430,18 @@ public sealed class DesktopBrowser : IDisposable
 
     public void Start()
     {
-        Stop();
+        Interlocked.Exchange(ref alive, 1);
+        if (started)
+        {
+            Publish();
+            return;
+        }
+
         if (!browseHandle.IsAllocated)
         {
             browseHandle = GCHandle.Alloc(browseCallback);
         }
+
         generation = 1;
         queryName = Marshal.StringToHGlobalUni("_nexusrd._udp.local");
         request = Marshal.AllocHGlobal(32);
@@ -449,61 +453,19 @@ public sealed class DesktopBrowser : IDisposable
         var status = DnsServiceBrowse(request, ref cancel);
         if (status != 0 && status != 9506)
         {
-            Stop();
+            Interlocked.Exchange(ref alive, 0);
             return;
         }
 
         started = true;
-        Interlocked.Exchange(ref alive, 1);
-        table.Advance();
-        nextSweep = Environment.TickCount64 + 5000;
-        refresh = new Timer(Refresh, null, TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(400));
     }
 
     public void Stop()
     {
         Interlocked.Exchange(ref alive, 0);
-        refresh?.Dispose();
-        refresh = null;
-        if (started)
-        {
-            DnsServiceBrowseCancel(ref cancel);
-            started = false;
-        }
-
-        if (request != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(request);
-            request = IntPtr.Zero;
-        }
-
-        if (queryName != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(queryName);
-            queryName = IntPtr.Zero;
-        }
-
-        ReleaseRetired();
-        table.Clear();
-        Publish();
     }
 
     public void Dispose() => Stop();
-
-    void ReleaseRetired()
-    {
-        if (retiredRequest != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(retiredRequest);
-            retiredRequest = IntPtr.Zero;
-        }
-
-        if (retiredName != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(retiredName);
-            retiredName = IntPtr.Zero;
-        }
-    }
 
     void OnBrowse(int status, IntPtr context, IntPtr record)
     {
@@ -543,6 +505,15 @@ public sealed class DesktopBrowser : IDisposable
             if (removed)
             {
                 table.RemoveLoose(target, now);
+                lock (retireGate)
+                {
+                    resolving.Remove(target);
+                    if (!string.Equals(owner, target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        resolving.Remove(owner);
+                    }
+                }
+
                 if (!string.Equals(owner, target, StringComparison.OrdinalIgnoreCase))
                 {
                     table.RemoveLoose(owner, now);
@@ -557,104 +528,19 @@ public sealed class DesktopBrowser : IDisposable
         }
     }
 
-    void Refresh(object? state)
-    {
-        if (Volatile.Read(ref alive) == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            var now = Environment.TickCount64;
-            var dropped = false;
-            var start = false;
-            lock (table)
-            {
-                if (dropAt != 0 && now >= dropAt)
-                {
-                    dropAt = 0;
-                    closedGeneration = generation;
-                    nextSweep = now + 5000;
-                    dropped = table.Dismiss(now);
-                }
-                else if (dropAt == 0 && now >= nextSweep)
-                {
-                    start = true;
-                }
-            }
-
-            if (dropped)
-            {
-                Publish();
-            }
-
-            if (start)
-            {
-                BeginSweep();
-            }
-        }
-        catch (Exception)
-        {
-            // A refresh failure leaves the current list in place until the next tick.
-        }
-    }
-
-    void BeginSweep()
-    {
-        if (Volatile.Read(ref alive) == 0)
-        {
-            return;
-        }
-
-        var sweep = Interlocked.Increment(ref generation);
-        table.Advance();
-        lock (table)
-        {
-            dropAt = Environment.TickCount64 + 2000;
-            closedGeneration = 0;
-        }
-
-        RestartBrowse(sweep);
-    }
-
-    void RestartBrowse(int sweep)
-    {
-        if (Volatile.Read(ref alive) == 0)
-        {
-            return;
-        }
-
-        if (started)
-        {
-            DnsServiceBrowseCancel(ref cancel);
-            started = false;
-        }
-
-        ReleaseRetired();
-        retiredRequest = request;
-        retiredName = queryName;
-        request = IntPtr.Zero;
-        queryName = IntPtr.Zero;
-        queryName = Marshal.StringToHGlobalUni("_nexusrd._udp.local");
-        request = Marshal.AllocHGlobal(32);
-        Marshal.WriteInt32(request, 0, 1);
-        Marshal.WriteInt32(request, 4, 0);
-        Marshal.WriteIntPtr(request, 8, queryName);
-        Marshal.WriteIntPtr(request, 16, Marshal.GetFunctionPointerForDelegate(browseCallback));
-        Marshal.WriteIntPtr(request, 24, new IntPtr(sweep));
-        var status = DnsServiceBrowse(request, ref cancel);
-        if (status == 0 || status == 9506)
-        {
-            started = true;
-        }
-    }
-
     void Resolve(string instanceName, bool watch)
     {
-        if (string.IsNullOrWhiteSpace(instanceName) || Volatile.Read(ref alive) == 0)
+        if (string.IsNullOrWhiteSpace(instanceName))
         {
             return;
+        }
+
+        lock (retireGate)
+        {
+            if (!resolving.Add(instanceName))
+            {
+                return;
+            }
         }
 
         var state = new ResolveState { Callback = resolveCallback, InstanceName = instanceName, Started = Environment.TickCount64, Watch = watch, Wave = table.Wave };
@@ -670,9 +556,10 @@ public sealed class DesktopBrowser : IDisposable
         var status = DnsServiceResolve(state.Request, ref cancelResolve);
         if (status != 0 && status != 9506)
         {
-            Marshal.FreeHGlobal(state.Name);
-            Marshal.FreeHGlobal(state.Request);
-            state.Handle.Free();
+            lock (retireGate)
+            {
+                resolving.Remove(instanceName);
+            }
         }
     }
 
@@ -701,6 +588,14 @@ public sealed class DesktopBrowser : IDisposable
 
             if (status != 0 || instance == IntPtr.Zero)
             {
+                if (state is not null)
+                {
+                    lock (retireGate)
+                    {
+                        resolving.Remove(state.InstanceName);
+                    }
+                }
+
                 if (state?.Watch == true && !string.IsNullOrWhiteSpace(state.InstanceName))
                 {
                     ServiceGone?.Invoke(state.InstanceName, state.Started);
@@ -728,26 +623,6 @@ public sealed class DesktopBrowser : IDisposable
         catch (Exception)
         {
             // A bad resolve result is ignored. The next browse or refresh tries again.
-        }
-        finally
-        {
-            if (state is not null)
-            {
-                if (state.Name != IntPtr.Zero)
-                {
-                    Marshal.FreeHGlobal(state.Name);
-                }
-
-                if (state.Request != IntPtr.Zero)
-                {
-                    Marshal.FreeHGlobal(state.Request);
-                }
-
-                if (state.Handle.IsAllocated)
-                {
-                    state.Handle.Free();
-                }
-            }
         }
     }
 
@@ -823,9 +698,6 @@ public sealed class DesktopBrowser : IDisposable
 
     [DllImport("dnsapi.dll", CharSet = CharSet.Unicode)]
     static extern int DnsServiceBrowse(IntPtr request, ref DnsCancel cancel);
-
-    [DllImport("dnsapi.dll")]
-    static extern int DnsServiceBrowseCancel(ref DnsCancel cancel);
 
     [DllImport("dnsapi.dll")]
     static extern int DnsServiceResolve(IntPtr request, ref DnsCancel cancel);

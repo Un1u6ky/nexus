@@ -62,7 +62,6 @@ sealed class PointerAdvertiser : IDisposable
             var status = DnsServiceRegister(registration.Request, ref registration.Cancel);
             if (status != 0 && status != 9506)
             {
-                Free(registration);
                 return;
             }
 
@@ -85,67 +84,23 @@ sealed class PointerAdvertiser : IDisposable
     {
         if (registration is null || registration.Request == IntPtr.Zero)
         {
-            Free(registration);
             return;
         }
 
-        Volatile.Write(ref registration.FreeAfter, 1);
-        var code = DnsServiceDeRegister(registration.Request, ref registration.Cancel);
-        if (code != 0 && code != 9506)
-        {
-            Free(registration);
-        }
+        DnsServiceDeRegister(registration.Request, ref registration.Cancel);
     }
 
     static void OnComplete(int status, IntPtr context, IntPtr instance)
     {
-        Registration? registration = null;
         try
         {
             if (context != IntPtr.Zero)
             {
-                registration = GCHandle.FromIntPtr(context).Target as Registration;
+                _ = GCHandle.FromIntPtr(context).Target;
             }
         }
         catch (Exception)
         {
-            return;
-        }
-
-        if (registration is null)
-        {
-            return;
-        }
-
-        var calls = Interlocked.Increment(ref registration.Calls);
-        if (Volatile.Read(ref registration.FreeAfter) > 0 && calls >= registration.FreeAfter)
-        {
-            Free(registration);
-        }
-    }
-
-    static void Free(Registration? registration)
-    {
-        if (registration is null || Interlocked.Exchange(ref registration.Freed, 1) != 0)
-        {
-            return;
-        }
-
-        if (registration.Request != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(registration.Request);
-            registration.Request = IntPtr.Zero;
-        }
-
-        if (registration.Instance != IntPtr.Zero)
-        {
-            DnsServiceFreeInstance(registration.Instance);
-            registration.Instance = IntPtr.Zero;
-        }
-
-        if (registration.Self.IsAllocated)
-        {
-            registration.Self.Free();
         }
     }
 
@@ -156,9 +111,6 @@ sealed class PointerAdvertiser : IDisposable
         public IntPtr Instance;
         public IntPtr Request;
         public DnsCancel Cancel;
-        public int Calls;
-        public int FreeAfter;
-        public int Freed;
     }
 
     static string Sanitize(string name)
@@ -211,9 +163,6 @@ sealed class PointerAdvertiser : IDisposable
         uint propertyCount,
         IntPtr keys,
         IntPtr values);
-
-    [DllImport("dnsapi.dll")]
-    static extern void DnsServiceFreeInstance(IntPtr instance);
 
     [DllImport("dnsapi.dll")]
     static extern int DnsServiceRegister(IntPtr request, ref DnsCancel cancel);

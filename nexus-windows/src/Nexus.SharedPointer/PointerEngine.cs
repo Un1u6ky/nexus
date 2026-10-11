@@ -651,8 +651,7 @@ public sealed class PointerEngine : IDisposable
                 var host = remote.Address.ToString();
                 if (PointerSeal.ReadAnnouncement(data, out var announced, out var width, out var height, out var publicKey))
                 {
-                    RememberKey(announced, publicKey);
-                    if (width > 0 && height > 0)
+                    if (RememberKey(announced, publicKey) && width > 0 && height > 0)
                     {
                         Receive(new PointerPacket(PointerKind.Hello, announced, 0, 0, width, height, 0, false, 0), host);
                     }
@@ -720,7 +719,7 @@ public sealed class PointerEngine : IDisposable
         }
     }
 
-    void RememberKey(Guid id, byte[] publicKey)
+    bool RememberKey(Guid id, byte[] publicKey)
     {
         Func<Guid, byte[], byte[]?>? current;
         lock (cipherGate)
@@ -731,13 +730,15 @@ public sealed class PointerEngine : IDisposable
         var secret = current?.Invoke(id, publicKey);
         if (secret is not { Length: 32 })
         {
-            return;
+            return false;
         }
 
         lock (cipherGate)
         {
             secrets[id] = secret;
         }
+
+        return true;
     }
 
     bool TrySecret(Guid id, out byte[] key)
@@ -750,23 +751,13 @@ public sealed class PointerEngine : IDisposable
 
     bool TryOpen(byte[] data, out PointerPacket packet)
     {
-        packet = default;
-        byte[][] keys;
+        KeyValuePair<Guid, byte[]>[] pairs;
         lock (cipherGate)
         {
-            keys = secrets.Values.ToArray();
+            pairs = secrets.ToArray();
         }
 
-        foreach (var key in keys)
-        {
-            var plain = PointerSeal.Open(key, data);
-            if (plain is not null && PointerPacket.TryDecode(plain, out packet))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return PointerSeal.TryOpen(pairs, data, out packet);
     }
 
     void Send(PointerPacket packet, Guid? id)

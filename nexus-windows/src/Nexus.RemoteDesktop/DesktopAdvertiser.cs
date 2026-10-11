@@ -6,6 +6,7 @@ public sealed class DesktopAdvertiser : IDisposable
 {
     readonly object gate = new();
     Registration? active;
+    static readonly RegisterCallback CompleteCallback = OnComplete;
 
     public void Publish(string name, Guid id, ushort port)
     {
@@ -36,8 +37,7 @@ public sealed class DesktopAdvertiser : IDisposable
                 throw new DesktopException("The screen could not be announced on the local network.");
             }
 
-            registration.Callback = OnComplete;
-            registration.CallbackHandle = GCHandle.Alloc(registration.Callback);
+            registration.Callback = CompleteCallback;
             registration.Self = GCHandle.Alloc(registration);
             registration.Request = Marshal.AllocHGlobal(48);
             Marshal.WriteInt32(registration.Request, 0, 1);
@@ -50,7 +50,6 @@ public sealed class DesktopAdvertiser : IDisposable
             var status = DnsServiceRegister(registration.Request, ref registration.Cancel);
             if (status != 0 && status != 9506)
             {
-                Free(registration);
                 throw new DesktopException("The screen could not be announced on the local network.");
             }
 
@@ -73,92 +72,35 @@ public sealed class DesktopAdvertiser : IDisposable
     {
         if (registration is null || registration.Request == IntPtr.Zero)
         {
-            Free(registration);
             return;
         }
 
-        Volatile.Write(ref registration.FreeAfter, 1);
-        var code = DnsServiceDeRegister(registration.Request, ref registration.Cancel);
-        if (code != 0 && code != 9506)
-        {
-            Free(registration);
-        }
+        DnsServiceDeRegister(registration.Request, ref registration.Cancel);
     }
 
     static void OnComplete(int status, IntPtr context, IntPtr instance)
     {
-        Registration? registration = null;
         try
         {
             if (context != IntPtr.Zero)
             {
-                registration = GCHandle.FromIntPtr(context).Target as Registration;
+                var registration = GCHandle.FromIntPtr(context).Target as Registration;
+                registration?.Done.Set();
             }
         }
         catch (Exception)
         {
-            return;
         }
-
-        if (registration is null)
-        {
-            return;
-        }
-
-        var calls = Interlocked.Increment(ref registration.Calls);
-        registration.Done.Set();
-        var freeAfter = Volatile.Read(ref registration.FreeAfter);
-        if (freeAfter > 0 && calls >= freeAfter)
-        {
-            Free(registration);
-        }
-    }
-
-    static void Free(Registration? registration)
-    {
-        if (registration is null || Interlocked.Exchange(ref registration.Freed, 1) != 0)
-        {
-            return;
-        }
-
-        if (registration.Request != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(registration.Request);
-            registration.Request = IntPtr.Zero;
-        }
-
-        if (registration.Instance != IntPtr.Zero)
-        {
-            DnsServiceFreeInstance(registration.Instance);
-            registration.Instance = IntPtr.Zero;
-        }
-
-        if (registration.CallbackHandle.IsAllocated)
-        {
-            registration.CallbackHandle.Free();
-        }
-
-        if (registration.Self.IsAllocated)
-        {
-            registration.Self.Free();
-        }
-
-        registration.Callback = null;
-        registration.Done.Set();
     }
 
     sealed class Registration
     {
         public RegisterCallback? Callback;
-        public GCHandle CallbackHandle;
         public GCHandle Self;
         public IntPtr Instance;
         public IntPtr Request;
         public DnsCancel Cancel;
         public readonly ManualResetEventSlim Done = new(false);
-        public int Calls;
-        public int FreeAfter;
-        public int Freed;
     }
 
     static string Sanitize(string name)
@@ -211,9 +153,6 @@ public sealed class DesktopAdvertiser : IDisposable
         uint propertyCount,
         IntPtr keys,
         IntPtr values);
-
-    [DllImport("dnsapi.dll")]
-    static extern void DnsServiceFreeInstance(IntPtr instance);
 
     [DllImport("dnsapi.dll")]
     static extern int DnsServiceRegister(IntPtr request, ref DnsCancel cancel);

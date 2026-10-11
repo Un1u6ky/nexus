@@ -90,6 +90,26 @@ public class PointerTests
     }
 
     [Fact]
+    public void APacketSealedUnderAnotherDeviceIsDropped()
+    {
+        var owner = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var other = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var ownerKey = new byte[32];
+        var otherKey = new byte[32];
+        otherKey[0] = 1;
+        var move = new PointerPacket(PointerKind.Move, owner, 3, 4, 0, 0, 0, false, 0);
+        var secrets = new Dictionary<Guid, byte[]>
+        {
+            [owner] = ownerKey,
+            [other] = otherKey,
+        };
+
+        Assert.False(PointerSeal.TryOpen(secrets, PointerSeal.Seal(otherKey, move.Encode()), out _));
+        Assert.True(PointerSeal.TryOpen(secrets, PointerSeal.Seal(ownerKey, move.Encode()), out var opened));
+        Assert.Equal(move, opened);
+    }
+
+    [Fact]
     public void AShortOrForeignPacketIsIgnored()
     {
         Assert.False(PointerPacket.TryDecode(new byte[8], out _));

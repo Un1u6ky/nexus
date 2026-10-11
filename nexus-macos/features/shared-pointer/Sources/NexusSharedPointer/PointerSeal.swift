@@ -55,3 +55,21 @@ enum PointerSeal {
         return plain
     }
 }
+
+public extension PointerPacket {
+    static func seal(_ packet: PointerPacket, key: Data) -> Data? {
+        PointerSeal.seal(key: key, packet: packet.encode())
+    }
+
+    static func openMatching(_ data: Data, keys: [UUID: Data]) -> PointerPacket? {
+        for (id, key) in keys {
+            guard let plain = PointerSeal.open(key: key, data: data),
+                  let packet = decode(plain),
+                  packet.id == id else {
+                continue
+            }
+            return packet
+        }
+        return nil
+    }
+}

@@ -44,4 +44,16 @@ check(PointerStatus.text(name: "Mac", announced: false, heard: false) == "Mac ha
 check(PointerStatus.text(name: "Mac", announced: true, heard: false) == "Mac is on. Waiting for its screen size.", "a pointer record waits for the screen size")
 check(PointerStatus.text(name: "Mac", announced: false, heard: true).contains("opposite side of Mac"), "a hello is enough to cross")
 
+let owner = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+let other = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+var ownerKey = Data(count: 32)
+var otherKey = Data(count: 32)
+otherKey[0] = 1
+let move = PointerPacket(kind: .move, id: owner, x: 3, y: 4)
+let keys = [owner: ownerKey, other: otherKey]
+let forged = PointerPacket.seal(move, key: otherKey)
+let real = PointerPacket.seal(move, key: ownerKey)
+check(forged != nil && PointerPacket.openMatching(forged!, keys: keys) == nil, "a packet sealed with another device's key is dropped")
+check(real != nil && PointerPacket.openMatching(real!, keys: keys) == move, "a packet opens only with its own device key")
+
 print("shared pointer tests passed")
