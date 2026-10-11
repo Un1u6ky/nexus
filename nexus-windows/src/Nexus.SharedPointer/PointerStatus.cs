@@ -6,7 +6,7 @@ public static class PointerStatus
     {
         if (heard)
         {
-            return $"Move the pointer off the left or right edge. It appears on the opposite side of {name}. Come back through the far edge of that screen.";
+            return $"Move the pointer off the left or right edge. It appears on the opposite side of {name}. The far edge holds it there. Come back through the same edge.";
         }
 
         if (announced)

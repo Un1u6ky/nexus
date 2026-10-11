@@ -143,6 +143,7 @@ int nexus_pointer_step(
     int local_height,
     int remote_width,
     int remote_height,
+    int home_right,
     int *out_kind,
     int *out_remote,
     int *out_x,

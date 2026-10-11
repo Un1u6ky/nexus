@@ -19,13 +19,14 @@ public static class PointerEdge
         int localWidth,
         int localHeight,
         int remoteWidth,
-        int remoteHeight)
+        int remoteHeight,
+        bool homeRight = false)
     {
         int kind = 0;
         int remote = 0;
         int x = 0;
         int y = 0;
-        var status = PointerNative.Step(spot.Remote ? 1 : 0, spot.X, spot.Y, dx, dy, localWidth, localHeight, remoteWidth, remoteHeight, ref kind, ref remote, ref x, ref y);
+        var status = PointerNative.Step(spot.Remote ? 1 : 0, spot.X, spot.Y, dx, dy, localWidth, localHeight, remoteWidth, remoteHeight, homeRight ? 1 : 0, ref kind, ref remote, ref x, ref y);
         var landed = new PointerSpot(remote != 0, x, y);
         if (status != 0)
         {

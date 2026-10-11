@@ -38,6 +38,22 @@ public class PointerTests
     }
 
     [Fact]
+    public void TheFarEdgeHoldsThePointer()
+    {
+        var heldRight = PointerEdge.Step(new PointerSpot(true, 79, 10), 1, 0, 100, 50, 80, 40);
+        var right = Assert.IsType<PointerCross.Remote>(heldRight).Spot;
+        Assert.Equal(new PointerSpot(true, 79, 10), right);
+
+        var heldLeft = PointerEdge.Step(new PointerSpot(true, 0, 10), -1, 0, 100, 50, 80, 40, true);
+        var left = Assert.IsType<PointerCross.Remote>(heldLeft).Spot;
+        Assert.Equal(new PointerSpot(true, 0, 10), left);
+
+        var returned = PointerEdge.Step(new PointerSpot(true, 79, 10), 1, 0, 100, 50, 80, 40, true);
+        var home = Assert.IsType<PointerCross.Returned>(returned).Spot;
+        Assert.Equal(new PointerSpot(false, 0, 25), home);
+    }
+
+    [Fact]
     public void ThePointerStaysOnTheOtherScreenUntilItCrossesBack()
     {
         var held = PointerEdge.Step(new PointerSpot(true, 10, 10), 3, -100, 100, 50, 80, 40);

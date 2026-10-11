@@ -17,6 +17,7 @@ static class PointerNative
         int localHeight,
         int remoteWidth,
         int remoteHeight,
+        int homeRight,
         ref int outKind,
         ref int outRemote,
         ref int outX,

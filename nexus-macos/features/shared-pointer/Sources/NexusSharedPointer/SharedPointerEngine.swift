@@ -223,7 +223,7 @@ public final class SharedPointerEngine {
 
     private func drive(dx: Int, dy: Int, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
         guard let target, let neighbor = neighbors[target], trusted.contains(target) else { return }
-        let cross = PointerEdge.step(spot, dx: dx, dy: dy, localWidth: screen.width, localHeight: screen.height, remoteWidth: neighbor.width, remoteHeight: neighbor.height)
+        let cross = PointerEdge.step(spot, dx: dx, dy: dy, localWidth: screen.width, localHeight: screen.height, remoteWidth: neighbor.width, remoteHeight: neighbor.height, homeRight: exitedLeft)
         switch cross {
         case .local(let next):
             spot = next

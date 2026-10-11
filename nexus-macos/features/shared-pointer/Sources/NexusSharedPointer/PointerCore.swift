@@ -11,6 +11,7 @@ func nexus_pointer_step(
     _ localHeight: Int32,
     _ remoteWidth: Int32,
     _ remoteHeight: Int32,
+    _ homeRight: Int32,
     _ outKind: UnsafeMutablePointer<Int32>,
     _ outRemote: UnsafeMutablePointer<Int32>,
     _ outX: UnsafeMutablePointer<Int32>,
