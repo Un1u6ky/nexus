@@ -224,7 +224,7 @@ final class AppModel: ObservableObject {
         guard clipboardEnabled else { return }
         let targets = devices.filter { $0.trust == .trusted }
         guard !targets.isEmpty else { return }
-        guard !text.isEmpty, text.utf8.count <= 48 * 1024 else {
+        guard !text.isEmpty, text.utf8.count <= 200 * 1024 * 1024 else {
             statusMessage = "That text is too long to sync."
             return
         }

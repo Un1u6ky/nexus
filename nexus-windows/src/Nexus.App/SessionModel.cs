@@ -238,7 +238,7 @@ public sealed class SessionModel : IDisposable
             throw new InvalidOperationException("Nexus is not running.");
         }
 
-        if (string.IsNullOrEmpty(text) || Encoding.UTF8.GetByteCount(text) > 48 * 1024)
+        if (string.IsNullOrEmpty(text) || Encoding.UTF8.GetByteCount(text) > 200 * 1024 * 1024)
         {
             throw new InvalidOperationException("That text is too long to sync.");
         }

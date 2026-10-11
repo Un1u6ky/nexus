@@ -150,6 +150,7 @@ impl Inner {
             advertised: Arc::clone(&self.advertised),
             links: Arc::clone(&self.links),
             clipboard_images: Arc::new(Mutex::new(HashMap::new())),
+            clipboard_texts: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 }
@@ -623,7 +624,7 @@ impl NexusNode {
     }
 
     pub fn send_clipboard(&self, peer: Uuid, text: &str) -> Result<(), NexusError> {
-        if text.is_empty() || text.len() > 48 * 1024 {
+        if text.is_empty() || text.len() > session::MAX_CLIPBOARD_TEXT {
             return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
         }
         let tx = self
@@ -1135,6 +1136,27 @@ mod tests {
             .unwrap();
         let left = std::fs::read_dir(&server.inner.config.save_dir).map(|rd| rd.count()).unwrap_or(0);
         assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_long_clipboard_arrives_whole() {
+        let server = temp_node("clip-s", true);
+        server.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+        let port = server.start().unwrap();
+        let client = temp_node("clip-c", true);
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let text = "a".repeat(10 * 1024 * 1024);
+        client.send_clipboard(id, &text).unwrap();
+        let event = server
+            .wait_for(Duration::from_secs(30), |event| matches!(event, NexusEvent::ClipboardReceived { .. }))
+            .unwrap();
+        match event {
+            NexusEvent::ClipboardReceived { text: got, .. } => assert_eq!(got, text),
+            other => panic!("unexpected {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }

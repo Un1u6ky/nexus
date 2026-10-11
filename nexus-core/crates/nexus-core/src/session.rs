@@ -48,11 +48,17 @@ pub struct Shared {
     pub advertised: Arc<Mutex<Vec<Capability>>>,
     pub links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
     pub clipboard_images: Arc<Mutex<HashMap<Uuid, ClipboardImagePart>>>,
+    pub clipboard_texts: Arc<Mutex<HashMap<Uuid, ClipboardTextPart>>>,
 }
 
 pub(crate) struct ClipboardImagePart {
     total: u64,
     data: Vec<u8>,
+}
+
+pub(crate) struct ClipboardTextPart {
+    total: u64,
+    data: String,
 }
 
 pub enum Command {
@@ -334,7 +340,7 @@ async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer
             }
         }
         Command::SendClipboard { text, ack } => {
-            let result = push_clipboard(link, peer, &text).await;
+            let result = push_clipboard(link, shared, peer, &text).await;
             let broken = result.as_ref().err().is_some_and(link_closed);
             let _ = ack.send(result);
             broken
@@ -429,14 +435,101 @@ fn link_closed(err: &NexusError) -> bool {
     matches!(err, NexusError::Io(message) if message.contains("connection closed"))
 }
 
-async fn push_clipboard(link: &mut TlsLink, peer: &VerifiedPeer, text: &str) -> Result<(), NexusError> {
-    if text.is_empty() || text.len() > 48 * 1024 {
-        return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
-    }
+async fn push_clipboard(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, text: &str) -> Result<(), NexusError> {
     if !peer.info.common.iter().any(|item| item == "clipboard") {
         return Err(NexusError::InvalidArgument("clipboard is not in the common set".into()));
     }
-    send_msg(link, ProtocolMessage::ClipboardText(ClipboardTextBody { text: text.to_string() })).await
+    if text.is_empty() || text.len() > MAX_CLIPBOARD_TEXT {
+        return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
+    }
+    drain_session(link, shared, peer).await?;
+    let mut offset = 0usize;
+    while offset < text.len() {
+        let mut burst = Vec::new();
+        let next = take_text_burst(&mut burst, text, offset, TEXT_BURST)?;
+        if next == offset {
+            return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
+        }
+        link.write_raw(&burst).await.map_err(|e| NexusError::Io(e.to_string()))?;
+        offset = next;
+        if offset < text.len() {
+            drain_session(link, shared, peer).await?;
+        }
+    }
+    Ok(())
+}
+
+pub const MAX_CLIPBOARD_TEXT: usize = 200 * 1024 * 1024;
+const TEXT_BURST: usize = 1024 * 1024;
+
+#[cfg(test)]
+fn clipboard_frames(text: &str) -> Result<Vec<Vec<u8>>, NexusError> {
+    if text.is_empty() || text.len() > MAX_CLIPBOARD_TEXT {
+        return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
+    }
+    let mut frames = Vec::new();
+    let mut offset = 0usize;
+    while offset < text.len() {
+        let (end, frame) = next_text_frame(text, offset)?;
+        frames.push(frame);
+        offset = end;
+    }
+    Ok(frames)
+}
+
+fn take_text_burst(out: &mut Vec<u8>, text: &str, offset: usize, limit: usize) -> Result<usize, NexusError> {
+    let mut next = offset;
+    while next < text.len() && out.len() < limit {
+        let (end, frame) = next_text_frame(text, next)?;
+        if !out.is_empty() && out.len() + frame.len() > limit {
+            break;
+        }
+        out.extend_from_slice(&frame);
+        next = end;
+    }
+    Ok(next)
+}
+
+fn next_text_frame(text: &str, offset: usize) -> Result<(usize, Vec<u8>), NexusError> {
+    let total = text.len() as u64;
+    let room = (nexus_protocol::MAX_CONTROL as usize).saturating_sub(128).max(1);
+    let mut end = floor_char(text, (offset + room).min(text.len()));
+    if end <= offset {
+        end = offset + text[offset..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(0);
+    }
+    loop {
+        let whole = offset == 0 && end == text.len();
+        let frame = encode_message(&ProtocolMessage::ClipboardText(ClipboardTextBody {
+            text: text[offset..end].to_string(),
+            offset: if whole { None } else { Some(offset as u64) },
+            total: if whole { None } else { Some(total) },
+        }));
+        match frame {
+            Ok(frame) => return Ok((end, frame)),
+            Err(nexus_protocol::ProtocolError::TooLarge) => {
+                let span = end - offset;
+                if span <= 1 {
+                    return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
+                }
+                let next = floor_char(text, offset + span / 2);
+                if next <= offset {
+                    return Err(NexusError::InvalidArgument("clipboard text is empty or too long".into()));
+                }
+                end = next;
+            }
+            Err(err) => return Err(NexusError::Protocol(err.to_string())),
+        }
+    }
+}
+
+fn floor_char(text: &str, mut index: usize) -> usize {
+    if index > text.len() {
+        index = text.len();
+    }
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
 }
 
 pub const MAX_CLIPBOARD_IMAGE: usize = 200 * 1024 * 1024;
@@ -469,6 +562,39 @@ async fn drain_session(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer)
             None => return Ok(()),
         }
     }
+}
+
+fn absorb_clipboard_text(parts: &mut HashMap<Uuid, ClipboardTextPart>, device: Uuid, body: ClipboardTextBody) -> Option<String> {
+    let (Some(offset), Some(total)) = (body.offset, body.total) else {
+        parts.remove(&device);
+        if body.offset.is_some() || body.total.is_some() || body.text.is_empty() {
+            return None;
+        }
+        return Some(body.text);
+    };
+    if total == 0 || total > MAX_CLIPBOARD_TEXT as u64 || body.text.is_empty() {
+        parts.remove(&device);
+        return None;
+    }
+    if offset == 0 {
+        parts.insert(device, ClipboardTextPart { total, data: String::new() });
+    }
+    let Some(part) = parts.get_mut(&device) else {
+        return None;
+    };
+    if part.total != total || offset != part.data.len() as u64 {
+        parts.remove(&device);
+        return None;
+    }
+    if part.data.len() as u64 + body.text.len() as u64 > part.total {
+        parts.remove(&device);
+        return None;
+    }
+    part.data.push_str(&body.text);
+    if part.data.len() as u64 == part.total {
+        return parts.remove(&device).map(|part| part.data);
+    }
+    None
 }
 
 fn absorb_clipboard_image(parts: &mut HashMap<Uuid, ClipboardImagePart>, chunk: ClipboardImageChunk) -> Option<Vec<u8>> {
@@ -808,11 +934,15 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
     match message {
         ProtocolMessage::Ping(body) => send_msg(link, ProtocolMessage::Pong(body)).await,
         ProtocolMessage::ClipboardText(body) => {
-            if peer.info.common.iter().any(|item| item == "clipboard") && !body.text.is_empty() {
-                (shared.emit)(NexusEvent::ClipboardReceived {
-                    device_id: peer.info.device_id,
-                    text: body.text,
-                });
+            if peer.info.common.iter().any(|item| item == "clipboard") {
+                let mut parts = shared.clipboard_texts.lock().expect("clipboard text");
+                if let Some(text) = absorb_clipboard_text(&mut parts, peer.info.device_id, body) {
+                    drop(parts);
+                    (shared.emit)(NexusEvent::ClipboardReceived {
+                        device_id: peer.info.device_id,
+                        text,
+                    });
+                }
             }
             Ok(())
         }
@@ -1482,6 +1612,35 @@ mod tests {
         }
         assert!(frames > 1);
         assert_eq!(got, bytes);
+    }
+
+    #[test]
+    fn clipboard_text_longer_than_one_frame_is_reassembled() {
+        use nexus_protocol::{decode_message, try_decode, ProtocolMessage};
+        use std::collections::HashMap;
+        use uuid::Uuid;
+
+        let short = super::clipboard_frames("hello").unwrap();
+        assert_eq!(short.len(), 1);
+
+        let mut mixed = "a".repeat(32 * 1024 - 1);
+        mixed.push('é');
+        mixed.push_str(&"\"".repeat(40 * 1024));
+        let frames = super::clipboard_frames(&mixed).unwrap();
+        assert!(frames.len() > 1);
+        let mut parts = HashMap::new();
+        let device = Uuid::new_v4();
+        let mut assembled = None;
+        for frame in frames {
+            let (decoded, len) = try_decode(&frame).unwrap().unwrap();
+            assert_eq!(len, frame.len());
+            let ProtocolMessage::ClipboardText(body) = decode_message(&decoded).unwrap() else {
+                panic!("clipboard text");
+            };
+            assembled = super::absorb_clipboard_text(&mut parts, device, body);
+        }
+        assert_eq!(assembled.as_deref(), Some(mixed.as_str()));
+        assert!(parts.is_empty());
     }
 
     #[test]

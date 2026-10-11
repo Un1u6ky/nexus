@@ -145,6 +145,12 @@ impl FileChunk {
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardTextBody {
     pub text: String,
+    /// Byte offset of this piece. Absent when the whole copy fits in one frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
+    /// Byte length of the whole copy. Absent when the whole copy fits in one frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 /// One piece of a PNG. The header is 32 bytes: id, offset, total. The rest is PNG bytes.
