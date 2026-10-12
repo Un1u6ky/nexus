@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct RootView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -33,26 +34,32 @@ struct RootView: View {
                     }
             }
 
-            Color.black.opacity(model.menuOpen ? 0.35 : 0)
-                .ignoresSafeArea()
-                .allowsHitTesting(model.menuOpen)
-                .onTapGesture { model.menuOpen = false }
-
-            MenuDrawer(area: model.area) { area in
-                model.selectArea(area)
-                model.menuOpen = false
+        }
+        .overlay {
+            GeometryReader { geo in
+                let menuWidth = geo.size.width * 0.55
+                ZStack(alignment: .leading) {
+                    Color.black.opacity(model.menuOpen ? 0.35 : 0)
+                        .onTapGesture { model.menuOpen = false }
+                    MenuDrawer(area: model.area) { area in
+                        model.selectArea(area)
+                        model.menuOpen = false
+                    }
+                    .frame(width: menuWidth, height: geo.size.height, alignment: .top)
+                    .background(Color(.systemBackground))
+                    .offset(x: model.menuOpen ? 0 : -menuWidth)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
-            .frame(width: 300, alignment: .leading)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .background(Color(.systemBackground))
-            .scaleEffect(model.menuOpen ? 1 : 0.92, anchor: .topLeading)
-            .frame(width: model.menuOpen ? 300 : 0, alignment: .leading)
-            .clipped()
+            .ignoresSafeArea()
             .allowsHitTesting(model.menuOpen)
             .accessibilityHidden(!model.menuOpen)
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.menuOpen)
         .task { model.start() }
+        .onChange(of: scenePhase) { _, phase in
+            model.setActive(phase == .active)
+        }
         .sheet(isPresented: $model.settingsOpen) {
             SettingsView(model: model)
         }

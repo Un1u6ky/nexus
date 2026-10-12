@@ -62,6 +62,7 @@ final class AppModel: ObservableObject {
     private var bridge: LanBridge?
     private var browser: LanBrowser?
     private var pollTimer: Timer?
+    private var active = true
     private var fileNames: [UUID: String] = [:]
     private var pendingFileNames: [String] = []
     private var peerNames: [UUID: String] = [:]
@@ -141,14 +142,36 @@ final class AppModel: ObservableObject {
             browser.start()
             self.browser = browser
             refresh()
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    self?.refresh()
-                }
-            }
+            beginPolling()
         } catch {
             startupError = (error as? NexusError)?.userMessage ?? "Nexus could not start."
         }
+    }
+
+    /// Swiping home suspends the process. Leave the radio and the one-second poll
+    /// quiet until the screen is back, or the resume replays them onto the interface.
+    func setActive(_ active: Bool) {
+        guard started, self.active != active else { return }
+        self.active = active
+        if active {
+            radio?.resume()
+            beginPolling()
+            refresh()
+        } else {
+            pollTimer?.invalidate()
+            pollTimer = nil
+            radio?.pause()
+        }
+    }
+
+    private func beginPolling() {
+        pollTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refresh()
+            }
+        }
+        pollTimer = timer
     }
 
     func selectArea(_ area: AppArea) {

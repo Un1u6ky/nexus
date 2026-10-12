@@ -17,6 +17,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     var onNearby: ((NearbyAdvertisement) -> Void)?
 
+    private let queue = DispatchQueue(label: "nexus.bluetooth")
     private var central: CBCentralManager?
     private var peripheralManager: CBPeripheralManager?
     private var deviceId = UUID()
@@ -24,29 +25,59 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var listenPort: UInt16 = 0
     private var seen: [UUID: CBPeripheral] = [:]
     private var advertisedFallback = false
+    private var scanning = false
 
     func start(id: UUID, name: String, listenPort: UInt16) {
         deviceId = id
         deviceName = name
         self.listenPort = listenPort
-        central = CBCentralManager(delegate: self, queue: .main)
-        peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
+        scanning = true
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.central = CBCentralManager(delegate: self, queue: self.queue)
+            self.peripheralManager = CBPeripheralManager(delegate: self, queue: self.queue)
+        }
+    }
+
+    /// Backgrounding used to resume into every nearby radio packet on the main thread.
+    func pause() {
+        queue.async { [weak self] in
+            self?.scanning = false
+            self?.central?.stopScan()
+        }
+    }
+
+    func resume() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.scanning = true
+            guard let central = self.central, central.state == .poweredOn else { return }
+            self.scan(central)
+        }
     }
 
     func rename(_ name: String) {
-        deviceName = name
-        publish()
+        queue.async { [weak self] in
+            self?.deviceName = name
+            self?.publish()
+        }
     }
 
     func updateListenPort(_ port: UInt16) {
         guard port != 0 else { return }
-        listenPort = port
-        publish()
+        queue.async { [weak self] in
+            self?.listenPort = port
+            self?.publish()
+        }
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        guard central.state == .poweredOn else { return }
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        guard central.state == .poweredOn, scanning else { return }
+        scan(central)
+    }
+
+    private func scan(_ central: CBCentralManager) {
+        central.scanForPeripherals(withServices: [Self.service], options: nil)
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {

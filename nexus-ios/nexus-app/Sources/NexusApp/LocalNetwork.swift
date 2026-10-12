@@ -111,6 +111,9 @@ private final class LanLink {
     }
 }
 
+/// DNS-SD callbacks stay off the main thread. A resume otherwise replays every peer there.
+private let bonjourQueue = DispatchQueue(label: "nexus.bonjour")
+
 /// System Bonjour. The core's own multicast socket does not receive announcements on iOS.
 final class LanBrowser {
     var onPeer: ((UUID, String, String, String, String, UInt16) -> Void)?
@@ -120,13 +123,19 @@ final class LanBrowser {
     private var browseSource: DispatchSourceRead?
     private var names: [String: BonjourName] = [:]
     private var queries: [String: PeerResolve] = [:]
-    private var timer: Timer?
+    private var timer: DispatchSourceTimer?
 
     init(selfId: UUID) {
         self.selfId = selfId
     }
 
     func start() {
+        bonjourQueue.async { [weak self] in
+            self?.startOnQueue()
+        }
+    }
+
+    private func startOnQueue() {
         guard browseService == nil else { return }
         var service: DNSServiceRef?
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -145,9 +154,13 @@ final class LanBrowser {
         guard error == kDNSServiceErr_NoError, let service else { return }
         browseService = service
         browseSource = watch(service)
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        let timer = DispatchSource.makeTimerSource(queue: bonjourQueue)
+        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.setEventHandler { [weak self] in
             self?.refresh()
         }
+        timer.resume()
+        self.timer = timer
     }
 
     private func note(added: Bool, interfaceIndex: UInt32, name: String, type: String, domain: String) {
@@ -177,7 +190,7 @@ final class LanBrowser {
 
     private func finish(_ query: PeerResolve) {
         queries[query.key] = nil
-        DispatchQueue.main.async {
+        bonjourQueue.async {
             query.close()
         }
         guard query.port != 0, !query.hosts.isEmpty, let id = UUID(uuidString: query.deviceId), id != selfId else { return }
@@ -187,7 +200,7 @@ final class LanBrowser {
     private func watch(_ service: DNSServiceRef) -> DispatchSourceRead? {
         let fd = DNSServiceRefSockFD(service)
         guard fd >= 0 else { return nil }
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: bonjourQueue)
         source.setEventHandler {
             DNSServiceProcessResult(service)
         }
@@ -297,7 +310,7 @@ private final class PeerResolve {
     private func watch(_ service: DNSServiceRef) -> DispatchSourceRead? {
         let fd = DNSServiceRefSockFD(service)
         guard fd >= 0 else { return nil }
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: bonjourQueue)
         source.setEventHandler {
             DNSServiceProcessResult(service)
         }
