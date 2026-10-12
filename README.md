@@ -8,7 +8,7 @@ nexus/
 ├── nexus-cli       # Rust
 ├── nexus-macos     # SwiftUI
 ├── nexus-windows   # C#/WinUI
-├── nexus-ios       # SwiftUI app. File transfer and clipboard. Core is linked
+├── nexus-ios       # SwiftUI app
 ├── nexus-android   # Kotlin screen stub
 └── nexus-linux     # C++/Qt placeholder
 ```

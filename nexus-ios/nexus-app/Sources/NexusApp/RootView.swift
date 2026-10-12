@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -114,6 +115,7 @@ private struct MenuDrawer: View {
 
 private struct FileTransferView: View {
     @ObservedObject var model: AppModel
+    @State private var photoItems: [PhotosPickerItem] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -218,8 +220,31 @@ private struct FileTransferView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if device.canSendFiles {
-                Button("Send files") { model.importing = true }
-                    .buttonStyle(.borderedProminent)
+                HStack(spacing: 8) {
+                    Button("Send files") { model.importing = true }
+                        .buttonStyle(.borderedProminent)
+                    PhotosPicker(
+                        selection: $photoItems,
+                        matching: .any(of: [.images, .videos]),
+                        preferredItemEncoding: .current
+                    ) {
+                        Text("Photos")
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .onChange(of: photoItems) { _, items in
+                    guard !items.isEmpty else { return }
+                    let chosen = items
+                    photoItems = []
+                    Task {
+                        let urls = await LibraryExport.files(from: chosen)
+                        if urls.isEmpty {
+                            model.statusMessage = "Those photos could not be opened."
+                        } else {
+                            model.send(urls: urls)
+                        }
+                    }
+                }
             }
             if let status = model.statusMessage {
                 Text(status)
@@ -242,6 +267,62 @@ private struct FileTransferView: View {
             .padding(.bottom, 12)
         }
         .frame(maxHeight: model.visibleTransfers.isEmpty ? 0 : 240)
+    }
+}
+
+/// Copies a photo or video out of the system picker. The picker file disappears
+/// when loading returns, so the bytes have to land in our own temporary folder first.
+private enum LibraryExport {
+    static func files(from items: [PhotosPickerItem]) async -> [URL] {
+        var urls: [URL] = []
+        for item in items {
+            let movie = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+            if movie, let file = try? await item.loadTransferable(type: LibraryMovie.self) {
+                urls.append(file.url)
+            } else if let file = try? await item.loadTransferable(type: LibraryImage.self) {
+                urls.append(file.url)
+            }
+        }
+        return urls
+    }
+
+    fileprivate static func keep(_ source: URL) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-photos", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let ext = source.pathExtension
+        let stem = source.deletingPathExtension().lastPathComponent
+        let base = stem.isEmpty ? "Photo" : stem
+        var destination = directory.appendingPathComponent(ext.isEmpty ? base : "\(base).\(ext)")
+        if FileManager.default.fileExists(atPath: destination.path) {
+            let suffix = String(UUID().uuidString.prefix(4))
+            destination = directory.appendingPathComponent(ext.isEmpty ? "\(base)-\(suffix)" : "\(base)-\(suffix).\(ext)")
+        }
+        try FileManager.default.copyItem(at: source, to: destination)
+        return destination
+    }
+}
+
+private struct LibraryImage: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .image) { file in
+            SentTransferredFile(file.url)
+        } importing: { received in
+            Self(url: try LibraryExport.keep(received.file))
+        }
+    }
+}
+
+private struct LibraryMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { file in
+            SentTransferredFile(file.url)
+        } importing: { received in
+            Self(url: try LibraryExport.keep(received.file))
+        }
     }
 }
 
