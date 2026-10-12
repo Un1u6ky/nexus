@@ -480,6 +480,8 @@ public sealed class DesktopHost : IDisposable
                     break;
                 }
 
+                code = MacKeys.SwapCommandAndControl(code);
+                modifiers = MacKeys.SwapCommandAndControl(modifiers);
                 if (MacKeys.TryMacToVirtualKey(code, out var virtualKey))
                 {
                     capture.ExpectChange();

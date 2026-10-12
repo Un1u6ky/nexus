@@ -20,6 +20,22 @@ public class MacKeyTests
     }
 
     [Fact]
+    public void CommandAndControlTradePlaces()
+    {
+        Assert.Equal(0x3B, MacKeys.SwapCommandAndControl(0x37));
+        Assert.Equal(0x37, MacKeys.SwapCommandAndControl(0x3B));
+        Assert.Equal(0x3E, MacKeys.SwapCommandAndControl(0x36));
+        Assert.Equal(0x36, MacKeys.SwapCommandAndControl(0x3E));
+        Assert.Equal(0x08, MacKeys.SwapCommandAndControl(0x08));
+        Assert.Equal(0x37, MacKeys.SwapCommandAndControl(MacKeys.SwapCommandAndControl(0x37)));
+        Assert.Equal(MacKeys.Command, MacKeys.SwapCommandAndControl(MacKeys.Control));
+        Assert.Equal(MacKeys.Control, MacKeys.SwapCommandAndControl(MacKeys.Command));
+        Assert.Equal(
+            (byte)(MacKeys.Shift | MacKeys.Control | MacKeys.Caps),
+            MacKeys.SwapCommandAndControl((byte)(MacKeys.Shift | MacKeys.Command | MacKeys.Caps)));
+    }
+
+    [Fact]
     public void LanguageSwitchIsWinSpaceOrAltShift()
     {
         Assert.True(MacKeys.IsLanguageSwitch(0x20, MacKeys.Command));

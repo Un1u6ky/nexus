@@ -409,7 +409,10 @@ public static class DesktopWindow
             return;
         }
 
-        viewer.Key(mac, down, down ? modifiers : CurrentModifiers());
+        viewer.Key(
+            MacKeys.SwapCommandAndControl(mac),
+            down,
+            MacKeys.SwapCommandAndControl(down ? modifiers : CurrentModifiers()));
     }
 
     static void ReleaseGesture(DesktopViewer viewer, byte modifiers)
@@ -421,7 +424,7 @@ public static class DesktopWindow
 
         if ((modifiers & MacKeys.Control) != 0)
         {
-            viewer.Key(0x3B, false);
+            viewer.Key(MacKeys.SwapCommandAndControl(0x3B), false);
         }
 
         if ((modifiers & MacKeys.Option) != 0)
@@ -431,7 +434,7 @@ public static class DesktopWindow
 
         if ((modifiers & MacKeys.Command) != 0)
         {
-            viewer.Key(0x37, false);
+            viewer.Key(MacKeys.SwapCommandAndControl(0x37), false);
         }
     }
 

@@ -54,6 +54,37 @@ public static class MacKeys
 
     public static bool TryVirtualKeyToMac(ushort virtualKey, out ushort mac) => VkToMac.TryGetValue(virtualKey, out mac);
 
+    // Copy is Command on a Mac and Control on Windows. The wire codes stay Mac
+    // keycodes, so Windows swaps these once on the way out and once on the way
+    // in. A Mac then sees Control as Command, and two Windows machines swap
+    // twice and keep Control.
+    public static ushort SwapCommandAndControl(ushort mac) => mac switch
+    {
+        0x37 => 0x3B,
+        0x36 => 0x3E,
+        0x3B => 0x37,
+        0x3E => 0x36,
+        _ => mac,
+    };
+
+    public static byte SwapCommandAndControl(byte modifiers)
+    {
+        var control = (modifiers & Control) != 0;
+        var command = (modifiers & Command) != 0;
+        var swapped = (byte)(modifiers & ~(Control | Command));
+        if (control)
+        {
+            swapped |= Command;
+        }
+
+        if (command)
+        {
+            swapped |= Control;
+        }
+
+        return swapped;
+    }
+
     public static bool IsLanguageSwitch(ushort virtualKey, byte modifiers)
     {
         var relevant = (byte)(modifiers & 0x0F);
