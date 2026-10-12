@@ -99,6 +99,8 @@ NexusResult nexus_set_listen_port(NexusCore *core, uint16_t port);
 NexusResult nexus_core_start(NexusCore *core, uint16_t *out_port);
 NexusResult nexus_core_stop(NexusCore *core);
 uint16_t nexus_core_listening_port(const NexusCore *core);
+/* Advertise this TCP port. The process keeps accepting on its own port. */
+NexusResult nexus_set_service_port(NexusCore *core, uint16_t port);
 void nexus_set_event_callback(NexusCore *core, NexusEventCallback callback, void *user_data);
 void nexus_string_free(char *value);
 void nexus_string_list_free(NexusStringList list);

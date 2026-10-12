@@ -299,6 +299,18 @@ impl NexusNode {
         self.inner.port.load(Ordering::Relaxed)
     }
 
+    /// Advertise `port` while this process keeps accepting on `listening_port`.
+    pub fn set_service_port(&self, port: u16) -> Result<(), NexusError> {
+        if port == 0 {
+            return Err(NexusError::InvalidArgument("bad service port".into()));
+        }
+        let mut discovery = self.inner.discovery.lock().expect("discovery");
+        let Some(discovery) = discovery.as_mut() else {
+            return Ok(());
+        };
+        discovery.set_service_port(port).map_err(|e| NexusError::Io(e.to_string()))
+    }
+
     pub fn relay_port(&self) -> u16 {
         self.inner.local_relay_port.load(Ordering::Relaxed)
     }

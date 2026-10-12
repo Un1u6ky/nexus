@@ -341,6 +341,18 @@ pub unsafe extern "C" fn nexus_core_listening_port(core: *const NexusCore) -> u1
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nexus_set_service_port(core: *mut NexusCore, port: u16) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    match std::panic::catch_unwind(|| (*core).node.set_service_port(port)) {
+        Ok(Ok(())) => ok(),
+        Ok(Err(err)) => fail(err),
+        Err(_) => fail(NexusError::Io("panic".into())),
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nexus_set_event_callback(core: *mut NexusCore, callback: NexusEventCallback, user_data: *mut c_void) {
     if core.is_null() {
         return;

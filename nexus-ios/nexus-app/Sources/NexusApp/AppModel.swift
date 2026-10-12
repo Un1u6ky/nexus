@@ -64,6 +64,8 @@ final class AppModel: ObservableObject {
     private var client: NexusClient?
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var radio: BluetoothNearby?
+    private var bridge: LanBridge?
+    private var browser: LanBrowser?
     private var relayReady = false
     private var pollTimer: Timer?
     private var fileNames: [UUID: String] = [:]
@@ -124,6 +126,27 @@ final class AppModel: ObservableObject {
             }
             radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort, relayPort: client.relayPort)
             self.radio = radio
+            let bridge = LanBridge(localPort: client.listeningPort)
+            bridge.onReady = { [weak self] port in
+                try? self?.client?.setServicePort(port)
+                self?.radio?.updateListenPort(port)
+            }
+            bridge.start()
+            self.bridge = bridge
+            let browser = LanBrowser(selfId: identity.id)
+            browser.onPeer = { [weak self] id, name, platform, fingerprint, hosts, listen, relay in
+                try? self?.client?.noteNearbyAt(
+                    id: id,
+                    name: name,
+                    platform: platform,
+                    fingerprint: fingerprint,
+                    hosts: hosts,
+                    listenPort: listen,
+                    relayPort: relay
+                )
+            }
+            browser.start()
+            self.browser = browser
             refresh()
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in

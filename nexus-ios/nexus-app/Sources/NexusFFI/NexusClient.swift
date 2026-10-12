@@ -144,6 +144,12 @@ public final class NexusClient: @unchecked Sendable {
         nexus_core_listening_port(core)
     }
 
+    /// Tell the LAN this port. The core keeps accepting on `listeningPort`.
+    public func setServicePort(_ port: UInt16) throws {
+        guard let core else { throw NexusError.io("Nexus is not running.") }
+        try check(nexus_set_service_port(core, port))
+    }
+
     public func stop() {
         guard let core else { return }
         var result = nexus_core_stop(core)

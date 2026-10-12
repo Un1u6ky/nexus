@@ -11,6 +11,7 @@
 		BB0000000000000000000102 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000202 /* RootView.swift */; };
 		BB0000000000000000000103 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000203 /* AppModel.swift */; };
 		BB0000000000000000000104 /* BluetoothNearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000204 /* BluetoothNearby.swift */; };
+		BB0000000000000000000116 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000216 /* LocalNetwork.swift */; };
 		BB0000000000000000000105 /* NexusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000205 /* NexusClient.swift */; };
 		BB0000000000000000000106 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000206 /* Models.swift */; };
 		BB0000000000000000000107 /* Prompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000207 /* Prompts.swift */; };
@@ -30,6 +31,7 @@
 		BB0000000000000000000202 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		BB0000000000000000000203 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		BB0000000000000000000204 /* BluetoothNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothNearby.swift; sourceTree = "<group>"; };
+		BB0000000000000000000216 /* LocalNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
 		BB0000000000000000000205 /* NexusClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusClient.swift; sourceTree = "<group>"; };
 		BB0000000000000000000206 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		BB0000000000000000000207 /* Prompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prompts.swift; sourceTree = "<group>"; };
@@ -91,6 +93,7 @@
 				BB0000000000000000000202 /* RootView.swift */,
 				BB0000000000000000000203 /* AppModel.swift */,
 				BB0000000000000000000204 /* BluetoothNearby.swift */,
+				BB0000000000000000000216 /* LocalNetwork.swift */,
 			);
 			path = NexusApp;
 			sourceTree = "<group>";
@@ -310,6 +313,7 @@
 				BB0000000000000000000102 /* RootView.swift in Sources */,
 				BB0000000000000000000103 /* AppModel.swift in Sources */,
 				BB0000000000000000000104 /* BluetoothNearby.swift in Sources */,
+				BB0000000000000000000116 /* LocalNetwork.swift in Sources */,
 				BB0000000000000000000105 /* NexusClient.swift in Sources */,
 				BB0000000000000000000106 /* Models.swift in Sources */,
 				BB0000000000000000000107 /* Prompts.swift in Sources */,

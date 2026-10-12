@@ -105,15 +105,39 @@ impl LocalNetworkDiscovery {
         self.refresh_advertisement()
     }
 
-    /// Publish one reachable LAN address, and replace it when Wi-Fi comes up
-    /// or the address changes. Publishing every interface (cellular, bridges,
-    /// link-local IPv6) makes the other side try an address with no route.
+    /// Keep accepting on the bound port, but tell the network a different one.
+    /// iOS accepts LAN peers on a system listener and forwards them locally.
+    pub fn set_service_port(&mut self, port: u16) -> Result<(), DiscoveryError> {
+        let changed = match &mut self.ad {
+            Some(ad) if ad.port != port => {
+                ad.port = port;
+                ad.host.clear();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.refresh_advertisement()
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Publish every Wi-Fi and Ethernet address. Each one is announced only
+    /// on the interface that owns it, so a computer with both is visible on
+    /// both. The default route alone hides the machine from the other LAN.
+    /// Cellular, tunnels, bridges and link-local addresses stay out: the
+    /// other computer has no route to them.
     fn refresh_advertisement(&mut self) -> Result<(), DiscoveryError> {
         let Some(ad) = &self.ad else {
             return Ok(());
         };
-        let host = local_ipv4();
-        if !usable_lan_text(&host) || host == ad.host {
+        let hosts = lan_ipv4s();
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        let host = hosts.join(",");
+        if host == ad.host {
             return Ok(());
         }
         let instance = ad.instance.clone();
@@ -219,11 +243,11 @@ fn peer_from_info(info: &mdns_sd::ServiceInfo) -> Option<DiscoveredPeer> {
 /// cellular, a bridge, or IPv6 and then reporting that last failure is what
 /// surfaces as "No route to host (os error 65)".
 pub fn rank_addresses(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
-    let mine = local_ipv4().parse::<Ipv4Addr>().ok().filter(|ip| usable_lan(*ip));
-    rank_with(addresses, mine)
+    let mine: Vec<Ipv4Addr> = lan_ipv4s().iter().filter_map(|host| host.parse().ok()).collect();
+    rank_with(addresses, &mine)
 }
 
-fn rank_with(addresses: impl IntoIterator<Item = IpAddr>, mine: Option<Ipv4Addr>) -> Vec<String> {
+fn rank_with(addresses: impl IntoIterator<Item = IpAddr>, mine: &[Ipv4Addr]) -> Vec<String> {
     let mut ips: Vec<IpAddr> = addresses.into_iter().filter(|ip| !ip.is_unspecified()).collect();
     ips.sort_by_key(|ip| address_rank(*ip, mine));
     ips.dedup();
@@ -233,24 +257,28 @@ fn rank_with(addresses: impl IntoIterator<Item = IpAddr>, mine: Option<Ipv4Addr>
     } else if ips.iter().any(|ip| !ip.is_loopback()) {
         ips.retain(|ip| !ip.is_loopback());
     }
-    let same = ips.iter().any(|ip| matches!(ip, IpAddr::V4(v4) if mine.is_some_and(|local| same_subnet(*v4, local))));
+    let same = ips.iter().any(|ip| matches!(ip, IpAddr::V4(v4) if on_subnet(*v4, mine)));
     if same {
-        ips.retain(|ip| matches!(ip, IpAddr::V4(v4) if mine.is_some_and(|local| same_subnet(*v4, local))));
+        ips.retain(|ip| matches!(ip, IpAddr::V4(v4) if on_subnet(*v4, mine)));
     }
     ips.into_iter().map(|ip| ip.to_string()).collect()
 }
 
-fn address_rank(ip: IpAddr, mine: Option<Ipv4Addr>) -> u8 {
+fn address_rank(ip: IpAddr, mine: &[Ipv4Addr]) -> u8 {
     match ip {
         IpAddr::V4(v4) if v4.is_loopback() => 90,
         IpAddr::V4(v4) if v4.is_link_local() => 70,
-        IpAddr::V4(v4) if mine.is_some_and(|local| same_subnet(v4, local)) => 0,
+        IpAddr::V4(v4) if on_subnet(v4, mine) => 0,
         IpAddr::V4(v4) if v4.is_private() => 15,
         IpAddr::V4(_) => 30,
         IpAddr::V6(v6) if v6.is_loopback() => 95,
         IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80 => 80,
         IpAddr::V6(_) => 40,
     }
+}
+
+fn on_subnet(addr: Ipv4Addr, locals: &[Ipv4Addr]) -> bool {
+    locals.iter().any(|local| same_subnet(addr, *local))
 }
 
 fn same_subnet(left: Ipv4Addr, right: Ipv4Addr) -> bool {
@@ -315,10 +343,6 @@ fn usable_lan(addr: Ipv4Addr) -> bool {
     addr.is_private() && !addr.is_loopback() && !addr.is_link_local() && !addr.is_unspecified()
 }
 
-fn usable_lan_text(host: &str) -> bool {
-    host.parse::<Ipv4Addr>().ok().is_some_and(usable_lan)
-}
-
 fn lan_interface(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     if name == "lo" || (name.starts_with("lo") && name.chars().nth(2).is_some_and(|c| c.is_ascii_digit())) {
@@ -328,7 +352,27 @@ fn lan_interface(name: &str) -> bool {
         return false;
     }
     const SKIP: &[&str] = &["awdl", "llw", "utun", "ipsec", "pdp_ip", "bridge", "gif", "stf", "vmnet", "anpi", "pktap"];
-    !SKIP.iter().any(|prefix| name.starts_with(prefix))
+    if SKIP.iter().any(|prefix| name.starts_with(prefix)) {
+        return false;
+    }
+    const TUNNEL: &[&str] = &[
+        "tun",
+        "tap",
+        "vpn",
+        "tailscale",
+        "wintun",
+        "zerotier",
+        "wireguard",
+        "nordlynx",
+        "hamachi",
+        "vethernet",
+        "hyper-v",
+        "wsl",
+        "docker",
+        "vbox",
+        "vmware",
+    ];
+    !TUNNEL.iter().any(|needle| name.contains(needle))
 }
 
 /// Merges observations by device id. A later LAN observation replaces a BLE-only one.
@@ -392,10 +436,22 @@ mod tests {
         let lan: IpAddr = "192.168.2.52".parse().unwrap();
         let other: IpAddr = "10.1.1.1".parse().unwrap();
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
-        assert!(address_rank(lan, Some(mine)) < address_rank(other, Some(mine)));
-        assert!(address_rank(other, Some(mine)) < address_rank(v6, Some(mine)));
-        let ranked = rank_with([v6, other, lan, "127.0.0.1".parse().unwrap()], Some(mine));
+        let locals = [mine];
+        assert!(address_rank(lan, &locals) < address_rank(other, &locals));
+        assert!(address_rank(other, &locals) < address_rank(v6, &locals));
+        let ranked = rank_with([v6, other, lan, "127.0.0.1".parse().unwrap()], &locals);
         assert_eq!(ranked, vec!["192.168.2.52".to_string()]);
+    }
+
+    #[test]
+    fn either_local_subnet_is_kept() {
+        let mine = ["192.168.2.38".parse().unwrap(), "192.168.1.171".parse().unwrap()];
+        let wifi: IpAddr = "192.168.1.20".parse().unwrap();
+        let ethernet: IpAddr = "192.168.2.20".parse().unwrap();
+        let vpn: IpAddr = "10.0.85.2".parse().unwrap();
+        let mut ranked = rank_with([vpn, ethernet, wifi], &mine);
+        ranked.sort();
+        assert_eq!(ranked, vec!["192.168.1.20".to_string(), "192.168.2.20".to_string()]);
     }
 
     #[test]
@@ -403,14 +459,14 @@ mod tests {
         let mine = "192.168.2.36".parse().unwrap();
         let other: IpAddr = "10.1.1.1".parse().unwrap();
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
-        let ranked = rank_with([v6, other, "169.254.1.1".parse().unwrap()], Some(mine));
+        let ranked = rank_with([v6, other, "169.254.1.1".parse().unwrap()], &[mine]);
         assert_eq!(ranked, vec!["10.1.1.1".to_string()]);
     }
 
     #[test]
     fn ipv6_remains_when_it_is_the_only_address() {
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
-        let ranked = rank_with([v6], None);
+        let ranked = rank_with([v6], &[]);
         assert_eq!(ranked, vec!["2001:db8::1".to_string()]);
     }
 
@@ -428,5 +484,9 @@ mod tests {
         assert!(!lan_interface("bridge100"));
         assert!(!lan_interface("ap1"));
         assert!(!lan_interface("llw0"));
+        assert!(!lan_interface("MantaRay Tun"));
+        assert!(!lan_interface("Tailscale"));
+        assert!(!lan_interface("vEthernet (Default Switch)"));
+        assert!(!lan_interface("Radmin VPN"));
     }
 }

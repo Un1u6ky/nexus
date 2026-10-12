@@ -41,6 +41,12 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         publish()
     }
 
+    func updateListenPort(_ port: UInt16) {
+        guard port != 0 else { return }
+        listenPort = port
+        publish()
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central.state == .poweredOn else { return }
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
