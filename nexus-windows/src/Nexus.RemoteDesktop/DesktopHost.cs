@@ -452,12 +452,15 @@ public sealed class DesktopHost : IDisposable
         switch (packet.Kind)
         {
             case DesktopPacketKind.MouseButton:
+            {
                 var button = packet.Payload.Length > 0 ? packet.Payload[0] : (byte)0;
                 var down = packet.Payload.Length > 1 && packet.Payload[1] == 1;
                 capture.ExpectChange();
                 DesktopInput.Button(x, y, button, down);
                 break;
+            }
             case DesktopPacketKind.Key:
+            {
                 if (packet.Payload.Length < 3)
                 {
                     return;
@@ -484,6 +487,7 @@ public sealed class DesktopHost : IDisposable
                 }
 
                 break;
+            }
             case DesktopPacketKind.Scroll:
                 if (packet.Payload.Length < 2)
                 {
