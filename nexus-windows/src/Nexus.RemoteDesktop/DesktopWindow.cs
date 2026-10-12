@@ -43,7 +43,8 @@ public static class DesktopWindow
     public static void Show(DesktopViewer viewer, string title)
     {
         var ready = new ManualResetEventSlim(false);
-        var thread = new Thread(() => Run(viewer, title, ready))
+        var released = new ManualResetEventSlim(false);
+        var thread = new Thread(() => Run(viewer, title, ready, released))
         {
             IsBackground = true,
             Name = "nexus-desktop-view",
@@ -51,36 +52,18 @@ public static class DesktopWindow
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         ready.Wait(TimeSpan.FromSeconds(2));
+        released.Set();
     }
 
-    static void Run(DesktopViewer viewer, string title, ManualResetEventSlim ready)
+    static void Run(DesktopViewer viewer, string title, ManualResetEventSlim ready, ManualResetEventSlim released)
     {
         var hwnd = IntPtr.Zero;
         var joined = Mf.JoinApartment();
         try
         {
-            ready.Set();
             viewer.ArmWait();
-            while (viewer.Running && !viewer.Accepted && !viewer.Interrupted)
-            {
-                viewer.Pump(null);
-                if (!viewer.Incoming)
-                {
-                    viewer.Wait(20);
-                }
-            }
-
-            if (!viewer.Running || !viewer.Accepted || viewer.Interrupted)
-            {
-                viewer.Close();
-                if (ReferenceEquals(active, viewer))
-                {
-                    active = null;
-                }
-
-                return;
-            }
-
+            ready.Set();
+            released.Wait(TimeSpan.FromSeconds(2));
             EnsureWindowClass();
             active = viewer;
             hwnd = OpenWindow(title);
@@ -94,9 +77,9 @@ public static class DesktopWindow
             SetForegroundWindow(hwnd);
             SetFocus(hwnd);
             ApplyTitle(hwnd, title);
-            viewer.AskKeyframe();
             var closing = false;
-            while (true)
+            var askedKeyframe = false;
+            while (viewer.Running)
             {
                 if (!DispatchQueued(viewer))
                 {
@@ -114,7 +97,13 @@ public static class DesktopWindow
                 }
 
                 viewer.Pump(() => DispatchQueued(viewer));
-                if (viewer.Interrupted && !closing)
+                if (viewer.Accepted && !askedKeyframe)
+                {
+                    askedKeyframe = true;
+                    viewer.AskKeyframe();
+                }
+
+                if ((!viewer.Running || viewer.Interrupted) && !closing)
                 {
                     closing = true;
                     viewer.ReleasePicture();

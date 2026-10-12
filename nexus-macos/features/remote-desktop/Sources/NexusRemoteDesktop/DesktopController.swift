@@ -102,7 +102,8 @@ public final class DesktopController: ObservableObject {
             session.setFrameRate(framesPerSecond)
             session.setPeers(peers)
             session.onHello = { [weak self] name in
-                self?.incoming = DesktopRequest(name: name)
+                guard let self, self.incoming == nil else { return }
+                self.incoming = DesktopRequest(name: name)
             }
             host = session
             hostSocket = socket
@@ -147,6 +148,10 @@ public final class DesktopController: ObservableObject {
     public func reject() {
         host?.reject()
         incoming = nil
+    }
+
+    public func incomingDismissed() {
+        host?.promptClosed()
     }
 
     public func view(_ peer: DesktopPeer) {

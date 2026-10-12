@@ -85,7 +85,7 @@ public sealed class DesktopViewer : IDisposable
             return;
         }
 
-        if (sessionKey is not { Length: 32 } && Environment.TickCount64 >= nextHello)
+        if (!accepted && Environment.TickCount64 >= nextHello)
         {
             Send(HelloPacket());
             nextHello = Environment.TickCount64 + 500;

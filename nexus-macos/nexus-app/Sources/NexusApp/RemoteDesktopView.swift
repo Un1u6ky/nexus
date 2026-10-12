@@ -21,7 +21,7 @@ struct RemoteDesktopView: View {
             desktop.onConnected = { DesktopWindow.show(controller: desktop) }
             desktop.browse(selfID: model.localIdentity()?.id)
         }
-        .sheet(item: $desktop.incoming) { request in
+        .sheet(item: $desktop.incoming, onDismiss: { desktop.incomingDismissed() }) { request in
             VStack(alignment: .leading, spacing: 16) {
                 Text("\(request.name) wants to view this screen")
                     .font(.title2.bold())

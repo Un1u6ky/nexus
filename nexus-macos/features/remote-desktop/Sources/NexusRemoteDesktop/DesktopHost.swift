@@ -12,6 +12,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var pending: sockaddr_in?
     private var pendingID: UUID?
     private var pendingName = "A Mac"
+    private var prompted: sockaddr_in?
     private let allowed = DesktopAllow()
     private var sessionID: UInt32 = 0
     private var frameID: UInt32 = 0
@@ -100,6 +101,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         destination = nil
         pending = nil
         pendingID = nil
+        prompted = nil
         lock.unlock()
         if let ending {
             socket.send(DesktopPacket(kind: .reject, session: session), to: ending)
@@ -149,11 +151,18 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let address = pending
         pending = nil
         pendingID = nil
+        prompted = nil
         let session = sessionID
         lock.unlock()
         if let address {
             socket.send(DesktopPacket(kind: .reject, session: session), to: address)
         }
+    }
+
+    func promptClosed() {
+        lock.lock()
+        prompted = nil
+        lock.unlock()
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -563,16 +572,19 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 socket.send(DesktopPacket(kind: .reject, session: session), to: address)
                 return
             }
-            let fresh = pending == nil
+            let again = prompted.map { Self.sameViewer($0, address) } ?? false
             pending = address
             pendingID = caller
             let name = peer?.name ?? "A Mac"
             pendingName = name
             let keyed = sessionKey?.count == 32
+            if !again {
+                prompted = address
+            }
             lock.unlock()
             if known, keyed {
                 allow()
-            } else if fresh {
+            } else if !again {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
             }
         case .requestKeyframe:
