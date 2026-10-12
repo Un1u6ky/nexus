@@ -128,7 +128,12 @@ enum DesktopControl {
     }
 
     static func selectNextLanguage() {
-        InputSources.selectNext()
+        // TISCreateInputSourceList asserts the main queue. The desktop host
+        // reads input on a background thread, so a language switch from
+        // Windows would trap there.
+        DispatchQueue.main.async {
+            InputSources.selectNext()
+        }
     }
 
     static func scroll(delta: Int32) {
