@@ -572,20 +572,22 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 socket.send(DesktopPacket(kind: .reject, session: session), to: address)
                 return
             }
-            let again = prompted.map { Self.sameViewer($0, address) } ?? false
+            let repeatPrompt = prompted.map { Self.sameViewer($0, address) } ?? false
             pending = address
             pendingID = caller
             let name = peer?.name ?? "A Mac"
             pendingName = name
             let keyed = sessionKey?.count == 32
-            if !again {
-                prompted = address
-            }
-            lock.unlock()
             if known, keyed {
+                prompted = nil
+                lock.unlock()
                 allow()
-            } else if !again {
+            } else if !repeatPrompt {
+                prompted = address
+                lock.unlock()
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
+            } else {
+                lock.unlock()
             }
         case .requestKeyframe:
             let now = Date()
