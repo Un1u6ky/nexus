@@ -8,7 +8,6 @@ mod features;
 mod identity;
 mod node;
 mod permissions;
-mod relay;
 mod secret;
 mod session;
 mod trust;

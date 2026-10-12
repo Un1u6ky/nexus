@@ -293,27 +293,20 @@ private struct SettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Settings")
                     .font(.largeTitle.bold())
-                Text("Nexus reads the other computer's address from the local network or from Bluetooth. Type an address here only when the two computers cannot see each other and both already know a relay they can reach.")
+                Text("Devices are found on Wi-Fi, Ethernet, and mesh networks such as Tailscale.")
                     .foregroundStyle(.secondary)
-                Text("Relay on this computer")
-                    .font(.title3.bold())
-                TextField("7878", text: $model.relayPortDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 140)
-                HStack {
-                    Button("Start relay") { model.startHostedRelay() }
-                        .keyboardShortcut(.defaultAction)
-                    Button("Stop relay") { model.stopHostedRelay() }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Save folder")
+                        .font(.headline)
+                    Text(model.saveDirectory.path)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Button("Choose folder") { model.choosingFolder = true }
+                    Text("Incoming files are saved here.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-                Text(model.relayStatus)
-                Text("Use a relay")
-                    .font(.title3.bold())
-                TextField("192.168.2.36:7878", text: $model.relayAddressDraft)
-                    .textFieldStyle(.roundedBorder)
-                Button("Save address") { model.saveRelayAddress() }
-                Text("Leave the address empty and save to stop using a relay. Starting a relay on this computer already points this computer at itself.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
             .padding(28)
             .frame(maxWidth: 560, alignment: .leading)

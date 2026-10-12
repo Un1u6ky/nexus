@@ -10,12 +10,11 @@ public static class Program
         {
             Console.WriteLine("""
                 nexus identity
-                nexus listen [--port N] [--dir PATH] [--relay HOST:PORT]
+                nexus listen [--port N] [--dir PATH]
                 nexus send --host HOST --port PORT FILE
-                nexus send --device UUID --relay HOST:PORT FILE
+                nexus send --device UUID FILE
 
                 Pairing and incoming files are accepted automatically.
-                Off-LAN transfers need the same relay on both sides. Start it with the Rust command: nexus relay --port 7878
                 """);
             return args.Length == 0 ? 2 : 0;
         }
@@ -112,12 +111,6 @@ public static class Program
         var save = Option(args, "--dir") ?? Path.Combine(home, "in");
         Directory.CreateDirectory(save);
         var client = new NexusClient(home, Environment.MachineName, save, autoPair, autoFiles, false);
-        var relay = Option(args, "--relay") ?? Environment.GetEnvironmentVariable("NEXUS_RELAY");
-        if (!string.IsNullOrWhiteSpace(relay))
-        {
-            client.SetRelay(relay);
-        }
-
         return client;
     }
 

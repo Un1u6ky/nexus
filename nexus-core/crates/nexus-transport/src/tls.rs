@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use nexus_protocol::{Frame, FrameReader};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -14,6 +15,16 @@ use crate::TransportError;
 
 pub fn fingerprint(der: &[u8]) -> [u8; 32] {
     Sha256::digest(der).into()
+}
+
+/// A missing route used to wait for the system timeout, so the next address
+/// and the rest of the app sat idle for most of a minute.
+async fn connect_within(addr: SocketAddr) -> Result<TcpStream, TransportError> {
+    match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(addr)).await {
+        Ok(Ok(stream)) => Ok(stream),
+        Ok(Err(err)) => Err(TransportError::Io(err.to_string())),
+        Err(_) => Err(TransportError::Timeout),
+    }
 }
 
 #[derive(Debug)]
@@ -223,7 +234,7 @@ impl TlsTransport {
     }
 
     pub async fn connect(&self, addr: SocketAddr) -> Result<(TlsLink, [u8; 32]), TransportError> {
-        let stream = TcpStream::connect(addr).await.map_err(|e| TransportError::Io(e.to_string()))?;
+        let stream = connect_within(addr).await?;
         self.connect_stream(stream).await
     }
 

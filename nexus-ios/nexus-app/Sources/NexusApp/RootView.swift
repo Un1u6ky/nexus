@@ -208,6 +208,12 @@ private struct FileTransferView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(device.deviceName)
                 .font(.headline)
+            if let address = device.addressText {
+                Text(address)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
             Text(device.canSendFiles ? "Ready to send." : "This computer is not ready for a file yet.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -308,6 +314,11 @@ private struct DeviceRow: View {
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.deviceName)
+                if let address = device.addressText {
+                    Text(address)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -382,27 +393,6 @@ private struct SettingsView: View {
                     Text("Save folder")
                 } footer: {
                     Text("Incoming files are saved here.")
-                }
-                Section {
-                    TextField("7878", text: $model.relayPortDraft)
-                        .keyboardType(.numberPad)
-                    Button("Start relay") { model.startHostedRelay() }
-                    Button("Stop relay") { model.stopHostedRelay() }
-                    Text(model.relayStatus)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text("Relay on this iPhone")
-                }
-                Section {
-                    TextField("192.168.1.2:7878", text: $model.relayAddressDraft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Save address") { model.saveRelayAddress() }
-                } header: {
-                    Text("Use a relay")
-                } footer: {
-                    Text("Leave the address empty and save to stop using a relay. Use this only when the computers cannot see each other.")
                 }
             }
             .navigationTitle("Settings")

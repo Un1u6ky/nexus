@@ -135,6 +135,27 @@ fn quiet_disconnect(text: &str) -> bool {
         || lower.contains("connection reset")
         || lower.contains("forcibly closed")
         || lower.contains("broken pipe")
+        || lower.contains("os error 32")
+        || lower.contains("os error 54")
+        || lower.contains("os error 104")
+        || lower.contains("os error 10054")
+        || lower.contains("os error 10053")
+}
+
+/// The other side closed the socket while a file was moving. That is a cancel
+/// from the receiver, not a failed send.
+fn peer_went_away(err: &NexusError) -> bool {
+    let NexusError::Io(message) = err else {
+        return false;
+    };
+    let lower = message.to_ascii_lowercase();
+    lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("connection abort")
+        || lower.contains("forcibly closed")
+        || lower.contains("os error 32")
+        || lower.contains("os error 54")
+        || lower.contains("os error 104")
         || lower.contains("os error 10054")
         || lower.contains("os error 10053")
 }
@@ -904,8 +925,6 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
             endpoints: Vec::new(),
             bluetooth: false,
             lan: false,
-            relay_host: String::new(),
-            relay_port: 0,
         },
         public_key,
     })
@@ -1001,9 +1020,17 @@ struct FileSend {
 
 async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<String, NexusError> {
     let mut sending = begin_file(link, shared, peer, path).await?;
+    let transfer_id = sending.transfer_id;
     loop {
-        if let Some(seal) = step_file(link, shared, peer, &mut sending).await? {
-            return Ok(seal);
+        match step_file(link, shared, peer, &mut sending).await {
+            Ok(Some(seal)) => return Ok(seal),
+            Ok(None) => {}
+            Err(NexusError::Cancelled) => return Err(NexusError::Cancelled),
+            Err(err) if peer_went_away(&err) => {
+                (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
+                return Err(NexusError::Cancelled);
+            }
+            Err(err) => return Err(err),
         }
     }
 }
@@ -1648,5 +1675,7 @@ mod tests {
         assert!(quiet_disconnect("peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof"));
         assert!(quiet_disconnect("connection closed"));
         assert!(!quiet_disconnect("protocol: expected complete"));
+        assert!(super::peer_went_away(&crate::error::NexusError::Io("Broken pipe (os error 32)".into())));
+        assert!(!super::peer_went_away(&crate::error::NexusError::Io("Connection refused (os error 61)".into())));
     }
 }

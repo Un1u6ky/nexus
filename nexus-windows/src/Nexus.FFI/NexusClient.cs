@@ -222,34 +222,15 @@ public sealed class NexusClient : IDisposable
         return rows;
     }
 
-    public void SetRelay(string address)
-    {
-        ArgumentNullException.ThrowIfNull(address);
-        Check(NexusNative.SetRelay(Handle, address));
-    }
-
-    public ushort HostRelay(ushort port)
-    {
-        ushort actual = 0;
-        Check(NexusNative.HostRelay(Handle, port, ref actual));
-        return actual;
-    }
-
-    public void StopHostedRelay() => Check(NexusNative.StopHostedRelay(Handle));
-
-    public ushort HostedRelayPort() => NexusNative.HostedRelayPort(Handle);
-
-    public ushort RelayPort() => NexusNative.RelayPort(Handle);
-
     public void NoteNearby(Guid id, string name, string platform, string fingerprint)
     {
-        NoteNearbyAt(id, name, platform, fingerprint, "", 0, 0);
+        NoteNearbyAt(id, name, platform, fingerprint, "", 0);
     }
 
-    public void NoteNearbyAt(Guid id, string name, string platform, string fingerprint, string hosts, ushort listenPort, ushort relayPort)
+    public void NoteNearbyAt(Guid id, string name, string platform, string fingerprint, string hosts, ushort listenPort)
     {
         var device = NexusNative.WriteUuid(id);
-        Check(NexusNative.NoteNearbyAt(Handle, ref device, name, platform, fingerprint, hosts, listenPort, relayPort));
+        Check(NexusNative.NoteNearbyAt(Handle, ref device, name, platform, fingerprint, hosts, listenPort));
     }
 
     public Guid ConnectDevice(Guid id)
@@ -598,26 +579,11 @@ static class NexusNative
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_peer_list_free")]
     public static extern void FreePeers(PeerList list);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_relay")]
-    public static extern Result SetRelay(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string address);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_host_relay")]
-    public static extern Result HostRelay(IntPtr core, ushort port, ref ushort actual);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_stop_hosted_relay")]
-    public static extern Result StopHostedRelay(IntPtr core);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_hosted_relay_port")]
-    public static extern ushort HostedRelayPort(IntPtr core);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_note_nearby")]
     public static extern Result NoteNearby(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_relay_port")]
-    public static extern ushort RelayPort(IntPtr core);
-
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_note_nearby_at")]
-    public static extern Result NoteNearbyAt(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint, [MarshalAs(UnmanagedType.LPUTF8Str)] string hosts, ushort listenPort, ushort relayPort);
+    public static extern Result NoteNearbyAt(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint, [MarshalAs(UnmanagedType.LPUTF8Str)] string hosts, ushort listenPort);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_connect_device")]
     public static extern Result ConnectDevice(IntPtr core, ref Uuid device, ref Uuid peer);

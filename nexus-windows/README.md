@@ -10,7 +10,7 @@ Windows client inside [Nexus](../README.md). The WinUI window is unchanged. The 
 
 Nexus ищет компьютеры рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую.
 
-В одной локальной сети файл идёт напрямую. Bluetooth только замечает, что устройство близко, и байты по нему не идут. Если адреса в сети нет, оба компьютера подключаются к одному `nexus relay`: внутри туннеля остаётся TCP и взаимный TLS 1.3.
+В одной локальной сети файл идёт напрямую. Bluetooth только замечает, что устройство близко, и байты по нему не идут. Между разными сетями файл идёт по mesh-адресу, например Tailscale.
 
 ### Что есть в этом клиенте
 
@@ -49,7 +49,7 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 Приложение слушает случайный TCP-порт и публикует его в TXT-записи `_nexus._tcp`, поле `port`.
 
-Окно и CLI говорят на `NXS1` и видят `nexus-macos`. Рядом с exe должна лежать `nexus_ffi.dll`. На Windows её даёт `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc`. Адрес реле: `NEXUS_RELAY` или `%LOCALAPPDATA%\Nexus\relay.txt`. Само реле: `nexus relay --port 7878`.
+Окно и CLI говорят на `NXS1` и видят `nexus-macos`. Рядом с exe должна лежать `nexus_ffi.dll`. На Windows её даёт `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc`.
 
 Без окна pairing и входящие файлы принимаются автоматически. Смотрите отпечаток ключа в журнале, прежде чем доверять этому режиму.
 
@@ -78,7 +78,7 @@ dotnet run --project src\Nexus.Cli -- send --host <ip> --port 8765 C:\path\to\fi
 
 Nexus finds computers nearby and on the local network, remembers them by key rather than by name, and transfers files directly.
 
-On one LAN the file goes directly. Bluetooth only notices that a device is close and never carries the bytes. Without a LAN address both computers connect to the same `nexus relay`; TCP and mutual TLS 1.3 stay inside that tunnel.
+On one LAN the file goes directly. Bluetooth only notices that a device is close and never carries the bytes. Across different networks the file uses a mesh address, such as Tailscale.
 
 ### What this client does
 
@@ -117,7 +117,7 @@ Windows Firewall stays enabled. Inbound TCP is blocked until Windows shows its o
 
 The app listens on an ephemeral TCP port and publishes it in the `_nexus._tcp` TXT `port` record.
 
-The window and the CLI speak `NXS1` and can see `nexus-macos`. `nexus_ffi.dll` has to sit next to the exe. On Windows, `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc` produces it. Relay address: `NEXUS_RELAY` or `%LOCALAPPDATA%\Nexus\relay.txt`. The relay itself: `nexus relay --port 7878`.
+The window and the CLI speak `NXS1` and can see `nexus-macos`. `nexus_ffi.dll` has to sit next to the exe. On Windows, `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc` produces it.
 
 Without the window, pairing and incoming files are accepted automatically. Read the fingerprint in the log before trusting that peer.
 

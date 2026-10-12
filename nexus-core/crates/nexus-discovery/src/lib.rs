@@ -1,12 +1,21 @@
 //! Discovery providers. BLE is a platform concern: this crate only defines the slot and returns Unsupported.
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::io::ErrorKind;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+#[cfg(any(test, not(target_os = "ios")))]
+use std::path::PathBuf;
+#[cfg(any(test, not(target_os = "ios")))]
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use thiserror::Error;
 use uuid::Uuid;
 
 pub const SERVICE_TYPE: &str = "_nexus._tcp.local.";
+const OVERLAY_PORT: u16 = 47622;
 
 #[derive(Debug, Error)]
 pub enum DiscoveryError {
@@ -26,7 +35,6 @@ pub struct DiscoveredPeer {
     pub host: String,
     pub port: u16,
     pub endpoints: Vec<String>,
-    pub relay_port: u16,
     pub fingerprint: String,
     pub capabilities: Vec<String>,
     pub source: DiscoverySource,
@@ -77,6 +85,10 @@ pub struct LocalNetworkDiscovery {
     seen: BTreeMap<Uuid, DiscoveredPeer>,
     names: BTreeMap<String, Uuid>,
     ad: Option<Advertisement>,
+    probe: Option<UdpSocket>,
+    probed_at: Option<Instant>,
+    tailscale: Arc<Mutex<Vec<Ipv4Addr>>>,
+    tailscale_busy: Arc<AtomicBool>,
 }
 
 impl LocalNetworkDiscovery {
@@ -87,6 +99,10 @@ impl LocalNetworkDiscovery {
             seen: BTreeMap::new(),
             names: BTreeMap::new(),
             ad: None,
+            probe: None,
+            probed_at: None,
+            tailscale: Arc::new(Mutex::new(Vec::new())),
+            tailscale_busy: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -123,10 +139,9 @@ impl LocalNetworkDiscovery {
         }
     }
 
-    /// Publish every Wi-Fi and Ethernet address. Each one is announced only
-    /// on the interface that owns it, so a computer with both is visible on
-    /// both. The default route alone hides the machine from the other LAN.
-    /// Cellular, tunnels, bridges and link-local addresses stay out: the
+    /// Publish Wi-Fi, Ethernet, and mesh networks such as Tailscale or Hamachi.
+    /// Each address is announced on the interface that owns it. Cellular,
+    /// corporate tunnels, bridges and link-local addresses stay out: the
     /// other computer has no route to them.
     fn refresh_advertisement(&mut self) -> Result<(), DiscoveryError> {
         let Some(ad) = &self.ad else {
@@ -155,6 +170,108 @@ impl LocalNetworkDiscovery {
         }
         Ok(())
     }
+
+    fn exchange_probe(&mut self) {
+        let Some(socket) = self.probe.as_ref() else {
+            return;
+        };
+        let mut incoming = Vec::new();
+        let mut buf = [0u8; 512];
+        for _ in 0..32 {
+            match socket.recv_from(&mut buf) {
+                Ok((len, from)) => incoming.push((buf[..len].to_vec(), from)),
+                Err(err) if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut => break,
+                Err(_) => break,
+            }
+        }
+        for (packet, from) in incoming {
+            self.handle_probe(&packet, from);
+        }
+        let due = self.probed_at.map(|at| at.elapsed() >= Duration::from_secs(5)).unwrap_or(true);
+        if !due {
+            return;
+        }
+        self.probed_at = Some(Instant::now());
+        self.kick_tailscale();
+        let peers = self.tailscale.lock().expect("tailscale peers").clone();
+        let query = probe_query();
+        if let Some(socket) = &self.probe {
+            for dest in probe_destinations(&peers) {
+                let _ = socket.send_to(&query, dest);
+            }
+        }
+    }
+
+    fn handle_probe(&mut self, packet: &[u8], from: SocketAddr) {
+        if probe_is_query(packet) {
+            let Some(reply) = self.ad.as_ref().and_then(probe_reply) else {
+                return;
+            };
+            if let Some(socket) = &self.probe {
+                let _ = socket.send_to(&reply, from);
+            }
+            return;
+        }
+        let Some(reply) = decode_probe_reply(packet) else {
+            return;
+        };
+        if self.own_id() == Some(reply.id) {
+            return;
+        }
+        let IpAddr::V4(source) = from.ip() else {
+            return;
+        };
+        let mut endpoints = vec![source.to_string()];
+        endpoints.extend(reply.addresses.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_string));
+        if let Some(existing) = self.seen.get_mut(&reply.id) {
+            for endpoint in endpoints {
+                if !existing.endpoints.iter().any(|item| item == &endpoint) {
+                    existing.endpoints.push(endpoint);
+                }
+            }
+            if reply.port != 0 {
+                existing.port = reply.port;
+            }
+            order_peer(existing);
+            return;
+        }
+        let ranked = order_list(&endpoints);
+        let host = ranked.first().cloned().unwrap_or_else(|| endpoints.first().cloned().unwrap_or_default());
+        let endpoints = if ranked.is_empty() { endpoints } else { ranked };
+        self.seen.insert(
+            reply.id,
+            DiscoveredPeer {
+                device_id: reply.id,
+                name: reply.name,
+                platform: reply.platform,
+                host,
+                port: reply.port,
+                endpoints,
+                fingerprint: reply.fingerprint,
+                capabilities: reply.caps.split(',').filter(|item| !item.is_empty()).map(|item| item.to_string()).collect(),
+                source: DiscoverySource::LocalNetwork,
+            },
+        );
+    }
+
+    fn own_id(&self) -> Option<Uuid> {
+        let ad = self.ad.as_ref()?;
+        let id = txt_value(ad, "id")?;
+        Uuid::parse_str(&id).ok()
+    }
+
+    fn kick_tailscale(&self) {
+        if self.tailscale_busy.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let cache = Arc::clone(&self.tailscale);
+        let busy = Arc::clone(&self.tailscale_busy);
+        std::thread::spawn(move || {
+            let peers = tailscale_peers();
+            *cache.lock().expect("tailscale peers") = peers;
+            busy.store(false, Ordering::Release);
+        });
+    }
 }
 
 impl Default for LocalNetworkDiscovery {
@@ -173,6 +290,12 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
         let browse = daemon.browse(SERVICE_TYPE).map_err(|e| DiscoveryError::Io(e.to_string()))?;
         self.daemon = Some(daemon);
         self.browse = Some(browse);
+        if let Ok(socket) = UdpSocket::bind(("0.0.0.0", OVERLAY_PORT)) {
+            let _ = socket.set_nonblocking(true);
+            let _ = socket.set_read_timeout(Some(Duration::from_millis(0)));
+            let _ = socket.set_broadcast(true);
+            self.probe = Some(socket);
+        }
         Ok(())
     }
 
@@ -181,6 +304,7 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
             let _ = daemon.shutdown();
         }
         self.browse = None;
+        self.probe = None;
         Ok(())
     }
 
@@ -192,8 +316,16 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
         while let Ok(event) = browse.try_recv() {
             match event {
                 mdns_sd::ServiceEvent::ServiceResolved(info) => {
-                    if let Some(peer) = peer_from_info(&info) {
+                    if let Some(mut peer) = peer_from_info(&info) {
                         self.names.insert(info.get_fullname().to_string(), peer.device_id);
+                        if let Some(existing) = self.seen.get(&peer.device_id) {
+                            for endpoint in &existing.endpoints {
+                                if !peer.endpoints.iter().any(|item| item == endpoint) {
+                                    peer.endpoints.push(endpoint.clone());
+                                }
+                            }
+                        }
+                        order_peer(&mut peer);
                         self.seen.insert(peer.device_id, peer);
                     }
                 }
@@ -205,6 +337,7 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
                 _ => {}
             }
         }
+        self.exchange_probe();
         Ok(self.seen.values().cloned().collect())
     }
 }
@@ -222,14 +355,12 @@ fn peer_from_info(info: &mdns_sd::ServiceInfo) -> Option<DiscoveredPeer> {
         .unwrap_or_default();
     let endpoints = rank_addresses(info.get_addresses().iter().copied());
     let host = endpoints.first().cloned().unwrap_or_default();
-    let relay_port = props.get("rport").and_then(|p| p.val_str().parse().ok()).unwrap_or(0);
     Some(DiscoveredPeer {
         device_id,
         name,
         platform,
         host,
         endpoints,
-        relay_port,
         fingerprint,
         port: info.get_port(),
         capabilities: caps,
@@ -257,19 +388,61 @@ fn rank_with(addresses: impl IntoIterator<Item = IpAddr>, mine: &[Ipv4Addr]) -> 
     } else if ips.iter().any(|ip| !ip.is_loopback()) {
         ips.retain(|ip| !ip.is_loopback());
     }
-    let same = ips.iter().any(|ip| matches!(ip, IpAddr::V4(v4) if on_subnet(*v4, mine)));
-    if same {
-        ips.retain(|ip| matches!(ip, IpAddr::V4(v4) if on_subnet(*v4, mine)));
+    let lan_hit = ips.iter().any(|ip| matches!(ip, IpAddr::V4(v4) if on_lan(*v4, mine)));
+    let sees_overlay = mine.iter().any(|ip| overlay_id(*ip).is_some());
+    if lan_hit {
+        // Same Wi-Fi stays first. The mesh address stays behind it: an exit
+        // node can refuse the LAN address, and the next try still has a route.
+        ips.retain(|ip| match ip {
+            IpAddr::V4(v4) => on_lan(*v4, mine) || reachable_overlay(*v4, mine, sees_overlay),
+            IpAddr::V6(_) => false,
+        });
+    } else if sees_overlay {
+        // A shared mesh means the other home LAN has no route. A different
+        // mesh does not either.
+        ips.retain(|ip| matches!(ip, IpAddr::V4(v4) if on_overlay(*v4, mine)));
     }
     ips.into_iter().map(|ip| ip.to_string()).collect()
+}
+
+fn reachable_overlay(addr: Ipv4Addr, mine: &[Ipv4Addr], sees_overlay: bool) -> bool {
+    let Some(kind) = overlay_id(addr) else {
+        return false;
+    };
+    if sees_overlay {
+        mine.iter().any(|local| overlay_id(*local) == Some(kind))
+    } else {
+        true
+    }
+}
+
+/// The address a probe actually arrived from has to stay ahead of a LAN
+/// address on another subnet. iOS often hides the Tailscale interface, and
+/// "allow local network access" then sends 192.168.x.x out Wi-Fi.
+fn order_list(endpoints: &[String]) -> Vec<String> {
+    rank_addresses(endpoints.iter().filter_map(|item| item.parse().ok()))
+}
+
+fn order_peer(peer: &mut DiscoveredPeer) {
+    let ranked = order_list(&peer.endpoints);
+    if ranked.is_empty() {
+        return;
+    }
+    peer.host = ranked[0].clone();
+    peer.endpoints = ranked;
 }
 
 fn address_rank(ip: IpAddr, mine: &[Ipv4Addr]) -> u8 {
     match ip {
         IpAddr::V4(v4) if v4.is_loopback() => 90,
         IpAddr::V4(v4) if v4.is_link_local() => 70,
-        IpAddr::V4(v4) if on_subnet(v4, mine) => 0,
-        IpAddr::V4(v4) if v4.is_private() => 15,
+        IpAddr::V4(v4) if on_lan(v4, mine) => 0,
+        IpAddr::V4(v4) if on_overlay(v4, mine) => 5,
+        // iOS Network Extension hides utun, so the phone never lists its own
+        // 100.64 address. The peer's mesh address is still the route that
+        // crosses 192.168.2 and 192.168.1 when local-network access is on.
+        IpAddr::V4(v4) if overlay_id(v4).is_some() && mine.iter().all(|local| overlay_id(*local).is_none()) => 8,
+        IpAddr::V4(v4) if v4.is_private() || overlay_id(v4).is_some() => 15,
         IpAddr::V4(_) => 30,
         IpAddr::V6(v6) if v6.is_loopback() => 95,
         IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80 => 80,
@@ -277,8 +450,18 @@ fn address_rank(ip: IpAddr, mine: &[Ipv4Addr]) -> u8 {
     }
 }
 
-fn on_subnet(addr: Ipv4Addr, locals: &[Ipv4Addr]) -> bool {
-    locals.iter().any(|local| same_subnet(addr, *local))
+fn on_lan(addr: Ipv4Addr, locals: &[Ipv4Addr]) -> bool {
+    if overlay_id(addr).is_some() {
+        return false;
+    }
+    locals.iter().any(|local| overlay_id(*local).is_none() && same_subnet(addr, *local))
+}
+
+fn on_overlay(addr: Ipv4Addr, locals: &[Ipv4Addr]) -> bool {
+    let Some(kind) = overlay_id(addr) else {
+        return false;
+    };
+    locals.iter().any(|local| overlay_id(*local) == Some(kind))
 }
 
 fn same_subnet(left: Ipv4Addr, right: Ipv4Addr) -> bool {
@@ -296,8 +479,9 @@ pub fn local_ipv4() -> String {
     interfaces.into_iter().next().unwrap_or(route)
 }
 
-/// Wi-Fi and Ethernet only. Cellular, VPN tunnels, USB bridges and link-local
-/// addresses are reachable from this machine and unreachable from the peer.
+/// Wi-Fi, Ethernet, and mesh adapters whose address another device on that
+/// network can reach. Cellular, corporate VPN tunnels, USB bridges and
+/// link-local addresses stay out.
 fn lan_ipv4s() -> Vec<String> {
     let Ok(list) = if_addrs::get_if_addrs() else {
         return Vec::new();
@@ -305,13 +489,13 @@ fn lan_ipv4s() -> Vec<String> {
     let mut primary = Vec::new();
     let mut extra = Vec::new();
     for iface in list {
-        if iface.is_loopback() || !lan_interface(&iface.name) {
+        if iface.is_loopback() {
             continue;
         }
         let IpAddr::V4(addr) = iface.ip() else {
             continue;
         };
-        if !usable_lan(addr) {
+        if !publish_address(&iface.name, addr) {
             continue;
         }
         if iface.name == "en0" {
@@ -340,39 +524,320 @@ fn default_route_ipv4() -> String {
 }
 
 fn usable_lan(addr: Ipv4Addr) -> bool {
-    addr.is_private() && !addr.is_loopback() && !addr.is_link_local() && !addr.is_unspecified()
+    routable(addr) && (addr.is_private() || overlay_id(addr).is_some())
 }
 
-fn lan_interface(name: &str) -> bool {
+/// Ranges that virtual LAN software owns outright. Ordinary private addresses
+/// are not in this list: a home router and a corporate VPN use those too.
+fn overlay_id(addr: Ipv4Addr) -> Option<u8> {
+    let [a, b, _, _] = addr.octets();
+    if a == 100 && (64..128).contains(&b) {
+        return Some(1);
+    }
+    match a {
+        25 => Some(2),
+        26 => Some(3),
+        7 => Some(4),
+        9 => Some(5),
+        _ => None,
+    }
+}
+
+fn fake_ip(addr: Ipv4Addr) -> bool {
+    let [a, b, _, _] = addr.octets();
+    a == 198 && (b == 18 || b == 19)
+}
+
+fn routable(addr: Ipv4Addr) -> bool {
+    !addr.is_loopback()
+        && !addr.is_link_local()
+        && !addr.is_unspecified()
+        && !addr.is_multicast()
+        && !addr.is_broadcast()
+        && !fake_ip(addr)
+}
+
+fn publish_address(name: &str, addr: Ipv4Addr) -> bool {
+    if !routable(addr) || junk_interface(name) {
+        return false;
+    }
+    if mesh_name(name) {
+        return true;
+    }
+    if overlay_id(addr).is_some() && (anonymous_tunnel(name) || nordlynx(name) || ordinary_nic(name)) {
+        return true;
+    }
+    if anonymous_tunnel(name) || exit_vpn(name) {
+        return false;
+    }
+    ordinary_nic(name) && addr.is_private()
+}
+
+fn junk_interface(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     if name == "lo" || (name.starts_with("lo") && name.chars().nth(2).is_some_and(|c| c.is_ascii_digit())) {
-        return false;
+        return true;
     }
     if name == "ap" || (name.starts_with("ap") && name.chars().nth(2).is_some_and(|c| c.is_ascii_digit())) {
-        return false;
+        return true;
     }
-    const SKIP: &[&str] = &["awdl", "llw", "utun", "ipsec", "pdp_ip", "bridge", "gif", "stf", "vmnet", "anpi", "pktap"];
+    const SKIP: &[&str] = &["awdl", "llw", "ipsec", "pdp_ip", "bridge", "gif", "stf", "vmnet", "anpi", "pktap"];
     if SKIP.iter().any(|prefix| name.starts_with(prefix)) {
-        return false;
+        return true;
     }
-    const TUNNEL: &[&str] = &[
-        "tun",
-        "tap",
-        "vpn",
-        "tailscale",
-        "wintun",
-        "zerotier",
-        "wireguard",
-        "nordlynx",
-        "hamachi",
-        "vethernet",
-        "hyper-v",
-        "wsl",
-        "docker",
-        "vbox",
-        "vmware",
+    const JUNK: &[&str] = &["docker", "hyper-v", "wsl", "vethernet", "vbox", "vmware"];
+    JUNK.iter().any(|needle| name.contains(needle))
+}
+
+fn mesh_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    const MESH: &[&str] = &[
+        "tailscale", "headscale", "zerotier", "wireguard", "netbird", "hamachi", "radmin", "teamviewer", "easytier",
+        "netmaker", "nebula", "tinc", "n2n", "freelan",
     ];
-    !TUNNEL.iter().any(|needle| name.contains(needle))
+    if MESH.iter().any(|needle| name.contains(needle)) {
+        return true;
+    }
+    let rest = name.strip_prefix("wg").unwrap_or("");
+    if name.starts_with("wg") && rest.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let rest = name.strip_prefix("zt").unwrap_or("");
+    name.starts_with("zt") && !rest.is_empty() && rest.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn anonymous_tunnel(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("utun") || name.contains("wintun") || name.contains("tun") || name.contains("tap")
+}
+
+fn nordlynx(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("nordlynx")
+}
+
+fn exit_vpn(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    nordlynx(&name) || name.contains("cloudflare") || name.contains("twingate") || name.contains("warp")
+}
+
+fn ordinary_nic(name: &str) -> bool {
+    !junk_interface(name) && !anonymous_tunnel(name) && !mesh_name(name) && !exit_vpn(name)
+}
+
+#[cfg(any(test, not(target_os = "ios")))]
+fn endpoint_ipv4(text: &str) -> Option<Ipv4Addr> {
+    let text = text.trim();
+    if text.is_empty() || text.starts_with('[') {
+        return None;
+    }
+    let ip = text.split(':').next()?.parse().ok()?;
+    routable(ip).then_some(ip)
+}
+
+fn probe_query() -> [u8; 6] {
+    *b"NXOV\x01\x01"
+}
+
+fn probe_is_query(packet: &[u8]) -> bool {
+    packet.len() >= 6 && packet.starts_with(b"NXOV") && packet[4] == 1 && packet[5] == 1
+}
+
+struct ProbeReply {
+    id: Uuid,
+    port: u16,
+    name: String,
+    platform: String,
+    fingerprint: String,
+    caps: String,
+    addresses: String,
+}
+
+fn probe_reply(ad: &Advertisement) -> Option<Vec<u8>> {
+    let id = Uuid::parse_str(&txt_value(ad, "id")?).ok()?;
+    Some(encode_probe_reply(
+        id,
+        ad.port,
+        &txt_value(ad, "name").unwrap_or_else(|| ad.instance.clone()),
+        &txt_value(ad, "platform").unwrap_or_default(),
+        &txt_value(ad, "fp").unwrap_or_default(),
+        &txt_value(ad, "caps").unwrap_or_default(),
+        &lan_ipv4s().join(","),
+    ))
+}
+
+fn encode_probe_reply(id: Uuid, port: u16, name: &str, platform: &str, fingerprint: &str, caps: &str, addresses: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(80);
+    out.extend_from_slice(b"NXOV");
+    out.push(1);
+    out.push(2);
+    out.extend_from_slice(id.as_bytes());
+    out.extend_from_slice(&port.to_be_bytes());
+    for field in [name, platform, fingerprint, caps, addresses] {
+        let bytes = field.as_bytes();
+        let len = bytes.len().min(255);
+        out.push(len as u8);
+        out.extend_from_slice(&bytes[..len]);
+    }
+    out
+}
+
+fn decode_probe_reply(packet: &[u8]) -> Option<ProbeReply> {
+    if packet.len() < 24 || !packet.starts_with(b"NXOV") || packet[4] != 1 || packet[5] != 2 {
+        return None;
+    }
+    let id = Uuid::from_bytes(packet[6..22].try_into().ok()?);
+    let port = u16::from_be_bytes(packet[22..24].try_into().ok()?);
+    let mut rest = &packet[24..];
+    let name = take_probe_string(&mut rest)?;
+    let platform = take_probe_string(&mut rest)?;
+    let fingerprint = take_probe_string(&mut rest)?;
+    let caps = take_probe_string(&mut rest)?;
+    let addresses = take_probe_string(&mut rest).unwrap_or_default();
+    if port == 0 {
+        return None;
+    }
+    Some(ProbeReply {
+        id,
+        port,
+        name,
+        platform,
+        fingerprint,
+        caps,
+        addresses,
+    })
+}
+
+fn take_probe_string(rest: &mut &[u8]) -> Option<String> {
+    let len = *rest.first()? as usize;
+    *rest = &rest[1..];
+    if rest.len() < len {
+        return None;
+    }
+    let text = String::from_utf8(rest[..len].to_vec()).ok()?;
+    *rest = &rest[len..];
+    Some(text)
+}
+
+fn txt_value(ad: &Advertisement, key: &str) -> Option<String> {
+    ad.txt.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone())
+}
+
+fn probe_destinations(peers: &[Ipv4Addr]) -> Vec<SocketAddr> {
+    let mine = lan_ipv4s();
+    let mut dest = Vec::new();
+    for ip in peers {
+        if mine.iter().any(|own| own == &ip.to_string()) {
+            continue;
+        }
+        dest.push(SocketAddr::new(IpAddr::V4(*ip), OVERLAY_PORT));
+    }
+    for ip in mesh_broadcasts() {
+        dest.push(SocketAddr::new(IpAddr::V4(ip), OVERLAY_PORT));
+    }
+    dest.sort_by_key(|addr| addr.to_string());
+    dest.dedup();
+    dest
+}
+
+fn mesh_broadcasts() -> Vec<Ipv4Addr> {
+    let Ok(list) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for iface in list {
+        let if_addrs::IfAddr::V4(addr) = iface.addr else {
+            continue;
+        };
+        if !publish_address(&iface.name, addr.ip) || ordinary_nic(&iface.name) {
+            continue;
+        }
+        let mask = u32::from(addr.netmask);
+        if mask == 0 || mask == u32::MAX {
+            continue;
+        }
+        let broadcast = addr.broadcast.unwrap_or_else(|| Ipv4Addr::from(u32::from(addr.ip) | !mask));
+        if broadcast == addr.ip || broadcast.is_unspecified() || broadcast.is_broadcast() {
+            continue;
+        }
+        out.push(broadcast);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn tailscale_peers() -> Vec<Ipv4Addr> {
+    // iOS cannot launch the Tailscale command. The phone still answers probes.
+    #[cfg(not(target_os = "ios"))]
+    for bin in tailscale_bins() {
+        let Ok(output) = Command::new(&bin).args(["status", "--json"]).output() else {
+            continue;
+        };
+        if output.status.success() {
+            return peers_from_status(&output.stdout);
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(any(test, not(target_os = "ios")))]
+fn tailscale_bins() -> Vec<PathBuf> {
+    let mut bins = vec![PathBuf::from("tailscale")];
+    #[cfg(target_os = "macos")]
+    {
+        bins.push(PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale"));
+        bins.push(PathBuf::from("/usr/local/bin/tailscale"));
+        bins.push(PathBuf::from("/opt/homebrew/bin/tailscale"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        bins.push(PathBuf::from(r"C:\Program Files\Tailscale\tailscale.exe"));
+    }
+    bins
+}
+
+#[cfg(any(test, not(target_os = "ios")))]
+fn peers_from_status(json: &[u8]) -> Vec<Ipv4Addr> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let Some(peers) = value.get("Peer").and_then(|peer| peer.as_object()) else {
+        return Vec::new();
+    };
+    let mut ips = Vec::new();
+    for peer in peers.values() {
+        if peer.get("Online").and_then(|online| online.as_bool()) != Some(true) {
+            continue;
+        }
+        if let Some(addresses) = peer.get("TailscaleIPs").and_then(|ips| ips.as_array()) {
+            for address in addresses {
+                if let Some(text) = address.as_str() {
+                    if let Some(ip) = endpoint_ipv4(text) {
+                        ips.push(ip);
+                    }
+                }
+            }
+        }
+        // CurAddr is the direct path Tailscale is using. On one Wi-Fi it is
+        // the peer's 192.168.x address, which is the path an iPhone can accept.
+        if let Some(text) = peer.get("CurAddr").and_then(|addr| addr.as_str()) {
+            if let Some(ip) = endpoint_ipv4(text) {
+                ips.push(ip);
+            }
+        }
+        if let Some(addresses) = peer.get("Endpoints").and_then(|ips| ips.as_array()) {
+            for address in addresses {
+                if let Some(text) = address.as_str() {
+                    if let Some(ip) = endpoint_ipv4(text) {
+                        ips.push(ip);
+                    }
+                }
+            }
+        }
+    }
+    ips.sort();
+    ips.dedup();
+    ips
 }
 
 /// Merges observations by device id. A later LAN observation replaces a BLE-only one.
@@ -405,7 +870,6 @@ mod tests {
                 host: "1".into(),
                 port: 1,
                 endpoints: vec!["1".into()],
-                relay_port: 0,
                 fingerprint: String::new(),
                 capabilities: vec![],
                 source: DiscoverySource::Bluetooth,
@@ -420,7 +884,6 @@ mod tests {
                 host: "2".into(),
                 port: 2,
                 endpoints: vec!["2".into()],
-                relay_port: 0,
                 fingerprint: "aa".into(),
                 capabilities: vec!["file-transfer".into()],
                 source: DiscoverySource::LocalNetwork,
@@ -471,22 +934,115 @@ mod tests {
     }
 
     #[test]
-    fn virtual_interfaces_are_not_advertised() {
-        assert!(lan_interface("en0"));
-        assert!(lan_interface("en1"));
-        assert!(lan_interface("Ethernet"));
-        assert!(lan_interface("Local Area Connection"));
-        assert!(lan_interface("Wi-Fi"));
-        assert!(!lan_interface("lo0"));
-        assert!(!lan_interface("awdl0"));
-        assert!(!lan_interface("utun0"));
-        assert!(!lan_interface("pdp_ip0"));
-        assert!(!lan_interface("bridge100"));
-        assert!(!lan_interface("ap1"));
-        assert!(!lan_interface("llw0"));
-        assert!(!lan_interface("MantaRay Tun"));
-        assert!(!lan_interface("Tailscale"));
-        assert!(!lan_interface("vEthernet (Default Switch)"));
-        assert!(!lan_interface("Radmin VPN"));
+    fn virtual_interfaces_keep_mesh_ranges_only() {
+        let lan = "192.168.1.20".parse().unwrap();
+        assert!(publish_address("en0", lan));
+        assert!(publish_address("en1", lan));
+        assert!(publish_address("Ethernet", lan));
+        assert!(publish_address("Local Area Connection", lan));
+        assert!(publish_address("Wi-Fi", lan));
+        assert!(publish_address("enp3s0", lan));
+        assert!(!publish_address("lo0", "127.0.0.1".parse().unwrap()));
+        assert!(!publish_address("awdl0", lan));
+        assert!(!publish_address("pdp_ip0", lan));
+        assert!(!publish_address("bridge100", lan));
+        assert!(!publish_address("ap1", lan));
+        assert!(!publish_address("llw0", lan));
+        assert!(!publish_address("MantaRay Tun", "10.8.0.5".parse().unwrap()));
+        assert!(!publish_address("vEthernet (Default Switch)", lan));
+        assert!(!publish_address("docker0", "172.17.0.1".parse().unwrap()));
+        assert!(!publish_address("utun0", "10.8.0.5".parse().unwrap()));
+        assert!(!publish_address("utun3", "198.18.0.8".parse().unwrap()));
+        assert!(publish_address("utun0", "100.64.1.2".parse().unwrap()));
+        assert!(publish_address("utun3", "25.1.2.3".parse().unwrap()));
+        assert!(publish_address("utun3", "26.4.5.6".parse().unwrap()));
+        assert!(publish_address("utun3", "7.1.2.3".parse().unwrap()));
+        assert!(publish_address("utun3", "9.1.2.3".parse().unwrap()));
+        assert!(publish_address("Tailscale", "100.111.2.8".parse().unwrap()));
+        assert!(publish_address("Hamachi", "25.0.0.4".parse().unwrap()));
+        assert!(publish_address("ZeroTier One", "10.147.17.2".parse().unwrap()));
+        assert!(publish_address("Radmin VPN", "26.0.0.8".parse().unwrap()));
+        assert!(publish_address("wg0", "10.7.0.2".parse().unwrap()));
+        assert!(!publish_address("NordLynx", "10.1.1.1".parse().unwrap()));
+        assert!(publish_address("NordLynx", "100.64.8.8".parse().unwrap()));
+        assert!(!publish_address("CloudflareWARP", "100.96.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn shared_overlay_drops_the_other_lan_and_keeps_wifi_first() {
+        let mine = ["192.168.1.10".parse().unwrap(), "100.64.1.5".parse().unwrap()];
+        let wifi: IpAddr = "192.168.1.20".parse().unwrap();
+        let remote_wifi: IpAddr = "192.168.50.20".parse().unwrap();
+        let tailscale: IpAddr = "100.111.2.8".parse().unwrap();
+        let hamachi: IpAddr = "25.8.8.8".parse().unwrap();
+        assert!(address_rank(wifi, &mine) < address_rank(tailscale, &mine));
+        let both = rank_with([tailscale, wifi], &mine);
+        assert_eq!(both, vec!["192.168.1.20".to_string(), "100.111.2.8".to_string()]);
+        assert_eq!(rank_with([remote_wifi, tailscale, hamachi], &mine), vec!["100.111.2.8".to_string()]);
+        let hamachi_only = ["25.1.1.2".parse().unwrap(), "192.168.1.5".parse().unwrap()];
+        assert_eq!(
+            rank_with(["192.168.9.9".parse().unwrap(), "25.8.8.8".parse().unwrap()], &hamachi_only),
+            vec!["25.8.8.8".to_string()]
+        );
+        assert!(rank_with(["25.8.8.8".parse().unwrap()], &["100.64.1.5".parse().unwrap()]).is_empty());
+    }
+
+    #[test]
+    fn same_wifi_stays_ahead_of_the_exit_node_path() {
+        let phone = ["192.168.1.173".parse().unwrap()];
+        let mac_lan: IpAddr = "192.168.1.140".parse().unwrap();
+        let tailscale: IpAddr = "100.105.132.34".parse().unwrap();
+        assert_eq!(
+            rank_with([tailscale, mac_lan], &phone),
+            vec!["192.168.1.140".to_string(), "100.105.132.34".to_string()]
+        );
+        let mac = ["192.168.1.140".parse().unwrap(), "100.64.1.5".parse().unwrap()];
+        assert_eq!(
+            rank_with([tailscale, "192.168.1.173".parse().unwrap()], &mac),
+            vec!["192.168.1.173".to_string(), "100.105.132.34".to_string()]
+        );
+    }
+
+    #[test]
+    fn hidden_mesh_outranks_a_lan_on_another_subnet() {
+        let phone = ["192.168.2.37".parse().unwrap()];
+        let mac_lan: IpAddr = "192.168.1.140".parse().unwrap();
+        let tailscale: IpAddr = "100.111.2.8".parse().unwrap();
+        let ranked = rank_with([mac_lan, tailscale], &phone);
+        assert_eq!(ranked, vec!["100.111.2.8".to_string(), "192.168.1.140".to_string()]);
+    }
+
+    #[test]
+    fn probe_reply_round_trips() {
+        let id = Uuid::nil();
+        let packet = encode_probe_reply(id, 4312, "Mac", "macos", "abcd", "file-transfer", "100.111.2.8,192.168.1.140");
+        assert!(probe_is_query(&probe_query()));
+        assert!(!probe_is_query(&packet));
+        let reply = decode_probe_reply(&packet).expect("reply");
+        assert_eq!(reply.id, id);
+        assert_eq!(reply.port, 4312);
+        assert_eq!(reply.name, "Mac");
+        assert_eq!(reply.platform, "macos");
+        assert_eq!(reply.fingerprint, "abcd");
+        assert_eq!(reply.caps, "file-transfer");
+        assert_eq!(reply.addresses, "100.111.2.8,192.168.1.140");
+        let legacy = encode_probe_reply(id, 4312, "Mac", "macos", "abcd", "file-transfer", "");
+        let without_addresses = &legacy[..legacy.len() - 1];
+        assert_eq!(decode_probe_reply(without_addresses).expect("legacy").addresses, "");
+    }
+
+    #[test]
+    fn tailscale_status_lists_online_ipv4_peers() {
+        let json = br#"{
+            "Self": {"TailscaleIPs": ["100.64.0.1"]},
+            "Peer": {
+                "a": {"Online": true, "TailscaleIPs": ["100.111.2.8", "fd7a:115c:a1e0::1"], "CurAddr": "192.168.1.173:41641", "Endpoints": ["[fd7a:115c:a1e0::1]:41641"]},
+                "b": {"Online": false, "TailscaleIPs": ["100.64.9.9"], "CurAddr": "10.1.1.1:41641"}
+            }
+        }"#;
+        assert_eq!(
+            peers_from_status(json),
+            vec!["100.111.2.8".parse::<Ipv4Addr>().unwrap(), "192.168.1.173".parse::<Ipv4Addr>().unwrap()]
+        );
     }
 }

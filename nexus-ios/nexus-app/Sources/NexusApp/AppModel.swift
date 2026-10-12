@@ -1,5 +1,4 @@
 import Combine
-import Darwin
 import SwiftUI
 import UIKit
 
@@ -53,10 +52,6 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(clipboardEnabled, forKey: "Nexus.clipboardEnabled")
         }
     }
-    @Published var relayAddressDraft = ""
-    @Published var relayPortDraft = "7878"
-    @Published var relayStatus = "Relay is off."
-    @Published var hostedRelayPort: UInt16 = 0
 
     private var stoppedTransfers: Set<UUID> = []
     private var loggedProgress: [UUID: Date] = [:]
@@ -66,12 +61,13 @@ final class AppModel: ObservableObject {
     private var radio: BluetoothNearby?
     private var bridge: LanBridge?
     private var browser: LanBrowser?
-    private var relayReady = false
     private var pollTimer: Timer?
     private var fileNames: [UUID: String] = [:]
     private var pendingFileNames: [String] = []
     private var peerNames: [UUID: String] = [:]
     private var started = false
+    private var refreshing = false
+    private var refreshAgain = false
 
     init() {
         saveDirectory = Self.restoredSaveDirectory()
@@ -111,7 +107,6 @@ final class AppModel: ObservableObject {
             if nameDraft.isEmpty {
                 nameDraft = deviceName
             }
-            applyRelay(dataDirectory)
             let radio = BluetoothNearby()
             radio.onNearby = { [weak client] sighting in
                 try? client?.noteNearbyAt(
@@ -120,11 +115,10 @@ final class AppModel: ObservableObject {
                     platform: sighting.platform,
                     fingerprint: "",
                     hosts: sighting.hosts,
-                    listenPort: sighting.listenPort,
-                    relayPort: sighting.relayPort
+                    listenPort: sighting.listenPort
                 )
             }
-            radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort, relayPort: client.relayPort)
+            radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
             let bridge = LanBridge(localPort: client.listeningPort)
             bridge.onReady = { [weak self] port in
@@ -134,15 +128,14 @@ final class AppModel: ObservableObject {
             bridge.start()
             self.bridge = bridge
             let browser = LanBrowser(selfId: identity.id)
-            browser.onPeer = { [weak self] id, name, platform, fingerprint, hosts, listen, relay in
+            browser.onPeer = { [weak self] id, name, platform, fingerprint, hosts, listen in
                 try? self?.client?.noteNearbyAt(
                     id: id,
                     name: name,
                     platform: platform,
                     fingerprint: fingerprint,
                     hosts: hosts,
-                    listenPort: listen,
-                    relayPort: relay
+                    listenPort: listen
                 )
             }
             browser.start()
@@ -269,24 +262,57 @@ final class AppModel: ObservableObject {
         let deviceId = device.deviceId
         let deviceName = device.deviceName
         for url in urls {
+            // The importer revokes the file when this function returns, so the
+            // access has to start here, before the copy moves to the background.
+            let scoped = url.startAccessingSecurityScopedResource()
+            let placeholder = UUID()
+            let fileName = url.lastPathComponent
+            transfers[placeholder] = snapshot(
+                id: placeholder,
+                peer: deviceName,
+                file: fileName,
+                done: 0,
+                total: 0,
+                speed: 0,
+                eta: nil,
+                phase: .requested,
+                status: "Connecting"
+            )
             let client = client
-            Task.detached {
-                let scoped = url.startAccessingSecurityScopedResource()
+            Task.detached { [weak self] in
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
-                    guard let client else { return }
+                    guard let client else { throw NexusError.io("Nexus is not running.") }
                     let stored = Self.materialize(url)
                     await MainActor.run {
-                        self.pendingFileNames.append(url.lastPathComponent)
-                        self.peerNames[deviceId] = deviceName
+                        self?.pendingFileNames.append(fileName)
+                        self?.peerNames[deviceId] = deviceName
                     }
                     let peer = try client.connectDevice(deviceId)
                     _ = try client.sendFile(path: stored.path, to: peer)
-                    await MainActor.run { self.refresh() }
+                    await MainActor.run {
+                        guard let self else { return }
+                        let started = self.transfers.contains { $0.key != placeholder && $0.value.fileName == fileName }
+                        if started {
+                            self.transfers.removeValue(forKey: placeholder)
+                        }
+                        self.refresh()
+                    }
                 } catch {
                     let message = (error as? NexusError)?.userMessage ?? "The file could not be sent."
-                    if message == "cancelled" { return }
-                    await MainActor.run { self.statusMessage = message }
+                    await MainActor.run {
+                        guard let self else { return }
+                        if message == "cancelled" {
+                            self.transfers.removeValue(forKey: placeholder)
+                            return
+                        }
+                        if var row = self.transfers[placeholder] {
+                            row.phase = .failed
+                            row.statusText = message
+                            self.transfers[placeholder] = row
+                        }
+                        self.statusMessage = message
+                    }
                 }
             }
         }
@@ -378,13 +404,37 @@ final class AppModel: ObservableObject {
 
     func refresh() {
         guard let client else { return }
-        if let found = try? client.devices() {
+        if refreshing {
+            refreshAgain = true
+            return
+        }
+        refreshing = true
+        Task.detached { [weak self, client] in
+            let found = try? client.devices()
+            let records = try? client.trusted()
+            await MainActor.run {
+                guard let self else { return }
+                self.refreshing = false
+                self.applyRefresh(found: found, records: records)
+                if self.refreshAgain {
+                    self.refreshAgain = false
+                    self.refresh()
+                }
+            }
+        }
+    }
+
+    private func applyRefresh(
+        found: [NexusDevice]?,
+        records: [(id: UUID, name: String, fingerprint: String, state: NexusTrust, platform: String)]?
+    ) {
+        if let found {
             devices = found.map(nearbyDevice)
             for device in found {
                 peerNames[device.id] = device.name
             }
         }
-        if let records = try? client.trusted() {
+        if let records {
             trusted = records.map { record in
                 TrustedDeviceRecord(
                     deviceId: record.id,
@@ -397,59 +447,6 @@ final class AppModel: ObservableObject {
                     state: TrustState(rawValue: record.state.rawValue) ?? .unknown
                 )
             }
-        }
-    }
-
-    func startHostedRelay() {
-        let trimmed = relayPortDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let port = UInt16(trimmed), port != 0 else {
-            relayStatus = "Enter a port from 1 to 65535."
-            return
-        }
-        do {
-            let actual = try client?.hostRelay(port) ?? 0
-            hostedRelayPort = actual
-            relayPortDraft = String(actual)
-            relayAddressDraft = ""
-            relayStatus = "Relay is listening on port \(actual). Other computers use \(primaryIPv4()):\(actual)."
-            relayReady = false
-            try? String(actual).write(to: dataDirectory.appendingPathComponent("relay-listen.txt"), atomically: true, encoding: .utf8)
-            let savedRelay = dataDirectory.appendingPathComponent("relay.txt")
-            if (try? String(contentsOf: savedRelay, encoding: .utf8))?.hasPrefix("127.0.0.1:") == true {
-                try? FileManager.default.removeItem(at: savedRelay)
-            }
-        } catch {
-            relayStatus = (error as? NexusError)?.userMessage ?? "The relay could not start."
-        }
-    }
-
-    func stopHostedRelay() {
-        do {
-            try client?.stopHostedRelay()
-            hostedRelayPort = 0
-            relayAddressDraft = ""
-            relayStatus = "Relay is off."
-            relayReady = false
-            try? FileManager.default.removeItem(at: dataDirectory.appendingPathComponent("relay-listen.txt"))
-            let savedRelay = dataDirectory.appendingPathComponent("relay.txt")
-            if (try? String(contentsOf: savedRelay, encoding: .utf8))?.hasPrefix("127.0.0.1:") == true {
-                try? FileManager.default.removeItem(at: savedRelay)
-            }
-        } catch {
-            relayStatus = (error as? NexusError)?.userMessage ?? "The relay could not stop."
-        }
-    }
-
-    func saveRelayAddress() {
-        let text = relayAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            try client?.setRelay(text)
-            relayAddressDraft = text
-            relayReady = !text.isEmpty
-            try? text.write(to: dataDirectory.appendingPathComponent("relay.txt"), atomically: true, encoding: .utf8)
-            relayStatus = text.isEmpty ? "This iPhone is not using a relay." : "This iPhone uses \(text)."
-        } catch {
-            relayStatus = (error as? NexusError)?.userMessage ?? "The relay address could not be used."
         }
     }
 
@@ -557,15 +554,17 @@ final class AppModel: ObservableObject {
     }
 
     private static func restoredSaveDirectory() -> URL {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        guard let data = UserDefaults.standard.data(forKey: "Nexus.saveBookmark") else { return documents }
-        var stale = false
-        guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else {
-            return documents
+        if let data = UserDefaults.standard.data(forKey: "Nexus.saveBookmark") {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                _ = url.startAccessingSecurityScopedResource()
+                return url
+            }
         }
-        _ = url.startAccessingSecurityScopedResource()
-        return url
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        return downloads
     }
 
     private func apply(_ event: NexusEventModel) {
@@ -627,6 +626,12 @@ final class AppModel: ObservableObject {
                 status: direction == .incoming ? "Receiving" : "Sending",
                 direction: direction
             )
+            let stale = transfers.compactMap { key, row in
+                key != progress.id && row.fileName == file && row.phase == .requested ? key : nil
+            }
+            for key in stale {
+                transfers.removeValue(forKey: key)
+            }
         case .transferCompleted(let id, _):
             if stoppedTransfers.contains(id) { return }
             record("[TRANSFER] completed \(fileNames[id] ?? "file")")
@@ -704,47 +709,6 @@ final class AppModel: ObservableObject {
         )
     }
 
-    private func applyRelay(_ dataDirectory: URL) {
-        let listenFile = dataDirectory.appendingPathComponent("relay-listen.txt")
-        if let listenText = try? String(contentsOf: listenFile, encoding: .utf8),
-           let listenPort = UInt16(listenText.trimmingCharacters(in: .whitespacesAndNewlines)),
-           listenPort != 0 {
-            relayPortDraft = String(listenPort)
-            startHostedRelay()
-        }
-        let fromEnv = ProcessInfo.processInfo.environment["NEXUS_RELAY"]
-        let file = try? String(contentsOf: dataDirectory.appendingPathComponent("relay.txt"), encoding: .utf8)
-        let text = (fromEnv ?? file)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !text.isEmpty, !text.hasPrefix("127.0.0.1:"), text != relayAddressDraft else { return }
-        do {
-            try client?.setRelay(text)
-            relayAddressDraft = text
-            relayReady = true
-            relayStatus = "This iPhone uses \(text)."
-        } catch {
-            statusMessage = (error as? NexusError)?.userMessage ?? "The relay address could not be used."
-        }
-    }
-
-    private func primaryIPv4() -> String {
-        var head: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&head) == 0, let head else { return "127.0.0.1" }
-        defer { freeifaddrs(head) }
-        var cursor: UnsafeMutablePointer<ifaddrs>? = head
-        while let item = cursor {
-            let flags = Int32(item.pointee.ifa_flags)
-            if flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let address = item.pointee.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET) {
-                var ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
-                var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-                inet_ntop(AF_INET, &ip, &buffer, socklen_t(INET_ADDRSTRLEN))
-                let text = String(cString: buffer)
-                if text != "0.0.0.0" { return text }
-            }
-            cursor = item.pointee.ifa_next
-        }
-        return "127.0.0.1"
-    }
-
     private func nearbyDevice(_ device: NexusDevice) -> NearbyDevice {
         var transports = Set<TransportKind>()
         if !device.host.isEmpty, device.port != 0 {
@@ -763,8 +727,7 @@ final class AppModel: ObservableObject {
             transports: transports,
             lanService: device.host.isEmpty ? nil : LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port),
             trust: TrustState(rawValue: device.trust.rawValue) ?? .unknown,
-            online: device.online,
-            tunnelReady: relayReady
+            online: device.online
         )
     }
 }

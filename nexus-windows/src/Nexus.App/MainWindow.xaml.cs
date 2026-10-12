@@ -215,6 +215,10 @@ public sealed partial class MainWindow : Window
         TrustedDetail.Visibility = files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
         LogDetail.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
         SettingsDetail.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        if (files && section == "settings")
+        {
+            RefreshSaveFolder();
+        }
         DeviceList.Visibility = files && section == "nearby" ? Visibility.Visible : Visibility.Collapsed;
         TrustedList.Visibility = files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
         LogList.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
@@ -232,24 +236,6 @@ public sealed partial class MainWindow : Window
         ClipboardDetail.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         PointerDetail.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
         RenderDesktop();
-        if (section == "settings")
-        {
-            if (RelayPortBox.FocusState == FocusState.Unfocused)
-            {
-                var port = model.HostedRelayPort > 0 ? model.HostedRelayPort.ToString() : "7878";
-                if (RelayPortBox.Text != port)
-                {
-                    RelayPortBox.Text = port;
-                }
-            }
-
-            if (RelayAddressBox.FocusState == FocusState.Unfocused && RelayAddressBox.Text != model.RelayAddress)
-            {
-                RelayAddressBox.Text = model.RelayAddress;
-            }
-
-            RelayHostText.Text = model.RelayStatus;
-        }
         if (device is not null && showDevice)
         {
             if (DeviceList.SelectedItem != device)
@@ -393,21 +379,6 @@ public sealed partial class MainWindow : Window
 
     private void ShowSettings(object sender, RoutedEventArgs e) => Show("settings");
 
-    private void StartRelay(object sender, RoutedEventArgs e)
-    {
-        if (!ushort.TryParse(RelayPortBox.Text.Trim(), out var port) || port == 0)
-        {
-            RelayHostText.Text = "Enter a port from 1 to 65535.";
-            return;
-        }
-
-        model.StartHostedRelay(port);
-    }
-
-    private void StopRelay(object sender, RoutedEventArgs e) => model.StopHostedRelay();
-
-    private void SaveRelayAddress(object sender, RoutedEventArgs e) => model.SaveRelay(RelayAddressBox.Text);
-
     private void DeviceSelected(object sender, SelectionChangedEventArgs e)
     {
         model.Select(DeviceList.SelectedItem as NearbyDevice);
@@ -491,6 +462,33 @@ public sealed partial class MainWindow : Window
         {
             await model.SendAsync(paths);
         }
+    }
+
+    private async void ChooseSaveFolder(object sender, RoutedEventArgs e)
+    {
+        var picker = new FolderPicker();
+        picker.SuggestedStartLocation = PickerLocationId.Downloads;
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null)
+        {
+            return;
+        }
+
+        model.SaveDirectory = folder.Path;
+        RefreshSaveFolder();
+    }
+
+    private void RefreshSaveFolder()
+    {
+        var path = model.SaveDirectory;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        }
+
+        SaveFolderPath.Text = path;
     }
 
     private async void SendFolder(object sender, RoutedEventArgs e)

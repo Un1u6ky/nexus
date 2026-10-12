@@ -10,7 +10,7 @@ Read this file before changing the repository. Platform notes: [README.md](READM
 nexus/
 ├── nexus-core/          Rust workspace. File identity, trust, session, discovery, TLS, transfer.
 │   ├── crates/
-│   │   ├── nexus-core/       Node, session, trust, identity, relay
+│   │   ├── nexus-core/       Node, session, trust, identity
 │   │   ├── nexus-protocol/   NXS1 frames and messages
 │   │   ├── nexus-transport/  TCP + TLS
 │   │   ├── nexus-discovery/  mDNS _nexus._tcp

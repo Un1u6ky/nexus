@@ -233,41 +233,17 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
-    public func setRelay(_ address: String) throws {
-        try address.withCString { address in
-            try check(nexus_set_relay(core, address))
-        }
-    }
-
-    public func hostRelay(_ port: UInt16) throws -> UInt16 {
-        var actual: UInt16 = 0
-        try check(nexus_host_relay(core, port, &actual))
-        return actual
-    }
-
-    public func stopHostedRelay() throws {
-        try check(nexus_stop_hosted_relay(core))
-    }
-
-    public var hostedRelayPort: UInt16 {
-        nexus_hosted_relay_port(core)
-    }
-
-    public var relayPort: UInt16 {
-        nexus_relay_port(core)
-    }
-
     public func noteNearby(id: UUID, name: String, platform: String, fingerprint: String) throws {
-        try noteNearbyAt(id: id, name: name, platform: platform, fingerprint: fingerprint, hosts: "", listenPort: 0, relayPort: 0)
+        try noteNearbyAt(id: id, name: name, platform: platform, fingerprint: fingerprint, hosts: "", listenPort: 0)
     }
 
-    public func noteNearbyAt(id: UUID, name: String, platform: String, fingerprint: String, hosts: String, listenPort: UInt16, relayPort: UInt16) throws {
+    public func noteNearbyAt(id: UUID, name: String, platform: String, fingerprint: String, hosts: String, listenPort: UInt16) throws {
         var device = NexusUuid(bytes: id.uuid)
         try name.withCString { name in
             try platform.withCString { platform in
                 try fingerprint.withCString { fingerprint in
                     try hosts.withCString { hosts in
-                        try check(nexus_note_nearby_at(core, &device, name, platform, fingerprint, hosts, listenPort, relayPort))
+                        try check(nexus_note_nearby_at(core, &device, name, platform, fingerprint, hosts, listenPort))
                     }
                 }
             }

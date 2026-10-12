@@ -31,7 +31,7 @@ public class BridgeTests
             Assert.Equal("", nearby.Host);
             Assert.Contains("file-transfer", nearby.Capabilities);
 
-            var bad = Assert.Throws<NexusException>(() => client.SetRelay("not a relay"));
+            var bad = Assert.Throws<NexusException>(() => client.Connect("", 1));
             Assert.Equal(4, bad.Status);
             Assert.DoesNotContain("panic", bad.UserMessage, StringComparison.OrdinalIgnoreCase);
 

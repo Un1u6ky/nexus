@@ -1,4 +1,4 @@
-//! Transports. TCP with mutual TLS 1.3 is implemented. Bluetooth, P2P and relay
+//! Transports. TCP with mutual TLS 1.3 is implemented. Bluetooth and P2P
 //! share the trait and return Unsupported.
 
 mod tls;
@@ -34,7 +34,6 @@ pub trait Transport {
 
 pub struct BluetoothTransport;
 pub struct P2pTransport;
-pub struct RelayTransport;
 
 impl Transport for BluetoothTransport {
     fn name(&self) -> &'static str {
@@ -54,21 +53,6 @@ impl Transport for BluetoothTransport {
 impl Transport for P2pTransport {
     fn name(&self) -> &'static str {
         "p2p"
-    }
-    fn listen(&mut self, _: SocketAddr) -> Result<u16, TransportError> {
-        Err(TransportError::Unsupported)
-    }
-    fn connect(&mut self, _: SocketAddr) -> Result<(), TransportError> {
-        Err(TransportError::Unsupported)
-    }
-    fn close(&mut self) -> Result<(), TransportError> {
-        Ok(())
-    }
-}
-
-impl Transport for RelayTransport {
-    fn name(&self) -> &'static str {
-        "relay"
     }
     fn listen(&mut self, _: SocketAddr) -> Result<u16, TransportError> {
         Err(TransportError::Unsupported)
@@ -106,6 +90,5 @@ mod tests {
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         assert!(matches!(BluetoothTransport.listen(addr), Err(TransportError::Unsupported)));
         assert!(matches!(P2pTransport.connect(addr), Err(TransportError::Unsupported)));
-        assert!(matches!(RelayTransport.listen(addr), Err(TransportError::Unsupported)));
     }
 }

@@ -17,17 +17,19 @@ nexus/
 
 Один проект для передачи файлов между своими устройствами. Это не AirDrop и не протокол Apple. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
-`nexus-macos`, `nexus-windows` и `nexus-ios` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Если у него нет адреса в локальной сети, файл идёт через туннель `nexus relay`. На Android и Linux пока только экраны-заглушки, без ядра.
+`nexus-macos`, `nexus-windows` и `nexus-ios` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Файл идёт по Wi-Fi, Ethernet или mesh-сети вроде Tailscale. На Android и Linux пока только экраны-заглушки, без ядра.
 
-| Каталог | Что внутри |
-| --- | --- |
-| `nexus-core` | Протокол `NXS1`, identity, mDNS, TCP+TLS, передача файлов, C-заголовок `include/nexus.h` |
-| `nexus-cli` | Команда `nexus` без окна |
-| `nexus-macos` | Существующее окно SwiftUI |
-| `nexus-windows` | Существующее окно WinUI 3 |
-| `nexus-ios` | Приложение SwiftUI. Передача файлов и буфер обмена, ядро подключено. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md) |
-| `nexus-linux` | Окно-заглушка на C++ и Qt. К ядру не подключено |
+
+| Каталог         | Что внутри                                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `nexus-core`    | Протокол `NXS1`, identity, mDNS, TCP+TLS, передача файлов, C-заголовок `include/nexus.h`                          |
+| `nexus-cli`     | Команда `nexus` без окна                                                                                          |
+| `nexus-macos`   | Существующее окно SwiftUI                                                                                         |
+| `nexus-windows` | Существующее окно WinUI 3                                                                                         |
+| `nexus-ios`     | Существующее окно SwiftUI. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md)                    |
+| `nexus-linux`   | Окно-заглушка на C++ и Qt. К ядру не подключено                                                                   |
 | `nexus-android` | Экран-заглушка на Kotlin. Ядро ещё не подключено. Как открыть: [nexus-android/README.md](nexus-android/README.md) |
+
 
 Подробности ядра: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
 
@@ -96,7 +98,7 @@ open ./App/Nexus.app
 cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 ```
 
-Сборка кладёт DLL в вывод, если она уже лежит в `target\x86_64-pc-windows-msvc\release\` или в `nexus-windows\native\`. Rust на компьютере, где только запускают окно, не нужен. Для устройства не в локальной сети оба клиента указывают один и тот же адрес: переменная `NEXUS_RELAY` или файл `relay.txt` в каталоге данных. Реле запускается так: `nexus relay --port 7878`.
+Сборка кладёт DLL в вывод, если она уже лежит в `target\x86_64-pc-windows-msvc\release\` или в `nexus-windows\native\`. Rust на компьютере, где только запускают окно, не нужен.
 
 ```powershell
 cd nexus-windows
@@ -122,6 +124,8 @@ cmake --build build
 ./build/Nexus
 ```
 
+
+
 ### Android
 
 Экран-заглушка в `nexus-android`. Ядро не подключено. Открывается в Android Studio: File → Open → папка `nexus-android`, затем Run на эмуляторе. Шаги: [nexus-android/README.md](nexus-android/README.md).
@@ -130,17 +134,19 @@ cmake --build build
 
 One project for sending files between your own devices. This is not AirDrop and not an Apple protocol. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
-`nexus-macos`, `nexus-windows`, and `nexus-ios` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. When that device has no LAN address, the file goes through a `nexus relay` tunnel. Android and Linux are screen stubs and do not call the core yet.
+`nexus-macos`, `nexus-windows`, and `nexus-ios` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. A file travels over Wi-Fi, Ethernet, or a mesh network such as Tailscale. Android and Linux are screen stubs and do not call the core yet.
 
-| Directory | What it holds |
-| --- | --- |
-| `nexus-core` | The `NXS1` protocol, identity, mDNS, TCP+TLS, file transfer, and the C header `include/nexus.h` |
-| `nexus-cli` | The `nexus` command, with no window |
-| `nexus-macos` | The existing SwiftUI window |
-| `nexus-windows` | The existing WinUI 3 window |
-| `nexus-ios` | SwiftUI app. File transfer and clipboard sync, core linked. Install notes: [nexus-ios/README.md](nexus-ios/README.md) |
-| `nexus-linux` | A C++ and Qt placeholder window. It does not call the core |
+
+| Directory       | What it holds                                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------------------- |
+| `nexus-core`    | The `NXS1` protocol, identity, mDNS, TCP+TLS, file transfer, and the C header `include/nexus.h`            |
+| `nexus-cli`     | The `nexus` command, with no window                                                                        |
+| `nexus-macos`   | The existing SwiftUI window                                                                                |
+| `nexus-windows` | The existing WinUI 3 window                                                                                |
+| `nexus-ios`     | The existing SwiftUI window. Install notes: [nexus-ios/README.md](nexus-ios/README.md)                     |
+| `nexus-linux`   | A C++ and Qt placeholder window. It does not call the core                                                 |
 | `nexus-android` | Kotlin screen stub. The core is not linked. Open notes: [nexus-android/README.md](nexus-android/README.md) |
+
 
 Core notes: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
 
@@ -209,7 +215,7 @@ Windows 11 x64, the .NET SDK 8, and `nexus_ffi.dll` next to the program. On Wind
 cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 ```
 
-The build copies the DLL when it is already in `target\x86_64-pc-windows-msvc\release\` or `nexus-windows\native\`. A machine that only runs the window does not need Rust. For a device that is not on the LAN, both clients use the same address: `NEXUS_RELAY` or `relay.txt` in the data directory. Start the tunnel with `nexus relay --port 7878`.
+The build copies the DLL when it is already in `target\x86_64-pc-windows-msvc\release\` or `nexus-windows\native\`. A machine that only runs the window does not need Rust.
 
 ```powershell
 cd nexus-windows
@@ -234,6 +240,8 @@ cmake -S . -B build
 cmake --build build
 ./build/Nexus
 ```
+
+
 
 ### Android
 

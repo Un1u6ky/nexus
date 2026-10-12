@@ -137,16 +137,13 @@ sealed class BluetoothNearby : IDisposable
 
     byte[] CompactPayload()
     {
-        var payload = new byte[23];
+        var payload = new byte[21];
         payload[0] = 2;
         payload[1] = Platform;
         Convert.FromHexString(deviceId.ToString("N")).CopyTo(payload, 2);
         var listen = client.ListeningPort;
-        var relay = client.RelayPort();
         payload[18] = (byte)(listen >> 8);
         payload[19] = (byte)listen;
-        payload[20] = (byte)(relay >> 8);
-        payload[21] = (byte)relay;
         return payload;
     }
 
@@ -274,10 +271,10 @@ sealed class BluetoothNearby : IDisposable
 
     bool TryNote(byte[] data, string localName)
     {
-        if (data.Length >= 23 && data[0] == 2 && data[1] is >= 1 and <= 5)
+        if (data.Length >= 21 && data[0] == 2 && data[1] is >= 1 and <= 5)
         {
-            var count = data[22];
-            var body = 23 + count * 4;
+            var count = data[20];
+            var body = 21 + count * 4;
             if (count <= 8 && data.Length >= body)
             {
                 var id = Guid.Parse(Convert.ToHexString(data.AsSpan(2, 16)));
@@ -289,7 +286,7 @@ sealed class BluetoothNearby : IDisposable
                 var hosts = new List<string>();
                 for (var index = 0; index < count; index++)
                 {
-                    var offset = 23 + index * 4;
+                    var offset = 21 + index * 4;
                     hosts.Add($"{data[offset]}.{data[offset + 1]}.{data[offset + 2]}.{data[offset + 3]}");
                 }
 
@@ -302,10 +299,9 @@ sealed class BluetoothNearby : IDisposable
                 }
 
                 var listen = (ushort)((data[18] << 8) | data[19]);
-                var relay = (ushort)((data[20] << 8) | data[21]);
                 try
                 {
-                    client.NoteNearbyAt(id, name, PlatformName(data[1]), "", string.Join(",", hosts), listen, relay);
+                    client.NoteNearbyAt(id, name, PlatformName(data[1]), "", string.Join(",", hosts), listen);
                 }
                 catch (NexusException)
                 {
@@ -349,18 +345,15 @@ sealed class BluetoothNearby : IDisposable
     {
         var name = System.Text.Encoding.UTF8.GetBytes(deviceName);
         var ips = LocalIPv4();
-        var payload = new byte[23 + ips.Count * 4 + name.Length];
+        var payload = new byte[21 + ips.Count * 4 + name.Length];
         payload[0] = 2;
         payload[1] = Platform;
         Convert.FromHexString(deviceId.ToString("N")).CopyTo(payload, 2);
         var listen = client.ListeningPort;
-        var relay = client.RelayPort();
         payload[18] = (byte)(listen >> 8);
         payload[19] = (byte)listen;
-        payload[20] = (byte)(relay >> 8);
-        payload[21] = (byte)relay;
-        payload[22] = (byte)ips.Count;
-        var offset = 23;
+        payload[20] = (byte)ips.Count;
+        var offset = 21;
         foreach (var ip in ips)
         {
             ip.CopyTo(payload, offset);
@@ -373,7 +366,8 @@ sealed class BluetoothNearby : IDisposable
 
     static List<byte[]> LocalIPv4()
     {
-        var found = new List<byte[]>();
+        var primary = new List<byte[]>();
+        var extra = new List<byte[]>();
         foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (adapter.OperationalStatus != OperationalStatus.Up || adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
@@ -381,6 +375,7 @@ sealed class BluetoothNearby : IDisposable
                 continue;
             }
 
+            var label = $"{adapter.Name} {adapter.Description}";
             foreach (var address in adapter.GetIPProperties().UnicastAddresses)
             {
                 if (address.Address.AddressFamily != AddressFamily.InterNetwork)
@@ -389,20 +384,171 @@ sealed class BluetoothNearby : IDisposable
                 }
 
                 var bytes = address.Address.GetAddressBytes();
-                if (bytes.Length != 4 || bytes[0] == 127 || bytes.All(item => item == 0))
+                if (!PublishAddress(label, bytes))
                 {
                     continue;
                 }
 
-                found.Add(bytes);
-                if (found.Count == 8)
+                if (OrdinaryNic(label) && PrivateLan(bytes))
                 {
-                    return found;
+                    primary.Add(bytes);
+                }
+                else
+                {
+                    extra.Add(bytes);
                 }
             }
         }
 
-        return found;
+        primary.AddRange(extra);
+        if (primary.Count > 8)
+        {
+            primary.RemoveRange(8, primary.Count - 8);
+        }
+
+        return primary;
+    }
+
+    static bool PublishAddress(string name, byte[] bytes)
+    {
+        if (!Routable(bytes) || JunkInterface(name))
+        {
+            return false;
+        }
+
+        if (MeshName(name))
+        {
+            return true;
+        }
+
+        if (Overlay(bytes) && (AnonymousTunnel(name) || name.Contains("nordlynx", StringComparison.OrdinalIgnoreCase) || OrdinaryNic(name)))
+        {
+            return true;
+        }
+
+        if (AnonymousTunnel(name) || ExitVpn(name))
+        {
+            return false;
+        }
+
+        return OrdinaryNic(name) && PrivateLan(bytes);
+    }
+
+    static bool Routable(byte[] bytes)
+    {
+        if (bytes.Length != 4)
+        {
+            return false;
+        }
+
+        var a = bytes[0];
+        var b = bytes[1];
+        if (a == 0 || a == 127 || a >= 224)
+        {
+            return false;
+        }
+
+        if (a == 169 && b == 254)
+        {
+            return false;
+        }
+
+        return !(a == 198 && (b == 18 || b == 19));
+    }
+
+    static bool Overlay(byte[] bytes)
+    {
+        var a = bytes[0];
+        var b = bytes[1];
+        if (a == 100 && b is >= 64 and <= 127)
+        {
+            return true;
+        }
+
+        return a is 25 or 26 or 7 or 9;
+    }
+
+    static bool PrivateLan(byte[] bytes)
+    {
+        var a = bytes[0];
+        var b = bytes[1];
+        if (a == 10)
+        {
+            return true;
+        }
+
+        if (a == 172 && b is >= 16 and <= 31)
+        {
+            return true;
+        }
+
+        return a == 192 && b == 168;
+    }
+
+    static bool JunkInterface(string name)
+    {
+        var text = name.ToLowerInvariant();
+        if (text == "lo" || (text.StartsWith("lo", StringComparison.Ordinal) && text.Length > 2 && char.IsDigit(text[2])))
+        {
+            return true;
+        }
+
+        if (text == "ap" || (text.StartsWith("ap", StringComparison.Ordinal) && text.Length > 2 && char.IsDigit(text[2])))
+        {
+            return true;
+        }
+
+        string[] skip = ["awdl", "llw", "ipsec", "pdp_ip", "bridge", "gif", "stf", "vmnet", "anpi", "pktap"];
+        if (skip.Any(prefix => text.StartsWith(prefix, StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        string[] junk = ["docker", "hyper-v", "wsl", "vethernet", "vbox", "vmware"];
+        return junk.Any(text.Contains);
+    }
+
+    static bool MeshName(string name)
+    {
+        var text = name.ToLowerInvariant();
+        string[] mesh =
+        [
+            "tailscale", "headscale", "zerotier", "wireguard", "netbird", "hamachi", "radmin", "teamviewer",
+            "easytier", "netmaker", "nebula", "tinc", "n2n", "freelan",
+        ];
+        if (mesh.Any(text.Contains))
+        {
+            return true;
+        }
+
+        if (text.StartsWith("wg", StringComparison.Ordinal) && text[2..].All(char.IsDigit))
+        {
+            return true;
+        }
+
+        if (!text.StartsWith("zt", StringComparison.Ordinal) || text.Length < 3)
+        {
+            return false;
+        }
+
+        return text[2..].All(char.IsAsciiHexDigit);
+    }
+
+    static bool AnonymousTunnel(string name)
+    {
+        var text = name.ToLowerInvariant();
+        return text.Contains("utun") || text.Contains("wintun") || text.Contains("tun") || text.Contains("tap");
+    }
+
+    static bool ExitVpn(string name)
+    {
+        var text = name.ToLowerInvariant();
+        return text.Contains("nordlynx") || text.Contains("cloudflare") || text.Contains("twingate") || text.Contains("warp");
+    }
+
+    static bool OrdinaryNic(string name)
+    {
+        return !JunkInterface(name) && !AnonymousTunnel(name) && !MeshName(name) && !ExitVpn(name);
     }
 
     static bool AdvertisesService(BluetoothLEAdvertisementReceivedEventArgs args)

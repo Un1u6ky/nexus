@@ -20,12 +20,12 @@ public sealed class SessionModel : IDisposable
     NexusClient? client;
     BluetoothNearby? radio;
     NearbyDevice? selected;
-    bool relayReady;
     bool disposed;
 
     public SessionModel(Microsoft.UI.Dispatching.DispatcherQueue dispatcher)
     {
         this.dispatcher = dispatcher;
+        saveDirectory = LoadSaveFolder();
     }
 
     public ObservableCollection<NearbyDevice> Devices { get; } = new();
@@ -36,12 +36,9 @@ public sealed class SessionModel : IDisposable
     public string NetworkStatus { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
     public Guid LocalId { get; private set; }
-    public string RelayAddress { get; private set; } = "";
     public event Action<string>? ClipboardArrived;
     public event Action<string>? ClipboardImageArrived;
 
-    public string RelayStatus { get; private set; } = "Relay is off.";
-    public int HostedRelayPort { get; private set; }
     string? dataDirectory;
     readonly HashSet<Guid> cancelRequested = new();
     readonly HashSet<Guid> loggedTransfer = new();
@@ -100,6 +97,7 @@ public sealed class SessionModel : IDisposable
             saveDirectory = value;
             if (!string.IsNullOrWhiteSpace(value))
             {
+                StoreSaveFolder(value);
                 try
                 {
                     client?.SetSaveDirectory(value);
@@ -112,6 +110,40 @@ public sealed class SessionModel : IDisposable
         }
     }
 
+    static string DownloadsFolder() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+
+    static string SaveFolderFile() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "save-folder.txt");
+
+    static string LoadSaveFolder()
+    {
+        try
+        {
+            var stored = File.ReadAllText(SaveFolderFile()).Trim();
+            if (stored.Length > 0)
+            {
+                return stored;
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        return DownloadsFolder();
+    }
+
+    static void StoreSaveFolder(string path)
+    {
+        try
+        {
+            var file = SaveFolderFile();
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, path);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
     public Task StartAsync()
     {
         DeviceName = Environment.MachineName;
@@ -120,9 +152,7 @@ public sealed class SessionModel : IDisposable
         {
             var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus");
             Directory.CreateDirectory(data);
-            var save = string.IsNullOrWhiteSpace(saveDirectory)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
-                : saveDirectory;
+            var save = string.IsNullOrWhiteSpace(saveDirectory) ? DownloadsFolder() : saveDirectory;
             Directory.CreateDirectory(save);
             dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
@@ -133,17 +163,7 @@ public sealed class SessionModel : IDisposable
             var identity = core.Identity();
             DeviceName = identity.Name;
             LocalId = identity.Id;
-            try
-            {
-                ApplyRelay(data);
-            }
-            catch (NexusException exception)
-            {
-                StatusMessage = exception.UserMessage;
-            }
-            var listening = relayReady
-                ? $"Listening on port {port}. Off-network files use the relay."
-                : $"Listening on port {port}.";
+            var listening = $"Listening on port {port}.";
             NetworkStatus = $"{NetworkProfile.Describe()} {listening}";
             Note(listening);
             radio = new BluetoothNearby(core);
@@ -390,141 +410,6 @@ public sealed class SessionModel : IDisposable
         {
             dispatcher.TryEnqueue(Refresh);
         }
-    }
-
-    public void StartHostedRelay(ushort port)
-    {
-        if (client is null || dataDirectory is null)
-        {
-            return;
-        }
-
-        try
-        {
-            var actual = client.HostRelay(port);
-            HostedRelayPort = actual;
-            var share = LanAddress.Select()?.ToString() ?? "this computer";
-            RelayAddress = "";
-            RelayStatus = $"Relay is listening on port {actual}. Other computers use {share}:{actual}.";
-            File.WriteAllText(Path.Combine(dataDirectory, "relay-listen.txt"), actual.ToString());
-            var savedRelay = Path.Combine(dataDirectory, "relay.txt");
-            if (File.Exists(savedRelay) && File.ReadAllText(savedRelay).Trim().StartsWith("127.0.0.1:", StringComparison.Ordinal))
-            {
-                File.Delete(savedRelay);
-            }
-
-            relayReady = false;
-            Note(RelayStatus);
-        }
-        catch (NexusException exception)
-        {
-            RelayStatus = exception.UserMessage;
-            StatusMessage = exception.UserMessage;
-        }
-
-        Changed?.Invoke();
-    }
-
-    public void StopHostedRelay()
-    {
-        if (client is null || dataDirectory is null)
-        {
-            return;
-        }
-
-        try
-        {
-            client.StopHostedRelay();
-            HostedRelayPort = 0;
-            RelayAddress = "";
-            RelayStatus = "Relay is off.";
-            relayReady = false;
-            var listen = Path.Combine(dataDirectory, "relay-listen.txt");
-            if (File.Exists(listen))
-            {
-                File.Delete(listen);
-            }
-
-            var savedRelay = Path.Combine(dataDirectory, "relay.txt");
-            if (File.Exists(savedRelay) && File.ReadAllText(savedRelay).Trim().StartsWith("127.0.0.1:", StringComparison.Ordinal))
-            {
-                File.Delete(savedRelay);
-            }
-
-            Note(RelayStatus);
-        }
-        catch (NexusException exception)
-        {
-            RelayStatus = exception.UserMessage;
-            StatusMessage = exception.UserMessage;
-        }
-
-        Changed?.Invoke();
-    }
-
-    public void SaveRelay(string address)
-    {
-        if (client is null || dataDirectory is null)
-        {
-            return;
-        }
-
-        var text = address.Trim();
-        try
-        {
-            client.SetRelay(text);
-            RelayAddress = text;
-            relayReady = text.Length > 0;
-            File.WriteAllText(Path.Combine(dataDirectory, "relay.txt"), text);
-            RelayStatus = text.Length == 0
-                ? "This computer is not using a relay."
-                : $"This computer uses {text}.";
-            Note(RelayStatus);
-        }
-        catch (NexusException exception)
-        {
-            RelayStatus = exception.UserMessage;
-            StatusMessage = exception.UserMessage;
-        }
-
-        Changed?.Invoke();
-    }
-
-    void ApplyRelay(string dataDirectory)
-    {
-        var listenFile = Path.Combine(dataDirectory, "relay-listen.txt");
-        var listenText = File.Exists(listenFile) ? File.ReadAllText(listenFile).Trim() : "";
-        if (ushort.TryParse(listenText, out var listenPort) && listenPort != 0 && client is not null)
-        {
-            try
-            {
-                var actual = client.HostRelay(listenPort);
-                HostedRelayPort = actual;
-                var share = LanAddress.Select()?.ToString() ?? "this computer";
-                RelayAddress = "";
-                RelayStatus = $"Relay is listening on port {actual}. Other computers use {share}:{actual}.";
-                relayReady = false;
-            }
-            catch (NexusException exception)
-            {
-                RelayStatus = exception.UserMessage;
-                StatusMessage = exception.UserMessage;
-            }
-        }
-
-        var fromEnv = Environment.GetEnvironmentVariable("NEXUS_RELAY");
-        var file = Path.Combine(dataDirectory, "relay.txt");
-        var fromFile = File.Exists(file) ? File.ReadAllText(file) : null;
-        var text = (fromEnv ?? fromFile)?.Trim() ?? "";
-        if (text.Length == 0 || text.StartsWith("127.0.0.1:", StringComparison.Ordinal) || client is null || text == RelayAddress)
-        {
-            return;
-        }
-
-        client.SetRelay(text);
-        RelayAddress = text;
-        relayReady = true;
-        RelayStatus = $"This computer uses {text}.";
     }
 
     void OnEvent(NexusEvent ev)
@@ -888,7 +773,6 @@ public sealed class SessionModel : IDisposable
             },
             LastSeen = DateTimeOffset.UtcNow,
             Online = device.Online,
-            TunnelReady = relayReady,
         };
     }
 

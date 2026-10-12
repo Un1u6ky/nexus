@@ -12,7 +12,7 @@ This is the iPhone app. `nexus-core` is linked. The menu has File transfer and C
 2. Открой `nexus-ios/Nexus.xcodeproj`.
 3. Подключи iPhone кабелем. На телефоне нажми «Доверять».
 4. Вверху Xcode вместо симулятора выбери свой iPhone.
-5. Выбери цель Nexus, вкладка Signing & Capabilities. Включи Automatically manage signing и выбери свою Apple ID в Team. Bundle id уже `local.nexus.ios`; если Xcode скажет, что он занят, допиши к нему что-нибудь своё, например `local.nexus.ios.daniil`.
+5. Выбери цель Nexus, вкладка Signing & Capabilities. Включи Automatically manage signing и выбери свою Apple ID в Team. Bundle id уже `local.nexus.ios`; если Xcode скажет, что он занят, допиши к нему что-нибудь своё, например `local.nexus.ios.123`.
 6. Нажми Run. Приложение установится на телефон. Если iPhone пишет, что разработчик не доверенный: Настройки → Основные → VPN и управление устройством → доверить своему Apple ID.
 
 Бесплатный Apple ID держит такую установку около 7 дней, потом Run надо нажать снова. Отдельный IPA для этого не нужен.

@@ -14,9 +14,6 @@ struct Cli {
     save_dir: Option<PathBuf>,
     #[arg(long, global = true, default_value = "Nexus")]
     name: String,
-    /// host:port of a `nexus relay`. Used when the peer has no LAN address.
-    #[arg(long, global = true)]
-    relay: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -64,11 +61,6 @@ enum Command {
     Call {
         feature: String,
     },
-    /// Splice two peers. The bytes after the handshake are TLS, unread by the relay.
-    Relay {
-        #[arg(long, default_value_t = 7878)]
-        port: u16,
-    },
 }
 
 fn main() -> ExitCode {
@@ -87,7 +79,6 @@ fn run() -> Result<(), nexus_core::NexusError> {
     if let Some(save) = cli.save_dir {
         config.save_dir = save;
     }
-    config.relay = cli.relay.clone().or_else(|| std::env::var("NEXUS_RELAY").ok());
     match cli.command {
         Command::Devices => {
             let node = NexusNode::open(config)?;
@@ -157,14 +148,6 @@ fn run() -> Result<(), nexus_core::NexusError> {
                 node.wait_for(Duration::from_secs(3600), |_| false)?;
             }
             Ok(())
-        }
-        Command::Relay { port } => {
-            let addr = format!("0.0.0.0:{port}")
-                .parse()
-                .map_err(|_| nexus_core::NexusError::InvalidArgument("bad relay port".into()))?;
-            println!("relay {addr}");
-            let _ = std::io::Write::flush(&mut std::io::stdout());
-            NexusNode::serve_relay(addr)
         }
         Command::Send { device, file } => {
             config.auto_accept_pairing = true;

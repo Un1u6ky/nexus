@@ -26,7 +26,7 @@ flowchart TD
 | --- | --- |
 | `nexus-protocol` | Кадры `NXS1`, JSON-тела, канонические подписи |
 | `nexus-core` | Identity, capabilities, events, permissions, pairing, сессия, фичи |
-| `nexus-transport` | Trait `Transport`. Реализован TCP + TLS 1.3. Bluetooth, P2P и relay возвращают `Unsupported` |
+| `nexus-transport` | Trait `Transport`. Реализован TCP + TLS 1.3. Bluetooth и P2P возвращают `Unsupported` |
 | `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`. BLE — тот же trait без реализации |
 | `nexus-transfer` | Поток файла: хеш, прогресс, санитизация имени, частичный файл |
 | `nexus-ffi` | Стабильный C ABI. Там же формула общего курсора, без пикселей и ввода |

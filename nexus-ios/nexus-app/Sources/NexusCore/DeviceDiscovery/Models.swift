@@ -30,13 +30,21 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     public var trust: TrustState
     public var lastSeen: Date
     public var online: Bool
-    public var tunnelReady: Bool
+
+    /// Addresses advertised by the other device, such as its Wi-Fi or Tailscale address.
+    public var addressText: String? {
+        let hosts = lanService?.host?
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty } ?? []
+        guard !hosts.isEmpty else { return nil }
+        return hosts.joined(separator: ", ")
+    }
 
     public var canSendFiles: Bool {
         let files = capabilities.contains(.fileTransfer)
         let lan = transports.contains(.localNetwork) && lanService?.host?.isEmpty == false && (lanService?.port ?? 0) != 0
-        let tunnel = transports.contains(.bluetooth) && tunnelReady
-        return trust != .blocked && online && files && (lan || tunnel)
+        return trust != .blocked && online && files && lan
     }
 
     public init(
@@ -51,8 +59,7 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
         rssi: Int? = nil,
         trust: TrustState = .unknown,
         lastSeen: Date = Date(),
-        online: Bool = true,
-        tunnelReady: Bool = false
+        online: Bool = true
     ) {
         self.deviceId = deviceId
         self.deviceName = deviceName
@@ -66,6 +73,5 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
         self.trust = trust
         self.lastSeen = lastSeen
         self.online = online
-        self.tunnelReady = tunnelReady
     }
 }

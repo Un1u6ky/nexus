@@ -678,22 +678,6 @@ pub unsafe extern "C" fn nexus_rename(core: *mut NexusCore, name: *const c_char)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn nexus_set_relay(core: *mut NexusCore, addr: *const c_char) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    let text = if addr.is_null() {
-        String::new()
-    } else {
-        match c_str(addr) {
-            Ok(text) => text.to_string(),
-            Err(err) => return fail(err),
-        }
-    };
-    from_result((*core).node.set_relay(&text))
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn nexus_note_nearby(
     core: *mut NexusCore,
     device: *const NexusUuid,
@@ -739,45 +723,6 @@ pub unsafe extern "C" fn nexus_connect_device(core: *mut NexusCore, device: *con
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn nexus_host_relay(core: *mut NexusCore, port: u16, out_port: *mut u16) -> NexusResult {
-    if core.is_null() || out_port.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    match (*core).node.host_relay(port) {
-        Ok(actual) => {
-            *out_port = actual;
-            ok()
-        }
-        Err(err) => fail(err),
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn nexus_stop_hosted_relay(core: *mut NexusCore) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    (*core).node.stop_hosted_relay();
-    ok()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn nexus_hosted_relay_port(core: *const NexusCore) -> u16 {
-    if core.is_null() {
-        return 0;
-    }
-    (*core).node.hosted_relay_port()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn nexus_relay_port(core: *const NexusCore) -> u16 {
-    if core.is_null() {
-        return 0;
-    }
-    (*core).node.relay_port()
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn nexus_note_nearby_at(
     core: *mut NexusCore,
     device: *const NexusUuid,
@@ -786,7 +731,6 @@ pub unsafe extern "C" fn nexus_note_nearby_at(
     fingerprint: *const c_char,
     hosts: *const c_char,
     listen_port: u16,
-    relay_port: u16,
 ) -> NexusResult {
     if core.is_null() || device.is_null() {
         return fail(NexusError::InvalidArgument("null argument".into()));
@@ -815,7 +759,7 @@ pub unsafe extern "C" fn nexus_note_nearby_at(
             Err(err) => return fail(err),
         }
     };
-    (*core).node.note_nearby_at(uuid_from(&*device), &name, &platform, &fingerprint, &hosts, listen_port, relay_port);
+    (*core).node.note_nearby_at(uuid_from(&*device), &name, &platform, &fingerprint, &hosts, listen_port);
     ok()
 }
 

@@ -188,18 +188,11 @@
             <ScrollViewer x:Name="SettingsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
                     <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Nexus reads the other computer's address from the local network or from Bluetooth. Type an address here only when the two computers cannot see each other and both already know a relay they can reach." />
-                    <TextBlock Text="Relay on this computer" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <TextBox x:Name="RelayPortBox" Width="140" HorizontalAlignment="Left" PlaceholderText="7878" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="Start relay" Click="StartRelay" Style="{StaticResource AccentButtonStyle}" />
-                        <Button Content="Stop relay" Click="StopRelay" />
-                    </StackPanel>
-                    <TextBlock x:Name="RelayHostText" TextWrapping="WrapWholeWords" />
-                    <TextBlock Text="Use a relay" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <TextBox x:Name="RelayAddressBox" PlaceholderText="192.168.2.36:7878" />
-                    <Button Content="Save address" Click="SaveRelayAddress" HorizontalAlignment="Left" />
-                    <TextBlock TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Leave the address empty and save to stop using a relay. Starting a relay on this computer already points this computer at itself." />
+                    <TextBlock TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Devices are found on Wi-Fi, Ethernet, and mesh networks such as Tailscale." />
+                    <TextBlock Text="Save folder" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock x:Name="SaveFolderPath" TextWrapping="WrapWholeWords" />
+                    <Button Content="Choose folder" Click="ChooseSaveFolder" HorizontalAlignment="Left" />
+                    <TextBlock Text="Incoming files are saved here." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
             </ScrollViewer>
             <Grid x:Name="LogDetail" Visibility="Collapsed">

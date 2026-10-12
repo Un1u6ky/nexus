@@ -8,7 +8,6 @@ struct NearbyAdvertisement {
     var platform: String
     var hosts: String
     var listenPort: UInt16
-    var relayPort: UInt16
 }
 
 /// Radio only. The characteristic carries an address. File bytes never use this socket.
@@ -23,15 +22,13 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var deviceId = UUID()
     private var deviceName = "Nexus"
     private var listenPort: UInt16 = 0
-    private var relayPort: UInt16 = 0
     private var seen: [UUID: CBPeripheral] = [:]
     private var advertisedFallback = false
 
-    func start(id: UUID, name: String, listenPort: UInt16, relayPort: UInt16) {
+    func start(id: UUID, name: String, listenPort: UInt16) {
         deviceId = id
         deviceName = name
         self.listenPort = listenPort
-        self.relayPort = relayPort
         central = CBCentralManager(delegate: self, queue: .main)
         peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
     }
@@ -133,9 +130,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         var payload = Data([2, 4])
         payload.append(contentsOf: withUnsafeBytes(of: deviceId.uuid) { Array($0) })
         var listen = listenPort.bigEndian
-        var relay = relayPort.bigEndian
         payload.append(contentsOf: withUnsafeBytes(of: &listen) { Array($0) })
-        payload.append(contentsOf: withUnsafeBytes(of: &relay) { Array($0) })
         payload.append(UInt8(addresses.count))
         for address in addresses {
             payload.append(address)
@@ -149,12 +144,12 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         if bytes.count >= 2, bytes[0] == 0x58, bytes[1] == 0x4E {
             bytes.removeFirst(2)
         }
-        if bytes.count >= 23, bytes[0] == 2, (1...5).contains(bytes[1]) {
-            let count = Int(bytes[22])
-            let body = 23 + count * 4
+        if bytes.count >= 21, bytes[0] == 2, (1...5).contains(bytes[1]) {
+            let count = Int(bytes[20])
+            let body = 21 + count * 4
             if count <= 8, bytes.count >= body {
                 let hosts = (0..<count).map { index -> String in
-                    let base = 23 + index * 4
+                    let base = 21 + index * 4
                     return "\(bytes[base]).\(bytes[base + 1]).\(bytes[base + 2]).\(bytes[base + 3])"
                 }.joined(separator: ",")
                 let nameBytes = bytes.dropFirst(body)
@@ -164,8 +159,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
                     name: name,
                     platform: platformName(bytes[1]),
                     hosts: hosts,
-                    listenPort: UInt16(bytes[18]) << 8 | UInt16(bytes[19]),
-                    relayPort: UInt16(bytes[20]) << 8 | UInt16(bytes[21])
+                    listenPort: UInt16(bytes[18]) << 8 | UInt16(bytes[19])
                 )
             }
         }
@@ -180,7 +174,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         guard bytes.count >= idStart + 16 else { return nil }
         let nameBytes = bytes.dropFirst(idStart + 16)
         let name = String(data: Data(nameBytes), encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName ?? "Nexus"
-        return NearbyAdvertisement(id: uuid(bytes, start: idStart), name: name, platform: platformName(bytes[idStart - 1]), hosts: "", listenPort: 0, relayPort: 0)
+        return NearbyAdvertisement(id: uuid(bytes, start: idStart), name: name, platform: platformName(bytes[idStart - 1]), hosts: "", listenPort: 0)
     }
 
     private static func uuid(_ bytes: [UInt8], start: Int) -> UUID {
@@ -202,12 +196,12 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         while let item = cursor {
             let name = String(cString: item.pointee.ifa_name)
             let flags = Int32(item.pointee.ifa_flags)
-            if lanInterface(name), flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let address = item.pointee.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET) {
+            if flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let address = item.pointee.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET) {
                 let bytes = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { pointer in
                     var ip = pointer.pointee.sin_addr
                     return withUnsafeBytes(of: &ip) { Data($0) }
                 }
-                if usableLan(bytes) {
+                if publishAddress(name, bytes) {
                     if name == "en0" {
                         primary.append(bytes)
                     } else {
@@ -220,21 +214,68 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         return Array((primary + extra).prefix(8))
     }
 
-    private static func lanInterface(_ name: String) -> Bool {
-        let name = name.lowercased()
-        if name == "lo" || (name.hasPrefix("lo") && name.dropFirst(2).first?.isNumber == true) { return false }
-        if name == "ap" || (name.hasPrefix("ap") && name.dropFirst(2).first?.isNumber == true) { return false }
-        let skip = ["awdl", "llw", "utun", "ipsec", "pdp_ip", "bridge", "gif", "stf", "vmnet", "anpi", "pktap"]
-        return !skip.contains { name.hasPrefix($0) }
+    private static func publishAddress(_ name: String, _ bytes: Data) -> Bool {
+        guard bytes.count == 4, routable(bytes), !junkInterface(name) else { return false }
+        if meshName(name) { return true }
+        if overlay(bytes) && (anonymousTunnel(name) || name.lowercased().contains("nordlynx") || ordinaryNic(name)) { return true }
+        if anonymousTunnel(name) || exitVpn(name) { return false }
+        return ordinaryNic(name) && privateLan(bytes)
     }
 
-    private static func usableLan(_ bytes: Data) -> Bool {
-        guard bytes.count == 4 else { return false }
+    private static func routable(_ bytes: Data) -> Bool {
+        let a = bytes[0]
+        let b = bytes[1]
+        if a == 0 || a == 127 || a >= 224 { return false }
+        if a == 169 && b == 254 { return false }
+        return !(a == 198 && (b == 18 || b == 19))
+    }
+
+    private static func overlay(_ bytes: Data) -> Bool {
+        let a = bytes[0]
+        let b = bytes[1]
+        if a == 100 && (64...127).contains(b) { return true }
+        return a == 25 || a == 26 || a == 7 || a == 9
+    }
+
+    private static func privateLan(_ bytes: Data) -> Bool {
         let a = bytes[0]
         let b = bytes[1]
         if a == 10 { return true }
-        if a == 172, (16...31).contains(b) { return true }
+        if a == 172 && (16...31).contains(b) { return true }
         return a == 192 && b == 168
+    }
+
+    private static func junkInterface(_ name: String) -> Bool {
+        let name = name.lowercased()
+        if name == "lo" || (name.hasPrefix("lo") && name.dropFirst(2).first?.isNumber == true) { return true }
+        if name == "ap" || (name.hasPrefix("ap") && name.dropFirst(2).first?.isNumber == true) { return true }
+        let skip = ["awdl", "llw", "ipsec", "pdp_ip", "bridge", "gif", "stf", "vmnet", "anpi", "pktap"]
+        if skip.contains(where: { name.hasPrefix($0) }) { return true }
+        let junk = ["docker", "hyper-v", "wsl", "vethernet", "vbox", "vmware"]
+        return junk.contains { name.contains($0) }
+    }
+
+    private static func meshName(_ name: String) -> Bool {
+        let name = name.lowercased()
+        let mesh = ["tailscale", "headscale", "zerotier", "wireguard", "netbird", "hamachi", "radmin", "teamviewer", "easytier", "netmaker", "nebula", "tinc", "n2n", "freelan"]
+        if mesh.contains(where: { name.contains($0) }) { return true }
+        if name.hasPrefix("wg") && name.dropFirst(2).allSatisfy(\.isNumber) { return true }
+        let rest = name.dropFirst(2)
+        return name.hasPrefix("zt") && !rest.isEmpty && rest.allSatisfy(\.isHexDigit)
+    }
+
+    private static func anonymousTunnel(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return name.contains("utun") || name.contains("wintun") || name.contains("tun") || name.contains("tap")
+    }
+
+    private static func exitVpn(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return name.contains("nordlynx") || name.contains("cloudflare") || name.contains("twingate") || name.contains("warp")
+    }
+
+    private static func ordinaryNic(_ name: String) -> Bool {
+        !junkInterface(name) && !anonymousTunnel(name) && !meshName(name) && !exitVpn(name)
     }
 
     private static func platformName(_ code: UInt8) -> String {

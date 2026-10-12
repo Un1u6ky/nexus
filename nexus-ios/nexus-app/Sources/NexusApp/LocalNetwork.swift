@@ -113,7 +113,7 @@ private final class LanLink {
 
 /// System Bonjour. The core's own multicast socket does not receive announcements on iOS.
 final class LanBrowser {
-    var onPeer: ((UUID, String, String, String, String, UInt16, UInt16) -> Void)?
+    var onPeer: ((UUID, String, String, String, String, UInt16) -> Void)?
 
     private let selfId: UUID
     private var browseService: DNSServiceRef?
@@ -181,7 +181,7 @@ final class LanBrowser {
             query.close()
         }
         guard query.port != 0, !query.hosts.isEmpty, let id = UUID(uuidString: query.deviceId), id != selfId else { return }
-        onPeer?(id, query.displayName, query.platform, query.fingerprint, query.hosts.joined(separator: ","), query.port, query.relay)
+        onPeer?(id, query.displayName, query.platform, query.fingerprint, query.hosts.joined(separator: ","), query.port)
     }
 
     private func watch(_ service: DNSServiceRef) -> DispatchSourceRead? {
@@ -212,7 +212,6 @@ private final class PeerResolve {
     var platform = ""
     var fingerprint = ""
     var port: UInt16 = 0
-    var relay: UInt16 = 0
     var hosts: [String] = []
 
     private var resolveService: DNSServiceRef?
@@ -267,7 +266,6 @@ private final class PeerResolve {
         platform = pairs["platform"] ?? ""
         fingerprint = pairs["fp"] ?? ""
         self.port = port
-        relay = UInt16(pairs["rport"] ?? "") ?? 0
         var service: DNSServiceRef?
         let context = Unmanaged.passUnretained(self).toOpaque()
         let error = host.withCString { host in

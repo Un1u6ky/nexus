@@ -27,7 +27,6 @@ public sealed class NearbyDevice
     public required TrustState Trust { get; init; }
     public required DateTimeOffset LastSeen { get; init; }
     public bool Online { get; init; } = true;
-    public bool TunnelReady { get; init; }
 
     public string Summary
     {
@@ -79,8 +78,7 @@ public sealed class NearbyDevice
             }
 
             var lan = Transports.Contains(TransportKind.LocalNetwork) && Lan?.Host is not null && Lan.Port is > 0;
-            var tunnel = Transports.Contains(TransportKind.Bluetooth) && TunnelReady;
-            return lan || tunnel;
+            return lan;
         }
     }
 }

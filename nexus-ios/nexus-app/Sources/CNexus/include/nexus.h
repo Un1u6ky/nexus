@@ -124,14 +124,9 @@ void nexus_peer_list_free(NexusPeerList list);
 NexusResult nexus_decide_transfer(NexusCore *core, const NexusUuid *transfer, int accept);
 NexusResult nexus_rename(NexusCore *core, const char *name);
 NexusResult nexus_set_save_dir(NexusCore *core, const char *path);
-NexusResult nexus_set_relay(NexusCore *core, const char *addr);
-NexusResult nexus_host_relay(NexusCore *core, uint16_t port, uint16_t *out_port);
-NexusResult nexus_stop_hosted_relay(NexusCore *core);
-uint16_t nexus_hosted_relay_port(const NexusCore *core);
 NexusResult nexus_note_nearby(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint);
 NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, NexusUuid *out_id);
-uint16_t nexus_relay_port(const NexusCore *core);
-NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port, uint16_t relay_port);
+NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port);
 void nexus_cancel_transfer(NexusCore *core, const NexusUuid *transfer);
 
 /* Shared pointer. The 40-byte packet and the edge landing. Capture and input stay on the platform. */
