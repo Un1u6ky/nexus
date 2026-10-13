@@ -17,6 +17,12 @@ struct NexusMain: App {
         }
         .defaultSize(width: 920, height: 600)
 
+        Window("Nexus", id: "send") {
+            SendOfferView(model: model)
+        }
+        .defaultSize(width: 680, height: 420)
+        .windowResizability(.contentSize)
+
         MenuBarExtra {
             MenuBarMenu(model: model)
         } label: {
@@ -27,9 +33,78 @@ struct NexusMain: App {
 }
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
+        enableFinderService()
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleURLEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass),
+            andEventID: AEEventID(kAEGetURL)
+        )
+        registerFinderExtension()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainWindow.show()
         return true
+    }
+
+    @objc func sendViaNexus(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        var paths = urls.map(\.path)
+        if paths.isEmpty, let names = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
+            paths = names
+        }
+        guard !paths.isEmpty else {
+            error.pointee = "Nexus could not read the selected files." as NSString
+            return
+        }
+        DispatchQueue.main.async {
+            SendBridge.shared.offer(paths)
+        }
+    }
+
+    @objc func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: text) else { return }
+        let paths = sendPaths(from: url)
+        DispatchQueue.main.async {
+            SendBridge.shared.offer(paths)
+        }
+    }
+
+    private func enableFinderService() {
+        let domain = "pbs" as CFString
+        let key = "NSServicesStatus" as CFString
+        var status = CFPreferencesCopyAppValue(key, domain) as? [String: Any] ?? [:]
+        status["local.nexus.macos - Nexus - sendViaNexus"] = [
+            "enabled_context_menu": true,
+            "enabled_services_menu": true,
+        ]
+        CFPreferencesSetAppValue(key, status as CFDictionary, domain)
+        CFPreferencesAppSynchronize(domain)
+        let refresh = Process()
+        refresh.executableURL = URL(fileURLWithPath: "/System/Library/CoreServices/pbs")
+        refresh.arguments = ["-update"]
+        try? refresh.run()
+    }
+
+    private func registerFinderExtension() {
+        let plug = Bundle.main.bundleURL.appendingPathComponent("Contents/PlugIns/NexusFinderSync.appex")
+        guard FileManager.default.fileExists(atPath: plug.path) else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let add = Process()
+            add.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
+            add.arguments = ["-a", plug.path]
+            try? add.run()
+            add.waitUntilExit()
+            let enable = Process()
+            enable.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
+            enable.arguments = ["-e", "use", "-i", "local.nexus.macos.findersync"]
+            try? enable.run()
+            enable.waitUntilExit()
+        }
     }
 }
 
@@ -47,7 +122,7 @@ enum MainWindow {
     }
 
     private static func isMainWindow(_ window: NSWindow) -> Bool {
-        window.canBecomeMain && window.styleMask.contains(.titled)
+        window.identifier?.rawValue != "send" && window.canBecomeMain && window.styleMask.contains(.titled)
     }
 }
 
@@ -94,6 +169,13 @@ private struct WindowOpenBridge: View {
             .frame(width: 0, height: 0)
             .onAppear {
                 MainWindow.open = { openWindow(id: "main") }
+                SendBridge.shared.open = { openWindow(id: "send") }
+                if !SendBridge.shared.paths.isEmpty {
+                    openWindow(id: "send")
+                }
+                if SendBridge.shared.hideMain {
+                    NSApp.windows.first { $0.identifier?.rawValue != "send" && $0.styleMask.contains(.titled) }?.orderOut(nil)
+                }
             }
     }
 }

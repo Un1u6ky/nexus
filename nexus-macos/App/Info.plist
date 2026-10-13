@@ -41,5 +41,47 @@
 	<string>Nexus uses Bluetooth to detect computers that are close to this Mac.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Nexus uses Bluetooth to announce this Mac to nearby computers.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Nexus Send</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nexus-send</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Nexus</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendViaNexus</string>
+			<key>NSPortName</key>
+			<string>Nexus</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSKeyEquivalent</key>
+			<dict>
+				<key>default</key>
+				<string>^N</string>
+			</dict>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.content</string>
+				<string>public.url</string>
+				<string>public.file-url</string>
+				<string>public.folder</string>
+				<string>public.directory</string>
+				<string>public.plain-text</string>
+				<string>NSFilenamesPboardType</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

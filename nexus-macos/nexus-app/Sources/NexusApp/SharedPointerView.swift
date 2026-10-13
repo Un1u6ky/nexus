@@ -41,8 +41,6 @@ struct SharedPointerView: View {
             .background(Color(nsColor: .windowBackgroundColor))
             Divider()
             VStack(alignment: .leading, spacing: 16) {
-                Text("Shared pointer")
-                    .font(.title2.bold())
                 Toggle("Share pointer", isOn: $model.sharedPointerEnabled)
                     .toggleStyle(.switch)
                 if !model.sharedPointerEnabled {

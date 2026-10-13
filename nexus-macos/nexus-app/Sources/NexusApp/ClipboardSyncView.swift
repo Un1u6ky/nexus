@@ -38,8 +38,6 @@ struct ClipboardSyncView: View {
             .background(Color(nsColor: .windowBackgroundColor))
             Divider()
             VStack(alignment: .leading, spacing: 16) {
-                Text("Clipboard sync")
-                    .font(.title2.bold())
                 Toggle("Sync clipboard", isOn: $model.clipboardEnabled)
                     .toggleStyle(.switch)
                 if !model.clipboardEnabled {

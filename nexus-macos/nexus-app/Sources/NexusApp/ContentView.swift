@@ -15,7 +15,9 @@ struct ContentView: View {
         ZStack(alignment: .leading) {
             VStack(spacing: 0) {
                 header
-                if let feature = model.plannedFeature {
+                if model.settingsOpen {
+                    SettingsView(model: model)
+                } else if let feature = model.plannedFeature {
                     PlannedFeatureView(feature: feature)
                 } else if model.area == .fileTransfer {
                     fileTransfer
@@ -71,27 +73,87 @@ struct ContentView: View {
         }
     }
 
+    private var showsSplit: Bool {
+        !model.settingsOpen && model.plannedFeature == nil
+    }
+
+    private var paneTitle: String {
+        if model.settingsOpen { return "Settings" }
+        if let feature = model.plannedFeature { return feature.title }
+        return model.area.rawValue
+    }
+
     private var header: some View {
-        HStack(spacing: 12) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = true }
-            } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 24, weight: .semibold))
-                    .frame(width: 36, height: 32)
-                    .contentShape(Rectangle())
+        Group {
+            if showsSplit {
+                HStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        menuButton
+                        Text("Nexus")
+                            .font(.headline)
+                    }
+                    .padding(.leading, 12)
+                    .frame(width: 300, alignment: .leading)
+                    paneTitleBar
+                }
+            } else {
+                ZStack {
+                    Text(paneTitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    HStack(spacing: 12) {
+                        menuButton
+                        Text("Nexus")
+                            .font(.headline)
+                        Spacer()
+                        settingsButton
+                    }
+                    .padding(.horizontal, 12)
+                }
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .accessibilityLabel("Menu")
-            Text("Nexus")
-                .font(.headline)
-            Spacer()
-            Text(model.plannedFeature?.title ?? model.area.rawValue)
-                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    private var paneTitleBar: some View {
+        ZStack {
+            Text(paneTitle)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            HStack {
+                Spacer()
+                settingsButton
+            }
+            .padding(.trailing, 12)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var menuButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = true }
+        } label: {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 24, weight: .semibold))
+                .frame(width: 36, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .accessibilityLabel("Menu")
+    }
+
+    private var settingsButton: some View {
+        Button {
+            model.settingsOpen.toggle()
+        } label: {
+            Image(systemName: model.settingsOpen ? "gearshape.fill" : "gearshape")
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Settings")
     }
 
     private var areaDrawer: some View {
@@ -195,12 +257,6 @@ struct ContentView: View {
                     TrustedDevicesView(model: model)
                 case .log:
                     DebugLogView(model: model)
-                case .settings:
-                    Text("Computers on this network, and computers that share an address over Bluetooth, connect by themselves.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(16)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -243,9 +299,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if model.section == .settings {
-            SettingsView(model: model)
-        } else if let error = model.startupError {
+        if let error = model.startupError {
             ContentUnavailableView("Nexus could not start", systemImage: "exclamationmark.triangle", description: Text(error))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let device = model.selectedDevice {
@@ -272,8 +326,6 @@ private struct PlannedFeatureView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(feature.title)
-                .font(.title2.bold())
             Text("Not working")
                 .foregroundStyle(.secondary)
             Text(feature.summary)
@@ -291,10 +343,23 @@ private struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Settings")
-                    .font(.largeTitle.bold())
                 Text("Devices are found on Wi-Fi, Ethernet, and mesh networks such as Tailscale.")
                     .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Launch at login", isOn: Binding(
+                        get: { model.launchAtLogin },
+                        set: { model.setLaunchAtLogin($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    Text("Nexus opens when you sign in to this Mac.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    if let note = model.launchAtLoginNote {
+                        Text(note)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Save folder")
                         .font(.headline)

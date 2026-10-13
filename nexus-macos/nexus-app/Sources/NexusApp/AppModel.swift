@@ -7,6 +7,7 @@ import NexusSharedPointer
 import NexusFFI
 import NexusFeatureMenu
 import NexusFileTransfer
+import ServiceManagement
 import SwiftUI
 
 struct ClipboardHistoryItem: Identifiable {
@@ -29,7 +30,6 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case nearby = "Nearby"
     case trusted = "Trusted"
     case log = "Log"
-    case settings = "Settings"
 
     var id: String { rawValue }
 }
@@ -78,6 +78,9 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var menuOpen = false
+    @Published var settingsOpen = false
+    @Published var launchAtLogin = true
+    @Published var launchAtLoginNote: String?
     @Published var importing = false
     @Published var choosingFolder = false
     @Published var dropTargeted = false
@@ -127,6 +130,7 @@ final class AppModel: ObservableObject {
         if UserDefaults.standard.object(forKey: "Nexus.sharedPointerEnabled") != nil {
             sharedPointerEnabled = UserDefaults.standard.bool(forKey: "Nexus.sharedPointerEnabled")
         }
+        prepareLaunchAtLogin()
         clipboard.onLocalCopy = { [weak self] payload in
             Task { @MainActor in
                 switch payload {
@@ -136,6 +140,42 @@ final class AppModel: ObservableObject {
                     self?.sendClipboardImage(data)
                 }
             }
+        }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "Nexus.launchAtLogin")
+        applyLaunchAtLogin(enabled)
+    }
+
+    private func prepareLaunchAtLogin() {
+        let defaults = UserDefaults.standard
+        let want = defaults.object(forKey: "Nexus.launchAtLogin") as? Bool ?? true
+        if defaults.object(forKey: "Nexus.launchAtLogin") == nil {
+            defaults.set(true, forKey: "Nexus.launchAtLogin")
+        }
+        applyLaunchAtLogin(want)
+    }
+
+    private func applyLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if enabled {
+                if service.status != .enabled {
+                    try service.register()
+                }
+            } else if service.status == .enabled || service.status == .requiresApproval {
+                try service.unregister()
+            }
+            launchAtLogin = enabled
+            if enabled, service.status == .requiresApproval {
+                launchAtLoginNote = "Allow Nexus in System Settings, General, Login Items."
+            } else {
+                launchAtLoginNote = nil
+            }
+        } catch {
+            launchAtLogin = enabled
+            launchAtLoginNote = error.localizedDescription
         }
     }
 
