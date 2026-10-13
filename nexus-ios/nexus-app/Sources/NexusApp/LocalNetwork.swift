@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -326,6 +327,95 @@ private final class PeerResolve {
         }
         service = nil
     }
+}
+
+/// System mDNS on Wi-Fi. The process socket follows an exit node, so Windows
+/// on the same subnet never sees that announcement and has no port to dial.
+final class LanAdvertiser {
+    private var service: DNSServiceRef?
+    private var source: DispatchSourceRead?
+    private var id = UUID()
+    private var name = ""
+    private var fingerprint = ""
+    private var port: UInt16 = 0
+
+    func publish(id: UUID, name: String, fingerprint: String, port: UInt16) {
+        bonjourQueue.async { [weak self] in
+            guard let self, port != 0 else { return }
+            self.id = id
+            self.name = name
+            self.fingerprint = fingerprint
+            self.port = port
+            self.register()
+        }
+    }
+
+    func rename(_ name: String) {
+        bonjourQueue.async { [weak self] in
+            guard let self, self.port != 0, !name.isEmpty else { return }
+            self.name = name
+            self.register()
+        }
+    }
+
+    private func register() {
+        source?.cancel()
+        source = nil
+        if let service {
+            DNSServiceRefDeallocate(service)
+        }
+        service = nil
+        let record = txtRecord([
+            ("id", id.uuidString.lowercased()),
+            ("name", name),
+            ("caps", "file-transfer,clipboard"),
+            ("fp", fingerprint),
+            ("platform", "ios"),
+        ])
+        var created: DNSServiceRef?
+        let index = if_nametoindex("en0")
+        let instance = id.uuidString.lowercased()
+        let error = record.withUnsafeBytes { raw in
+            instance.withCString { instance in
+                DNSServiceRegister(
+                    &created,
+                    0,
+                    index,
+                    instance,
+                    "_nexus._tcp",
+                    "local.",
+                    nil,
+                    port.bigEndian,
+                    UInt16(record.count),
+                    raw.baseAddress,
+                    nil,
+                    nil
+                )
+            }
+        }
+        guard error == kDNSServiceErr_NoError, let created else { return }
+        service = created
+        let fd = DNSServiceRefSockFD(created)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: bonjourQueue)
+        source.setEventHandler { [weak self] in
+            guard let service = self?.service else { return }
+            DNSServiceProcessResult(service)
+        }
+        source.resume()
+        self.source = source
+    }
+}
+
+private func txtRecord(_ pairs: [(String, String)]) -> Data {
+    var data = Data()
+    for (key, value) in pairs {
+        let item = Array("\(key)=\(value)".utf8)
+        guard !item.isEmpty, item.count <= 255 else { continue }
+        data.append(UInt8(item.count))
+        data.append(contentsOf: item)
+    }
+    return data
 }
 
 private func txtPairs(_ record: UnsafePointer<UInt8>?, _ length: Int) -> [String: String] {

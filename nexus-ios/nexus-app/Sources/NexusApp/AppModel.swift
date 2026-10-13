@@ -61,6 +61,7 @@ final class AppModel: ObservableObject {
     private var radio: BluetoothNearby?
     private var bridge: LanBridge?
     private var browser: LanBrowser?
+    private var advertiser: LanAdvertiser?
     private var pollTimer: Timer?
     private var active = true
     private var fileNames: [UUID: String] = [:]
@@ -122,12 +123,15 @@ final class AppModel: ObservableObject {
             radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
             let bridge = LanBridge(localPort: client.listeningPort)
+            let advertiser = LanAdvertiser()
             bridge.onReady = { [weak self] port in
                 try? self?.client?.setServicePort(port)
                 self?.radio?.updateListenPort(port)
+                advertiser.publish(id: identity.id, name: identity.name, fingerprint: identity.fingerprint, port: port)
             }
             bridge.start()
             self.bridge = bridge
+            self.advertiser = advertiser
             let browser = LanBrowser(selfId: identity.id)
             browser.onPeer = { [weak self] id, name, platform, fingerprint, hosts, listen in
                 try? self?.client?.noteNearbyAt(
@@ -411,6 +415,7 @@ final class AppModel: ObservableObject {
             deviceName = trimmed
             nameDraft = trimmed
             radio?.rename(trimmed)
+            advertiser?.rename(trimmed)
         } catch {
             statusMessage = (error as? NexusError)?.userMessage ?? "The name could not be saved."
         }

@@ -513,6 +513,7 @@ name = "nexus-discovery"
 version = "0.1.0"
 dependencies = [
  "if-addrs",
+ "libc",
  "mdns-sd",
  "serde_json",
  "thiserror",
@@ -557,6 +558,8 @@ dependencies = [
 name = "nexus-transport"
 version = "0.1.0"
 dependencies = [
+ "if-addrs",
+ "libc",
  "nexus-protocol",
  "rustls",
  "sha2",

@@ -79,6 +79,13 @@ struct Advertisement {
     host: String,
 }
 
+struct PinnedProbe {
+    name: String,
+    addr: Ipv4Addr,
+    mask: Ipv4Addr,
+    socket: UdpSocket,
+}
+
 pub struct LocalNetworkDiscovery {
     daemon: Option<mdns_sd::ServiceDaemon>,
     browse: Option<mdns_sd::Receiver<mdns_sd::ServiceEvent>>,
@@ -86,6 +93,7 @@ pub struct LocalNetworkDiscovery {
     names: BTreeMap<String, Uuid>,
     ad: Option<Advertisement>,
     probe: Option<UdpSocket>,
+    lan_probe: Vec<PinnedProbe>,
     probed_at: Option<Instant>,
     tailscale: Arc<Mutex<Vec<Ipv4Addr>>>,
     tailscale_busy: Arc<AtomicBool>,
@@ -100,6 +108,7 @@ impl LocalNetworkDiscovery {
             names: BTreeMap::new(),
             ad: None,
             probe: None,
+            lan_probe: Vec::new(),
             probed_at: None,
             tailscale: Arc::new(Mutex::new(Vec::new())),
             tailscale_busy: Arc::new(AtomicBool::new(false)),
@@ -158,13 +167,22 @@ impl LocalNetworkDiscovery {
         let instance = ad.instance.clone();
         let port = ad.port;
         let txt = ad.txt.clone();
-        let pairs: Vec<(&str, &str)> = txt.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
-        let info = mdns_sd::ServiceInfo::new(SERVICE_TYPE, &instance, &format!("{instance}.local."), &host, port, &pairs[..])
-            .map_err(|e| DiscoveryError::Io(e.to_string()))?;
-        let Some(daemon) = &self.daemon else {
-            return Err(DiscoveryError::Io("discovery is not started".into()));
-        };
-        daemon.register(info).map_err(|e| DiscoveryError::Io(e.to_string()))?;
+        // iOS announces through the system mDNS daemon on Wi-Fi. The in-process
+        // socket follows the exit node and advertises a port iOS then refuses.
+        #[cfg(not(target_os = "ios"))]
+        {
+            let pairs: Vec<(&str, &str)> = txt.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
+            let info = mdns_sd::ServiceInfo::new(SERVICE_TYPE, &instance, &format!("{instance}.local."), &host, port, &pairs[..])
+                .map_err(|e| DiscoveryError::Io(e.to_string()))?;
+            let Some(daemon) = &self.daemon else {
+                return Err(DiscoveryError::Io("discovery is not started".into()));
+            };
+            daemon.register(info).map_err(|e| DiscoveryError::Io(e.to_string()))?;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let _ = (instance, port, txt);
+        }
         if let Some(ad) = &mut self.ad {
             ad.host = host;
         }
@@ -194,11 +212,43 @@ impl LocalNetworkDiscovery {
         self.probed_at = Some(Instant::now());
         self.kick_tailscale();
         let peers = self.tailscale.lock().expect("tailscale peers").clone();
+        self.refresh_lan_probes();
         let query = probe_query();
-        if let Some(socket) = &self.probe {
-            for dest in probe_destinations(&peers) {
-                let _ = socket.send_to(&query, dest);
+        for dest in probe_destinations(&peers) {
+            self.send_via(&query, dest);
+        }
+    }
+
+    fn send_via(&self, packet: &[u8], dest: SocketAddr) {
+        if let IpAddr::V4(ip) = dest.ip() {
+            if let Some(probe) = self.lan_probe.iter().find(|item| same_masked(ip, item.addr, item.mask)) {
+                if probe.socket.send_to(packet, dest).is_ok() {
+                    return;
+                }
             }
+        }
+        if let Some(socket) = &self.probe {
+            let _ = socket.send_to(packet, dest);
+        }
+    }
+
+    fn refresh_lan_probes(&mut self) {
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        {
+            self.lan_probe.clear();
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let wanted = physical_lan();
+            let same = self.lan_probe.len() == wanted.len()
+                && self.lan_probe.iter().zip(wanted.iter()).all(|(have, want)| have.name == want.0 && have.addr == want.1 && have.mask == want.2);
+            if same {
+                return;
+            }
+            self.lan_probe = wanted
+                .into_iter()
+                .filter_map(|(name, addr, mask)| bind_pinned_udp(&name, addr).map(|socket| PinnedProbe { name, addr, mask, socket }))
+                .collect();
         }
     }
 
@@ -207,9 +257,7 @@ impl LocalNetworkDiscovery {
             let Some(reply) = self.ad.as_ref().and_then(probe_reply) else {
                 return;
             };
-            if let Some(socket) = &self.probe {
-                let _ = socket.send_to(&reply, from);
-            }
+            self.send_via(&reply, from);
             return;
         }
         let Some(reply) = decode_probe_reply(packet) else {
@@ -305,6 +353,7 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
         }
         self.browse = None;
         self.probe = None;
+        self.lan_probe.clear();
         Ok(())
     }
 
@@ -734,9 +783,102 @@ fn probe_destinations(peers: &[Ipv4Addr]) -> Vec<SocketAddr> {
     for ip in mesh_broadcasts() {
         dest.push(SocketAddr::new(IpAddr::V4(ip), OVERLAY_PORT));
     }
+    for ip in lan_broadcasts() {
+        dest.push(SocketAddr::new(IpAddr::V4(ip), OVERLAY_PORT));
+    }
     dest.sort_by_key(|addr| addr.to_string());
     dest.dedup();
     dest
+}
+
+fn lan_broadcasts() -> Vec<Ipv4Addr> {
+    let Ok(list) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for iface in list {
+        let if_addrs::IfAddr::V4(addr) = iface.addr else {
+            continue;
+        };
+        if !ordinary_nic(&iface.name) || overlay_id(addr.ip).is_some() || !addr.ip.is_private() {
+            continue;
+        }
+        if let Some(broadcast) = broadcast_of(addr.ip, addr.netmask) {
+            out.push(broadcast);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn broadcast_of(addr: Ipv4Addr, mask: Ipv4Addr) -> Option<Ipv4Addr> {
+    let mask = u32::from(mask);
+    if mask == 0 || mask == u32::MAX {
+        return None;
+    }
+    let broadcast = Ipv4Addr::from(u32::from(addr) | !mask);
+    if broadcast == addr || broadcast.is_unspecified() || broadcast.is_broadcast() {
+        return None;
+    }
+    Some(broadcast)
+}
+
+fn same_masked(left: Ipv4Addr, right: Ipv4Addr, mask: Ipv4Addr) -> bool {
+    let mask = u32::from(mask);
+    mask != 0 && (u32::from(left) & mask) == (u32::from(right) & mask)
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn physical_lan() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
+    let Ok(list) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for iface in list {
+        let if_addrs::IfAddr::V4(addr) = iface.addr else {
+            continue;
+        };
+        if !physical_nic(&iface.name) || overlay_id(addr.ip).is_some() || !addr.ip.is_private() {
+            continue;
+        }
+        out.push((iface.name, addr.ip, addr.netmask));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn physical_nic(name: &str) -> bool {
+    let rest = name.strip_prefix("en").unwrap_or("");
+    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn bind_pinned_udp(name: &str, addr: Ipv4Addr) -> Option<UdpSocket> {
+    use std::os::fd::AsRawFd;
+
+    let socket = UdpSocket::bind((addr, 0)).ok()?;
+    let _ = socket.set_broadcast(true);
+    let Ok(c_name) = std::ffi::CString::new(name) else {
+        return Some(socket);
+    };
+    let index = unsafe { libc::if_nametoindex(c_name.as_ptr()) };
+    if index == 0 {
+        return Some(socket);
+    }
+    let index = index as libc::c_int;
+    let _ = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::IPPROTO_IP,
+            libc::IP_BOUND_IF,
+            &index as *const libc::c_int as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    Some(socket)
 }
 
 fn mesh_broadcasts() -> Vec<Ipv4Addr> {
@@ -865,6 +1007,15 @@ pub fn merge(into: &mut BTreeMap<Uuid, DiscoveredPeer>, peers: Vec<DiscoveredPee
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wifi_broadcast_stays_on_that_subnet() {
+        let addr: Ipv4Addr = "192.168.1.173".parse().unwrap();
+        let mask: Ipv4Addr = "255.255.255.0".parse().unwrap();
+        assert_eq!(broadcast_of(addr, mask), Some("192.168.1.255".parse().unwrap()));
+        assert!(same_masked("192.168.1.20".parse().unwrap(), addr, mask));
+        assert!(!same_masked("100.105.132.34".parse().unwrap(), addr, mask));
+    }
 
     #[test]
     fn bluetooth_provider_is_unsupported() {
