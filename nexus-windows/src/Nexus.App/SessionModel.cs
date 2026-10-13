@@ -5,7 +5,6 @@ using Nexus.LocalNetworkDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;
-using Nexus.Session;
 using System.Collections.ObjectModel;
 
 namespace Nexus.App;
@@ -33,7 +32,6 @@ public sealed class SessionModel : IDisposable
     public ObservableCollection<string> Lines { get; } = new();
     public string StartupError { get; private set; } = "";
     public string StatusMessage { get; private set; } = "";
-    public string NetworkStatus { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
     public Guid LocalId { get; private set; }
     public event Action<string>? ClipboardArrived;
@@ -49,6 +47,7 @@ public sealed class SessionModel : IDisposable
     public IReadOnlyList<TransferSnapshot> Transfers => transfers.Values.ToList();
     public event Action? Changed;
     public NearbyDevice? Selected => selected;
+    public bool IsRunning => client is not null;
     public byte[]? DevicePublicKey()
     {
         try
@@ -147,7 +146,6 @@ public sealed class SessionModel : IDisposable
     public Task StartAsync()
     {
         DeviceName = Environment.MachineName;
-        NetworkStatus = NetworkProfile.Describe();
         try
         {
             var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus");
@@ -158,14 +156,11 @@ public sealed class SessionModel : IDisposable
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
             core.SetCapabilities("file-transfer,clipboard");
             core.Event += OnEvent;
-            var port = core.Start();
+            core.Start();
             client = core;
             var identity = core.Identity();
             DeviceName = identity.Name;
             LocalId = identity.Id;
-            var listening = $"Listening on port {port}.";
-            NetworkStatus = $"{NetworkProfile.Describe()} {listening}";
-            Note(listening);
             radio = new BluetoothNearby(core);
             radio.OnDiagnostic = Note;
             radio.Start(identity.Id, identity.Name);

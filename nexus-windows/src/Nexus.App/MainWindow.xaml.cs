@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using Microsoft.Win32;
 using System.Text.Json.Serialization;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -40,10 +41,12 @@ public sealed partial class MainWindow : Window
     private (string? Text, byte[]? Png)[]? pendingClipboardHistory;
     private bool clipboardHistoryWriting;
     private readonly NexusTray? tray;
+    public bool HasTray => tray is not null;
     private bool exitRequested;
     private int shownLogLines;
     private string section = "nearby";
     private string mode = "files";
+    private bool settingsOpen;
     private Guid? selectedPointer;
     private bool pointerAway;
     private bool syncingPointer;
@@ -98,6 +101,7 @@ public sealed partial class MainWindow : Window
         LoadClipboardHistory();
         PointerList.ItemsSource = pointerPeers;
         LoadClipboardSwitch();
+        LoadAutostart();
         LoadPointerSwitch();
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
         pointer.AnnouncedChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerAnnounced(items));
@@ -152,9 +156,50 @@ public sealed partial class MainWindow : Window
         Activated += StartOnce;
     }
 
-    private async void StartOnce(object sender, WindowActivatedEventArgs args)
+    public void ShowSend(IReadOnlyList<string> paths)
+    {
+        var files = paths.ToArray();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (sendWindow is null)
+            {
+                sendWindow = new SendWindow(model);
+                sendWindow.Closed += (sender, _) =>
+                {
+                    if (ReferenceEquals(sendWindow, sender))
+                    {
+                        sendWindow = null;
+                    }
+                };
+            }
+
+            sendWindow.Offer(files);
+        });
+    }
+
+    SendWindow? sendWindow;
+
+    private bool sessionStarted;
+
+    public void StartSession()
+    {
+        if (sessionStarted)
+        {
+            return;
+        }
+
+        sessionStarted = true;
+        _ = StartCore();
+    }
+
+    private void StartOnce(object sender, WindowActivatedEventArgs args)
     {
         Activated -= StartOnce;
+        StartSession();
+    }
+
+    private async Task StartCore()
+    {
         await model.StartAsync();
         desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
         Render();
@@ -167,14 +212,6 @@ public sealed partial class MainWindow : Window
         if (NameBox.FocusState == FocusState.Unfocused && NameBox.Text != model.DeviceName)
         {
             NameBox.Text = model.DeviceName;
-        }
-
-        var network = string.IsNullOrEmpty(model.StartupError)
-            ? model.NetworkStatus
-            : model.NetworkStatus + "\n" + model.StartupError;
-        if (NetworkText.Text != network)
-        {
-            NetworkText.Text = network;
         }
 
         if (!ReferenceEquals(DeviceList.ItemsSource, model.Devices))
@@ -209,13 +246,13 @@ public sealed partial class MainWindow : Window
         var desktopMode = mode == "desktop";
         var clipboardMode = mode == "clipboard";
         var pointerMode = mode == "pointer";
-        var showDevice = files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
-        EmptyState.Visibility = files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
+        var showDevice = !settingsOpen && files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
+        EmptyState.Visibility = !settingsOpen && files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
-        TrustedDetail.Visibility = files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
-        LogDetail.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsDetail.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
-        if (files && section == "settings")
+        TrustedDetail.Visibility = !settingsOpen && files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
+        LogDetail.Visibility = !settingsOpen && files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsDetail.Visibility = settingsOpen ? Visibility.Visible : Visibility.Collapsed;
+        if (settingsOpen)
         {
             RefreshSaveFolder();
         }
@@ -232,9 +269,9 @@ public sealed partial class MainWindow : Window
         ClipboardList.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         PointerList.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
         DesktopLocal.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
-        DesktopDetail.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardDetail.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
-        PointerDetail.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
+        DesktopDetail.Visibility = !settingsOpen && desktopMode ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardDetail.Visibility = !settingsOpen && clipboardMode ? Visibility.Visible : Visibility.Collapsed;
+        PointerDetail.Visibility = !settingsOpen && pointerMode ? Visibility.Visible : Visibility.Collapsed;
         RenderDesktop();
         if (device is not null && showDevice)
         {
@@ -377,7 +414,11 @@ public sealed partial class MainWindow : Window
         Render();
     }
 
-    private void ShowSettings(object sender, RoutedEventArgs e) => Show("settings");
+    private void ShowSettings(object sender, RoutedEventArgs e)
+    {
+        settingsOpen = !settingsOpen;
+        Render();
+    }
 
     private void DeviceSelected(object sender, SelectionChangedEventArgs e)
     {
@@ -567,6 +608,12 @@ public sealed partial class MainWindow : Window
 
     private async Task<bool> ShowPairingAsync(PairingPrompt prompt)
     {
+        if (!AppWindow.IsVisible)
+        {
+            AppWindow.Show();
+            Activate();
+        }
+
         var dialog = new ContentDialog
         {
             Title = $"{prompt.DeviceName} wants to connect",
@@ -708,6 +755,7 @@ public sealed partial class MainWindow : Window
     private void ShowFiles(object sender, RoutedEventArgs e)
     {
         mode = "files";
+        settingsOpen = false;
         MenuLayer.Visibility = Visibility.Collapsed;
         Render();
     }
@@ -715,6 +763,7 @@ public sealed partial class MainWindow : Window
     private void ShowDesktop(object sender, RoutedEventArgs e)
     {
         mode = "desktop";
+        settingsOpen = false;
         MenuLayer.Visibility = Visibility.Collapsed;
         Render();
     }
@@ -722,6 +771,7 @@ public sealed partial class MainWindow : Window
     private void ShowClipboard(object sender, RoutedEventArgs e)
     {
         mode = "clipboard";
+        settingsOpen = false;
         MenuLayer.Visibility = Visibility.Collapsed;
         Render();
     }
@@ -729,6 +779,7 @@ public sealed partial class MainWindow : Window
     private void ShowPointer(object sender, RoutedEventArgs e)
     {
         mode = "pointer";
+        settingsOpen = false;
         MenuLayer.Visibility = Visibility.Collapsed;
         Render();
     }
@@ -891,6 +942,78 @@ public sealed partial class MainWindow : Window
     private static string ClipboardSwitchPath()
     {
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "clipboard-sync.txt");
+    }
+
+    private static string AutostartPath()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "autostart.txt");
+    }
+
+    private void LoadAutostart()
+    {
+        var on = true;
+        try
+        {
+            var stored = File.ReadAllText(AutostartPath()).Trim();
+            if (stored == "off")
+            {
+                on = false;
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        AutostartEnabled.IsOn = on;
+        ApplyAutostart(on);
+    }
+
+    private void AutostartChanged(object sender, RoutedEventArgs e)
+    {
+        if (!windowReady)
+        {
+            return;
+        }
+
+        var on = AutostartEnabled.IsOn;
+        try
+        {
+            var path = AutostartPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, on ? "on" : "off");
+        }
+        catch (Exception)
+        {
+        }
+
+        ApplyAutostart(on);
+    }
+
+    private static void ApplyAutostart(bool on)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if (key is null)
+            {
+                return;
+            }
+
+            if (!on)
+            {
+                key.DeleteValue("Nexus", false);
+                return;
+            }
+
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+            {
+                key.SetValue("Nexus", $"\"{exe}\"");
+            }
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private void LoadClipboardSwitch()

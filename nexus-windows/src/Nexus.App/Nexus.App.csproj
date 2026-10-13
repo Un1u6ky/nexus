@@ -41,5 +41,11 @@
     <ProjectReference Include="..\Nexus.ClipboardSync\Nexus.ClipboardSync.csproj" />
     <ProjectReference Include="..\Nexus.SharedPointer\Nexus.SharedPointer.csproj" />
     <ProjectReference Include="..\Nexus.FFI\Nexus.FFI.csproj" />
+    <ProjectReference Include="..\Nexus.Shell\Nexus.Shell.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+    <ProjectReference Include="..\Nexus.Menu\Nexus.Menu.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
   </ItemGroup>
 </Project>

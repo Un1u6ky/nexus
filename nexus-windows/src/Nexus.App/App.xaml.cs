@@ -1,9 +1,16 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.UI.Xaml;
 
 namespace Nexus.App;
 
 public partial class App : Microsoft.UI.Xaml.Application
 {
+    const int SwShow = 5;
+    const int SwRestore = 9;
+    static Mutex? instance;
+
     private Window? window;
 
     public App()
@@ -14,7 +21,186 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        var command = LaunchCommand.Read();
+        if (command.RegisterOnly)
+        {
+            ContextMenuRegistration.Ensure();
+            Environment.Exit(0);
+            return;
+        }
+
+        instance = new Mutex(true, @"Local\Nexus.App", out var first);
+        if (!first)
+        {
+            instance.Dispose();
+            instance = null;
+            if (command.Files.Count > 0)
+            {
+                SendPipe.Deliver(command.Files);
+            }
+            else
+            {
+                RevealExisting();
+            }
+
+            Environment.Exit(0);
+            return;
+        }
+
         window = new MainWindow();
-        window.Activate();
+        var main = (MainWindow)window;
+        SendPipe.Listen(main.ShowSend);
+        if (command.Files.Count > 0 && main.HasTray)
+        {
+            main.StartSession();
+            main.ShowSend(command.Files);
+        }
+        else
+        {
+            window.Activate();
+            if (command.Files.Count > 0)
+            {
+                main.ShowSend(command.Files);
+            }
+        }
+
+        _ = Task.Run(ContextMenuRegistration.Ensure);
+    }
+
+    static void RevealExisting()
+    {
+        var hwnd = IntPtr.Zero;
+        for (var attempt = 0; attempt < 50 && hwnd == IntPtr.Zero; attempt++)
+        {
+            hwnd = FindMainWindow();
+            if (hwnd == IntPtr.Zero)
+            {
+                Thread.Sleep(100);
+            }
+        }
+
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var foreground = GetForegroundWindow();
+        var foregroundThread = GetWindowThreadProcessId(foreground, out _);
+        var targetThread = GetWindowThreadProcessId(hwnd, out _);
+        var attached = foregroundThread != 0 && targetThread != 0 && foregroundThread != targetThread && AttachThreadInput(foregroundThread, targetThread, true);
+        ShowWindow(hwnd, IsIconic(hwnd) ? SwRestore : SwShow);
+        SetForegroundWindow(hwnd);
+        if (attached)
+        {
+            AttachThreadInput(foregroundThread, targetThread, false);
+        }
+    }
+
+    static IntPtr FindMainWindow()
+    {
+        var current = Environment.ProcessId;
+        var found = IntPtr.Zero;
+        EnumWindows((hwnd, _) =>
+        {
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == current || pid == 0)
+            {
+                return true;
+            }
+
+            try
+            {
+                if (!string.Equals(Process.GetProcessById((int)pid).ProcessName, "Nexus.App", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+
+            var title = new StringBuilder(256);
+            GetWindowText(hwnd, title, title.Capacity);
+            if (!string.Equals(title.ToString(), "Nexus", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern bool AttachThreadInput(uint from, uint to, bool attach);
+}
+
+sealed class LaunchCommand
+{
+    public bool RegisterOnly { get; private init; }
+    public IReadOnlyList<string> Files { get; private init; } = [];
+
+    public static LaunchCommand Read()
+    {
+        var args = Environment.GetCommandLineArgs();
+        var files = new List<string>();
+        var register = false;
+        for (var index = 1; index < args.Length; index++)
+        {
+            if (args[index] == "--register-menu")
+            {
+                register = true;
+            }
+            else if (args[index] == "--send-list" && index + 1 < args.Length)
+            {
+                var list = args[++index];
+                try
+                {
+                    files.AddRange(File.ReadAllLines(list).Where(line => line.Length > 0));
+                }
+                catch (Exception)
+                {
+                }
+
+                try
+                {
+                    File.Delete(list);
+                }
+                catch (Exception)
+                {
+                }
+            }
+            else if (args[index] != "--send" && !args[index].StartsWith('-'))
+            {
+                files.Add(args[index]);
+            }
+        }
+
+        return new LaunchCommand { RegisterOnly = register, Files = files };
     }
 }

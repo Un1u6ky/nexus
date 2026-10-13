@@ -55,15 +55,6 @@
                         MinWidth="0">
                         <SymbolIcon Symbol="Refresh" />
                     </Button>
-                    <Button
-                        x:Name="SettingsButton"
-                        Click="ShowSettings"
-                        ToolTipService.ToolTip="Settings"
-                        AutomationProperties.Name="Settings"
-                        Padding="10,6"
-                        MinWidth="0">
-                        <SymbolIcon Symbol="Setting" />
-                    </Button>
                 </StackPanel>
             </StackPanel>
             <ListView x:Name="DeviceList" Grid.Row="2" SelectionChanged="DeviceSelected" />
@@ -77,7 +68,6 @@
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBox x:Name="NameBox" />
                 <Button Content="Save name" Click="SaveName" />
-                <TextBlock x:Name="NetworkText" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
             <StackPanel x:Name="ClipboardNav" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                 <Button
@@ -188,6 +178,8 @@
             <ScrollViewer x:Name="SettingsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
                     <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+                    <ToggleSwitch x:Name="AutostartEnabled" Header="Start with Windows" IsOn="True" Toggled="AutostartChanged" />
+                    <TextBlock Text="Nexus opens when you sign in." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Devices are found on Wi-Fi, Ethernet, and mesh networks such as Tailscale." />
                     <TextBlock Text="Save folder" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <TextBlock x:Name="SaveFolderPath" TextWrapping="WrapWholeWords" />
@@ -278,6 +270,19 @@
                 <Button Content="Block selected" Click="BlockTrusted" />
             </StackPanel>
         </Grid>
+        <Button
+            x:Name="SettingsButton"
+            Grid.Column="2"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            Margin="0,12,16,0"
+            Click="ShowSettings"
+            ToolTipService.ToolTip="Settings"
+            AutomationProperties.Name="Settings"
+            Padding="10,6"
+            MinWidth="0">
+            <SymbolIcon Symbol="Setting" />
+        </Button>
         <Grid x:Name="MenuLayer" Grid.ColumnSpan="3" Visibility="Collapsed">
             <Border Background="#59000000" Tapped="CloseMenu" />
             <Border
