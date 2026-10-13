@@ -58,13 +58,13 @@ public static class MacKeys
     // keycodes, so Windows swaps these once on the way out and once on the way
     // in. A Mac then sees Control as Command, and two Windows machines swap
     // twice and keep Control.
-    public static ushort SwapCommandAndControl(ushort mac) => mac switch
+    public static ushort SwapCommandAndControl(int mac) => mac switch
     {
         0x37 => 0x3B,
         0x36 => 0x3E,
         0x3B => 0x37,
         0x3E => 0x36,
-        _ => mac,
+        _ => (ushort)mac,
     };
 
     public static byte SwapCommandAndControl(byte modifiers)
