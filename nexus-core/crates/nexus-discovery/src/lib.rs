@@ -770,7 +770,7 @@ fn tailscale_peers() -> Vec<Ipv4Addr> {
     // iOS cannot launch the Tailscale command. The phone still answers probes.
     #[cfg(not(target_os = "ios"))]
     for bin in tailscale_bins() {
-        let Ok(output) = Command::new(&bin).args(["status", "--json"]).output() else {
+        let Ok(output) = tailscale_output(&bin) else {
             continue;
         };
         if output.status.success() {
@@ -778,6 +778,21 @@ fn tailscale_peers() -> Vec<Ipv4Addr> {
         }
     }
     Vec::new()
+}
+
+#[cfg(any(test, not(target_os = "ios")))]
+fn tailscale_output(bin: &std::path::Path) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new(bin);
+    command.args(["status", "--json"]);
+    // tailscale.exe is a console program. Without this flag Windows opens a
+    // command window for the status check and closes it as soon as it exits.
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.output()
 }
 
 #[cfg(any(test, not(target_os = "ios")))]
