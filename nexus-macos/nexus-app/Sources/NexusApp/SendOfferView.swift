@@ -11,21 +11,72 @@ final class SendBridge: ObservableObject {
     @Published var status = ""
     var open: () -> Void = {}
     var hideMain = false
+    /// True only while a send is opening, so a reopen event does not surface the main window.
+    var suppressMain = false
 
     func offer(_ paths: [String]) {
         let files = paths.filter { !$0.isEmpty }
         guard !files.isEmpty else { return }
-        let mainVisible = NSApp.windows.contains { window in
-            window.identifier?.rawValue != "send" && window.isVisible && window.styleMask.contains(.titled)
-        }
-        hideMain = !mainVisible
+        let mainVisible = NSApp.windows.contains { Self.isMainWindow($0) && $0.isVisible }
+        // A window that appeared only because this send launched Nexus is not one the user opened.
+        let keepMain = MainWindow.userRequested && mainVisible
+        hideMain = !keepMain
+        suppressMain = !keepMain
         self.paths = files
         status = ""
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         open()
+        guard hideMain else { return }
+        MainWindowHider.shared.start()
+        concealMainWindow()
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.concealMainWindow()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.suppressMain = false
+                MainWindow.userRequested = true
+            }
+        }
     }
 
+    func concealMainWindow() {
+        guard hideMain else { return }
+        for window in NSApp.windows where window.identifier?.rawValue == "main" {
+            window.orderOut(nil)
+        }
+        NSApp.windows.first { $0.identifier?.rawValue == "send" }?.makeKeyAndOrderFront(nil)
+    }
+
+    static func isMainWindow(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue == "main" && window.isVisible
+    }
+
+}
+
+private final class MainWindowHider: NSObject {
+    static let shared = MainWindowHider()
+    private var started = false
+
+    func start() {
+        guard !started else { return }
+        started = true
+        NotificationCenter.default.addObserver(self, selector: #selector(hide), name: NSWindow.didBecomeKeyNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(hide), name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func hide() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard SendBridge.shared.hideMain else { return }
+                for window in NSApp.windows where window.identifier?.rawValue == "main" && window.isVisible {
+                    window.orderOut(nil)
+                }
+            }
+        }
+    }
 }
 
 func sendPaths(from url: URL) -> [String] {

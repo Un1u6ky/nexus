@@ -184,7 +184,9 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
             shared.window = nil
             window?.delegate = nil
             window?.close()
-            MainWindow.show()
+            MainActor.assumeIsolated {
+                MainWindow.show()
+            }
             let alert = NSAlert()
             alert.messageText = "The other computer stopped sharing."
             alert.informativeText = "The remote desktop closed."

@@ -44,11 +44,28 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             andEventID: AEEventID(kAEGetURL)
         )
         registerFinderExtension()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            MainActor.assumeIsolated {
+                if !SendBridge.shared.hideMain {
+                    MainWindow.userRequested = true
+                }
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainWindow.show()
-        return true
+        MainActor.assumeIsolated {
+            if SendBridge.shared.suppressMain {
+                SendBridge.shared.concealMainWindow()
+                return false
+            }
+            // A send that launched Nexus is not a request for the main window.
+            if !MainWindow.userRequested {
+                return false
+            }
+            MainWindow.show()
+            return true
+        }
     }
 
     @objc func sendViaNexus(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
@@ -61,16 +78,24 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             error.pointee = "Nexus could not read the selected files." as NSString
             return
         }
-        DispatchQueue.main.async {
-            SendBridge.shared.offer(paths)
-        }
+        offerSend(paths)
     }
 
     @objc func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
         guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: text) else { return }
-        let paths = sendPaths(from: url)
-        DispatchQueue.main.async {
-            SendBridge.shared.offer(paths)
+        offerSend(sendPaths(from: url))
+    }
+
+    private func offerSend(_ paths: [String]) {
+        let deliver = {
+            MainActor.assumeIsolated {
+                SendBridge.shared.offer(paths)
+            }
+        }
+        if Thread.isMainThread {
+            deliver()
+        } else {
+            DispatchQueue.main.async(execute: deliver)
         }
     }
 
@@ -108,10 +133,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
 enum MainWindow {
     static var open: () -> Void = {}
+    /// Set once the user has the main window, or a launch was not a file send.
+    static var userRequested = false
 
     static func show() {
+        userRequested = true
+        SendBridge.shared.hideMain = false
+        SendBridge.shared.suppressMain = false
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: isMainWindow) {
@@ -122,7 +153,7 @@ enum MainWindow {
     }
 
     private static func isMainWindow(_ window: NSWindow) -> Bool {
-        window.identifier?.rawValue != "send" && window.canBecomeMain && window.styleMask.contains(.titled)
+        window.identifier?.rawValue == "main"
     }
 }
 
@@ -132,9 +163,15 @@ private struct WindowCloseGuard: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async {
             guard let window = nsView.window, context.coordinator.window !== window else { return }
+            window.identifier = NSUserInterfaceItemIdentifier("main")
             context.coordinator.window = window
             context.coordinator.original = window.delegate
             window.delegate = context.coordinator
+            MainActor.assumeIsolated {
+                if SendBridge.shared.hideMain {
+                    window.orderOut(nil)
+                }
+            }
         }
     }
 
@@ -174,7 +211,7 @@ private struct WindowOpenBridge: View {
                     openWindow(id: "send")
                 }
                 if SendBridge.shared.hideMain {
-                    NSApp.windows.first { $0.identifier?.rawValue != "send" && $0.styleMask.contains(.titled) }?.orderOut(nil)
+                    NSApp.windows.first { $0.identifier?.rawValue == "main" }?.orderOut(nil)
                 }
             }
     }
