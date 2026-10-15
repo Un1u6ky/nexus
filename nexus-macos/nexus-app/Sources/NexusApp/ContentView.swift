@@ -2,6 +2,8 @@ import AppKit
 import NexusCore
 import NexusFeatureMenu
 import NexusFileTransfer
+import NexusRemoteAudio
+import NexusRemoteCamera
 import NexusRemoteDesktop
 import NexusSharedPointer
 import SwiftUI
@@ -25,6 +27,32 @@ struct ContentView: View {
                     RemoteDesktopView(model: model, desktop: desktop)
                 } else if model.area == .clipboardSync {
                     ClipboardSyncView(model: model)
+                } else if model.area == .remoteCamera {
+                    RemoteCameraView(
+                        phones: model.cameraPhones,
+                        selection: model.cameraSelection,
+                        connection: model.cameraConnection,
+                        camera: model.cameraState,
+                        canStart: model.canStartCamera,
+                        canStop: model.canStopCamera,
+                        picture: model.cameraPlayback,
+                        select: { model.cameraSelection = $0 },
+                        start: model.startRemoteCamera,
+                        stop: model.stopRemoteCamera
+                    )
+                } else if model.area == .remoteAudio {
+                    RemoteAudioView(
+                        phones: model.audioPhones,
+                        selection: model.audioSelection,
+                        connection: model.audioConnection,
+                        microphone: model.microphoneState,
+                        level: model.microphoneLevel,
+                        canStart: model.canStartAudio,
+                        canStop: model.canStopAudio,
+                        select: { model.audioSelection = $0 },
+                        start: model.startRemoteAudio,
+                        stop: model.stopRemoteAudio
+                    )
                 } else {
                     SharedPointerView(model: model)
                 }
@@ -164,7 +192,7 @@ struct ContentView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 20)
                     .padding(.bottom, 12)
-                ForEach(AppArea.allCases) { area in
+                ForEach(AppArea.allCases.filter { $0 != .remoteCamera }) { area in
                     featureButton(title: area.rawValue, symbol: areaIcon(area), selected: model.plannedFeature == nil && model.area == area) {
                         model.selectArea(area)
                     }
@@ -209,6 +237,10 @@ struct ContentView: View {
             return "doc.on.clipboard"
         case .sharedPointer:
             return "cursorarrow.motionlines"
+        case .remoteCamera:
+            return "camera"
+        case .remoteAudio:
+            return "mic"
         }
     }
 
@@ -385,7 +417,7 @@ private struct DeviceRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: device.platform == .windows ? "pc" : "laptopcomputer")
+            Image(systemName: device.platform.symbol)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.deviceName)
@@ -398,7 +430,7 @@ private struct DeviceRow: View {
     }
 
     private var subtitle: String {
-        var parts = [device.platform.rawValue]
+        var parts = [device.platform.label]
         if device.transports.contains(.localNetwork) { parts.append("LAN") }
         if device.transports.contains(.bluetooth) { parts.append("BLE") }
         parts.append(device.online ? "Online" : "Offline")
@@ -643,7 +675,7 @@ struct TrustedDevicesView: View {
         List(model.trusted) { record in
             VStack(alignment: .leading, spacing: 6) {
                 Text(record.deviceName)
-                Text("\(record.platform.rawValue) · \(record.state.rawValue) · \(record.publicKeyFingerprint.prefix(4).map { String(format: "%02x", $0) }.joined())")
+                Text("\(record.platform.label) · \(record.state.rawValue) · \(record.publicKeyFingerprint.prefix(4).map { String(format: "%02x", $0) }.joined())")
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                 HStack {

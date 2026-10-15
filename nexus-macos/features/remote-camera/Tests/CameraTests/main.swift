@@ -1,0 +1,31 @@
+import Foundation
+import NexusRemoteCamera
+
+func check(_ condition: Bool, _ message: String) {
+    if !condition {
+        fputs(message + "\n", stderr)
+        exit(1)
+    }
+}
+
+let accessUnit = Data([
+    0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x01,
+    0x00, 0x00, 0x01, 0x68, 0xCE,
+    0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84,
+])
+let nals = AnnexB.units(accessUnit)
+check(nals.count == 3, "a keyframe splits into parameter sets and one slice")
+check(AnnexB.kind(nals[0]) == 7, "the first unit is SPS")
+check(AnnexB.kind(nals[1]) == 8, "the second unit is PPS")
+check(AnnexB.kind(nals[2]) == 5, "the third unit is an IDR slice")
+check(nals[0] == Data([0x67, 0x42, 0x01]), "the start code is not part of the unit")
+let trailingZero = Data([0x00, 0x00, 0x00, 0x01, 0x67, 0x00, 0x00, 0x00, 0x00, 0x01, 0x68])
+let kept = AnnexB.units(trailingZero)
+check(kept.count == 2 && kept[0] == Data([0x67, 0x00]), "a zero at the end of a unit stays in that unit")
+
+let shortCode = Data([0x00, 0x00, 0x01, 0x41, 0x9A, 0x00, 0x00, 0x01, 0x41, 0x11])
+let slices = AnnexB.units(shortCode)
+check(slices.count == 2, "three-byte start codes separate two slices")
+check(AnnexB.kind(slices[0]) == 1 && AnnexB.kind(slices[1]) == 1, "both units are non-IDR slices")
+
+print("remote camera tests passed")

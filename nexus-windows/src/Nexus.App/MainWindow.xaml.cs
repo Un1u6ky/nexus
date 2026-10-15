@@ -866,7 +866,7 @@ public sealed partial class MainWindow : Window
     private void SyncPointer()
     {
         var peers = model.Devices
-            .Where(device => device.Trust == TrustState.Trusted)
+            .Where(device => device.Trust == TrustState.Trusted && device.Platform != DevicePlatform.Ios && device.Platform != DevicePlatform.Android)
             .OrderBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase)
             .Select(device => new PointerPeer { Id = device.DeviceId, Name = device.DeviceName })
             .ToArray();
@@ -892,7 +892,7 @@ public sealed partial class MainWindow : Window
             pointer.SetCipher(deviceKey, model.AgreeUdp);
         }
         pointer.SetHosts(model.Devices
-            .Where(device => device.Trust == TrustState.Trusted && !string.IsNullOrWhiteSpace(device.Lan?.Host))
+            .Where(device => device.Trust == TrustState.Trusted && device.Platform != DevicePlatform.Ios && device.Platform != DevicePlatform.Android && !string.IsNullOrWhiteSpace(device.Lan?.Host))
             .Select(device => (device.DeviceId, device.Lan!.Host!)));
         pointer.SetTarget(selectedPointer);
         if (windowReady && model.LocalId != Guid.Empty)

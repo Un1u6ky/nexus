@@ -6,7 +6,7 @@ struct SharedPointerView: View {
     @ObservedObject var model: AppModel
 
     private var peers: [NearbyDevice] {
-        model.devices.filter { $0.trust == .trusted }
+        model.pointerComputers
     }
 
     var body: some View {

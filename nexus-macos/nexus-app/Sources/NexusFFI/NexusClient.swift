@@ -104,11 +104,20 @@ private func sanitized(_ message: String, fallback: String) -> String {
     return message.isEmpty ? fallback : message
 }
 
+public enum NexusMediaEvent: Sendable {
+    case opened(video: Bool, audio: Bool, maxWidth: UInt32, maxHeight: UInt32, maxFps: UInt32)
+    case ready(width: UInt32, height: UInt32, fps: UInt32, sampleRate: UInt32, channels: UInt32)
+    case video(timestampUs: UInt64, keyframe: Bool, bytes: Data)
+    case audio(timestampUs: UInt64, bytes: Data)
+    case stopped
+}
+
 public final class NexusClient: @unchecked Sendable {
     private var core: OpaquePointer?
     private let lock = NSLock()
     public var deliverOnMain = true
     public var onEvent: (@Sendable (NexusEventModel) -> Void)?
+    public var onMedia: (@Sendable (NexusMediaEvent) -> Void)?
 
     public init(
         dataDirectory: URL,
@@ -157,6 +166,7 @@ public final class NexusClient: @unchecked Sendable {
         var stopped = nexus_core_stop(core)
         releaseMessage(&stopped)
         nexus_set_event_callback(core, nil, nil)
+        nexus_set_media_callback(core, nil, nil)
         nexus_core_destroy(core)
     }
 
@@ -337,6 +347,31 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
+    public func openMedia(host: String, port: UInt16, video: Bool, audio: Bool, maxWidth: UInt16, maxHeight: UInt16, maxFps: UInt16) throws {
+        guard let core else { throw NexusError.io("Nexus is not running.") }
+        try host.withCString { host in
+            try check(nexus_media_open(core, host, port, video ? 1 : 0, audio ? 1 : 0, maxWidth, maxHeight, maxFps))
+        }
+    }
+
+    public func mediaReady(width: UInt16, height: UInt16, fps: UInt16, sampleRate: UInt32, channels: UInt16) throws {
+        guard let core else { throw NexusError.io("Nexus is not running.") }
+        try check(nexus_media_ready(core, width, height, fps, sampleRate, channels))
+    }
+
+    public func sendMedia(video: Bool, flags: UInt16, timestampUs: UInt64, bytes: Data) throws {
+        guard let core else { throw NexusError.io("Nexus is not running.") }
+        let result = bytes.withUnsafeBytes { raw in
+            nexus_media_send(core, video ? 1 : 0, flags, timestampUs, raw.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
+        try check(result)
+    }
+
+    public func stopMedia() {
+        guard let core else { return }
+        nexus_media_stop(core)
+    }
+
     private func installCallback() {
         guard let core else { return }
         let user = Unmanaged.passUnretained(self).toOpaque()
@@ -346,6 +381,55 @@ public final class NexusClient: @unchecked Sendable {
             let client = Unmanaged<NexusClient>.fromOpaque(user).takeUnretainedValue()
             client.enqueue(copied)
         }, user)
+        nexus_set_media_callback(core, { event, user in
+            guard let event, let user else { return }
+            let copied = NexusClient.copyMedia(event.pointee)
+            let client = Unmanaged<NexusClient>.fromOpaque(user).takeUnretainedValue()
+            client.enqueueMedia(copied)
+        }, user)
+    }
+
+    private func enqueueMedia(_ event: NexusMediaEvent) {
+        lock.lock()
+        let handler = onMedia
+        let main = deliverOnMain
+        lock.unlock()
+        guard let handler else { return }
+        if main {
+            DispatchQueue.main.async {
+                handler(event)
+            }
+        } else {
+            handler(event)
+        }
+    }
+
+    private static func copyMedia(_ event: NexusMediaC) -> NexusMediaEvent {
+        let bytes = event.len == 0 || event.bytes == nil ? Data() : Data(bytes: event.bytes, count: event.len)
+        switch event.kind {
+        case NEXUS_MEDIA_OPENED:
+            return .opened(
+                video: event.flags & 1 != 0,
+                audio: event.flags & 2 != 0,
+                maxWidth: event.width,
+                maxHeight: event.height,
+                maxFps: event.fps
+            )
+        case NEXUS_MEDIA_READY:
+            return .ready(
+                width: event.width,
+                height: event.height,
+                fps: event.fps,
+                sampleRate: event.sample_rate,
+                channels: event.channels
+            )
+        case NEXUS_MEDIA_VIDEO:
+            return .video(timestampUs: event.timestamp_us, keyframe: event.flags & 1 != 0, bytes: bytes)
+        case NEXUS_MEDIA_AUDIO:
+            return .audio(timestampUs: event.timestamp_us, bytes: bytes)
+        default:
+            return .stopped
+        }
     }
 
     private func enqueue(_ event: NexusEventModel) {

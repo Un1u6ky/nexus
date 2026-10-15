@@ -80,6 +80,10 @@ struct RootView: View {
     private var screen: some View {
         if model.area == .fileTransfer {
             FileTransferView(model: model)
+        } else if model.area == .remoteCamera {
+            CameraStatusView(model: model)
+        } else if model.area == .remoteAudio {
+            AudioStatusView(model: model)
         } else {
             ClipboardSyncView(model: model)
         }
@@ -102,7 +106,7 @@ private struct MenuDrawer: View {
                     choose(item)
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: item == .fileTransfer ? "arrow.left.arrow.right" : "doc.on.clipboard")
+                        Image(systemName: menuSymbol(item))
                             .frame(width: 24)
                         Text(item.rawValue)
                         Spacer()
@@ -117,6 +121,55 @@ private struct MenuDrawer: View {
             }
             Spacer()
         }
+    }
+
+    private func menuSymbol(_ item: AppArea) -> String {
+        switch item {
+        case .fileTransfer:
+            return "arrow.left.arrow.right"
+        case .clipboardSync:
+            return "doc.on.clipboard"
+        case .remoteCamera:
+            return "camera"
+        case .remoteAudio:
+            return "mic"
+        }
+    }
+}
+
+private struct CameraStatusView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(model.cameraDetail)
+                .font(.title3)
+            Text("Camera: \(model.cameraOn ? "On" : "Off")")
+            Text("Connection: \(model.cameraConnected ? "Connected" : "Not connected")")
+            Button("Stop") { model.stopCamera() }
+                .disabled(!model.cameraConnected)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24)
+    }
+}
+
+private struct AudioStatusView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(model.audioDetail)
+                .font(.title3)
+            Text("Microphone: \(model.microphoneOn ? "On" : "Off")")
+            Text("Connection: \(model.microphoneConnected ? "Connected" : "Not connected")")
+            Button("Stop") { model.stopMicrophone() }
+                .disabled(!model.microphoneConnected)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24)
     }
 }
 

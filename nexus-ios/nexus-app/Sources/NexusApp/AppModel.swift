@@ -12,6 +12,8 @@ struct ClipboardHistoryItem: Identifiable {
 enum AppArea: String, CaseIterable, Identifiable {
     case fileTransfer = "File transfer"
     case clipboardSync = "Clipboard sync"
+    case remoteCamera = "Remote camera"
+    case remoteAudio = "Remote audio"
 
     var id: String { rawValue }
 }
@@ -46,6 +48,18 @@ final class AppModel: ObservableObject {
     @Published var importing = false
     @Published var choosingFolder = false
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
+    @Published var cameraConnected = false
+    @Published var microphoneConnected = false
+    @Published var cameraOn = false
+    @Published var microphoneOn = false
+    @Published var cameraDetail = "Waiting for a PC."
+    @Published var audioDetail = "Waiting for a PC."
+    private var cameraCapture: RemoteCameraCapture?
+    private var audioCapture: RemoteAudioCapture?
+    private var expectVideo = false
+    private var expectAudio = false
+    private var pendingVideo: (UInt16, UInt16, UInt16)?
+    private var pendingAudio = false
     @Published var clipboardEnabled = true {
         didSet {
             guard clipboardEnabled != oldValue else { return }
@@ -100,6 +114,11 @@ final class AppModel: ObservableObject {
             client.onEvent = { [weak self] event in
                 Task { @MainActor in
                     self?.apply(event)
+                }
+            }
+            client.onMedia = { [weak self] event in
+                Task { @MainActor in
+                    self?.applyMedia(event)
                 }
             }
             try client.start()
@@ -165,6 +184,7 @@ final class AppModel: ObservableObject {
             pollTimer?.invalidate()
             pollTimer = nil
             radio?.pause()
+            stopPhoneMedia()
         }
     }
 
@@ -180,6 +200,157 @@ final class AppModel: ObservableObject {
 
     func selectArea(_ area: AppArea) {
         self.area = area
+    }
+
+    func applyMedia(_ event: NexusMediaEvent) {
+        switch event {
+        case .opened(let video, let audio, let maxWidth, let maxHeight, let maxFps):
+            beginPhoneMedia(video: video, audio: audio, maxWidth: Int(maxWidth), maxHeight: Int(maxHeight), maxFps: Int(maxFps))
+        case .stopped:
+            releaseCaptures()
+            cameraOn = false
+            microphoneOn = false
+            cameraConnected = false
+            microphoneConnected = false
+            if cameraDetail == "Starting…" || cameraDetail == "Connected." {
+                cameraDetail = "Not connected."
+            }
+            if audioDetail == "Starting…" || audioDetail == "Connected." {
+                audioDetail = "Not connected."
+            }
+        default:
+            break
+        }
+    }
+
+    func stopCamera(detail: String = "Stopped.") {
+        cameraCapture?.stop()
+        cameraCapture = nil
+        cameraOn = false
+        cameraConnected = false
+        cameraDetail = detail
+        expectVideo = false
+        pendingVideo = nil
+        updateSleep()
+        guard audioCapture == nil else {
+            publishReady()
+            return
+        }
+        client?.stopMedia()
+    }
+
+    func stopMicrophone(detail: String = "Stopped.") {
+        audioCapture?.stop()
+        audioCapture = nil
+        microphoneOn = false
+        microphoneConnected = false
+        audioDetail = detail
+        expectAudio = false
+        pendingAudio = false
+        updateSleep()
+        guard cameraCapture == nil else {
+            publishReady()
+            return
+        }
+        client?.stopMedia()
+    }
+
+    func stopPhoneMedia(detail: String = "Stopped.") {
+        let live = cameraCapture != nil || audioCapture != nil || cameraConnected || microphoneConnected
+        releaseCaptures()
+        cameraOn = false
+        microphoneOn = false
+        cameraConnected = false
+        microphoneConnected = false
+        guard live else { return }
+        if expectVideo {
+            cameraDetail = detail
+        }
+        if expectAudio {
+            audioDetail = detail
+        }
+        expectVideo = false
+        expectAudio = false
+        client?.stopMedia()
+    }
+
+    private func beginPhoneMedia(video: Bool, audio: Bool, maxWidth: Int, maxHeight: Int, maxFps: Int) {
+        releaseCaptures()
+        expectVideo = video
+        expectAudio = audio
+        pendingVideo = nil
+        pendingAudio = false
+        let client = client
+        if video {
+            let capture = RemoteCameraCapture()
+            cameraCapture = capture
+            cameraConnected = true
+            cameraOn = false
+            cameraDetail = "Starting…"
+            capture.start(maxWidth: maxWidth, maxHeight: maxHeight, maxFps: maxFps, send: { flags, timestamp, bytes in
+                try? client?.sendMedia(video: true, flags: flags, timestampUs: timestamp, bytes: bytes)
+            }, ready: { [weak self] width, height, fps in
+                Task { @MainActor in
+                    self?.pendingVideo = (width, height, fps)
+                    self?.cameraOn = width > 0 && height > 0
+                    self?.cameraDetail = "Connected."
+                    self?.publishReady()
+                }
+            }, failed: { [weak self] message in
+                Task { @MainActor in
+                    self?.stopPhoneMedia(detail: message)
+                }
+            })
+        }
+        if audio {
+            let capture = RemoteAudioCapture()
+            audioCapture = capture
+            microphoneConnected = true
+            microphoneOn = false
+            audioDetail = "Starting…"
+            capture.start(send: { timestamp, bytes in
+                try? client?.sendMedia(video: false, flags: 0, timestampUs: timestamp, bytes: bytes)
+            }, ready: { [weak self] in
+                Task { @MainActor in
+                    self?.pendingAudio = true
+                    self?.microphoneOn = true
+                    self?.audioDetail = "Connected."
+                    self?.publishReady()
+                }
+            }, failed: { [weak self] message in
+                Task { @MainActor in
+                    self?.stopPhoneMedia(detail: message)
+                }
+            })
+        }
+        updateSleep()
+    }
+
+    private func updateSleep() {
+        UIApplication.shared.isIdleTimerDisabled = cameraCapture != nil || audioCapture != nil
+    }
+
+    private func publishReady() {
+        if expectVideo, pendingVideo == nil { return }
+        if expectAudio, !pendingAudio { return }
+        let video = pendingVideo ?? (0, 0, 0)
+        try? client?.mediaReady(
+            width: video.0,
+            height: video.1,
+            fps: video.2,
+            sampleRate: expectAudio ? 48_000 : 0,
+            channels: expectAudio ? 1 : 0
+        )
+    }
+
+    private func releaseCaptures() {
+        cameraCapture?.stop()
+        audioCapture?.stop()
+        cameraCapture = nil
+        audioCapture = nil
+        pendingVideo = nil
+        pendingAudio = false
+        updateSleep()
     }
 
     func pasteClipboard() {

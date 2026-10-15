@@ -1,6 +1,6 @@
 # [AGENTS.md](http://AGENTS.md)
 
-Nexus sends files between a person's own computers and can show one computer's screen to another on the same LAN. The shared behavior lives in Rust. Each operating system keeps its own screen. This is not AirDrop and not an Apple protocol.
+Nexus sends files between a person's own computers, can show one computer's screen to another on the same LAN, and can take an iPhone microphone and camera onto a Mac. The shared behavior lives in Rust. Each operating system keeps its own screen. This is not AirDrop and not an Apple protocol.
 
 Read this file before changing the repository. Platform notes: [README.md](README.md), [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [nexus-core/docs/protocol.md](nexus-core/docs/protocol.md), [nexus-core/docs/ffi.md](nexus-core/docs/ffi.md).
 
@@ -23,8 +23,11 @@ nexus/
 │   ├── nexus-app/       Window, shared models, NexusFFI, CLI
 │   ├── features/        One folder per feature
 │   │   ├── file-transfer/   Transfer progress and incoming-file models
-│   │   ├── clipboard-sync/  Text pasteboard sync
-│   │   └── remote-desktop/  Screen capture, JPEG/HEVC, NXRD. Not linked to Rust
+│   │   ├── clipboard-sync/  Text and photo pasteboard sync
+│   │   ├── remote-desktop/  Screen capture, JPEG/HEVC, NXRD. Not linked to Rust
+│   │   ├── remote-audio/    iPhone microphone: level meter and Nexus Microphone
+│   │   ├── remote-camera/   iPhone camera. Hidden in the Mac menu
+│   │   └── shared-pointer/  Pointer between Mac and Windows computers
 │   ├── Scripts/package-app.sh
 │   └── App/Nexus.app    Built app. Gitignored
 ├── nexus-windows/       C# / WinUI 3
@@ -34,7 +37,7 @@ nexus/
 │       ├── Nexus.FFI/
 │       ├── Nexus.RemoteDesktop/
 │       └── Nexus.Cli/
-├── nexus-ios/           SwiftUI app. Xcode project. Links the Rust core for files and clipboard
+├── nexus-ios/           SwiftUI app. Xcode project. Links the Rust core for files, clipboard, camera, and microphone
 ├── nexus-linux/         C++ / Qt 6 window stub. Core is not linked
 ├── nexus-android/       Kotlin screen stub. Android Studio project. Core is not linked
 └── assets/
@@ -61,7 +64,9 @@ Remote desktop is a separate UDP channel. It does not use NXS1, TLS, or the file
 
 The Windows host sends the shared screen as hardware HEVC. Capture writes one NV12 texture while the encoder reads the other, so a slow encoder does not stop the next capture. The picture flag stays clear on that path. VideoToolbox HEVC encode and the Windows HEVC decode path stay in the tree. A JPEG picture packet is still shown if one arrives. Each group of fragments has two parity packets, so one or two lost fragments can be rebuilt. The picture and the pointer packet are sealed with the two device keys. A keyframe is still sent about once an hour unless the viewer asks for one.
 
-Out of scope unless a request says otherwise: audio, clipboard, more than the main display, iOS/Android/Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
+Phone media is a second NXS1 TLS connection. It uses the same handshake and trust as files and does not replace the file channel. The Mac opens it. The iPhone sends H.264 camera bytes and 48 kHz mono PCM. Rust splits those bytes into frames. Decode, the level meter, and the Nexus Microphone driver stay in Swift. Remote audio stays in the Mac menu: the Mac shows a level meter, writes the Nexus Microphone input, and does not play the microphone through the speakers. The camera and the microphone share that one session. Starting or stopping one side leaves the other running. Capture runs only while the iPhone app is on screen, and the screen stays awake while either capture is live. The Mac menu hides Remote camera. The camera extension is not registered: a system camera for other apps needs a paid Apple Developer Program membership. The camera code stays in the tree.
+
+Out of scope unless a request says otherwise: more than the main display for remote desktop, Android and Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
 
 ## Working on the code
 

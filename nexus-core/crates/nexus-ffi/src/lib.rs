@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 
-use nexus_core::{NexusError, NexusEvent, NexusNode, NodeConfig};
+use nexus_core::{MediaNotice, NexusError, NexusEvent, NexusNode, NodeConfig};
 
 mod pointer;
 use uuid::Uuid;
@@ -104,9 +104,43 @@ struct Worker {
     handle: JoinHandle<()>,
 }
 
+struct MediaCallback {
+    function: unsafe extern "C" fn(*const NexusMediaC, *mut c_void),
+    user_data: *mut c_void,
+}
+
+unsafe impl Send for MediaCallback {}
+
+struct MediaWorker {
+    handle: JoinHandle<()>,
+}
+
+pub const NEXUS_MEDIA_OPENED: i32 = 1;
+pub const NEXUS_MEDIA_READY: i32 = 2;
+pub const NEXUS_MEDIA_VIDEO: i32 = 3;
+pub const NEXUS_MEDIA_AUDIO: i32 = 4;
+pub const NEXUS_MEDIA_STOPPED: i32 = 5;
+
+#[repr(C)]
+pub struct NexusMediaC {
+    pub kind: i32,
+    pub flags: u32,
+    pub timestamp_us: u64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub bytes: *const u8,
+    pub len: usize,
+}
+
+pub type NexusMediaCallback = Option<unsafe extern "C" fn(*const NexusMediaC, *mut c_void)>;
+
 pub struct NexusCore {
     node: NexusNode,
     worker: Mutex<Option<Worker>>,
+    media_worker: Mutex<Option<MediaWorker>>,
 }
 
 fn ok() -> NexusResult {
@@ -276,6 +310,7 @@ pub unsafe extern "C" fn nexus_core_create(
         Ok::<Box<NexusCore>, NexusError>(Box::new(NexusCore {
             node,
             worker: Mutex::new(None),
+            media_worker: Mutex::new(None),
         }))
     });
     match created {
@@ -292,6 +327,7 @@ pub unsafe extern "C" fn nexus_core_destroy(core: *mut NexusCore) {
     let _ = std::panic::catch_unwind(|| {
         let core = Box::from_raw(core);
         core.clear_callback();
+        core.clear_media_callback();
         drop(core);
     });
 }
@@ -374,6 +410,141 @@ pub unsafe extern "C" fn nexus_set_event_callback(core: *mut NexusCore, callback
         }
     });
     *core.worker.lock().expect("worker") = Some(Worker { tx, handle });
+}
+
+fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
+    let function = callback.function;
+    let user_data = callback.user_data;
+    let (kind, flags, timestamp_us, width, height, fps, sample_rate, channels, bytes) = match notice {
+        MediaNotice::Opened { video, audio, max_width, max_height, max_fps, .. } => {
+            (NEXUS_MEDIA_OPENED, u32::from(video) | (u32::from(audio) << 1), 0, max_width, max_height, max_fps, 0, 0, Vec::new())
+        }
+        MediaNotice::Ready { width, height, fps, sample_rate, channels } => {
+            (NEXUS_MEDIA_READY, 0, 0, width, height, fps, sample_rate, channels, Vec::new())
+        }
+        MediaNotice::Video { timestamp_us, keyframe, bytes } => {
+            (NEXUS_MEDIA_VIDEO, u32::from(keyframe), timestamp_us, 0, 0, 0, 0, 0, bytes)
+        }
+        MediaNotice::Audio { timestamp_us, bytes } => (NEXUS_MEDIA_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
+        MediaNotice::Stopped => (NEXUS_MEDIA_STOPPED, 0, 0, 0, 0, 0, 0, 0, Vec::new()),
+    };
+    let event = NexusMediaC {
+        kind,
+        flags,
+        timestamp_us,
+        width,
+        height,
+        fps,
+        sample_rate,
+        channels,
+        bytes: bytes.as_ptr(),
+        len: bytes.len(),
+    };
+    unsafe { function(&event, user_data) };
+}
+
+impl NexusCore {
+    fn clear_media_callback(&self) {
+        self.node.set_media_hook(None);
+        if let Some(worker) = self.media_worker.lock().expect("media worker").take() {
+            let _ = worker.handle.join();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_media_callback(core: *mut NexusCore, callback: NexusMediaCallback, user_data: *mut c_void) {
+    if core.is_null() {
+        return;
+    }
+    let core = &*core;
+    core.clear_media_callback();
+    let Some(function) = callback else {
+        return;
+    };
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    core.node.set_media_hook(Some(std::sync::Arc::new(move |notice| {
+        match tx.try_send(notice) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::TrySendError::Full(notice)) => {
+                if matches!(notice, MediaNotice::Stopped | MediaNotice::Opened { .. } | MediaNotice::Ready { .. }) {
+                    let _ = tx.send(notice);
+                }
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {}
+        }
+    })));
+    let callback = MediaCallback { function, user_data };
+    let handle = std::thread::spawn(move || {
+        while let Ok(notice) = rx.recv() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver_media(&callback, notice)));
+        }
+    });
+    *core.media_worker.lock().expect("media worker") = Some(MediaWorker { handle });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_media_open(
+    core: *mut NexusCore,
+    host: *const c_char,
+    port: u16,
+    video: c_int,
+    audio: c_int,
+    max_width: u16,
+    max_height: u16,
+    max_fps: u16,
+) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    let host = match c_str(host) {
+        Ok(host) => host.to_string(),
+        Err(err) => return fail(err),
+    };
+    from_result((*core).node.open_media(&host, port, video != 0, audio != 0, max_width, max_height, max_fps))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_media_ready(
+    core: *mut NexusCore,
+    width: u16,
+    height: u16,
+    fps: u16,
+    sample_rate: u32,
+    channels: u16,
+) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    from_result((*core).node.media_ready(width, height, fps, sample_rate, channels))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_media_send(
+    core: *mut NexusCore,
+    video: c_int,
+    flags: u16,
+    timestamp_us: u64,
+    bytes: *const u8,
+    len: usize,
+) -> NexusResult {
+    if core.is_null() || (len > 0 && bytes.is_null()) {
+        return fail(NexusError::InvalidArgument("null media".into()));
+    }
+    let data = if len == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(bytes, len).to_vec()
+    };
+    from_result((*core).node.send_media(video != 0, timestamp_us, flags, data))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_media_stop(core: *mut NexusCore) {
+    if core.is_null() {
+        return;
+    }
+    (*core).node.stop_media();
 }
 
 #[no_mangle]

@@ -29,6 +29,8 @@ let package = Package(
         .executable(name: "nexus-file-tests", targets: ["nexus-file-tests"]),
         .executable(name: "nexus-feature-tests", targets: ["nexus-feature-tests"]),
         .executable(name: "nexus-pointer-tests", targets: ["nexus-pointer-tests"]),
+        .executable(name: "nexus-camera-tests", targets: ["nexus-camera-tests"]),
+        .executable(name: "nexus-audio-tests", targets: ["nexus-audio-tests"]),
     ],
     targets: [
         .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
@@ -56,8 +58,26 @@ let package = Package(
             linkerSettings: [.linkedFramework("AppKit")]
         ),
         .target(name: "NexusActivityHandoff", dependencies: ["NexusCore"], path: "features/activity-handoff/Sources/NexusActivityHandoff", swiftSettings: settings),
-        .target(name: "NexusRemoteCamera", dependencies: ["NexusCore"], path: "features/remote-camera/Sources/NexusRemoteCamera", swiftSettings: settings),
-        .target(name: "NexusRemoteAudio", dependencies: ["NexusCore"], path: "features/remote-audio/Sources/NexusRemoteAudio", swiftSettings: settings),
+        .target(
+            name: "NexusRemoteCamera",
+            path: "features/remote-camera/Sources/NexusRemoteCamera",
+            swiftSettings: settings,
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("VideoToolbox"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("CoreImage"),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+            ]
+        ),
+        .target(
+            name: "NexusRemoteAudio",
+            path: "features/remote-audio/Sources/NexusRemoteAudio",
+            swiftSettings: settings,
+            linkerSettings: [.linkedFramework("AVFoundation")]
+        ),
         .target(name: "NexusVirtualDisplay", dependencies: ["NexusCore"], path: "features/virtual-display/Sources/NexusVirtualDisplay", swiftSettings: settings),
         .target(name: "NexusMediaStreaming", dependencies: ["NexusCore"], path: "features/media-streaming/Sources/NexusMediaStreaming", swiftSettings: settings),
         .target(name: "NexusNotifications", dependencies: ["NexusCore"], path: "features/notifications/Sources/NexusNotifications", swiftSettings: settings),
@@ -128,7 +148,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]
@@ -169,6 +189,18 @@ let package = Package(
             name: "nexus-pointer-tests",
             dependencies: ["NexusSharedPointer"],
             path: "features/shared-pointer/Tests/PointerTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-camera-tests",
+            dependencies: ["NexusRemoteCamera"],
+            path: "features/remote-camera/Tests/CameraTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-audio-tests",
+            dependencies: ["NexusRemoteAudio"],
+            path: "features/remote-audio/Tests/AudioTests",
             swiftSettings: settings
         ),
         .executableTarget(

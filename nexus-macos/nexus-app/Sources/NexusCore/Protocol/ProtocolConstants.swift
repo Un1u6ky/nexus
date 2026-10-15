@@ -24,6 +24,24 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
     case linux
     case ios
     case android
+
+    public var label: String {
+        switch self {
+        case .macos: return "Mac"
+        case .windows: return "Windows"
+        case .linux: return "Linux"
+        case .ios: return "Phone"
+        case .android: return "Android"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .macos, .linux: return "laptopcomputer"
+        case .windows: return "pc"
+        case .ios, .android: return "iphone"
+        }
+    }
 }
 
 public enum TransportKind: String, Codable, Sendable, CaseIterable {

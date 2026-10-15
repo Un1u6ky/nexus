@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ use crate::error::NexusError;
 use crate::events::NexusEvent;
 use crate::features::{self, FeatureStatus};
 use crate::identity::{Identity, IdentityStore};
-use crate::session::{self, Command, Shared};
+use crate::session::{self, Command, MediaNotice, MediaOut, MediaSlot, Shared};
 use crate::trust::{TrustRecord, TrustStore};
 
 #[derive(Debug, Clone)]
@@ -101,6 +101,9 @@ struct Inner {
     presence: Arc<Mutex<HashMap<Uuid, u32>>>,
     break_link: Arc<AtomicBool>,
     advertised: Arc<Mutex<Vec<Capability>>>,
+    media: Arc<Mutex<Option<MediaSlot>>>,
+    media_hook: Mutex<Option<Arc<dyn Fn(MediaNotice) + Send + Sync>>>,
+    media_generation: Arc<AtomicU64>,
     save_dir: Arc<Mutex<PathBuf>>,
     display_name: Arc<Mutex<String>>,
     transport: Mutex<Option<Arc<tokio::sync::Mutex<TlsTransport>>>>,
@@ -140,6 +143,17 @@ impl Inner {
             links: Arc::clone(&self.links),
             clipboard_images: Arc::new(Mutex::new(HashMap::new())),
             clipboard_texts: Arc::new(Mutex::new(HashMap::new())),
+            media: Arc::clone(&self.media),
+            media_generation: Arc::clone(&self.media_generation),
+            media_emit: {
+                let inner = Arc::clone(self);
+                Arc::new(move |notice| {
+                    let hook = inner.media_hook.lock().expect("media hook").clone();
+                    if let Some(hook) = hook {
+                        hook(notice);
+                    }
+                })
+            },
         })
     }
 }
@@ -162,6 +176,9 @@ impl NexusNode {
             runtime,
             inner: Arc::new(Inner {
                 advertised: Arc::new(Mutex::new(identity.capabilities.clone())),
+                media: Arc::new(Mutex::new(None)),
+                media_hook: Mutex::new(None),
+                media_generation: Arc::new(AtomicU64::new(0)),
                 save_dir: Arc::new(Mutex::new(config.save_dir.clone())),
                 display_name: Arc::new(Mutex::new(identity.device_name.clone())),
                 identity,
@@ -571,6 +588,83 @@ impl NexusNode {
 
     pub fn set_event_hook(&self, hook: Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>) {
         *self.inner.hook.lock().expect("hook") = hook;
+    }
+
+    pub fn set_media_hook(&self, hook: Option<Arc<dyn Fn(MediaNotice) + Send + Sync>>) {
+        *self.inner.media_hook.lock().expect("media hook") = hook;
+    }
+
+    /// A second TLS connection. It uses the same handshake and does not replace the file channel.
+    pub fn open_media(
+        &self,
+        host: &str,
+        port: u16,
+        video: bool,
+        audio: bool,
+        max_width: u16,
+        max_height: u16,
+        max_fps: u16,
+    ) -> Result<(), NexusError> {
+        let addr = parse_socket(host, port)?;
+        let material = material_of(&self.inner.identity);
+        let inner = Arc::clone(&self.inner);
+        let host = host.to_string();
+        let generation = self.inner.media_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.runtime.spawn(async move {
+            let transport = TlsTransport::new(material);
+            let shared = inner.shared();
+            let open = nexus_protocol::MediaOpenBody {
+                version: 1,
+                video,
+                audio,
+                max_width,
+                max_height,
+                max_fps,
+            };
+            match transport.connect(addr).await {
+                Ok((link, fp)) => {
+                    session::media_client_session(link, fp, shared, host, port, open, generation).await;
+                }
+                Err(err) => {
+                    if inner.media_generation.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    inner.emit(NexusEvent::Error { message: err.to_string() });
+                    let hook = inner.media_hook.lock().expect("media hook").clone();
+                    if let Some(hook) = hook {
+                        hook(MediaNotice::Stopped);
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub fn media_ready(&self, width: u16, height: u16, fps: u16, sample_rate: u32, channels: u16) -> Result<(), NexusError> {
+        self.media_send(MediaOut::Ready(nexus_protocol::MediaReadyBody {
+            width,
+            height,
+            fps,
+            sample_rate,
+            channels,
+        }))
+    }
+
+    pub fn send_media(&self, video: bool, timestamp_us: u64, flags: u16, data: Vec<u8>) -> Result<(), NexusError> {
+        self.media_send(MediaOut::Sample { video, timestamp_us, flags, data })
+    }
+
+    pub fn stop_media(&self) {
+        self.inner.media_generation.fetch_add(1, Ordering::SeqCst);
+        let _ = self.media_send(MediaOut::Stop);
+    }
+
+    fn media_send(&self, message: MediaOut) -> Result<(), NexusError> {
+        let slot = self.inner.media.lock().expect("media");
+        let Some(slot) = slot.as_ref() else {
+            return Err(NexusError::InvalidArgument("There is no camera session.".into()));
+        };
+        slot.tx.send(message).map_err(|_| NexusError::Io("camera session closed".into()))
     }
 
     pub fn capabilities(&self) -> Vec<String> {

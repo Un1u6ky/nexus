@@ -18,5 +18,6 @@ pub use events::NexusEvent;
 pub use features::{feature_catalog, Feature, FeatureStatus};
 pub use identity::{Identity, IdentityStore, Platform};
 pub use node::{NodeConfig, NexusNode, PeerInfo};
+pub use session::MediaNotice;
 pub use permissions::{gate, PermissionRequirement};
 pub use trust::{TrustDecision, TrustState, TrustStore};

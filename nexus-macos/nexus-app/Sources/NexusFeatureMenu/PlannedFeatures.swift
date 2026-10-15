@@ -14,16 +14,12 @@ import NexusMessages
 import NexusNotifications
 import NexusPhotoLibrary
 import NexusPresence
-import NexusRemoteAudio
-import NexusRemoteCamera
 import NexusSecureApproval
 import NexusVirtualDisplay
 
 public extension PlannedFeature {
     static let all: [PlannedFeature] = [
         .activityHandoff,
-        .remoteCamera,
-        .remoteAudio,
         .virtualDisplay,
         .mediaStreaming,
         .notifications,

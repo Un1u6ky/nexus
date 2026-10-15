@@ -1,5 +1,6 @@
 .build/
 App/Nexus.app/
+App/NexusCamera.plugin/
 .DS_Store
 *.keychain
 *.keychain-db

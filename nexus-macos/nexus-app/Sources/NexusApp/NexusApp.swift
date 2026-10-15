@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import NexusRemoteDesktop
 import SwiftUI
 
@@ -33,6 +34,17 @@ struct NexusMain: App {
 }
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var launchSettled = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard Self.openedAtLogin() else { return }
+        MainActor.assumeIsolated {
+            MainWindow.quietLaunch = true
+        }
+        NSApp.setActivationPolicy(.accessory)
+        MainWindowHider.shared.start()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
@@ -44,8 +56,22 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             andEventID: AEEventID(kAEGetURL)
         )
         registerFinderExtension()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        MicrophoneDriverCleanup.install()
+        if Self.openedAtLogin() {
             MainActor.assumeIsolated {
+                MainWindow.quietLaunch = true
+                MainWindow.conceal()
+            }
+            NSApp.setActivationPolicy(.accessory)
+            MainWindowHider.shared.start()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.launchSettled = true
+                if MainWindow.quietLaunch {
+                    MainWindow.conceal()
+                    return
+                }
                 if !SendBridge.shared.hideMain {
                     MainWindow.userRequested = true
                 }
@@ -55,17 +81,32 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
+            if MainWindow.quietLaunch, !launchSettled {
+                MainWindow.conceal()
+                return false
+            }
             if SendBridge.shared.suppressMain {
                 SendBridge.shared.concealMainWindow()
                 return false
             }
             // A send that launched Nexus is not a request for the main window.
-            if !MainWindow.userRequested {
+            if !MainWindow.userRequested, !launchSettled {
                 return false
             }
             MainWindow.show()
             return true
         }
+    }
+
+    /// Login items arrive with this Apple event. A click in Finder or the Dock does not.
+    private static func openedAtLogin() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEOpenApplication else {
+            return false
+        }
+        if event.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem) != nil {
+            return true
+        }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
     @objc func sendViaNexus(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
@@ -138,8 +179,11 @@ enum MainWindow {
     static var open: () -> Void = {}
     /// Set once the user has the main window, or a launch was not a file send.
     static var userRequested = false
+    /// Login launch stays in the menu bar until the user asks for the window.
+    static var quietLaunch = false
 
     static func show() {
+        quietLaunch = false
         userRequested = true
         SendBridge.shared.hideMain = false
         SendBridge.shared.suppressMain = false
@@ -150,6 +194,13 @@ enum MainWindow {
             return
         }
         open()
+    }
+
+    static func conceal() {
+        guard quietLaunch else { return }
+        for window in NSApp.windows where isMainWindow(window) || window.title == "Nexus" && window.identifier?.rawValue != "send" {
+            window.orderOut(nil)
+        }
     }
 
     private static func isMainWindow(_ window: NSWindow) -> Bool {
@@ -168,7 +219,7 @@ private struct WindowCloseGuard: NSViewRepresentable {
             context.coordinator.original = window.delegate
             window.delegate = context.coordinator
             MainActor.assumeIsolated {
-                if SendBridge.shared.hideMain {
+                if SendBridge.shared.hideMain || MainWindow.quietLaunch {
                     window.orderOut(nil)
                 }
             }
@@ -210,8 +261,8 @@ private struct WindowOpenBridge: View {
                 if !SendBridge.shared.paths.isEmpty {
                     openWindow(id: "send")
                 }
-                if SendBridge.shared.hideMain {
-                    NSApp.windows.first { $0.identifier?.rawValue == "main" }?.orderOut(nil)
+                if SendBridge.shared.hideMain || MainWindow.quietLaunch {
+                    MainWindow.conceal()
                 }
             }
     }

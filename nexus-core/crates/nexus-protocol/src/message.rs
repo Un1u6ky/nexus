@@ -193,6 +193,138 @@ impl ClipboardImageChunk {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct MediaOpenBody {
+    pub version: u8,
+    pub video: bool,
+    pub audio: bool,
+    pub max_width: u16,
+    pub max_height: u16,
+    pub max_fps: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaReadyBody {
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaStopBody {
+    pub reason: String,
+}
+
+/// One piece of an encoded video access unit or a PCM block.
+/// Header is 14 bytes: timestamp, flags, part index, part count.
+pub const MEDIA_KEYFRAME: u16 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaSample {
+    pub timestamp_us: u64,
+    pub flags: u16,
+    pub index: u16,
+    pub count: u16,
+    pub data: Vec<u8>,
+}
+
+impl MediaSample {
+    pub fn split(timestamp_us: u64, flags: u16, data: &[u8]) -> Result<Vec<Self>, ProtocolError> {
+        let chunk = frame::MAX_CHUNK_DATA as usize;
+        if data.is_empty() {
+            return Ok(vec![Self {
+                timestamp_us,
+                flags,
+                index: 0,
+                count: 1,
+                data: Vec::new(),
+            }]);
+        }
+        let count = u16::try_from(data.len().div_ceil(chunk)).map_err(|_| ProtocolError::TooLarge)?;
+        let mut parts = Vec::with_capacity(count as usize);
+        for (index, piece) in data.chunks(chunk).enumerate() {
+            parts.push(Self {
+                timestamp_us,
+                flags,
+                index: index as u16,
+                count,
+                data: piece.to_vec(),
+            });
+        }
+        Ok(parts)
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
+        if self.data.len() > frame::MAX_CHUNK_DATA as usize || self.count == 0 || self.index >= self.count {
+            return Err(ProtocolError::TooLarge);
+        }
+        let mut out = Vec::with_capacity(14 + self.data.len());
+        out.extend_from_slice(&self.timestamp_us.to_be_bytes());
+        out.extend_from_slice(&self.flags.to_be_bytes());
+        out.extend_from_slice(&self.index.to_be_bytes());
+        out.extend_from_slice(&self.count.to_be_bytes());
+        out.extend_from_slice(&self.data);
+        Ok(out)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() < 14 || bytes.len() > 14 + frame::MAX_CHUNK_DATA as usize {
+            return Err(ProtocolError::Malformed);
+        }
+        let timestamp_us = u64::from_be_bytes(bytes[0..8].try_into().unwrap());
+        let flags = u16::from_be_bytes(bytes[8..10].try_into().unwrap());
+        let index = u16::from_be_bytes(bytes[10..12].try_into().unwrap());
+        let count = u16::from_be_bytes(bytes[12..14].try_into().unwrap());
+        if count == 0 || index >= count {
+            return Err(ProtocolError::Malformed);
+        }
+        Ok(Self {
+            timestamp_us,
+            flags,
+            index,
+            count,
+            data: bytes[14..].to_vec(),
+        })
+    }
+}
+
+/// Collects the parts of one access unit. A newer timestamp drops an unfinished one.
+#[derive(Debug, Default)]
+pub struct MediaAssembler {
+    timestamp_us: u64,
+    count: u16,
+    parts: Vec<Option<Vec<u8>>>,
+}
+
+#[allow(dead_code)]
+impl MediaAssembler {
+    pub fn push(&mut self, sample: MediaSample) -> Option<(u64, u16, Vec<u8>)> {
+        if sample.count == 0 || sample.index >= sample.count {
+            return None;
+        }
+        if self.count != sample.count || self.timestamp_us != sample.timestamp_us || self.parts.len() != sample.count as usize {
+            self.timestamp_us = sample.timestamp_us;
+            self.count = sample.count;
+            self.parts = vec![None; sample.count as usize];
+        }
+        self.parts[sample.index as usize] = Some(sample.data);
+        if self.parts.iter().any(|part| part.is_none()) {
+            return None;
+        }
+        let mut data = Vec::new();
+        for part in self.parts.drain(..) {
+            data.extend(part.unwrap_or_default());
+        }
+        self.count = 0;
+        Some((sample.timestamp_us, sample.flags, data))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct FileTransferCompleteBody {
     pub transfer_id: Uuid,
     pub sha256: String,
@@ -218,6 +350,11 @@ pub enum ProtocolMessage {
     FileTransferCancel(FileTransferCompleteBody),
     ClipboardText(ClipboardTextBody),
     ClipboardImage(ClipboardImageChunk),
+    MediaOpen(MediaOpenBody),
+    MediaReady(MediaReadyBody),
+    MediaVideo(MediaSample),
+    MediaAudio(MediaSample),
+    MediaStop(MediaStopBody),
 }
 
 impl ProtocolMessage {
@@ -241,6 +378,11 @@ impl ProtocolMessage {
             Self::FileTransferCancel(_) => ty::FILE_TRANSFER_CANCEL,
             Self::ClipboardText(_) => ty::CLIPBOARD_TEXT,
             Self::ClipboardImage(_) => ty::CLIPBOARD_IMAGE,
+            Self::MediaOpen(_) => ty::MEDIA_OPEN,
+            Self::MediaReady(_) => ty::MEDIA_READY,
+            Self::MediaVideo(_) => ty::MEDIA_VIDEO,
+            Self::MediaAudio(_) => ty::MEDIA_AUDIO,
+            Self::MediaStop(_) => ty::MEDIA_STOP,
         }
     }
 }
@@ -263,6 +405,10 @@ pub fn encode_message(message: &ProtocolMessage) -> Result<Vec<u8>, ProtocolErro
         | ProtocolMessage::FileTransferCancel(b) => json(b)?,
         ProtocolMessage::ClipboardText(b) => json(b)?,
         ProtocolMessage::ClipboardImage(b) => b.encode()?,
+        ProtocolMessage::MediaOpen(b) => json(b)?,
+        ProtocolMessage::MediaReady(b) => json(b)?,
+        ProtocolMessage::MediaVideo(b) | ProtocolMessage::MediaAudio(b) => b.encode()?,
+        ProtocolMessage::MediaStop(b) => json(b)?,
     };
     frame::encode_frame(&Frame {
         version: frame::VERSION,
@@ -293,6 +439,11 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
         ty::FILE_TRANSFER_CANCEL => ProtocolMessage::FileTransferCancel(from_json(p)?),
         ty::CLIPBOARD_TEXT => ProtocolMessage::ClipboardText(from_json(p)?),
         ty::CLIPBOARD_IMAGE => ProtocolMessage::ClipboardImage(ClipboardImageChunk::decode(p)?),
+        ty::MEDIA_OPEN => ProtocolMessage::MediaOpen(from_json(p)?),
+        ty::MEDIA_READY => ProtocolMessage::MediaReady(from_json(p)?),
+        ty::MEDIA_VIDEO => ProtocolMessage::MediaVideo(MediaSample::decode(p)?),
+        ty::MEDIA_AUDIO => ProtocolMessage::MediaAudio(MediaSample::decode(p)?),
+        ty::MEDIA_STOP => ProtocolMessage::MediaStop(from_json(p)?),
         other => return Err(ProtocolError::UnknownType(other)),
     })
 }
@@ -331,6 +482,47 @@ mod tests {
         reader.push(&bytes);
         let frame = reader.next_frame().unwrap().unwrap();
         assert_eq!(decode_message(&frame).unwrap(), ProtocolMessage::ClipboardImage(chunk));
+    }
+
+    #[test]
+    fn media_sample_round_trip_and_reassembly() {
+        let payload = vec![7u8; (frame::MAX_CHUNK_DATA as usize) + 20];
+        let parts = MediaSample::split(90_000, MEDIA_KEYFRAME, &payload).unwrap();
+        assert_eq!(parts.len(), 2);
+        let mut assembler = MediaAssembler::default();
+        assert!(assembler.push(parts[0].clone()).is_none());
+        let (timestamp, flags, data) = assembler.push(parts[1].clone()).unwrap();
+        assert_eq!(timestamp, 90_000);
+        assert_eq!(flags, MEDIA_KEYFRAME);
+        assert_eq!(data, payload);
+        let bytes = encode_message(&ProtocolMessage::MediaVideo(parts[0].clone())).unwrap();
+        let mut reader = frame::FrameReader::default();
+        reader.push(&bytes);
+        let frame = reader.next_frame().unwrap().unwrap();
+        assert_eq!(decode_message(&frame).unwrap(), ProtocolMessage::MediaVideo(parts[0].clone()));
+    }
+
+    #[test]
+    fn a_newer_media_timestamp_drops_an_unfinished_frame() {
+        let mut assembler = MediaAssembler::default();
+        let first = MediaSample {
+            timestamp_us: 1,
+            flags: 0,
+            index: 0,
+            count: 2,
+            data: vec![1],
+        };
+        assert!(assembler.push(first).is_none());
+        let next = MediaSample {
+            timestamp_us: 2,
+            flags: MEDIA_KEYFRAME,
+            index: 0,
+            count: 1,
+            data: vec![9],
+        };
+        let (_, flags, data) = assembler.push(next).unwrap();
+        assert_eq!(flags, MEDIA_KEYFRAME);
+        assert_eq!(data, vec![9]);
     }
 
     #[test]

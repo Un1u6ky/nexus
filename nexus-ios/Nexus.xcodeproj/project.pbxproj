@@ -12,6 +12,8 @@
 		BB0000000000000000000103 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000203 /* AppModel.swift */; };
 		BB0000000000000000000104 /* BluetoothNearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000204 /* BluetoothNearby.swift */; };
 		BB0000000000000000000116 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000216 /* LocalNetwork.swift */; };
+		BB0000000000000000000118 /* CameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000218 /* CameraCapture.swift */; };
+		BB0000000000000000000119 /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000219 /* AudioCapture.swift */; };
 		BB0000000000000000000105 /* NexusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000205 /* NexusClient.swift */; };
 		BB0000000000000000000106 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000206 /* Models.swift */; };
 		BB0000000000000000000107 /* Prompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000207 /* Prompts.swift */; };
@@ -32,6 +34,8 @@
 		BB0000000000000000000203 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		BB0000000000000000000204 /* BluetoothNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothNearby.swift; sourceTree = "<group>"; };
 		BB0000000000000000000216 /* LocalNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
+		BB0000000000000000000218 /* CameraCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCapture.swift; sourceTree = "<group>"; };
+		BB0000000000000000000219 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
 		BB0000000000000000000205 /* NexusClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusClient.swift; sourceTree = "<group>"; };
 		BB0000000000000000000206 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		BB0000000000000000000207 /* Prompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prompts.swift; sourceTree = "<group>"; };
@@ -180,6 +184,8 @@
 			children = (
 				BB0000000000000000000331 /* NexusFileTransfer */,
 				BB0000000000000000000332 /* NexusClipboardSync */,
+				BB0000000000000000000333 /* NexusRemoteCamera */,
+				BB0000000000000000000334 /* NexusRemoteAudio */,
 			);
 			name = features;
 			sourceTree = "<group>";
@@ -201,6 +207,24 @@
 			);
 			name = NexusClipboardSync;
 			path = features/clipboard-sync/Sources/NexusClipboardSync;
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000333 /* NexusRemoteCamera */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000000000000000000218 /* CameraCapture.swift */,
+			);
+			name = NexusRemoteCamera;
+			path = features/remote-camera/Sources/NexusRemoteCamera;
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000334 /* NexusRemoteAudio */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000000000000000000219 /* AudioCapture.swift */,
+			);
+			name = NexusRemoteAudio;
+			path = features/remote-audio/Sources/NexusRemoteAudio;
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000303 /* Nexus */ = {
@@ -314,6 +338,8 @@
 				BB0000000000000000000103 /* AppModel.swift in Sources */,
 				BB0000000000000000000104 /* BluetoothNearby.swift in Sources */,
 				BB0000000000000000000116 /* LocalNetwork.swift in Sources */,
+				BB0000000000000000000118 /* CameraCapture.swift in Sources */,
+				BB0000000000000000000119 /* AudioCapture.swift in Sources */,
 				BB0000000000000000000105 /* NexusClient.swift in Sources */,
 				BB0000000000000000000106 /* Models.swift in Sources */,
 				BB0000000000000000000107 /* Prompts.swift in Sources */,

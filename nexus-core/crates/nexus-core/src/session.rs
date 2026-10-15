@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,7 +10,8 @@ use base64::Engine;
 use nexus_protocol::{
     canonical_hello, canonical_pair_request, canonical_pair_response, decode_message, encode_message, fingerprint,
     random_bytes, sign_p256, verify_p256, CapabilitiesBody, ErrorBody, FileChunk, FileMetadataBody,
-    ClipboardImageChunk, ClipboardTextBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
+    ClipboardImageChunk, ClipboardTextBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MediaAssembler,
+    MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody, PairRequestBody, PairResponseBody, PingBody,
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
 use nexus_transfer::{
@@ -49,6 +50,28 @@ pub struct Shared {
     pub links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
     pub clipboard_images: Arc<Mutex<HashMap<Uuid, ClipboardImagePart>>>,
     pub clipboard_texts: Arc<Mutex<HashMap<Uuid, ClipboardTextPart>>>,
+    pub media: Arc<Mutex<Option<MediaSlot>>>,
+    pub media_emit: Arc<dyn Fn(MediaNotice) + Send + Sync>,
+    pub media_generation: Arc<AtomicU64>,
+}
+
+pub struct MediaSlot {
+    pub tx: mpsc::UnboundedSender<MediaOut>,
+}
+
+pub enum MediaOut {
+    Ready(MediaReadyBody),
+    Sample { video: bool, timestamp_us: u64, flags: u16, data: Vec<u8> },
+    Stop,
+}
+
+#[derive(Debug, Clone)]
+pub enum MediaNotice {
+    Opened { device_id: Uuid, video: bool, audio: bool, max_width: u32, max_height: u32, max_fps: u32 },
+    Ready { width: u32, height: u32, fps: u32, sample_rate: u32, channels: u32 },
+    Video { timestamp_us: u64, keyframe: bool, bytes: Vec<u8> },
+    Audio { timestamp_us: u64, bytes: Vec<u8> },
+    Stopped,
 }
 
 pub(crate) struct ClipboardImagePart {
@@ -119,11 +142,249 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     };
     remember(&shared, &peer, "incoming", 0);
     retain(&shared, peer.info.device_id);
+    // The file command channel is published immediately when this device has none,
+    // so a file can start as soon as the peer is visible. A second connection does
+    // not replace that channel until it proves it is another file session.
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
-    shared.links.lock().expect("links").insert(peer.info.device_id, cmd_tx.clone());
-    run_session(&mut link, &shared, &peer, &mut cmd_rx, false, true).await;
-    drop_link(&shared, peer.info.device_id, &cmd_tx);
+    let published = {
+        let mut links = shared.links.lock().expect("links");
+        if links.contains_key(&peer.info.device_id) {
+            false
+        } else {
+            links.insert(peer.info.device_id, cmd_tx.clone());
+            true
+        }
+    };
+    let first = recv_for(&mut link, Duration::from_millis(80)).await;
+    match first {
+        Ok(Some(ProtocolMessage::MediaOpen(open))) => {
+            if published {
+                unpublish_link(&shared, peer.info.device_id, &cmd_tx);
+            }
+            media_server(&mut link, &shared, &peer, open).await;
+        }
+        Ok(Some(message)) => {
+            if !published {
+                shared.links.lock().expect("links").insert(peer.info.device_id, cmd_tx.clone());
+            }
+            file_server(&mut link, &shared, &peer, &cmd_tx, &mut cmd_rx, Some(message)).await;
+        }
+        Ok(None) => {
+            if !published {
+                shared.links.lock().expect("links").insert(peer.info.device_id, cmd_tx.clone());
+            }
+            file_server(&mut link, &shared, &peer, &cmd_tx, &mut cmd_rx, None).await;
+        }
+        Err(err) => {
+            if published {
+                unpublish_link(&shared, peer.info.device_id, &cmd_tx);
+            }
+            let text = err.to_string();
+            if !quiet_disconnect(&text) {
+                (shared.emit)(NexusEvent::Error { message: text });
+            }
+        }
+    }
     release(&shared, peer.info.device_id);
+}
+
+fn unpublish_link(shared: &Shared, id: Uuid, tx: &mpsc::UnboundedSender<Command>) {
+    let mut links = shared.links.lock().expect("links");
+    if links.get(&id).is_some_and(|current| current.same_channel(tx)) {
+        links.remove(&id);
+    }
+}
+
+async fn file_server(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    cmd_tx: &mpsc::UnboundedSender<Command>,
+    cmd_rx: &mut mpsc::UnboundedReceiver<Command>,
+    first: Option<ProtocolMessage>,
+) {
+    if let Some(message) = first {
+        if handle_server_message(link, shared, peer, message).await.is_err() {
+            drop_link(shared, peer.info.device_id, cmd_tx);
+            return;
+        }
+    }
+    run_session(link, shared, peer, cmd_rx, false, true).await;
+    drop_link(shared, peer.info.device_id, cmd_tx);
+}
+
+pub async fn media_client_session(
+    mut link: TlsLink,
+    tls_fp: [u8; 32],
+    shared: Arc<Shared>,
+    host: String,
+    port: u16,
+    open: MediaOpenBody,
+    generation: u64,
+) {
+    let peer = match handshake(&mut link, tls_fp, &shared, true).await {
+        Ok(peer) => peer,
+        Err(err) => {
+            if shared.media_generation.load(Ordering::SeqCst) == generation {
+                (shared.emit)(NexusEvent::Error { message: err.to_string() });
+                (shared.media_emit)(MediaNotice::Stopped);
+            }
+            return;
+        }
+    };
+    remember(&shared, &peer, &host, port);
+    retain(&shared, peer.info.device_id);
+    if shared.media_generation.load(Ordering::SeqCst) != generation {
+        release(&shared, peer.info.device_id);
+        return;
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    install_media(&shared, tx.clone());
+    if shared.media_generation.load(Ordering::SeqCst) != generation {
+        clear_media(&shared, &tx);
+        release(&shared, peer.info.device_id);
+        return;
+    }
+    if send_msg(&mut link, ProtocolMessage::MediaOpen(open)).await.is_err() {
+        clear_media(&shared, &tx);
+        release(&shared, peer.info.device_id);
+        if shared.media_generation.load(Ordering::SeqCst) == generation {
+            (shared.media_emit)(MediaNotice::Stopped);
+        }
+        return;
+    }
+    let mut video = MediaAssembler::default();
+    let mut audio = MediaAssembler::default();
+    loop {
+        tokio::select! {
+            cmd = rx.recv() => {
+                match cmd {
+                    Some(MediaOut::Stop) | None => {
+                        let _ = send_msg(&mut link, ProtocolMessage::MediaStop(MediaStopBody { reason: "stop".into() })).await;
+                        break;
+                    }
+                    Some(MediaOut::Ready(_)) | Some(MediaOut::Sample { .. }) => {}
+                }
+            }
+            incoming = recv(&mut link) => {
+                match incoming {
+                    Ok(ProtocolMessage::MediaReady(body)) => {
+                        (shared.media_emit)(MediaNotice::Ready {
+                            width: body.width as u32,
+                            height: body.height as u32,
+                            fps: body.fps as u32,
+                            sample_rate: body.sample_rate,
+                            channels: body.channels as u32,
+                        });
+                    }
+                    Ok(ProtocolMessage::MediaVideo(sample)) => {
+                        if let Some((timestamp_us, flags, bytes)) = video.push(sample) {
+                            (shared.media_emit)(MediaNotice::Video {
+                                timestamp_us,
+                                keyframe: flags & nexus_protocol::MEDIA_KEYFRAME != 0,
+                                bytes,
+                            });
+                        }
+                    }
+                    Ok(ProtocolMessage::MediaAudio(sample)) => {
+                        if let Some((timestamp_us, _, bytes)) = audio.push(sample) {
+                            (shared.media_emit)(MediaNotice::Audio { timestamp_us, bytes });
+                        }
+                    }
+                    Ok(ProtocolMessage::MediaStop(_)) => break,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+    let current = clear_media(&shared, &tx);
+    release(&shared, peer.info.device_id);
+    if current && shared.media_generation.load(Ordering::SeqCst) == generation {
+        (shared.media_emit)(MediaNotice::Stopped);
+    }
+}
+
+async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, open: MediaOpenBody) {
+    if open.version != 1 {
+        let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "version".into() })).await;
+        if shared.media.lock().expect("media").is_none() {
+            (shared.media_emit)(MediaNotice::Stopped);
+        }
+        return;
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    install_media(shared, tx.clone());
+    (shared.media_emit)(MediaNotice::Opened {
+        device_id: peer.info.device_id,
+        video: open.video,
+        audio: open.audio,
+        max_width: open.max_width as u32,
+        max_height: open.max_height as u32,
+        max_fps: open.max_fps as u32,
+    });
+    loop {
+        tokio::select! {
+            cmd = rx.recv() => {
+                let stop = match cmd {
+                    Some(MediaOut::Ready(body)) => send_msg(link, ProtocolMessage::MediaReady(body)).await.is_err(),
+                    Some(MediaOut::Sample { video, timestamp_us, flags, data }) => {
+                        let parts = match MediaSample::split(timestamp_us, flags, &data) {
+                            Ok(parts) => parts,
+                            Err(_) => break,
+                        };
+                        let mut failed = false;
+                        for part in parts {
+                            let message = if video {
+                                ProtocolMessage::MediaVideo(part)
+                            } else {
+                                ProtocolMessage::MediaAudio(part)
+                            };
+                            if send_msg(link, message).await.is_err() {
+                                failed = true;
+                                break;
+                            }
+                        }
+                        failed
+                    }
+                    Some(MediaOut::Stop) | None => {
+                        let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "stop".into() })).await;
+                        true
+                    }
+                };
+                if stop {
+                    break;
+                }
+            }
+            incoming = recv(link) => {
+                match incoming {
+                    Ok(ProtocolMessage::MediaStop(_)) => break,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+    if clear_media(shared, &tx) {
+        (shared.media_emit)(MediaNotice::Stopped);
+    }
+}
+
+fn install_media(shared: &Shared, tx: mpsc::UnboundedSender<MediaOut>) {
+    let mut slot = shared.media.lock().expect("media");
+    if let Some(old) = slot.replace(MediaSlot { tx }) {
+        let _ = old.tx.send(MediaOut::Stop);
+    }
+}
+
+fn clear_media(shared: &Shared, tx: &mpsc::UnboundedSender<MediaOut>) -> bool {
+    let mut slot = shared.media.lock().expect("media");
+    if slot.as_ref().is_some_and(|current| current.tx.same_channel(tx)) {
+        *slot = None;
+        true
+    } else {
+        false
+    }
 }
 
 fn quiet_disconnect(text: &str) -> bool {

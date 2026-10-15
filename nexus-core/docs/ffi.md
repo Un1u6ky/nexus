@@ -66,3 +66,11 @@ public static extern void nexus_core_destroy(IntPtr core);
 `nexus_pointer_encode` пишет 40 байт в `out`. `id` — 16 байт уже в порядке пакета. `nexus_pointer_decode` читает их обратно. Короткий или чужой пакет даёт `NEXUS_PROTOCOL`. Пустой указатель даёт `NEXUS_INVALID_ARGUMENT`.
 
 Проверка формулы — `cargo test -p nexus-ffi pointer::`.
+
+## Камера и микрофон
+
+`nexus_set_media_callback` ставит отдельный callback, не `NexusEvent`. Указатели внутри `NexusMediaC` живут только на время вызова. Байты нужно скопировать до возврата.
+
+`nexus_media_open` открывает вторую TLS-сессию с уже доверенным устройством. Его зовёт Mac. `video` и `audio` — `0` или `1`. `nexus_media_ready` и `nexus_media_send` зовёт iPhone: первое сообщает размер кадра и формат звука, второе отдаёт один кадр или один блок PCM. `video` в отправке — `1` для кадра и `0` для звука. `nexus_media_stop` закрывает сессию.
+
+`kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. В `OPENED` бит 0 поля `flags` — видео, бит 1 — звук. Перед `nexus_core_destroy` callback снимается тем же вызовом с `NULL`.

@@ -8,20 +8,24 @@ macOS client inside [Nexus](../README.md). This is not AirDrop and not an Apple 
 
 ## Русский
 
-Nexus ищет компьютеры рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую. Аккаунт, облако и сервер для этой передачи не нужны.
+Nexus ищет компьютеры и телефон рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую. Аккаунт, облако и сервер для этой передачи не нужны.
 
-Файл уходит только если оба компьютера в одной сети: домашний Wi‑Fi или один роутер. Через интернет и из другой сети передача не работает. Bluetooth только замечает, что устройство близко. Сами байты идут по TCP с TLS 1.3.
+В одной локальной сети файл идёт напрямую: домашний Wi‑Fi или один роутер. Между разными сетями файл идёт по mesh-адресу, например Tailscale. Bluetooth только замечает, что устройство близко. Сами байты идут по TCP с TLS 1.3.
 
 ### Что есть в этом клиенте
 
-- Окно и значок в строке меню.
-- Список устройств приходит из ядра: mDNS `_nexus._tcp`. Окно само Bonjour не запускает.
+- Окно и значок в строке меню. При входе в систему окно не открывается: Nexus остаётся в строке меню.
+- Список устройств приходит из ядра: mDNS `_nexus._tcp`. Окно само Bonjour не запускает. Телефон в списке подписан Phone.
 - Подтверждение Allow / Reject, список доверенных, Block и Remove.
-- Отправка одного или нескольких файлов, приём в Downloads или в выбранную папку.
+- Отправка одного или нескольких файлов и папки, приём в Downloads или в выбранную папку.
+- Буфер обмена с доверенным компьютером и с iPhone: текст и фото.
+- Удалённый стол и общий курсор с компьютером Windows. Телефоны в общий курсор не входят.
+- Remote audio с доверенного iPhone: шкала уровня и системный вход Nexus Microphone. Звук в колонки не выводится. Удаление приложения снимает этот драйвер.
+- Remote camera в меню нет. Код приёма кадров остаётся, расширение камеры не регистрируется: системная камера для других программ требует платный Apple Developer Program.
 - Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`.
 - CLI для проверки с Windows без окна.
 
-Пока не передаются: файлы по Bluetooth, папки, интернет, буфер обмена, уведомления и удалённое управление. Эти возможности только обозначены в протоколе.
+Пока не передаются: файлы по Bluetooth, уведомления и удалённое управление кроме уже сделанных стола и курсора. Эти возможности только обозначены в протоколе.
 
 ### Сборка
 
@@ -57,20 +61,24 @@ swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file
 
 ## English
 
-Nexus finds computers nearby and on the local network, remembers them by key rather than by name, and transfers files directly. No account, cloud, or server is required for that transfer.
+Nexus finds computers and a phone nearby and on the local network, remembers them by key rather than by name, and transfers files directly. No account, cloud, or server is required for that transfer.
 
-A file moves only when both computers share one network: a home Wi‑Fi or the same router. It does not cross the internet or another network. Bluetooth only notices that a device is close. The bytes travel over TCP with TLS 1.3.
+On one LAN the file goes directly: a home Wi‑Fi or the same router. Across different networks the file uses a mesh address, such as Tailscale. Bluetooth only notices that a device is close. The bytes travel over TCP with TLS 1.3.
 
 ### What this client does
 
-- A window and a menu-bar icon.
-- The device list comes from the core: mDNS `_nexus._tcp`. The window does not run Bonjour itself.
+- A window and a menu-bar icon. A login launch stays in the menu bar and does not open the window.
+- The device list comes from the core: mDNS `_nexus._tcp`. The window does not run Bonjour itself. A phone is labeled Phone.
 - Allow / Reject, a trusted list, Block, and Remove.
-- Sending one or more files, saving into Downloads or a chosen folder.
+- Sending one or more files and a folder, saving into Downloads or a chosen folder.
+- Clipboard sync with a trusted computer and with an iPhone: text and a photo.
+- Remote desktop and the shared pointer with a Windows computer. Phones are not in the pointer list.
+- Remote audio from a trusted iPhone: a level meter and the Nexus Microphone input. The sound is not played through the speakers. Deleting the app removes that driver.
+- Remote camera is not in the menu. The receive path stays in the tree, and the camera extension is not registered: a system camera for other apps needs a paid Apple Developer Program membership.
 - Size and SHA-256 checks, cancel, and rejection of names such as `../../file`.
 - A CLI for checking a Windows peer without the window.
 
-Not transferred yet: files over Bluetooth, folders, the internet, notifications, and remote control. Those stay reserved in the protocol. Copied text already syncs with a paired Windows computer.
+Not transferred yet: files over Bluetooth, notifications, and remote control beyond the desktop and pointer that already work. Those stay reserved in the protocol.
 
 ### Build
 

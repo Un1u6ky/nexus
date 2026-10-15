@@ -7,6 +7,8 @@ import NexusSharedPointer
 import NexusFFI
 import NexusFeatureMenu
 import NexusFileTransfer
+import NexusRemoteAudio
+import NexusRemoteCamera
 import ServiceManagement
 import SwiftUI
 
@@ -22,6 +24,8 @@ enum AppArea: String, CaseIterable, Identifiable {
     case remoteDesktop = "Remote desktop"
     case clipboardSync = "Clipboard sync"
     case sharedPointer = "Shared pointer"
+    case remoteCamera = "Remote camera"
+    case remoteAudio = "Remote audio"
 
     var id: String { rawValue }
 }
@@ -78,6 +82,19 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var menuOpen = false
+    @Published var cameraSelection: UUID?
+    @Published var audioSelection: UUID?
+    @Published var cameraConnection = "Not connected"
+    @Published var audioConnection = "Not connected"
+    @Published var cameraState = "Off"
+    @Published var microphoneState = "Off"
+    @Published var microphoneLevel = 0.0
+    let cameraPlayback = RemoteCameraPlayback()
+    let audioPlayback = RemoteAudioPlayback()
+    private var cameraWanted = false
+    private var audioWanted = false
+    private var mediaHost: String?
+    private var mediaPort: UInt16 = 0
     @Published var settingsOpen = false
     @Published var launchAtLogin = true
     @Published var launchAtLoginNote: String?
@@ -129,6 +146,11 @@ final class AppModel: ObservableObject {
         }
         if UserDefaults.standard.object(forKey: "Nexus.sharedPointerEnabled") != nil {
             sharedPointerEnabled = UserDefaults.standard.bool(forKey: "Nexus.sharedPointerEnabled")
+        }
+        audioPlayback.onLevel = { [weak self] level in
+            Task { @MainActor in
+                self?.microphoneLevel = level
+            }
         }
         prepareLaunchAtLogin()
         clipboard.onLocalCopy = { [weak self] payload in
@@ -208,6 +230,11 @@ final class AppModel: ObservableObject {
                     self?.apply(event)
                 }
             }
+            client.onMedia = { [weak self] event in
+                Task { @MainActor in
+                    self?.applyMedia(event)
+                }
+            }
             AppLog.shared.onAppend = { [weak self] line in
                 Task { @MainActor in
                     self?.record(line)
@@ -234,6 +261,172 @@ final class AppModel: ObservableObject {
             }
         } catch {
             startupError = (error as? NexusError)?.userMessage ?? "Nexus could not start."
+        }
+    }
+
+    var trustedPhones: [NearbyDevice] {
+        devices.filter { device in
+            device.trust == .trusted
+                && device.platform == .ios
+                && device.online
+                && device.lanService?.host?.isEmpty == false
+                && (device.lanService?.port ?? 0) > 0
+        }
+    }
+
+    var cameraPhones: [CameraPhone] {
+        trustedPhones.map { CameraPhone(id: $0.deviceId, name: $0.deviceName) }
+    }
+
+    var audioPhones: [AudioPhone] {
+        trustedPhones.map { AudioPhone(id: $0.deviceId, name: $0.deviceName) }
+    }
+
+    var canStartCamera: Bool {
+        cameraTarget != nil && cameraConnection != "Connecting" && cameraConnection != "Connected"
+    }
+
+    var canStopCamera: Bool {
+        cameraConnection != "Not connected"
+    }
+
+    var canStartAudio: Bool {
+        audioTarget != nil && audioConnection != "Connecting" && audioConnection != "Connected"
+    }
+
+    var canStopAudio: Bool {
+        audioConnection != "Not connected"
+    }
+
+    private var cameraTarget: NearbyDevice? {
+        phone(selected: cameraSelection)
+    }
+
+    private var audioTarget: NearbyDevice? {
+        phone(selected: audioSelection)
+    }
+
+    private func phone(selected: UUID?) -> NearbyDevice? {
+        if let selected, let phone = trustedPhones.first(where: { $0.deviceId == selected }) {
+            return phone
+        }
+        return trustedPhones.count == 1 ? trustedPhones[0] : nil
+    }
+
+    func startRemoteCamera() {
+        guard let phone = cameraTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else { return }
+        cameraSelection = phone.deviceId
+        if audioWanted { audioSelection = phone.deviceId }
+        cameraWanted = true
+        mediaHost = host
+        mediaPort = port
+        reconcileMedia()
+    }
+
+    func stopRemoteCamera() {
+        cameraWanted = false
+        cameraPlayback.reset()
+        cameraConnection = "Not connected"
+        cameraState = "Off"
+        reconcileMedia()
+    }
+
+    func startRemoteAudio() {
+        guard let phone = audioTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else { return }
+        audioSelection = phone.deviceId
+        if cameraWanted { cameraSelection = phone.deviceId }
+        audioWanted = true
+        mediaHost = host
+        mediaPort = port
+        reconcileMedia()
+    }
+
+    func stopRemoteAudio() {
+        audioWanted = false
+        audioPlayback.reset()
+        audioConnection = "Not connected"
+        microphoneState = "Off"
+        microphoneLevel = 0
+        reconcileMedia()
+    }
+
+    private func reconcileMedia() {
+        guard let client else { return }
+        guard cameraWanted || audioWanted, let host = mediaHost, mediaPort > 0 else {
+            mediaHost = nil
+            client.stopMedia()
+            return
+        }
+        if cameraWanted, cameraConnection == "Not connected" {
+            cameraConnection = "Connecting"
+            cameraState = "Off"
+        }
+        if audioWanted, audioConnection == "Not connected" {
+            audioConnection = "Connecting"
+            microphoneState = "Off"
+        }
+        do {
+            try client.openMedia(
+                host: host,
+                port: mediaPort,
+                video: cameraWanted,
+                audio: audioWanted,
+                maxWidth: cameraWanted ? 1920 : 0,
+                maxHeight: cameraWanted ? 1080 : 0,
+                maxFps: cameraWanted ? 60 : 0
+            )
+        } catch {
+            if cameraConnection == "Connecting" {
+                cameraWanted = false
+                cameraConnection = "Not connected"
+            }
+            if audioConnection == "Connecting" {
+                audioWanted = false
+                audioConnection = "Not connected"
+            }
+            statusMessage = (error as? NexusError)?.userMessage ?? "The iPhone media could not start."
+        }
+    }
+
+    func applyMedia(_ event: NexusMediaEvent) {
+        switch event {
+        case .ready(let width, let height, let fps, let sampleRate, let channels):
+            if width > 0, height > 0 {
+                cameraConnection = "Connected"
+                cameraState = "On · \(width)×\(height) · \(fps) fps"
+            } else if cameraWanted {
+                cameraWanted = false
+                cameraPlayback.reset()
+                cameraConnection = "Not connected"
+                cameraState = "Off"
+            }
+            if sampleRate > 0, channels > 0 {
+                audioConnection = "Connected"
+                microphoneState = "On · \(sampleRate) Hz"
+            } else if audioWanted {
+                audioWanted = false
+                audioPlayback.reset()
+                audioConnection = "Not connected"
+                microphoneState = "Off"
+                microphoneLevel = 0
+            }
+        case .video(let timestampUs, let keyframe, let bytes):
+            cameraPlayback.decode(bytes: bytes, timestampUs: timestampUs, keyframe: keyframe)
+        case .audio(_, let bytes):
+            audioPlayback.push(bytes)
+        case .stopped:
+            cameraWanted = false
+            audioWanted = false
+            mediaHost = nil
+            cameraPlayback.reset()
+            audioPlayback.reset()
+            cameraConnection = "Not connected"
+            audioConnection = "Not connected"
+            cameraState = "Off"
+            microphoneState = "Off"
+            microphoneLevel = 0
+        case .opened:
+            break
         }
     }
 
@@ -627,8 +820,12 @@ final class AppModel: ObservableObject {
         syncPointer()
     }
 
+    var pointerComputers: [NearbyDevice] {
+        devices.filter { $0.trust == .trusted && $0.platform != .ios && $0.platform != .android }
+    }
+
     func syncPointer() {
-        let trustedDevices = devices.filter { $0.trust == .trusted }
+        let trustedDevices = pointerComputers
         let ids = Set(trustedDevices.map(\.deviceId))
         var hosts: [UUID: String] = [:]
         for device in trustedDevices {

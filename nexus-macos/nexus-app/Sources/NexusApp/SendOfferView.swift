@@ -56,7 +56,7 @@ final class SendBridge: ObservableObject {
 
 }
 
-private final class MainWindowHider: NSObject {
+final class MainWindowHider: NSObject {
     static let shared = MainWindowHider()
     private var started = false
 
@@ -70,7 +70,7 @@ private final class MainWindowHider: NSObject {
     @objc private func hide() {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                guard SendBridge.shared.hideMain else { return }
+                guard SendBridge.shared.hideMain || MainWindow.quietLaunch else { return }
                 for window in NSApp.windows where window.identifier?.rawValue == "main" && window.isVisible {
                     window.orderOut(nil)
                 }
@@ -187,14 +187,7 @@ struct SendOfferView: View {
     }
 
     private func detail(_ device: NearbyDevice) -> String {
-        let platform: String
-        switch device.platform {
-        case .macos: platform = "Mac"
-        case .windows: platform = "Windows"
-        case .ios: platform = "iPhone"
-        case .android: platform = "Android"
-        case .linux: platform = "Linux"
-        }
+        let platform = device.platform.label
         if device.trust == .trusted {
             return "\(platform) · Trusted"
         }

@@ -102,6 +102,32 @@ uint16_t nexus_core_listening_port(const NexusCore *core);
 /* Advertise this TCP port. The process keeps accepting on its own port. */
 NexusResult nexus_set_service_port(NexusCore *core, uint16_t port);
 void nexus_set_event_callback(NexusCore *core, NexusEventCallback callback, void *user_data);
+
+#define NEXUS_MEDIA_OPENED 1
+#define NEXUS_MEDIA_READY 2
+#define NEXUS_MEDIA_VIDEO 3
+#define NEXUS_MEDIA_AUDIO 4
+#define NEXUS_MEDIA_STOPPED 5
+
+typedef struct NexusMediaC {
+    int32_t kind;
+    uint32_t flags;
+    uint64_t timestamp_us;
+    uint32_t width;
+    uint32_t height;
+    uint32_t fps;
+    uint32_t sample_rate;
+    uint32_t channels;
+    const uint8_t *bytes;
+    size_t len;
+} NexusMediaC;
+
+typedef void (*NexusMediaCallback)(const NexusMediaC *event, void *user_data);
+void nexus_set_media_callback(NexusCore *core, NexusMediaCallback callback, void *user_data);
+NexusResult nexus_media_open(NexusCore *core, const char *host, uint16_t port, int video, int audio, uint16_t max_width, uint16_t max_height, uint16_t max_fps);
+NexusResult nexus_media_ready(NexusCore *core, uint16_t width, uint16_t height, uint16_t fps, uint32_t sample_rate, uint16_t channels);
+NexusResult nexus_media_send(NexusCore *core, int video, uint16_t flags, uint64_t timestamp_us, const uint8_t *bytes, size_t len);
+void nexus_media_stop(NexusCore *core);
 void nexus_string_free(char *value);
 void nexus_string_list_free(NexusStringList list);
 

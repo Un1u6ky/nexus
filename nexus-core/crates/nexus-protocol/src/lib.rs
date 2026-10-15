@@ -1,16 +1,18 @@
 //! Nexus wire protocol `NXS1`. Platform-independent. Signatures are over canonical bytes, not JSON.
 
+mod audio;
 mod error;
 mod frame;
 mod message;
 mod sign;
 
+pub use audio::AudioQueue;
 pub use error::ProtocolError;
 pub use frame::{decode_frame, encode_frame, try_decode, Frame, FrameReader, HEADER_LEN, MAGIC, MAX_CHUNK_DATA, MAX_CONTROL, VERSION};
 pub use message::{
     decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, ErrorBody, FileChunk, FileMetadataBody,
-    FileTransferCompleteBody, FileTransferRequestBody, HelloBody, PairRequestBody, PairResponseBody, PingBody,
-    ProtocolMessage, TrustRevokeBody,
+    FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MEDIA_KEYFRAME, MediaAssembler, MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody,
+    PairRequestBody, PairResponseBody, PingBody, ProtocolMessage, TrustRevokeBody,
 };
 pub use sign::{
     canonical_hello, canonical_pair_request, canonical_pair_response, fingerprint, public_key_of, random_bytes,

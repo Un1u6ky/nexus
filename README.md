@@ -8,21 +8,21 @@ nexus/
 ├── nexus-cli       # Rust
 ├── nexus-macos     # SwiftUI
 ├── nexus-windows   # C#/WinUI
-├── nexus-ios       # SwiftUI app
+├── nexus-ios       # SwiftUI
 ├── nexus-android   # Kotlin screen stub
 └── nexus-linux     # C++/Qt placeholder
 ```
 
 ## Русский
 
-Один проект для передачи файлов между своими устройствами. Это не AirDrop и не протокол Apple. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
+Один проект для передачи файлов между своими устройствами, экрана между компьютерами и микрофона с камерой с iPhone на Mac. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
 `nexus-macos`, `nexus-windows` и `nexus-ios` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Файл идёт по Wi-Fi, Ethernet или mesh-сети вроде Tailscale. На Android и Linux пока только экраны-заглушки, без ядра.
 
 
 | Каталог         | Что внутри                                                                                                        |
 | --------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `nexus-core`    | Протокол `NXS1`, identity, mDNS, TCP+TLS, передача файлов, C-заголовок `include/nexus.h`                          |
+| `nexus-core`    | Протокол `NXS1`, identity, mDNS, TCP+TLS, файлы, буфер, камера и микрофон, C-заголовок `include/nexus.h`          |
 | `nexus-cli`     | Команда `nexus` без окна                                                                                          |
 | `nexus-macos`   | Существующее окно SwiftUI                                                                                         |
 | `nexus-windows` | Существующее окно WinUI 3                                                                                         |
@@ -111,7 +111,7 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 ### iOS
 
-Приложение лежит в `nexus-ios` и открывается в Xcode. На телефон его ставит Run, отдельный IPA для своего iPhone не нужен. Ядро подключено: передача файлов и буфер обмена. Шаги: [nexus-ios/README.md](nexus-ios/README.md).
+Приложение лежит в `nexus-ios` и открывается в Xcode. На телефон его ставит Run, отдельный IPA для своего iPhone не нужен. Ядро подключено: передача файлов, буфер обмена, камера и микрофон на Mac. Шаги: [nexus-ios/README.md](nexus-ios/README.md).
 
 ### Linux
 
@@ -132,20 +132,20 @@ cmake --build build
 
 ## English
 
-One project for sending files between your own devices. This is not AirDrop and not an Apple protocol. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
+One project for sending files between your own devices, a screen between computers, and an iPhone microphone and camera to a Mac. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
 `nexus-macos`, `nexus-windows`, and `nexus-ios` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. A file travels over Wi-Fi, Ethernet, or a mesh network such as Tailscale. Android and Linux are screen stubs and do not call the core yet.
 
 
-| Directory       | What it holds                                                                                              |
-| --------------- | ---------------------------------------------------------------------------------------------------------- |
-| `nexus-core`    | The `NXS1` protocol, identity, mDNS, TCP+TLS, file transfer, and the C header `include/nexus.h`            |
-| `nexus-cli`     | The `nexus` command, with no window                                                                        |
-| `nexus-macos`   | The existing SwiftUI window                                                                                |
-| `nexus-windows` | The existing WinUI 3 window                                                                                |
-| `nexus-ios`     | The existing SwiftUI window. Install notes: [nexus-ios/README.md](nexus-ios/README.md)                     |
-| `nexus-linux`   | A C++ and Qt placeholder window. It does not call the core                                                 |
-| `nexus-android` | Kotlin screen stub. The core is not linked. Open notes: [nexus-android/README.md](nexus-android/README.md) |
+| Directory       | What it holds                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `nexus-core`    | The `NXS1` protocol, identity, mDNS, TCP+TLS, files, clipboard, camera and microphone, and `include/nexus.h` |
+| `nexus-cli`     | The `nexus` command, with no window                                                                          |
+| `nexus-macos`   | The existing SwiftUI window                                                                                  |
+| `nexus-windows` | The existing WinUI 3 window                                                                                  |
+| `nexus-ios`     | The existing SwiftUI window. Install notes: [nexus-ios/README.md](nexus-ios/README.md)                       |
+| `nexus-linux`   | A C++ and Qt placeholder window. It does not call the core                                                   |
+| `nexus-android` | Kotlin screen stub. The core is not linked. Open notes: [nexus-android/README.md](nexus-android/README.md)   |
 
 
 Core notes: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
@@ -228,7 +228,7 @@ Firewall notes and the CLI: [nexus-windows/README.md](nexus-windows/README.md).
 
 ### iOS
 
-The app is in `nexus-ios` and opens in Xcode. Run installs it on a phone; a separate IPA is not required for your own iPhone. The core is linked for file transfer and clipboard sync. Steps: [nexus-ios/README.md](nexus-ios/README.md).
+The app is in `nexus-ios` and opens in Xcode. Run installs it on a phone; a separate IPA is not required for your own iPhone. The core is linked for file transfer, clipboard sync, and the phone camera and microphone on a Mac. Steps: [nexus-ios/README.md](nexus-ios/README.md).
 
 ### Linux
 
