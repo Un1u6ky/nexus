@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import NexusRemoteAudio
 import NexusRemoteDesktop
 import SwiftUI
 
@@ -57,6 +58,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         registerFinderExtension()
         MicrophoneDriverCleanup.install()
+        SystemMicrophone.claim()
         if Self.openedAtLogin() {
             MainActor.assumeIsolated {
                 MainWindow.quietLaunch = true
@@ -77,6 +79,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SystemMicrophone.release()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

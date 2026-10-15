@@ -1,8 +1,11 @@
+#include <errno.h>
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CFPlugIn.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -40,6 +43,50 @@ static UInt64 gAnchorHost = 0;
 static Float64 gTicksPerFrame = 0;
 static struct MicShare* gShare = NULL;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int gVisible = 0;
+
+static Boolean visible(void) {
+    return atomic_load_explicit(&gVisible, memory_order_acquire) != 0;
+}
+
+static Boolean appAlive(void) {
+    int fd = open("/tmp/nexus-microphone-live", O_RDONLY);
+    if (fd < 0) return false;
+    char buffer[32] = {0};
+    ssize_t count = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    if (count <= 0) return false;
+    char* end = NULL;
+    long pid = strtol(buffer, &end, 10);
+    if (pid <= 1) return false;
+    if (kill((pid_t)pid, 0) == 0) return true;
+    return errno != ESRCH;
+}
+
+static void publishChange(void) {
+    if (!gHost || !gHost->PropertiesChanged) return;
+    AudioObjectPropertyAddress plugin[] = {
+        { kAudioPlugInPropertyBoxList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        { kAudioPlugInPropertyDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain }
+    };
+    gHost->PropertiesChanged(gHost, kAudioObjectPlugInObject, 2, plugin);
+    AudioObjectPropertyAddress box[] = {
+        { kAudioBoxPropertyAcquired, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        { kAudioBoxPropertyDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain }
+    };
+    gHost->PropertiesChanged(gHost, kBox, 2, box);
+}
+
+static void* watchApp(void* unused) {
+    (void)unused;
+    for (;;) {
+        int now = appAlive() ? 1 : 0;
+        int was = atomic_exchange_explicit(&gVisible, now, memory_order_acq_rel);
+        if (now != was) publishChange();
+        usleep(400000);
+    }
+    return NULL;
+}
 
 static void openShare(void) {
     if (gShare) return;
@@ -203,10 +250,18 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return kAudioHardwareNoError;
     }
     if (object == kAudioObjectPlugInObject && address->mSelector == kAudioPlugInPropertyBoxList) {
+        if (!visible()) {
+            *size = 0;
+            return kAudioHardwareNoError;
+        }
         AudioObjectID value = kBox;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kAudioObjectPlugInObject && address->mSelector == kAudioPlugInPropertyDeviceList) {
+        if (!visible()) {
+            *size = 0;
+            return kAudioHardwareNoError;
+        }
         AudioObjectID value = kDevice;
         return writeBlock(&value, sizeof(value), size, data);
     }
@@ -214,11 +269,15 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         AudioObjectID value = kAudioObjectUnknown;
         CFStringRef uid = NULL;
         if (qualifierSize == sizeof(CFStringRef) && qualifier) uid = *(CFStringRef*)qualifier;
-        if (uid && address->mSelector == kAudioPlugInPropertyTranslateUIDToDevice && CFStringCompare(uid, CFSTR("Nexus Microphone"), 0) == kCFCompareEqualTo) value = kDevice;
-        if (uid && address->mSelector == kAudioPlugInPropertyTranslateUIDToBox && CFStringCompare(uid, CFSTR("Nexus Microphone Box"), 0) == kCFCompareEqualTo) value = kBox;
+        if (visible() && uid && address->mSelector == kAudioPlugInPropertyTranslateUIDToDevice && CFStringCompare(uid, CFSTR("Nexus Microphone"), 0) == kCFCompareEqualTo) value = kDevice;
+        if (visible() && uid && address->mSelector == kAudioPlugInPropertyTranslateUIDToBox && CFStringCompare(uid, CFSTR("Nexus Microphone Box"), 0) == kCFCompareEqualTo) value = kBox;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kAudioObjectPlugInObject && address->mSelector == kAudioObjectPropertyOwnedObjects) {
+        if (!visible()) {
+            *size = 0;
+            return kAudioHardwareNoError;
+        }
         AudioObjectID values[2] = {kBox, kDevice};
         return writeBlock(values, sizeof(values), size, data);
     }
@@ -230,8 +289,12 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         UInt32 value = 0;
         return writeBlock(&value, sizeof(value), size, data);
     }
-    if (object == kBox && (address->mSelector == kAudioBoxPropertyHasAudio || address->mSelector == kAudioBoxPropertyAcquired)) {
+    if (object == kBox && address->mSelector == kAudioBoxPropertyHasAudio) {
         UInt32 value = 1;
+        return writeBlock(&value, sizeof(value), size, data);
+    }
+    if (object == kBox && address->mSelector == kAudioBoxPropertyAcquired) {
+        UInt32 value = visible() ? 1 : 0;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kBox && (address->mSelector == kAudioBoxPropertyHasVideo || address->mSelector == kAudioBoxPropertyHasMIDI || address->mSelector == kAudioBoxPropertyIsProtected || address->mSelector == kAudioBoxPropertyAcquisitionFailed)) {
@@ -243,6 +306,10 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kBox && address->mSelector == kAudioBoxPropertyDeviceList) {
+        if (!visible()) {
+            *size = 0;
+            return kAudioHardwareNoError;
+        }
         AudioObjectID value = kDevice;
         return writeBlock(&value, sizeof(value), size, data);
     }
@@ -273,7 +340,7 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyDeviceIsAlive) {
-        UInt32 value = 1;
+        UInt32 value = visible() ? 1 : 0;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyDeviceIsRunning) {
@@ -396,6 +463,8 @@ static OSStatus NexusInitialize(AudioServerPlugInDriverRef driver, AudioServerPl
     mach_timebase_info_data_t info;
     mach_timebase_info(&info);
     gTicksPerFrame = (1000000000.0 / kRate) * ((Float64)info.denom / (Float64)info.numer);
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, watchApp, NULL) == 0) pthread_detach(thread);
     return kAudioHardwareNoError;
 }
 

@@ -2,10 +2,11 @@ import Darwin
 import Foundation
 
 /// Mono PCM other Mac apps read as the "Nexus Microphone" input.
-enum SystemMicrophone {
+public enum SystemMicrophone {
     static let magic: UInt32 = 0x4E584D49
     static let capacity = 48_000
     private static let path = "/tmp/nexus-microphone"
+    private static let livePath = "/tmp/nexus-microphone-live"
     private static let lock = NSLock()
     private static var map: UnsafeMutableRawPointer?
     private static var written: UInt32 = 0
@@ -25,6 +26,17 @@ enum SystemMicrophone {
         written &+= UInt32(samples.count)
         OSMemoryBarrier()
         map.advanced(by: 12).storeBytes(of: written, as: UInt32.self)
+    }
+
+    /// The HAL driver shows "Nexus Microphone" only while this process is alive.
+    public static func claim() {
+        let data = Data("\(getpid())\n".utf8)
+        try? data.write(to: URL(fileURLWithPath: livePath), options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: livePath)
+    }
+
+    public static func release() {
+        try? FileManager.default.removeItem(atPath: livePath)
     }
 
     static func clear() {
