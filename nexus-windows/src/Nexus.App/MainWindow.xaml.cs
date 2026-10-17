@@ -226,6 +226,12 @@ public sealed partial class MainWindow : Window
         _ = StartCore();
     }
 
+    public void RunInTray()
+    {
+        AppWindow.Hide();
+        StartSession();
+    }
+
     private void StartOnce(object sender, WindowActivatedEventArgs args)
     {
         Activated -= StartOnce;
@@ -1298,7 +1304,7 @@ public sealed partial class MainWindow : Window
             var exe = Environment.ProcessPath;
             if (!string.IsNullOrEmpty(exe))
             {
-                key.SetValue("Nexus", $"\"{exe}\"");
+                key.SetValue("Nexus", $"\"{exe}\" --tray");
             }
         }
         catch (Exception)
