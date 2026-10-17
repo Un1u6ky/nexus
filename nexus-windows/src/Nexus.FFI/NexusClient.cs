@@ -85,18 +85,30 @@ public sealed class NexusException : Exception
     }
 }
 
+public abstract record NexusMedia
+{
+    public sealed record Opened(bool HasVideo, bool HasAudio) : NexusMedia;
+    public sealed record Ready(uint Width, uint Height, uint Fps, uint SampleRate, uint Channels) : NexusMedia;
+    public sealed record Video(ulong TimestampUs, bool Keyframe, byte[] Bytes) : NexusMedia;
+    public sealed record Audio(ulong TimestampUs, byte[] Bytes) : NexusMedia;
+    public sealed record Stopped : NexusMedia;
+}
+
 public sealed class NexusClient : IDisposable
 {
     readonly NexusCoreHandle handle;
     readonly NexusNative.EventCallback callback;
+    readonly NexusNative.MediaCallback mediaCallback;
     GCHandle self;
     bool disposed;
 
     public event Action<NexusEvent>? Event;
+    public event Action<NexusMedia>? Media;
 
     public NexusClient(string dataDirectory, string deviceName, string saveDirectory, bool autoAcceptPairing, bool autoAcceptFiles, bool loopbackOnly)
     {
         callback = OnNative;
+        mediaCallback = OnMedia;
         handle = new NexusCoreHandle();
         var created = NexusNative.Create(dataDirectory, deviceName, saveDirectory, autoAcceptPairing ? 1 : 0, autoAcceptFiles ? 1 : 0, loopbackOnly ? 1 : 0);
         if (created == IntPtr.Zero)
@@ -107,6 +119,7 @@ public sealed class NexusClient : IDisposable
         handle.Set(created);
         self = GCHandle.Alloc(this);
         NexusNative.SetCallback(handle.DangerousGetHandle(), callback, GCHandle.ToIntPtr(self));
+        NexusNative.SetMediaCallback(handle.DangerousGetHandle(), mediaCallback, GCHandle.ToIntPtr(self));
     }
 
     public void SetListenPort(ushort port) => Check(NexusNative.SetListenPort(Handle, port));
@@ -305,6 +318,23 @@ public sealed class NexusClient : IDisposable
         Check(NexusNative.Block(Handle, ref device));
     }
 
+    public void OpenMedia(string host, ushort port, bool video, bool audio, ushort maxWidth, ushort maxHeight, ushort maxFps) =>
+        Check(NexusNative.MediaOpen(Handle, host, port, video ? 1 : 0, audio ? 1 : 0, maxWidth, maxHeight, maxFps));
+
+    public void StopMedia()
+    {
+        if (!disposed && !handle.IsInvalid)
+        {
+            NexusNative.MediaStop(Handle);
+        }
+    }
+
+    public MediaPace ReadMediaPace()
+    {
+        NexusNative.MediaPace(out var pace);
+        return pace;
+    }
+
     public void Dispose()
     {
         if (disposed)
@@ -315,6 +345,8 @@ public sealed class NexusClient : IDisposable
         disposed = true;
         if (!handle.IsInvalid)
         {
+            NexusNative.SetMediaCallback(handle.DangerousGetHandle(), null, IntPtr.Zero);
+            NexusNative.MediaStop(handle.DangerousGetHandle());
             NexusNative.SetCallback(handle.DangerousGetHandle(), null, IntPtr.Zero);
             var stopped = NexusNative.Stop(handle.DangerousGetHandle());
             if (stopped.message != IntPtr.Zero)
@@ -386,6 +418,43 @@ public sealed class NexusClient : IDisposable
         }
     }
 
+    void OnMedia(IntPtr eventPointer, IntPtr userData)
+    {
+        if (disposed || eventPointer == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var native = Marshal.PtrToStructure<NexusNative.MediaC>(eventPointer);
+        var bytes = Array.Empty<byte>();
+        if (native.bytes != IntPtr.Zero && native.len > 0 && native.len <= int.MaxValue)
+        {
+            bytes = new byte[(int)native.len];
+            Marshal.Copy(native.bytes, bytes, 0, bytes.Length);
+        }
+
+        NexusMedia? managed = native.kind switch
+        {
+            1 => new NexusMedia.Opened((native.flags & 1) != 0, (native.flags & 2) != 0),
+            2 => new NexusMedia.Ready(native.width, native.height, native.fps, native.sample_rate, native.channels),
+            3 => new NexusMedia.Video(native.timestamp_us, (native.flags & 1) != 0, bytes),
+            4 => new NexusMedia.Audio(native.timestamp_us, bytes),
+            5 => new NexusMedia.Stopped(),
+            _ => null,
+        };
+        if (managed is null)
+        {
+            return;
+        }
+        try
+        {
+            Media?.Invoke(managed);
+        }
+        catch
+        {
+        }
+    }
+
     static string CleanMessage(string message)
     {
         try
@@ -450,6 +519,17 @@ sealed class NexusCoreHandle : SafeHandle
     }
 }
 
+[StructLayout(LayoutKind.Sequential)]
+public struct MediaPace
+{
+    public ulong TcpWaitUs;
+    public ulong WorkerUs;
+    public uint Bundled;
+    public uint Fresh;
+    public uint ReadBytes;
+    public int Ack;
+}
+
 static class NexusNative
 {
     const string Lib = "nexus_ffi";
@@ -484,6 +564,24 @@ static class NexusNative
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void EventCallback(IntPtr eventPointer, IntPtr userData);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void MediaCallback(IntPtr eventPointer, IntPtr userData);
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct MediaC
+    {
+        [FieldOffset(0)] public int kind;
+        [FieldOffset(4)] public uint flags;
+        [FieldOffset(8)] public ulong timestamp_us;
+        [FieldOffset(16)] public uint width;
+        [FieldOffset(20)] public uint height;
+        [FieldOffset(24)] public uint fps;
+        [FieldOffset(28)] public uint sample_rate;
+        [FieldOffset(32)] public uint channels;
+        [FieldOffset(40)] public IntPtr bytes;
+        [FieldOffset(48)] public nuint len;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Result
@@ -557,6 +655,18 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_event_callback")]
     public static extern void SetCallback(IntPtr core, EventCallback? callback, IntPtr userData);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_media_callback")]
+    public static extern void SetMediaCallback(IntPtr core, MediaCallback? callback, IntPtr userData);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_open")]
+    public static extern Result MediaOpen(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string host, ushort port, int video, int audio, ushort maxWidth, ushort maxHeight, ushort maxFps);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_stop")]
+    public static extern void MediaStop(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_pace")]
+    public static extern void MediaPace(out MediaPace pace);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_string_free")]
     public static extern void FreeString(IntPtr value);

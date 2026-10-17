@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Nexus.RemoteCamera</RootNamespace>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Nexus.RemoteDesktop\Nexus.RemoteDesktop.csproj" />
+  </ItemGroup>
+  <Target Name="BuildNexusCamera" AfterTargets="Build">
+    <Exec Command="&quot;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find MSBuild\**\Bin\MSBuild.exe" ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="VsMsBuild" />
+    </Exec>
+    <Exec Command="&quot;$(VsMsBuild)&quot; &quot;$(MSBuildProjectDirectory)\NexusCamera.vcxproj&quot; /nologo /p:Configuration=Release /p:Platform=x64 /p:ResolveNuGetPackages=false" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\native\NexusCamera.dll" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

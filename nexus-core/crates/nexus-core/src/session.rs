@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,9 +69,75 @@ pub enum MediaOut {
 pub enum MediaNotice {
     Opened { device_id: Uuid, video: bool, audio: bool, max_width: u32, max_height: u32, max_fps: u32 },
     Ready { width: u32, height: u32, fps: u32, sample_rate: u32, channels: u32 },
-    Video { timestamp_us: u64, keyframe: bool, bytes: Vec<u8> },
+    Video { timestamp_us: u64, keyframe: bool, bytes: Vec<u8>, ready: std::time::Instant },
     Audio { timestamp_us: u64, bytes: Vec<u8> },
     Stopped,
+}
+
+struct MediaPaceSlots {
+    tcp_us: AtomicU64,
+    worker_us: AtomicU64,
+    bundled: AtomicU64,
+    fresh: AtomicU64,
+    bytes: AtomicU64,
+    ack: AtomicI32,
+}
+
+static MEDIA_PACE: MediaPaceSlots = MediaPaceSlots {
+    tcp_us: AtomicU64::new(0),
+    worker_us: AtomicU64::new(0),
+    bundled: AtomicU64::new(0),
+    fresh: AtomicU64::new(0),
+    bytes: AtomicU64::new(0),
+    ack: AtomicI32::new(-1),
+};
+
+fn note_max(slot: &AtomicU64, value: u64) {
+    let mut seen = slot.load(Ordering::Relaxed);
+    while value > seen {
+        match slot.compare_exchange_weak(seen, value, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(current) => seen = current,
+        }
+    }
+}
+
+fn note_media_video(wait: Duration, reads: u32, bytes: usize) {
+    note_max(&MEDIA_PACE.tcp_us, wait.as_micros() as u64);
+    note_max(&MEDIA_PACE.bytes, bytes as u64);
+    if reads == 0 {
+        MEDIA_PACE.bundled.fetch_add(1, Ordering::Relaxed);
+    } else {
+        MEDIA_PACE.fresh.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn note_media_worker(wait: Duration) {
+    note_max(&MEDIA_PACE.worker_us, wait.as_micros() as u64);
+}
+
+fn note_media_ack(code: i32) {
+    MEDIA_PACE.ack.store(code, Ordering::Relaxed);
+}
+
+pub struct MediaPace {
+    pub tcp_wait_us: u64,
+    pub worker_us: u64,
+    pub bundled: u64,
+    pub fresh: u64,
+    pub read_bytes: u64,
+    pub ack: i32,
+}
+
+pub fn take_media_pace() -> MediaPace {
+    MediaPace {
+        tcp_wait_us: MEDIA_PACE.tcp_us.swap(0, Ordering::Relaxed),
+        worker_us: MEDIA_PACE.worker_us.swap(0, Ordering::Relaxed),
+        bundled: MEDIA_PACE.bundled.swap(0, Ordering::Relaxed),
+        fresh: MEDIA_PACE.fresh.swap(0, Ordering::Relaxed),
+        read_bytes: MEDIA_PACE.bytes.swap(0, Ordering::Relaxed),
+        ack: MEDIA_PACE.ack.load(Ordering::Relaxed),
+    }
 }
 
 pub(crate) struct ClipboardImagePart {
@@ -222,6 +288,7 @@ pub async fn media_client_session(
     open: MediaOpenBody,
     generation: u64,
 ) {
+    note_media_ack(link.low_latency());
     let peer = match handshake(&mut link, tls_fp, &shared, true).await {
         Ok(peer) => peer,
         Err(err) => {
@@ -255,6 +322,9 @@ pub async fn media_client_session(
     }
     let mut video = MediaAssembler::default();
     let mut audio = MediaAssembler::default();
+    let mut waited = Duration::ZERO;
+    let mut reads = 0u32;
+    let mut bytes = 0usize;
     loop {
         tokio::select! {
             cmd = rx.recv() => {
@@ -267,6 +337,9 @@ pub async fn media_client_session(
                 }
             }
             incoming = recv(&mut link) => {
+                waited += link.last_wait();
+                reads = reads.saturating_add(link.last_reads());
+                bytes = bytes.max(link.last_bytes());
                 match incoming {
                     Ok(ProtocolMessage::MediaReady(body)) => {
                         (shared.media_emit)(MediaNotice::Ready {
@@ -278,11 +351,16 @@ pub async fn media_client_session(
                         });
                     }
                     Ok(ProtocolMessage::MediaVideo(sample)) => {
-                        if let Some((timestamp_us, flags, bytes)) = video.push(sample) {
+                        if let Some((timestamp_us, flags, picture)) = video.push(sample) {
+                            note_media_video(waited, reads, bytes);
+                            waited = Duration::ZERO;
+                            reads = 0;
+                            bytes = 0;
                             (shared.media_emit)(MediaNotice::Video {
                                 timestamp_us,
                                 keyframe: flags & nexus_protocol::MEDIA_KEYFRAME != 0,
-                                bytes,
+                                bytes: picture,
+                                ready: std::time::Instant::now(),
                             });
                         }
                     }
@@ -306,6 +384,7 @@ pub async fn media_client_session(
 }
 
 async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, open: MediaOpenBody) {
+    link.low_latency();
     if open.version != 1 {
         let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "version".into() })).await;
         if shared.media.lock().expect("media").is_none() {

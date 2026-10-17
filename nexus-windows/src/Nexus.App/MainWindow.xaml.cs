@@ -1,13 +1,16 @@
 using System.Collections.ObjectModel;
+using System.Numerics;
 using System.Text.Json;
 using Microsoft.Win32;
 using System.Text.Json.Serialization;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -17,7 +20,10 @@ using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;
+using Nexus.RemoteAudio;
+using Nexus.RemoteCamera;
 using Nexus.RemoteDesktop;
+using WinRT;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -26,9 +32,18 @@ using WinRT.Interop;
 
 namespace Nexus.App;
 
+[ComImport]
+[Guid("63aad0b8-7c24-40ff-85a8-640d944cc325")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISwapChainPanelNative
+{
+    void SetSwapChain(IntPtr swapChain);
+}
+
 public sealed partial class MainWindow : Window
 {
     private readonly SessionModel model;
+    private readonly PhoneMedia phone;
     private readonly DesktopController desktop = new();
     private readonly ClipboardBoard clipboard = new();
     private readonly PointerEngine pointer = new();
@@ -46,7 +61,15 @@ public sealed partial class MainWindow : Window
     private int shownLogLines;
     private string section = "nearby";
     private string mode = "files";
+    private readonly ObservableCollection<PhoneRow> cameraPhones = new();
+    private readonly ObservableCollection<PhoneRow> microphonePhones = new();
+    private readonly CameraSurface camera = new();
+    private bool syncingPhones;
+    private double microphoneLevel;
+    private bool cameraLive;
     private bool settingsOpen;
+    private int menuMotion;
+    private bool menuClosing;
     private Guid? selectedPointer;
     private bool pointerAway;
     private bool syncingPointer;
@@ -74,6 +97,7 @@ public sealed partial class MainWindow : Window
         }
 
         model = new SessionModel(DispatcherQueue);
+        phone = new PhoneMedia(model, DispatcherQueue);
         var logTemplate = LogTemplate();
         LogList.ItemTemplate = logTemplate;
         LogView.ItemTemplate = logTemplate;
@@ -85,9 +109,17 @@ public sealed partial class MainWindow : Window
             desktop.Dispose();
             clipboard.Dispose();
             pointer.Dispose();
+            phone.Dispose();
+            camera.Dispose();
+            SystemMicrophone.Close();
             model.Dispose();
         };
         model.Changed += Render;
+        model.Media += phone.Apply;
+        phone.Changed += () => DispatcherQueue.TryEnqueue(Render);
+        CameraView.Loaded += (_, _) => camera.Bind(AttachCamera, action => DispatcherQueue.TryEnqueue(() => action()));
+        phone.VideoFrame += (bytes, keyframe, timestamp) => camera.Submit(bytes, keyframe, phone.CameraWidth, phone.CameraHeight, timestamp);
+        phone.Sound.LevelChanged += level => DispatcherQueue.TryEnqueue(() => ShowMicrophoneLevel(level));
         model.PromptAsync = ShowPairingAsync;
         model.IncomingAsync = ShowIncomingAsync;
         desktop.Changed += () => DispatcherQueue.TryEnqueue(Render);
@@ -100,6 +132,8 @@ public sealed partial class MainWindow : Window
         ClipboardHistory.ItemsSource = clipboardHistory;
         LoadClipboardHistory();
         PointerList.ItemsSource = pointerPeers;
+        CameraList.ItemsSource = cameraPhones;
+        MicrophoneList.ItemsSource = microphonePhones;
         LoadClipboardSwitch();
         LoadAutostart();
         LoadPointerSwitch();
@@ -246,6 +280,8 @@ public sealed partial class MainWindow : Window
         var desktopMode = mode == "desktop";
         var clipboardMode = mode == "clipboard";
         var pointerMode = mode == "pointer";
+        var cameraMode = mode == "camera";
+        var microphoneMode = mode == "microphone";
         var showDevice = !settingsOpen && files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = !settingsOpen && files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
@@ -272,7 +308,12 @@ public sealed partial class MainWindow : Window
         DesktopDetail.Visibility = !settingsOpen && desktopMode ? Visibility.Visible : Visibility.Collapsed;
         ClipboardDetail.Visibility = !settingsOpen && clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         PointerDetail.Visibility = !settingsOpen && pointerMode ? Visibility.Visible : Visibility.Collapsed;
+        CameraList.Visibility = cameraMode ? Visibility.Visible : Visibility.Collapsed;
+        MicrophoneList.Visibility = microphoneMode ? Visibility.Visible : Visibility.Collapsed;
+        CameraDetail.Visibility = !settingsOpen && cameraMode ? Visibility.Visible : Visibility.Collapsed;
+        MicrophoneDetail.Visibility = !settingsOpen && microphoneMode ? Visibility.Visible : Visibility.Collapsed;
         RenderDesktop();
+        RenderPhone();
         if (device is not null && showDevice)
         {
             if (DeviceList.SelectedItem != device)
@@ -701,6 +742,8 @@ public sealed partial class MainWindow : Window
             "desktop" => "Remote desktop",
             "clipboard" => "Clipboard sync",
             "pointer" => "Shared pointer",
+            "camera" => "Remote camera",
+            "microphone" => "Remote microphone",
             _ => "File transfer",
         };
         SyncDesktopPeers();
@@ -743,20 +786,28 @@ public sealed partial class MainWindow : Window
         DesktopMenuLabel.Foreground = mode == "desktop" ? accent : plain;
         ClipboardMenuLabel.Foreground = mode == "clipboard" ? accent : plain;
         PointerMenuLabel.Foreground = mode == "pointer" ? accent : plain;
+        CameraMenuLabel.Foreground = mode == "camera" ? accent : plain;
+        MicrophoneMenuLabel.Foreground = mode == "microphone" ? accent : plain;
         FileMenuButton.Background = mode == "files" ? mark : clear;
         DesktopMenuButton.Background = mode == "desktop" ? mark : clear;
         ClipboardMenuButton.Background = mode == "clipboard" ? mark : clear;
         PointerMenuButton.Background = mode == "pointer" ? mark : clear;
-        MenuLayer.Visibility = Visibility.Visible;
+        CameraMenuButton.Background = mode == "camera" ? mark : clear;
+        MicrophoneMenuButton.Background = mode == "microphone" ? mark : clear;
+        menuClosing = false;
+        SlideMenu(true);
     }
 
-    private void CloseMenu(object sender, RoutedEventArgs e) => MenuLayer.Visibility = Visibility.Collapsed;
+    private void CloseMenu(object sender, RoutedEventArgs e)
+    {
+        HideMenu();
+    }
 
     private void ShowFiles(object sender, RoutedEventArgs e)
     {
         mode = "files";
         settingsOpen = false;
-        MenuLayer.Visibility = Visibility.Collapsed;
+        HideMenu();
         Render();
     }
 
@@ -764,7 +815,7 @@ public sealed partial class MainWindow : Window
     {
         mode = "desktop";
         settingsOpen = false;
-        MenuLayer.Visibility = Visibility.Collapsed;
+        HideMenu();
         Render();
     }
 
@@ -772,7 +823,23 @@ public sealed partial class MainWindow : Window
     {
         mode = "clipboard";
         settingsOpen = false;
-        MenuLayer.Visibility = Visibility.Collapsed;
+        HideMenu();
+        Render();
+    }
+
+    private void ShowCamera(object sender, RoutedEventArgs e)
+    {
+        mode = "camera";
+        settingsOpen = false;
+        HideMenu();
+        Render();
+    }
+
+    private void ShowMicrophone(object sender, RoutedEventArgs e)
+    {
+        mode = "microphone";
+        settingsOpen = false;
+        HideMenu();
         Render();
     }
 
@@ -780,8 +847,231 @@ public sealed partial class MainWindow : Window
     {
         mode = "pointer";
         settingsOpen = false;
-        MenuLayer.Visibility = Visibility.Collapsed;
+        HideMenu();
         Render();
+    }
+
+    private void HideMenu()
+    {
+        if (MenuLayer.Visibility != Visibility.Visible || menuClosing)
+        {
+            return;
+        }
+
+        menuClosing = true;
+        SlideMenu(false);
+    }
+
+    private void SlideMenu(bool open)
+    {
+        var generation = ++menuMotion;
+        var hidden = MenuLayer.Visibility != Visibility.Visible;
+        if (hidden)
+        {
+            MenuLayer.Visibility = Visibility.Visible;
+        }
+
+        ElementCompositionPreview.SetIsTranslationEnabled(MenuPanel, true);
+        var panel = ElementCompositionPreview.GetElementVisual(MenuPanel);
+        var scrim = ElementCompositionPreview.GetElementVisual(MenuScrim);
+        var width = (float)(MenuPanel.ActualWidth > 0 ? MenuPanel.ActualWidth : MenuPanel.Width);
+        var current = Vector3.Zero;
+        panel.Properties.TryGetVector3("Translation", out current);
+
+        var start = open ? (hidden ? -width : current.X) : current.X;
+        var end = open ? 0f : -width;
+        var compositor = panel.Compositor;
+        var slide = compositor.CreateScalarKeyFrameAnimation();
+        slide.Duration = TimeSpan.FromMilliseconds(220);
+        slide.InsertKeyFrame(0f, start);
+        slide.InsertKeyFrame(1f, end);
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = slide.Duration;
+        fade.InsertKeyFrame(0f, open ? (hidden ? 0f : scrim.Opacity) : scrim.Opacity);
+        fade.InsertKeyFrame(1f, open ? 1f : 0f);
+        panel.Properties.InsertVector3("Translation", new Vector3(start, 0, 0));
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        panel.StartAnimation("Translation.X", slide);
+        scrim.StartAnimation("Opacity", fade);
+        batch.End();
+        batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (generation != menuMotion)
+            {
+                return;
+            }
+
+            if (open)
+            {
+                return;
+            }
+
+            menuClosing = false;
+            panel.StopAnimation("Translation.X");
+            scrim.StopAnimation("Opacity");
+            panel.Properties.InsertVector3("Translation", new Vector3(-width, 0, 0));
+            scrim.Opacity = 1;
+            MenuLayer.Visibility = Visibility.Collapsed;
+        });
+    }
+
+    private void RenderPhone()
+    {
+        SyncPhones(cameraPhones, CameraList, phone.CameraSelection);
+        SyncPhones(microphonePhones, MicrophoneList, phone.AudioSelection);
+        var phones = phone.Phones;
+        var cameraPhone = phones.FirstOrDefault(item => item.DeviceId == phone.CameraSelection) ?? (phones.Count == 1 ? phones[0] : null);
+        var audioPhone = phones.FirstOrDefault(item => item.DeviceId == phone.AudioSelection) ?? (phones.Count == 1 ? phones[0] : null);
+        CameraEmpty.Visibility = cameraPhone is null ? Visibility.Visible : Visibility.Collapsed;
+        CameraPanel.Visibility = cameraPhone is null ? Visibility.Collapsed : Visibility.Visible;
+        MicrophoneEmpty.Visibility = audioPhone is null ? Visibility.Visible : Visibility.Collapsed;
+        MicrophonePanel.Visibility = audioPhone is null ? Visibility.Collapsed : Visibility.Visible;
+        if (cameraPhone is not null)
+        {
+            CameraPhoneName.Text = cameraPhone.DeviceName;
+            CameraConnectionText.Text = $"Connection: {phone.CameraConnection}";
+            CameraStateText.Text = phone.CameraState;
+            CameraNotice.Text = phone.Notice;
+            CameraStartButton.IsEnabled = phone.CanStartCamera;
+            CameraStopButton.IsEnabled = phone.CanStopCamera;
+        }
+
+        if (audioPhone is not null)
+        {
+            MicrophonePhoneName.Text = audioPhone.DeviceName;
+            MicrophoneConnectionText.Text = $"Connection: {phone.AudioConnection}";
+            var input = phone.Sound.SystemInput;
+            MicrophoneStateText.Text = input.Length == 0 ? phone.MicrophoneState : $"{phone.MicrophoneState}\nSystem input: {input}";
+            MicrophoneNotice.Text = phone.Notice;
+            MicrophoneStartButton.IsEnabled = phone.CanStartAudio;
+            MicrophoneStopButton.IsEnabled = phone.CanStopAudio;
+            ShowMicrophoneLevel(microphoneLevel);
+        }
+
+        var cameraOn = phone.CameraConnection == "Connected";
+        CameraHost.Visibility = cameraOn ? Visibility.Visible : Visibility.Collapsed;
+        if (cameraOn)
+        {
+            cameraLive = true;
+            PlaceCamera();
+        }
+        else if (cameraLive)
+        {
+            cameraLive = false;
+            camera.Reset();
+        }
+    }
+
+    private void SyncPhones(ObservableCollection<PhoneRow> rows, ListView list, Guid? selected)
+    {
+        var incoming = phone.Phones;
+        syncingPhones = true;
+        try
+        {
+            for (var index = rows.Count - 1; index >= 0; index--)
+            {
+                if (incoming.All(item => item.DeviceId != rows[index].Id))
+                {
+                    rows.RemoveAt(index);
+                }
+            }
+
+            foreach (var item in incoming)
+            {
+                var current = rows.FirstOrDefault(row => row.Id == item.DeviceId);
+                if (current is null)
+                {
+                    rows.Add(new PhoneRow { Id = item.DeviceId, Name = item.DeviceName });
+                }
+                else if (current.Name != item.DeviceName)
+                {
+                    var index = rows.IndexOf(current);
+                    rows[index] = new PhoneRow { Id = item.DeviceId, Name = item.DeviceName };
+                }
+            }
+
+            var pick = selected ?? (rows.Count == 1 ? rows[0].Id : (Guid?)null);
+            list.SelectedItem = pick is Guid id ? rows.FirstOrDefault(row => row.Id == id) : null;
+        }
+        finally
+        {
+            syncingPhones = false;
+        }
+    }
+
+    private void CameraSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingPhones || CameraList.SelectedItem is not PhoneRow row)
+        {
+            return;
+        }
+
+        phone.SelectCamera(row.Id);
+    }
+
+    private void MicrophoneSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingPhones || MicrophoneList.SelectedItem is not PhoneRow row)
+        {
+            return;
+        }
+
+        phone.SelectAudio(row.Id);
+    }
+
+    private void StartCamera(object sender, RoutedEventArgs e) => phone.StartCamera();
+
+    private void StopCamera(object sender, RoutedEventArgs e) => phone.StopCamera();
+
+    private void StartMicrophone(object sender, RoutedEventArgs e) => phone.StartAudio();
+
+    private void StopMicrophone(object sender, RoutedEventArgs e) => phone.StopAudio();
+
+    private void FitCamera(object sender, SizeChangedEventArgs e) => PlaceCamera();
+
+    private void PlaceCamera()
+    {
+        var videoW = phone.CameraWidth;
+        var videoH = phone.CameraHeight;
+        var slotW = CameraHost.ActualWidth;
+        var slotH = CameraHost.ActualHeight;
+        if (videoW <= 0 || videoH <= 0 || slotW <= 0 || slotH <= 0)
+        {
+            return;
+        }
+
+        var scale = Math.Min(slotW / videoW, slotH / videoH);
+        var dipW = videoW * scale;
+        var dipH = videoH * scale;
+        CameraView.Width = dipW;
+        CameraView.Height = dipH;
+        var pixelsX = CameraView.CompositionScaleX;
+        var pixelsY = CameraView.CompositionScaleY;
+        if (pixelsX < 0.5)
+        {
+            pixelsX = 1;
+        }
+
+        if (pixelsY < 0.5)
+        {
+            pixelsY = 1;
+        }
+
+        camera.SetView((int)Math.Round(dipW * pixelsX), (int)Math.Round(dipH * pixelsY));
+    }
+
+    void AttachCamera(IntPtr chain) => CameraView.As<ISwapChainPanelNative>().SetSwapChain(chain);
+
+    private void LevelTrackSized(object sender, SizeChangedEventArgs e) => ShowMicrophoneLevel(microphoneLevel);
+
+    private void ShowMicrophoneLevel(double level)
+    {
+        microphoneLevel = Math.Clamp(level, 0, 1);
+        var width = LevelTrack.ActualWidth * microphoneLevel;
+        LevelFill.Width = double.IsFinite(width) ? width : 0;
+        LevelFill.Background = new SolidColorBrush(microphoneLevel > 0.85
+            ? Microsoft.UI.Colors.Red
+            : Microsoft.UI.Colors.Green);
     }
 
     private void RefreshPointer(object sender, RoutedEventArgs e) => model.Refresh();
@@ -1641,6 +1931,7 @@ public sealed partial class MainWindow : Window
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder? path, int capacity);
+
 }
 
 public sealed class ClipboardHistoryRecord
@@ -1691,4 +1982,10 @@ public sealed class PointerPeer
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
+}
+
+sealed class PhoneRow
+{
+    public required Guid Id { get; init; }
+    public required string Name { get; init; }
 }

@@ -63,6 +63,8 @@
             <ListView x:Name="DesktopList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DesktopSelected" />
             <ListView x:Name="ClipboardList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" />
             <ListView x:Name="PointerList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" SelectionChanged="PointerSelected" />
+            <ListView x:Name="CameraList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" SelectionChanged="CameraSelected" />
+            <ListView x:Name="MicrophoneList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" SelectionChanged="MicrophoneSelected" />
             <TextBlock x:Name="SettingsHint" Grid.Row="2" Visibility="Collapsed" TextWrapping="WrapWholeWords" Text="Computers on this network, and computers that share an address over Bluetooth, connect by themselves." />
             <StackPanel x:Name="FileLocal" Grid.Row="3" Spacing="8">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -252,6 +254,51 @@
                     <TextBlock x:Name="PointerAwayNote" Text="The pointer is on the other computer." Visibility="Collapsed" TextWrapping="WrapWholeWords" />
                 </StackPanel>
             </Grid>
+            <Grid x:Name="CameraDetail" Visibility="Collapsed">
+                <StackPanel x:Name="CameraEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                    <TextBlock Text="Remote camera" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="No trusted phone is on this network." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+                <Grid x:Name="CameraPanel" Visibility="Collapsed" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="CameraPhoneName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                        <TextBlock x:Name="CameraConnectionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                        <TextBlock x:Name="CameraStateText" TextWrapping="WrapWholeWords" />
+                        <TextBlock x:Name="CameraNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="CameraStartButton" Content="Start" Click="StartCamera" Style="{StaticResource AccentButtonStyle}" />
+                            <Button x:Name="CameraStopButton" Content="Stop" Click="StopCamera" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Grid x:Name="CameraHost" Grid.Row="1" MinHeight="280" SizeChanged="FitCamera">
+                        <SwapChainPanel x:Name="CameraView" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                </Grid>
+            </Grid>
+            <Grid x:Name="MicrophoneDetail" Visibility="Collapsed">
+                <StackPanel x:Name="MicrophoneEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                    <TextBlock Text="Remote microphone" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="No trusted phone is on this network." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+                <StackPanel x:Name="MicrophonePanel" Visibility="Collapsed" Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
+                    <TextBlock x:Name="MicrophonePhoneName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="MicrophoneConnectionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="MicrophoneStateText" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="MicrophoneNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" />
+                    <Grid x:Name="LevelTrack" Height="12" SizeChanged="LevelTrackSized">
+                        <Border Background="{ThemeResource ControlFillColorDefaultBrush}" CornerRadius="6" />
+                        <Border x:Name="LevelFill" HorizontalAlignment="Left" Width="0" CornerRadius="6" />
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="MicrophoneStartButton" Content="Start" Click="StartMicrophone" Style="{StaticResource AccentButtonStyle}" />
+                        <Button x:Name="MicrophoneStopButton" Content="Stop" Click="StopMicrophone" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
             <Grid x:Name="DesktopDetail" Visibility="Collapsed">
                 <StackPanel x:Name="DesktopEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
                     <TextBlock Text="Remote desktop" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
@@ -284,8 +331,9 @@
             <SymbolIcon Symbol="Setting" />
         </Button>
         <Grid x:Name="MenuLayer" Grid.ColumnSpan="3" Visibility="Collapsed">
-            <Border Background="#59000000" Tapped="CloseMenu" />
+            <Border x:Name="MenuScrim" Background="#59000000" Tapped="CloseMenu" />
             <Border
+                x:Name="MenuPanel"
                 Width="280"
                 HorizontalAlignment="Left"
                 Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
@@ -343,6 +391,32 @@
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <SymbolIcon Symbol="TouchPointer" />
                             <TextBlock x:Name="PointerMenuLabel" Text="Shared pointer" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="CameraMenuButton"
+                        Click="ShowCamera"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        Padding="20,14"
+                        Background="Transparent"
+                        BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <SymbolIcon Symbol="Camera" />
+                            <TextBlock x:Name="CameraMenuLabel" Text="Remote camera" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="MicrophoneMenuButton"
+                        Click="ShowMicrophone"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        Padding="20,14"
+                        Background="Transparent"
+                        BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <SymbolIcon Symbol="Microphone" />
+                            <TextBlock x:Name="MicrophoneMenuLabel" Text="Remote microphone" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </StackPanel>

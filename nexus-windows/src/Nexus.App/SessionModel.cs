@@ -143,6 +143,20 @@ public sealed class SessionModel : IDisposable
         }
     }
 
+    public event Action<NexusMedia>? Media;
+
+    public void OpenMedia(string host, int port, bool video, bool audio, int maxWidth, int maxHeight, int maxFps)
+    {
+        if (client is null)
+        {
+            throw NexusException.From(5, "Nexus could not start.");
+        }
+
+        client.OpenMedia(host, (ushort)port, video, audio, (ushort)maxWidth, (ushort)maxHeight, (ushort)maxFps);
+    }
+
+    public void StopMedia() => client?.StopMedia();
+
     public Task StartAsync()
     {
         DeviceName = Environment.MachineName;
@@ -156,6 +170,7 @@ public sealed class SessionModel : IDisposable
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
             core.SetCapabilities("file-transfer,clipboard");
             core.Event += OnEvent;
+            core.Media += notice => Media?.Invoke(notice);
             core.Start();
             client = core;
             var identity = core.Identity();

@@ -2102,6 +2102,7 @@ static class Mf
     public static readonly Guid Factory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
     public static readonly Guid Factory2 = new("50c83a1c-e072-4c48-87b0-3630fa36a6d0");
     public static readonly Guid SwapChain = new("310d36a0-d2e7-4c0a-aa04-6a9d23b8886a");
+    public static readonly Guid SwapChain2 = new("a8be2ac4-199f-4946-b331-79599fb98de7");
     public static readonly Guid Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
     public static readonly Guid CodecApi = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
     public static readonly Guid RateMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
@@ -2570,6 +2571,25 @@ static class Com
     public static void ReleaseFrame(IntPtr duplication) => Fn<Hr0>(duplication, 14)(duplication);
 
     public static void CopyResource(IntPtr context, IntPtr destination, IntPtr source) => Fn<CopyFn>(context, 47)(context, destination, source);
+
+    public static void CopyBox(IntPtr context, IntPtr destination, IntPtr source, int width, int height)
+    {
+        var box = Marshal.AllocHGlobal(24);
+        try
+        {
+            Marshal.WriteInt32(box, 0, 0);
+            Marshal.WriteInt32(box, 4, 0);
+            Marshal.WriteInt32(box, 8, 0);
+            Marshal.WriteInt32(box, 12, width);
+            Marshal.WriteInt32(box, 16, height);
+            Marshal.WriteInt32(box, 20, 1);
+            Fn<CopyBoxFn>(context, 46)(context, destination, 0, 0, 0, 0, source, 0, box);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(box);
+        }
+    }
 
     public static void UpdateTexture(IntPtr context, IntPtr texture, byte[] pixels, uint rowPitch)
     {
@@ -3084,6 +3104,39 @@ static class Com
         }
     }
 
+    public static IntPtr CreateCompositionSwapChain(IntPtr factory, IntPtr device, uint width, uint height)
+    {
+        var newer = Query(factory, Mf.Factory2);
+        if (newer == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        var desc = new SwapDesc1
+        {
+            Width = width,
+            Height = height,
+            Format = 87,
+            SampleCount = 1,
+            BufferUsage = 32,
+            BufferCount = 2,
+            SwapEffect = 4,
+            Alpha = 3,
+            Flags = 0x800,
+        };
+        var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<SwapDesc1>());
+        Marshal.StructureToPtr(desc, pointer, false);
+        try
+        {
+            return Fn<CreateComposition>(newer, 24)(newer, device, pointer, IntPtr.Zero, out var chain) < 0 ? IntPtr.Zero : chain;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+            Release(newer);
+        }
+    }
+
     public static IntPtr BackBuffer(IntPtr chain)
     {
         var iid = Mf.Texture2D;
@@ -3098,7 +3151,47 @@ static class Com
         }
     }
 
-    public static void Resize(IntPtr chain, uint width, uint height) => Fn<ResizeFn>(chain, 13)(chain, 0, width, height, 0, 0x800);
+    public static IntPtr FrameWait(IntPtr chain)
+    {
+        var newer = Query(chain, Mf.SwapChain2);
+        if (newer == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        try
+        {
+            Fn<SetLatencyFn>(newer, 31)(newer, 1);
+            return Fn<GetWaitFn>(newer, 33)(newer);
+        }
+        finally
+        {
+            Release(newer);
+        }
+    }
+
+    public static void PresentNow(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 0, 0);
+
+    public static bool WaitForVBlank(IntPtr chain)
+    {
+        if (Fn<GetOutputFn>(chain, 15)(chain, out var output) < 0 || output == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            return Fn<Hr0>(output, 10)(output) >= 0;
+        }
+        finally
+        {
+            Release(output);
+        }
+    }
+
+    public static void Resize(IntPtr chain, uint width, uint height) => Resize(chain, width, height, 0x800);
+
+    public static void Resize(IntPtr chain, uint width, uint height, uint flags) => Fn<ResizeFn>(chain, 13)(chain, 0, width, height, 0, flags);
 
     static int SetVariant(IntPtr codec, Guid key, ushort kind, int value)
     {
@@ -3136,6 +3229,7 @@ static class Com
     delegate int Hr0(IntPtr self);
     delegate int CreateTex(IntPtr self, IntPtr desc, IntPtr initial, out IntPtr texture);
     delegate void CopyFn(IntPtr self, IntPtr destination, IntPtr source);
+    delegate void CopyBoxFn(IntPtr self, IntPtr destination, uint destSubresource, uint x, uint y, uint z, IntPtr source, uint sourceSubresource, IntPtr box);
     delegate int MapFn(IntPtr self, IntPtr resource, uint subresource, uint type, uint flags, IntPtr mapped);
     delegate void UnmapFn(IntPtr self, IntPtr resource, uint subresource);
     delegate void UpdateFn(IntPtr self, IntPtr resource, uint subresource, IntPtr box, IntPtr data, uint rowPitch, uint depthPitch);
@@ -3175,8 +3269,13 @@ static class Com
     delegate int GetRes(IntPtr self, ref Guid iid, out IntPtr resource);
     delegate int ResetFn(IntPtr self, IntPtr device, uint token);
     delegate int CreateHwnd(IntPtr self, IntPtr device, IntPtr window, IntPtr desc, IntPtr fullscreen, IntPtr output, out IntPtr chain);
+
+    delegate int CreateComposition(IntPtr self, IntPtr device, IntPtr desc, IntPtr output, out IntPtr chain);
     delegate int GetBufferFn(IntPtr self, uint index, ref Guid iid, out IntPtr texture);
     delegate int PresentFn(IntPtr self, uint sync, uint flags);
+    delegate int SetLatencyFn(IntPtr self, uint latency);
+    delegate IntPtr GetWaitFn(IntPtr self);
+    delegate int GetOutputFn(IntPtr self, out IntPtr output);
     delegate int ResizeFn(IntPtr self, uint count, uint width, uint height, uint format, uint flags);
     delegate int SetValueFn(IntPtr self, ref Guid key, IntPtr variant);
 
