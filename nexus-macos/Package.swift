@@ -160,7 +160,10 @@ let package = Package(
             dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
-            linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]
+            linkerSettings: linkNexus + [
+                .linkedFramework("CoreBluetooth"),
+                .linkedFramework("LocalAuthentication"),
+            ]
         ),
         .executableTarget(
             name: "nexus-cli",

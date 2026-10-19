@@ -13,7 +13,6 @@ import NexusMessages
 import NexusNotifications
 import NexusPhotoLibrary
 import NexusPresence
-import NexusSecureApproval
 import NexusVirtualDisplay
 
 public extension PlannedFeature {
@@ -26,7 +25,6 @@ public extension PlannedFeature {
         .messages,
         .deviceContext,
         .authentication,
-        .secureApproval,
         .deviceControl,
         .presence,
         .battery,

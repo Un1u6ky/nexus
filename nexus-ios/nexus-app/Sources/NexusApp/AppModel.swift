@@ -1,4 +1,5 @@
 import Combine
+import LocalAuthentication
 import SwiftUI
 import UIKit
 
@@ -605,8 +606,17 @@ final class AppModel: ObservableObject {
 
     func allowPairing() {
         guard let id = pairingPrompt?.deviceId else { return }
-        pairingPrompt = nil
-        try? client?.decidePairing(device: id, accept: true)
+        let name = pairingPrompt?.deviceName ?? "this device"
+        DeviceApproval.confirm(reason: "Allow \(name) to pair with this iPhone.") { [weak self] ok, message in
+            guard let self else { return }
+            if let message {
+                self.statusMessage = message
+            }
+            guard ok else { return }
+            self.pairingPrompt = nil
+            self.statusMessage = nil
+            try? self.client?.decidePairing(device: id, accept: true)
+        }
     }
 
     func rejectPairing() {
@@ -1065,4 +1075,30 @@ private func hexData(_ hex: String) -> Data {
         index = next
     }
     return data
+}
+
+private enum DeviceApproval {
+    static func confirm(reason: String, done: @escaping (_ ok: Bool, _ message: String?) -> Void) {
+        let context = LAContext()
+        var probe: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &probe) else {
+            DispatchQueue.main.async {
+                done(false, "Set a device passcode before pairing a new device.")
+            }
+            return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, error in
+            let code = (error as? LAError)?.code
+            let cancelled = code == .userCancel || code == .appCancel || code == .systemCancel
+            DispatchQueue.main.async {
+                if ok {
+                    done(true, nil)
+                } else if cancelled {
+                    done(false, nil)
+                } else {
+                    done(false, "Pairing was not confirmed.")
+                }
+            }
+        }
+    }
 }

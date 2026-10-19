@@ -628,7 +628,7 @@ private struct PairingSheet: View {
             Text("\(prompt.platform) · \(prompt.fingerprintHex.prefix(16))")
                 .font(.body.monospaced())
                 .foregroundStyle(.secondary)
-            Text("Allow this computer only if you recognize it. Trust is tied to its key, not its name.")
+            Text("Allow this computer only if you recognize it. Trust is tied to its key, not its name. Allow asks for Touch ID or your password.")
             HStack {
                 Spacer()
                 Button("Reject", role: .cancel, action: reject)

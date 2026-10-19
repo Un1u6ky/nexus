@@ -628,7 +628,7 @@ private struct PairingSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(prompt.deviceName)
                     .font(.title2.bold())
-                Text("\(prompt.platform) wants to pair. Compare this code on both screens.")
+                Text("\(prompt.platform) wants to pair. Compare this code on both screens. Allow asks for Face ID, Touch ID, or your passcode.")
                     .foregroundStyle(.secondary)
                 Text(prompt.fingerprintHex)
                     .font(.body.monospaced())
