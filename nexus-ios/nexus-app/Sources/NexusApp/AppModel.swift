@@ -14,6 +14,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case clipboardSync = "Clipboard sync"
     case remoteCamera = "Remote camera"
     case remoteAudio = "Remote audio"
+    case findDevice = "Find device"
 
     var id: String { rawValue }
 }
@@ -37,6 +38,8 @@ final class AppModel: ObservableObject {
     @Published var logs: [String] = []
     @Published var startupError: String?
     @Published var statusMessage: String?
+    @Published var sharedFiles: [URL] = []
+    @Published var choosingShareTarget = false
     @Published var verboseLogs = false
     @Published var saveDirectory: URL
     @Published var deviceName = ""
@@ -73,6 +76,10 @@ final class AppModel: ObservableObject {
     private var client: NexusClient?
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var radio: BluetoothNearby?
+    private var selfId = UUID()
+    private let findAlarm = FindAlarm()
+    private var pendingFind = false
+    @Published var findPlaying = false
     private var bridge: LanBridge?
     private var browser: LanBrowser?
     private var advertiser: LanAdvertiser?
@@ -89,6 +96,57 @@ final class AppModel: ObservableObject {
         saveDirectory = Self.restoredSaveDirectory()
         if UserDefaults.standard.object(forKey: "Nexus.clipboardEnabled") != nil {
             clipboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.clipboardEnabled")
+        }
+        findAlarm.onStop = { [weak self] in
+            self?.findPlaying = false
+        }
+    }
+
+    var findPeers: [NearbyDevice] {
+        devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }
+    }
+
+    func playFind(_ id: UUID) {
+        guard id != selfId, let packet = try? client?.sealFind(play: true) else { return }
+        radio?.ring(device: id, packet: packet)
+    }
+
+    func stopRemoteFind(_ id: UUID) {
+        guard id != selfId, let packet = try? client?.sealFind(play: false) else { return }
+        radio?.ring(device: id, packet: packet)
+    }
+
+    func stopLocalFind() {
+        pendingFind = false
+        findAlarm.stop()
+        findPlaying = false
+    }
+
+    private func receiveFind(_ packet: Data) {
+        guard let play = try? client?.openFind(packet) else { return }
+        if play {
+            beginFind()
+        } else {
+            pendingFind = false
+            findAlarm.stop()
+            findPlaying = false
+        }
+    }
+
+    private func beginFind() {
+        guard active else {
+            pendingFind = true
+            findAlarm.stop()
+            findPlaying = false
+            return
+        }
+        pendingFind = false
+        let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
+        findPlaying = findAlarm.play()
+        if task != .invalid {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 21) {
+                UIApplication.shared.endBackgroundTask(task)
+            }
         }
     }
 
@@ -124,11 +182,15 @@ final class AppModel: ObservableObject {
             try client.start()
             self.client = client
             let identity = try client.identity()
+            selfId = identity.id
             deviceName = identity.name
             if nameDraft.isEmpty {
                 nameDraft = deviceName
             }
             let radio = BluetoothNearby()
+            radio.onFind = { [weak self] packet in
+                self?.receiveFind(packet)
+            }
             radio.onNearby = { [weak client] sighting in
                 try? client?.noteNearbyAt(
                     id: sighting.id,
@@ -180,11 +242,16 @@ final class AppModel: ObservableObject {
             radio?.resume()
             beginPolling()
             refresh()
+            if pendingFind {
+                beginFind()
+            }
         } else {
             pollTimer?.invalidate()
             pollTimer = nil
             radio?.pause()
             stopPhoneMedia()
+            findAlarm.stop()
+            findPlaying = false
         }
     }
 
@@ -647,6 +714,53 @@ final class AppModel: ObservableObject {
                 )
             }
         }
+        deliverSharedFiles()
+    }
+
+    /// A file handed over from the system share sheet.
+    func acceptShared(_ url: URL) {
+        guard url.isFileURL else { return }
+        area = .fileTransfer
+        section = .nearby
+        menuOpen = false
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let stored = Self.materialize(url)
+        guard FileManager.default.fileExists(atPath: stored.path) else {
+            statusMessage = "That file could not be opened."
+            return
+        }
+        if !sharedFiles.contains(where: { $0.path == stored.path }) {
+            sharedFiles.append(stored)
+        }
+        deliverSharedFiles()
+    }
+
+    func sendShared(to id: UUID) {
+        guard devices.contains(where: { $0.deviceId == id && $0.canSendFiles }) else { return }
+        selectedID = id
+        choosingShareTarget = false
+        let urls = sharedFiles
+        sharedFiles = []
+        send(urls: urls)
+    }
+
+    private var offeredShareChoice = false
+
+    private func deliverSharedFiles() {
+        guard !sharedFiles.isEmpty else {
+            choosingShareTarget = false
+            offeredShareChoice = false
+            return
+        }
+        guard devices.contains(where: \.canSendFiles) else {
+            statusMessage = "Waiting for a computer that can receive this file."
+            return
+        }
+        statusMessage = nil
+        guard !offeredShareChoice else { return }
+        offeredShareChoice = true
+        choosingShareTarget = true
     }
 
     private func rememberClipboardText(_ text: String) {

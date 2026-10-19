@@ -74,6 +74,11 @@ struct RootView: View {
                 model.send(urls: urls)
             }
         }
+        .sheet(isPresented: $model.choosingShareTarget) {
+            ShareTargetSheet(devices: model.devices.filter(\.canSendFiles)) { device in
+                model.sendShared(to: device.deviceId)
+            }
+        }
     }
 
     @ViewBuilder
@@ -84,9 +89,33 @@ struct RootView: View {
             CameraStatusView(model: model)
         } else if model.area == .remoteAudio {
             AudioStatusView(model: model)
+        } else if model.area == .findDevice {
+            FindDeviceScreen(model: model)
         } else {
             ClipboardSyncView(model: model)
         }
+    }
+}
+
+private struct ShareTargetSheet: View {
+    var devices: [NearbyDevice]
+    var choose: (NearbyDevice) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(devices) { device in
+                Button {
+                    choose(device)
+                    dismiss()
+                } label: {
+                    DeviceRow(device: device)
+                }
+            }
+            .navigationTitle("Send to")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium])
     }
 }
 
@@ -133,7 +162,43 @@ private struct MenuDrawer: View {
             return "camera"
         case .remoteAudio:
             return "mic"
+        case .findDevice:
+            return "speaker.wave.3"
         }
+    }
+}
+
+private struct FindDeviceScreen: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Play a sound on a trusted device that is nearby. This iPhone does not search for itself.")
+                .foregroundStyle(.secondary)
+            if model.findPlaying {
+                HStack {
+                    Text("This iPhone is playing a sound.")
+                    Spacer()
+                    Button("Stop") { model.stopLocalFind() }
+                }
+            }
+            if model.findPeers.isEmpty {
+                Text("No trusted device is nearby.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(model.findPeers) { device in
+                    HStack {
+                        Text(device.deviceName)
+                        Spacer()
+                        Button("Play sound") { model.playFind(device.deviceId) }
+                        Button("Stop") { model.stopRemoteFind(device.deviceId) }
+                    }
+                }
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24)
     }
 }
 
@@ -219,6 +284,7 @@ private struct FileTransferView: View {
                 ForEach(model.devices) { device in
                     Button {
                         model.selectedID = device.deviceId
+                        model.sendShared(to: device.deviceId)
                     } label: {
                         DeviceRow(device: device)
                     }

@@ -17,7 +17,7 @@ use crate::events::NexusEvent;
 use crate::features::{self, FeatureStatus};
 use crate::identity::{Identity, IdentityStore};
 use crate::session::{self, Command, MediaNotice, MediaOut, MediaSlot, Shared};
-use crate::trust::{TrustRecord, TrustStore};
+use crate::trust::{TrustDecision, TrustRecord, TrustStore};
 
 #[derive(Debug, Clone)]
 pub struct NodeConfig {
@@ -505,6 +505,31 @@ impl NexusNode {
         self.inner.identity.public_key
     }
 
+    pub fn seal_find(&self, play: bool) -> Result<Vec<u8>, NexusError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| NexusError::Io(e.to_string()))?
+            .as_secs();
+        let expiry = u32::try_from(now.saturating_add(30)).unwrap_or(u32::MAX);
+        nexus_protocol::seal_find(&self.inner.identity.signing, self.inner.identity.device_id, play, expiry)
+            .map_err(|e| NexusError::Protocol(e.to_string()))
+    }
+
+    pub fn open_find(&self, bytes: &[u8]) -> Result<bool, NexusError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| NexusError::Io(e.to_string()))?
+            .as_secs();
+        let now = u32::try_from(now).unwrap_or(u32::MAX);
+        let packet = nexus_protocol::open_find(bytes, now).map_err(|e| NexusError::Protocol(e.to_string()))?;
+        let fingerprint = hex::encode(packet.fingerprint);
+        let decision = self.inner.trust.lock().expect("trust").evaluate(packet.sender, &fingerprint);
+        if decision != TrustDecision::Trusted {
+            return Err(NexusError::Protocol("find command is not from a trusted device".into()));
+        }
+        Ok(packet.play)
+    }
+
     pub fn agree(&self, peer: &[u8]) -> Result<[u8; 32], NexusError> {
         self.inner.identity.agree(peer)
     }
@@ -887,6 +912,33 @@ mod tests {
         config.auto_accept_files = auto;
         config.save_dir = dir.join("in");
         NexusNode::open(config).unwrap()
+    }
+
+    #[test]
+    fn find_sound_accepts_only_a_trusted_device() {
+        let sender = temp_node("finder", false);
+        let receiver = temp_node("found", false);
+        let stranger = temp_node("stranger", false);
+        let play = sender.seal_find(true).unwrap();
+        assert!(receiver.open_find(&play).is_err());
+        let id = sender.identity();
+        {
+            let mut trust = receiver.inner.trust.lock().expect("trust");
+            trust.trust(id.device_id, id.public_key_fingerprint.clone(), id.device_name.clone(), "macos");
+            trust.save(&receiver.inner.trust_path).unwrap();
+        }
+        assert!(receiver.open_find(&play).unwrap());
+        let stop = sender.seal_find(false).unwrap();
+        assert!(!receiver.open_find(&stop).unwrap());
+        assert!(receiver.open_find(&stranger.seal_find(true).unwrap()).is_err());
+        {
+            let mut trust = receiver.inner.trust.lock().expect("trust");
+            trust.block(id.device_id, id.public_key_fingerprint, id.device_name, "macos");
+        }
+        assert!(receiver.open_find(&play).is_err());
+        let _ = std::fs::remove_dir_all(&sender.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&receiver.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&stranger.inner.config.data_dir);
     }
 
     #[test]

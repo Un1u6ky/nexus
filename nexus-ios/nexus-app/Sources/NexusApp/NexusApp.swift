@@ -7,6 +7,9 @@ struct NexusApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
+                .onOpenURL { url in
+                    model.acceptShared(url)
+                }
         }
     }
 }

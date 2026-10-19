@@ -182,6 +182,9 @@ int nexus_pointer_encode(
     int down,
     int scroll,
     uint8_t *out);
+#define NEXUS_FIND_PACKET 155
+NexusResult nexus_find_seal(NexusCore *core, int play, uint8_t *out_packet, size_t out_len);
+NexusResult nexus_find_open(NexusCore *core, const uint8_t *packet, size_t len, int *out_play);
 NexusResult nexus_device_public_key(NexusCore *core, uint8_t *out_key);
 NexusResult nexus_agree(NexusCore *core, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
 int nexus_pointer_decode(

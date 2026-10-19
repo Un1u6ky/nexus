@@ -1,6 +1,7 @@
 import AppKit
 import NexusCore
 import NexusFeatureMenu
+import NexusFindDevice
 import NexusFileTransfer
 import NexusRemoteAudio
 import NexusRemoteCamera
@@ -39,6 +40,14 @@ struct ContentView: View {
                         select: { model.cameraSelection = $0 },
                         start: model.startRemoteCamera,
                         stop: model.stopRemoteCamera
+                    )
+                } else if model.area == .findDevice {
+                    FindDeviceScreen(
+                        peers: model.findPeers,
+                        playingHere: model.findPlaying,
+                        play: model.playFind,
+                        stopRemote: model.stopRemoteFind,
+                        stopHere: model.stopLocalFind
                     )
                 } else if model.area == .remoteAudio {
                     RemoteAudioView(
@@ -241,6 +250,8 @@ struct ContentView: View {
             return "camera"
         case .remoteAudio:
             return "mic"
+        case .findDevice:
+            return "speaker.wave.3"
         }
     }
 

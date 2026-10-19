@@ -7,7 +7,6 @@ import NexusContacts
 import NexusCore
 import NexusDeviceContext
 import NexusDeviceControl
-import NexusFindDevice
 import NexusMediaControl
 import NexusMediaStreaming
 import NexusMessages
@@ -35,6 +34,5 @@ public extension PlannedFeature {
         .contacts,
         .calendar,
         .mediaControl,
-        .findDevice,
     ]
 }

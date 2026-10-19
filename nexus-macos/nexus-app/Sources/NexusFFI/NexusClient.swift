@@ -192,6 +192,26 @@ public final class NexusClient: @unchecked Sendable {
         return Data(output)
     }
 
+    public func sealFind(play: Bool) throws -> Data {
+        guard let core else { throw NexusError.io("Nexus could not read this Mac.") }
+        var bytes = [UInt8](repeating: 0, count: Int(NEXUS_FIND_PACKET))
+        let result = bytes.withUnsafeMutableBufferPointer { buffer in
+            nexus_find_seal(core, play ? 1 : 0, buffer.baseAddress, buffer.count)
+        }
+        try check(result)
+        return Data(bytes)
+    }
+
+    public func openFind(_ packet: Data) throws -> Bool {
+        guard let core else { throw NexusError.io("Nexus could not read this Mac.") }
+        var play: Int32 = 0
+        let result = packet.withUnsafeBytes { raw in
+            nexus_find_open(core, raw.bindMemory(to: UInt8.self).baseAddress, packet.count, &play)
+        }
+        try check(result)
+        return play != 0
+    }
+
     public func identity() throws -> (id: UUID, name: String, fingerprint: String) {
         var text: UnsafeMutablePointer<CChar>?
         try check(nexus_identity_text(core, &text))

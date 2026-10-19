@@ -7,6 +7,7 @@ import NexusSharedPointer
 import NexusFFI
 import NexusFeatureMenu
 import NexusFileTransfer
+import NexusFindDevice
 import NexusRemoteAudio
 import NexusRemoteCamera
 import ServiceManagement
@@ -26,6 +27,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case sharedPointer = "Shared pointer"
     case remoteCamera = "Remote camera"
     case remoteAudio = "Remote audio"
+    case findDevice = "Find device"
 
     var id: String { rawValue }
 }
@@ -107,6 +109,9 @@ final class AppModel: ObservableObject {
     private let pointer = SharedPointerEngine()
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var radio: BluetoothNearby?
+    private var selfId = UUID()
+    private let findAlarm = FindAlarm()
+    @Published var findPlaying = false
     private var pollTimer: Timer?
     private var pasteMonitor: Any?
     private var fileNames: [UUID: String] = [:]
@@ -243,6 +248,7 @@ final class AppModel: ObservableObject {
             try client.start()
             self.client = client
             let identity = try client.identity()
+            selfId = identity.id
             deviceName = identity.name
             if nameDraft.isEmpty {
                 nameDraft = deviceName
@@ -250,6 +256,9 @@ final class AppModel: ObservableObject {
             let radio = BluetoothNearby()
             radio.onNearby = { [weak client] sighting in
                 try? client?.noteNearbyAt(id: sighting.id, name: sighting.name, platform: sighting.platform, fingerprint: "", hosts: sighting.hosts, listenPort: sighting.listenPort)
+            }
+            radio.onFind = { [weak self] packet in
+                self?.receiveFind(packet)
             }
             radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
@@ -261,6 +270,38 @@ final class AppModel: ObservableObject {
             }
         } catch {
             startupError = (error as? NexusError)?.userMessage ?? "Nexus could not start."
+        }
+    }
+
+    var findPeers: [FindPeer] {
+        devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }.map {
+            FindPeer(id: $0.deviceId, name: $0.deviceName)
+        }
+    }
+
+    func playFind(_ id: UUID) {
+        guard id != selfId, let packet = try? client?.sealFind(play: true) else { return }
+        radio?.ring(device: id, packet: packet)
+    }
+
+    func stopRemoteFind(_ id: UUID) {
+        guard id != selfId, let packet = try? client?.sealFind(play: false) else { return }
+        radio?.ring(device: id, packet: packet)
+    }
+
+    func stopLocalFind() {
+        findAlarm.stop()
+        findPlaying = false
+    }
+
+    private func receiveFind(_ packet: Data) {
+        guard let play = try? client?.openFind(packet) else { return }
+        if play {
+            findAlarm.play()
+            findPlaying = true
+        } else {
+            findAlarm.stop()
+            findPlaying = false
         }
     }
 

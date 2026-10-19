@@ -93,7 +93,16 @@ let package = Package(
         .target(name: "NexusContacts", dependencies: ["NexusCore"], path: "features/contacts/Sources/NexusContacts", swiftSettings: settings),
         .target(name: "NexusCalendar", dependencies: ["NexusCore"], path: "features/calendar/Sources/NexusCalendar", swiftSettings: settings),
         .target(name: "NexusMediaControl", dependencies: ["NexusCore"], path: "features/media-control/Sources/NexusMediaControl", swiftSettings: settings),
-        .target(name: "NexusFindDevice", dependencies: ["NexusCore"], path: "features/find-device/Sources/NexusFindDevice", swiftSettings: settings),
+        .target(
+            name: "NexusFindDevice",
+            dependencies: ["NexusCore"],
+            path: "features/find-device/Sources/NexusFindDevice",
+            swiftSettings: settings,
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreAudio"),
+            ]
+        ),
         .target(
             name: "NexusSharedPointer",
             path: "features/shared-pointer/Sources/NexusSharedPointer",
@@ -148,7 +157,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [.linkedFramework("CoreBluetooth")]

@@ -14,8 +14,10 @@ struct NearbyAdvertisement {
 final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelegate, CBPeripheralDelegate {
     static let service = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757301")
     static let info = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757302")
+    static let find = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757303")
 
     var onNearby: ((NearbyAdvertisement) -> Void)?
+    var onFind: ((Data) -> Void)?
 
     private var central: CBCentralManager?
     private var peripheralManager: CBPeripheralManager?
@@ -23,7 +25,21 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var deviceName = "Nexus"
     private var listenPort: UInt16 = 0
     private var seen: [UUID: CBPeripheral] = [:]
+    private var peripheralOf: [UUID: CBPeripheral] = [:]
+    private var nexusOf: [UUID: UUID] = [:]
+    private var pending: [UUID: Data] = [:]
     private var advertisedFallback = false
+
+    func ring(device: UUID, packet: Data) {
+        pending[device] = packet
+        guard let peripheral = peripheralOf[device], let central else { return }
+        peripheral.delegate = self
+        if peripheral.state == .connected {
+            peripheral.discoverServices([Self.service])
+        } else {
+            central.connect(peripheral)
+        }
+    }
 
     func start(id: UUID, name: String, listenPort: UInt16) {
         deviceId = id
@@ -53,7 +69,12 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data {
             let bytes = [UInt8](data)
             if bytes.count >= 2, bytes[0] == 0x58, bytes[1] == 0x4E, let sighting = Self.parse(data, fallbackName: fallback) {
+                remember(peripheral, nexus: sighting.id)
                 onNearby?(sighting)
+                if pending[sighting.id] != nil {
+                    peripheral.delegate = self
+                    central.connect(peripheral)
+                }
                 return
             }
         }
@@ -75,20 +96,58 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else { return }
-        peripheral.discoverCharacteristics([Self.info], for: service)
+        peripheral.discoverCharacteristics([Self.info, Self.find], for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard let characteristic = service.characteristics?.first(where: { $0.uuid == Self.info }) else { return }
-        peripheral.readValue(for: characteristic)
+        if let nexus = nexusOf[peripheral.identifier], let packet = pending[nexus], let find = service.characteristics?.first(where: { $0.uuid == Self.find }) {
+            peripheral.writeValue(packet, for: find, type: .withResponse)
+        }
+        if let characteristic = service.characteristics?.first(where: { $0.uuid == Self.info }) {
+            peripheral.readValue(for: characteristic)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == Self.info else { return }
         if let data = characteristic.value, let sighting = Self.parse(data, fallbackName: peripheral.name) {
+            remember(peripheral, nexus: sighting.id)
             onNearby?(sighting)
+            if let packet = pending[sighting.id], let find = characteristic.service?.characteristics?.first(where: { $0.uuid == Self.find }) {
+                peripheral.writeValue(packet, for: find, type: .withResponse)
+                return
+            }
+        }
+        if nexusOf[peripheral.identifier].map({ pending[$0] == nil }) ?? true {
+            central?.cancelPeripheralConnection(peripheral)
+            seen[peripheral.identifier] = nil
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == Self.find, let nexus = nexusOf[peripheral.identifier] else { return }
+        if error == nil {
+            pending[nexus] = nil
         }
         central?.cancelPeripheralConnection(peripheral)
         seen[peripheral.identifier] = nil
+    }
+
+    func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        for request in requests {
+            guard request.characteristic.uuid == Self.find, let value = request.value else {
+                peripheral.respond(to: request, withResult: .attributeNotFound)
+                continue
+            }
+            peripheral.respond(to: request, withResult: .success)
+            onFind?(value)
+        }
+    }
+
+    private func remember(_ peripheral: CBPeripheral, nexus: UUID) {
+        peripheralOf[nexus] = peripheral
+        nexusOf[peripheral.identifier] = nexus
+        seen[peripheral.identifier] = peripheral
     }
 
     private func publish() {
@@ -97,8 +156,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         peripheralManager.removeAllServices()
         let payload = presencePayload()
         let characteristic = CBMutableCharacteristic(type: Self.info, properties: [.read], value: payload, permissions: [.readable])
+        let find = CBMutableCharacteristic(type: Self.find, properties: [.write], value: nil, permissions: [.writeable])
         let service = CBMutableService(type: Self.service, primary: true)
-        service.characteristics = [characteristic]
+        service.characteristics = [characteristic, find]
         peripheralManager.add(service)
         var manufacturer = Data([0x58, 0x4E])
         manufacturer.append(payload)
