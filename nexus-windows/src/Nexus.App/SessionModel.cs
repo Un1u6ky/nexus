@@ -249,6 +249,7 @@ public sealed class SessionModel : IDisposable
             return Task.CompletedTask;
         }
 
+        TransferChime.Sending();
         var core = client;
         var device = selected;
         foreach (var file in files)
@@ -468,6 +469,7 @@ public sealed class SessionModel : IDisposable
                 dispatcher.TryEnqueue(() =>
                 {
                     transfers[incoming.TransferId] = Snapshot(incoming.TransferId, incoming.FileName, 0, (long)incoming.Bytes, 0, null, TransferPhase.WaitingForAcceptance, "Waiting", TransferDirection.Incoming);
+                    TransferChime.Receiving();
                     Changed?.Invoke();
                 });
                 var decision = AskIncomingAsync(new IncomingOffer
@@ -589,6 +591,14 @@ public sealed class SessionModel : IDisposable
             if (phase == TransferPhase.Completed)
             {
                 transfer.BytesDone = transfer.BytesTotal;
+                if (transfer.Direction == TransferDirection.Incoming)
+                {
+                    TransferChime.Received();
+                }
+                else
+                {
+                    TransferChime.Sent();
+                }
             }
         }
 

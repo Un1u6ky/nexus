@@ -721,9 +721,11 @@ final class AppModel: ObservableObject {
     }
 
     func send(urls: [URL]) {
+        guard !urls.isEmpty else { return }
         guard let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }) else { return }
         guard device.canSendFiles else { return }
         statusMessage = nil
+        TransferChime.sending()
         let deviceId = device.deviceId
         let deviceName = device.deviceName
         for url in urls {
@@ -935,6 +937,7 @@ final class AppModel: ObservableObject {
             fileNames[transfer] = fileName
             peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? "Device"
             record("[TRANSFER] incoming \(fileName)")
+            TransferChime.receiving()
             incomingOffer = IncomingOffer(
                 transferId: transfer,
                 peerName: peerNames[peer] ?? "Device",
@@ -983,7 +986,13 @@ final class AppModel: ObservableObject {
         case .transferCompleted(let id, _):
             if stoppedTransfers.contains(id) { return }
             record("[TRANSFER] completed \(fileNames[id] ?? "file")")
+            let incoming = transfers[id]?.direction == .incoming
             update(id, phase: .completed, status: "Completed")
+            if incoming {
+                TransferChime.received()
+            } else {
+                TransferChime.sent()
+            }
             refresh()
         case .transferFailed(let id, let message):
             if stoppedTransfers.contains(id) {

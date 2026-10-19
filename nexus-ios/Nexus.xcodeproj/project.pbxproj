@@ -13,6 +13,7 @@
 		BB0000000000000000000104 /* BluetoothNearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000204 /* BluetoothNearby.swift */; };
 		BB0000000000000000000116 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000216 /* LocalNetwork.swift */; };
 		BB0000000000000000000120 /* FindAlarm.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000220 /* FindAlarm.swift */; };
+		BB0000000000000000000121 /* TransferChime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000221 /* TransferChime.swift */; };
 		BB0000000000000000000118 /* CameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000218 /* CameraCapture.swift */; };
 		BB0000000000000000000119 /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000219 /* AudioCapture.swift */; };
 		BB0000000000000000000105 /* NexusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000205 /* NexusClient.swift */; };
@@ -36,6 +37,7 @@
 		BB0000000000000000000204 /* BluetoothNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothNearby.swift; sourceTree = "<group>"; };
 		BB0000000000000000000216 /* LocalNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
 		BB0000000000000000000220 /* FindAlarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindAlarm.swift; sourceTree = "<group>"; };
+		BB0000000000000000000221 /* TransferChime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferChime.swift; sourceTree = "<group>"; };
 		BB0000000000000000000218 /* CameraCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCapture.swift; sourceTree = "<group>"; };
 		BB0000000000000000000219 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
 		BB0000000000000000000205 /* NexusClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusClient.swift; sourceTree = "<group>"; };
@@ -101,6 +103,7 @@
 				BB0000000000000000000204 /* BluetoothNearby.swift */,
 				BB0000000000000000000216 /* LocalNetwork.swift */,
 				BB0000000000000000000220 /* FindAlarm.swift */,
+				BB0000000000000000000221 /* TransferChime.swift */,
 			);
 			path = NexusApp;
 			sourceTree = "<group>";
@@ -342,6 +345,7 @@
 				BB0000000000000000000104 /* BluetoothNearby.swift in Sources */,
 				BB0000000000000000000116 /* LocalNetwork.swift in Sources */,
 				BB0000000000000000000120 /* FindAlarm.swift in Sources */,
+				BB0000000000000000000121 /* TransferChime.swift in Sources */,
 				BB0000000000000000000118 /* CameraCapture.swift in Sources */,
 				BB0000000000000000000119 /* AudioCapture.swift in Sources */,
 				BB0000000000000000000105 /* NexusClient.swift in Sources */,
