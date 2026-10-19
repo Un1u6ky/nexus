@@ -55,6 +55,10 @@ public partial class App : Microsoft.UI.Xaml.Application
             main.StartSession();
             main.ShowSend(command.Files);
         }
+        else if (command.Tray && main.HasTray)
+        {
+            main.RunInTray();
+        }
         else
         {
             window.Activate();
@@ -163,6 +167,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 sealed class LaunchCommand
 {
     public bool RegisterOnly { get; private init; }
+    public bool Tray { get; private init; }
     public IReadOnlyList<string> Files { get; private init; } = [];
 
     public static LaunchCommand Read()
@@ -170,11 +175,16 @@ sealed class LaunchCommand
         var args = Environment.GetCommandLineArgs();
         var files = new List<string>();
         var register = false;
+        var tray = false;
         for (var index = 1; index < args.Length; index++)
         {
             if (args[index] == "--register-menu")
             {
                 register = true;
+            }
+            else if (args[index] == "--tray")
+            {
+                tray = true;
             }
             else if (args[index] == "--send-list" && index + 1 < args.Length)
             {
@@ -201,6 +211,6 @@ sealed class LaunchCommand
             }
         }
 
-        return new LaunchCommand { RegisterOnly = register, Files = files };
+        return new LaunchCommand { RegisterOnly = register, Tray = tray, Files = files };
     }
 }

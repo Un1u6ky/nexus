@@ -1,0 +1,7 @@
+LIBRARY NexusCamera
+EXPORTS
+DllCanUnloadNow PRIVATE
+DllGetClassObject PRIVATE
+NexusCamera_Open
+NexusCamera_Close
+NexusCamera_Frame

@@ -123,11 +123,22 @@ typedef struct NexusMediaC {
 } NexusMediaC;
 
 typedef void (*NexusMediaCallback)(const NexusMediaC *event, void *user_data);
+
+typedef struct NexusMediaPace {
+    uint64_t tcp_wait_us;
+    uint64_t worker_us;
+    uint32_t bundled;
+    uint32_t fresh;
+    uint32_t read_bytes;
+    int32_t ack;
+} NexusMediaPace;
+
 void nexus_set_media_callback(NexusCore *core, NexusMediaCallback callback, void *user_data);
 NexusResult nexus_media_open(NexusCore *core, const char *host, uint16_t port, int video, int audio, uint16_t max_width, uint16_t max_height, uint16_t max_fps);
 NexusResult nexus_media_ready(NexusCore *core, uint16_t width, uint16_t height, uint16_t fps, uint32_t sample_rate, uint16_t channels);
 NexusResult nexus_media_send(NexusCore *core, int video, uint16_t flags, uint64_t timestamp_us, const uint8_t *bytes, size_t len);
 void nexus_media_stop(NexusCore *core);
+void nexus_media_pace(NexusMediaPace *out);
 void nexus_string_free(char *value);
 void nexus_string_list_free(NexusStringList list);
 

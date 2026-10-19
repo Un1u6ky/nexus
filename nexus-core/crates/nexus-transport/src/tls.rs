@@ -222,6 +222,9 @@ enum Role {
 pub struct TlsLink {
     role: Role,
     reader: FrameReader,
+    last_wait: Duration,
+    last_reads: u32,
+    last_bytes: usize,
 }
 
 impl TlsLink {
@@ -229,6 +232,9 @@ impl TlsLink {
         Self {
             role: Role::Client(stream),
             reader: FrameReader::default(),
+            last_wait: Duration::ZERO,
+            last_reads: 0,
+            last_bytes: 0,
         }
     }
 
@@ -236,7 +242,45 @@ impl TlsLink {
         Self {
             role: Role::Server(stream),
             reader: FrameReader::default(),
+            last_wait: Duration::ZERO,
+            last_reads: 0,
+            last_bytes: 0,
         }
+    }
+
+    /// A delayed acknowledgement holds the tail of a frame on the sender, so
+    /// frames captured 16 ms apart arrive in one clump. Prompt acknowledgements
+    /// and no Nagle let each frame leave on its own. Returns 0 when the prompt
+    /// acknowledgement setting is applied.
+    pub fn low_latency(&self) -> i32 {
+        let stream = match &self.role {
+            Role::Client(stream) => stream.get_ref().0,
+            Role::Server(stream) => stream.get_ref().0,
+        };
+        let _ = stream.set_nodelay(true);
+        #[cfg(windows)]
+        {
+            return prompt_acks(stream);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = stream;
+            0
+        }
+    }
+
+    /// How long the socket blocked to finish the protocol frame just read.
+    /// Zero means the frame was already sitting in the buffer from an earlier read.
+    pub fn last_wait(&self) -> Duration {
+        self.last_wait
+    }
+
+    pub fn last_reads(&self) -> u32 {
+        self.last_reads
+    }
+
+    pub fn last_bytes(&self) -> usize {
+        self.last_bytes
     }
 
     pub async fn write_raw(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
@@ -250,11 +294,20 @@ impl TlsLink {
 
     pub async fn read_frame(&mut self) -> Result<Frame, TransportError> {
         let mut buf = [0u8; 16 * 1024];
+        self.last_wait = Duration::ZERO;
+        self.last_reads = 0;
+        self.last_bytes = 0;
         loop {
             if let Some(frame) = self.reader.next_frame()? {
                 return Ok(frame);
             }
+            let started = std::time::Instant::now();
             let n = self.read(&mut buf).await?;
+            self.last_wait += started.elapsed();
+            self.last_reads = self.last_reads.saturating_add(1);
+            if n > self.last_bytes {
+                self.last_bytes = n;
+            }
             if n == 0 {
                 return Err(TransportError::Io("connection closed".into()));
             }
@@ -296,6 +349,48 @@ impl TlsLink {
             Role::Server(stream) => stream.read(buf).await.map_err(|e| TransportError::Io(e.to_string())),
         }
     }
+}
+
+#[cfg(windows)]
+fn prompt_acks(stream: &TcpStream) -> i32 {
+    use std::os::windows::io::AsRawSocket;
+    set_ack_frequency(stream.as_raw_socket() as usize)
+}
+
+#[cfg(windows)]
+fn set_ack_frequency(socket: usize) -> i32 {
+    const SIO_TCP_SET_ACK_FREQUENCY: u32 = 0x9800_0017;
+    let frequency: u32 = 1;
+    let mut returned = 0u32;
+    unsafe {
+        WSAIoctl(
+            socket,
+            SIO_TCP_SET_ACK_FREQUENCY,
+            &frequency as *const u32 as *const u8,
+            4,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "ws2_32")]
+extern "system" {
+    fn WSAIoctl(
+        socket: usize,
+        control: u32,
+        input: *const u8,
+        input_len: u32,
+        output: *mut u8,
+        output_len: u32,
+        returned: *mut u32,
+        overlapped: *mut u8,
+        completion: *mut u8,
+    ) -> i32;
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {

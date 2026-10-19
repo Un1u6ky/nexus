@@ -40,6 +40,8 @@
     <ProjectReference Include="..\Nexus.RemoteDesktop\Nexus.RemoteDesktop.csproj" />
     <ProjectReference Include="..\Nexus.ClipboardSync\Nexus.ClipboardSync.csproj" />
     <ProjectReference Include="..\Nexus.SharedPointer\Nexus.SharedPointer.csproj" />
+    <ProjectReference Include="..\Nexus.RemoteCamera\Nexus.RemoteCamera.csproj" />
+    <ProjectReference Include="..\Nexus.RemoteAudio\Nexus.RemoteAudio.csproj" />
     <ProjectReference Include="..\Nexus.FFI\Nexus.FFI.csproj" />
     <ProjectReference Include="..\Nexus.Shell\Nexus.Shell.csproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
@@ -48,4 +50,7 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
   </ItemGroup>
+  <Target Name="CopyNexusCamera" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll')" />
+  </Target>
 </Project>
