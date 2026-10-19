@@ -1,5 +1,4 @@
 import NexusActivityHandoff
-import NexusAuthentication
 import NexusBattery
 import NexusCalendar
 import NexusCalls
@@ -24,7 +23,6 @@ public extension PlannedFeature {
         .calls,
         .messages,
         .deviceContext,
-        .authentication,
         .deviceControl,
         .presence,
         .battery,
