@@ -110,6 +110,7 @@ struct Inner {
     discovery: Mutex<Option<LocalNetworkDiscovery>>,
     accept: Mutex<Option<tokio::task::JoinHandle<()>>>,
     nearby: Mutex<HashMap<Uuid, NearbySight>>,
+    status_connect: Mutex<HashSet<Uuid>>,
 }
 
 impl Inner {
@@ -202,6 +203,7 @@ impl NexusNode {
                 discovery: Mutex::new(None),
                 accept: Mutex::new(None),
                 nearby: Mutex::new(HashMap::new()),
+                status_connect: Mutex::new(HashSet::new()),
                 config,
             }),
         })
@@ -302,19 +304,10 @@ impl NexusNode {
     }
 
     pub fn connect(&self, host: &str, port: u16) -> Result<Uuid, NexusError> {
-        let addr = parse_socket(host, port)?;
-        let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
         let host = host.to_string();
         self.runtime.block_on(async move {
-            let transport = TlsTransport::new(material);
-            let (link, fp) = transport.connect(addr).await.map_err(|e| NexusError::Io(e.to_string()))?;
-            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-            let (ready_tx, ready_rx) = oneshot::channel();
-            let shared = inner.shared();
-            tokio::spawn(session::client_session(link, fp, shared, cmd_rx, host, port, ready_tx));
-            let id = ready_rx.await.map_err(|_| NexusError::Io("session ended".into()))??;
-            inner.links.lock().expect("links").insert(id, cmd_tx);
+            let (id, _) = open_command_link(&inner, &host, port).await?;
             Ok(id)
         })
     }
@@ -486,6 +479,91 @@ impl NexusNode {
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
         let (ack_tx, ack_rx) = oneshot::channel();
         tx.send(Command::Ping { ack: ack_tx }).map_err(|_| NexusError::Io("session closed".into()))?;
+        self.runtime.block_on(ack_rx).map_err(|_| NexusError::Io("session closed".into()))?
+    }
+
+    pub fn request_device_status(&self, peer: Uuid) -> Result<(), NexusError> {
+        let record = self.inner.peers.lock().expect("peers").get(&peer).cloned();
+        if let Some(record) = &record {
+            if !record.capabilities.is_empty() && !record.capabilities.iter().any(|name| name == "device-context") {
+                return Err(NexusError::InvalidArgument("device details are not shared".into()));
+            }
+        }
+        let located = record.or_else(|| {
+            self.discover().ok().and_then(|list| list.into_iter().find(|item| item.device_id == peer))
+        });
+        let Some(info) = located else {
+            return Err(NexusError::InvalidArgument("peer is not connected".into()));
+        };
+        if info.host.is_empty() || info.port == 0 {
+            if self.inner.links.lock().expect("links").get(&peer).is_none() {
+                return Err(NexusError::InvalidArgument("peer is not connected".into()));
+            }
+        }
+        let inner = Arc::clone(&self.inner);
+        let host = info.host.clone();
+        let port = info.port;
+        self.runtime.spawn(async move {
+            let existing = inner.links.lock().expect("links").get(&peer).cloned();
+            let tx = if let Some(tx) = existing {
+                tx
+            } else {
+                {
+                    let mut opening = inner.status_connect.lock().expect("status");
+                    if !opening.insert(peer) {
+                        return;
+                    }
+                }
+                let opened = open_command_link(&inner, &host, port).await;
+                inner.status_connect.lock().expect("status").remove(&peer);
+                match opened {
+                    Ok((_, tx)) => tx,
+                    Err(_) => return,
+                }
+            };
+            let shares = inner
+                .peers
+                .lock()
+                .expect("peers")
+                .get(&peer)
+                .is_some_and(|item| item.capabilities.iter().any(|name| name == "device-context"));
+            if !shares {
+                return;
+            }
+            let (ack_tx, ack_rx) = oneshot::channel();
+            if tx.send(Command::RequestDeviceStatus { ack: ack_tx }).is_err() {
+                return;
+            }
+            let _ = ack_rx.await;
+        });
+        Ok(())
+    }
+
+    pub fn reply_device_status(&self, peer: Uuid, model: &str, system: &str, battery_percent: Option<u8>, battery_state: &str) -> Result<(), NexusError> {
+        let status = session::accepted_status(nexus_protocol::DeviceStatusBody {
+            model: model.to_string(),
+            system: system.to_string(),
+            battery_percent,
+            battery_state: battery_state.to_string(),
+        })
+        .ok_or_else(|| NexusError::InvalidArgument("device details are not valid".into()))?;
+        let (ack_tx, ack_rx) = oneshot::channel();
+        let tx = self
+            .inner
+            .links
+            .lock()
+            .expect("links")
+            .get(&peer)
+            .cloned()
+            .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
+        tx.send(Command::ReplyDeviceStatus {
+            model: status.model,
+            system: status.system,
+            battery_percent: status.battery_percent,
+            battery_state: status.battery_state,
+            ack: ack_tx,
+        })
+        .map_err(|_| NexusError::Io("session closed".into()))?;
         self.runtime.block_on(ack_rx).map_err(|_| NexusError::Io("session closed".into()))?
     }
 
@@ -874,6 +952,23 @@ fn ranked_endpoints(hosts: &[String]) -> Vec<String> {
     nexus_discovery::rank_addresses(hosts.iter().filter_map(|host| host.parse().ok()))
 }
 
+async fn open_command_link(
+    inner: &Arc<Inner>,
+    host: &str,
+    port: u16,
+) -> Result<(Uuid, mpsc::UnboundedSender<Command>), NexusError> {
+    let addr = parse_socket(host, port)?;
+    let transport = TlsTransport::new(material_of(&inner.identity));
+    let (link, fp) = transport.connect(addr).await.map_err(|e| NexusError::Io(e.to_string()))?;
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let shared = inner.shared();
+    tokio::spawn(session::client_session(link, fp, shared, cmd_rx, host.to_string(), port, ready_tx));
+    let id = ready_rx.await.map_err(|_| NexusError::Io("session ended".into()))??;
+    inner.links.lock().expect("links").insert(id, cmd_tx.clone());
+    Ok((id, cmd_tx))
+}
+
 fn parse_socket(host: &str, port: u16) -> Result<SocketAddr, NexusError> {
     let host = host.trim().trim_matches(|c| c == '[' || c == ']');
     if host.is_empty() {
@@ -1225,6 +1320,55 @@ mod tests {
         assert!(done.1.is_ok(), "{:?}", done.1);
         assert_eq!(std::fs::read(server.inner.config.save_dir.join("one.bin")).unwrap().len(), 256 * 1024);
         assert_eq!(std::fs::read(server.inner.config.save_dir.join("two.bin")).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn trusted_device_status_comes_back() {
+        let server = temp_node("status-s", true);
+        server.set_capabilities(vec![Capability::FileTransfer, Capability::DeviceContext, Capability::Battery]);
+        let port = server.start().unwrap();
+        let (tx, rx) = mpsc::channel();
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::DeviceStatusRequested { device_id } = event {
+                let _ = tx.send(device_id);
+            }
+        })));
+        let client = temp_node("status-c", true);
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::DeviceContext, Capability::Battery]);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        client.request_device_status(id).unwrap();
+        let requester = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        server.reply_device_status(requester, "Mac14,6", "macOS 15.0.0", Some(87), "charging").unwrap();
+        let event = client
+            .wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::DeviceStatus { .. }))
+            .unwrap();
+        match event {
+            NexusEvent::DeviceStatus { model, system, battery_state, battery_percent, .. } => {
+                assert_eq!(model, "Mac14,6");
+                assert_eq!(system, "macOS 15.0.0");
+                assert_eq!(battery_state, "charging");
+                assert_eq!(battery_percent, Some(87));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn untrusted_device_status_is_ignored() {
+        let server = temp_node("status-stranger-s", true);
+        server.set_capabilities(vec![Capability::FileTransfer, Capability::DeviceContext]);
+        let port = server.start().unwrap();
+        let client = temp_node("status-stranger-c", true);
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::DeviceContext]);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        server.remove_trust(client.identity().device_id).unwrap();
+        client.request_device_status(id).unwrap();
+        let err = server.wait_for(Duration::from_millis(400), |event| matches!(event, NexusEvent::DeviceStatusRequested { .. }));
+        assert!(matches!(err, Err(NexusError::Timeout)));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }

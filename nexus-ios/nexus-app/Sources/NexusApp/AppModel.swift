@@ -1,5 +1,4 @@
 import Combine
-import LocalAuthentication
 import SwiftUI
 import UIKit
 
@@ -16,6 +15,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case remoteCamera = "Remote camera"
     case remoteAudio = "Remote audio"
     case findDevice = "Find device"
+    case device = "Device"
 
     var id: String { rawValue }
 }
@@ -76,11 +76,14 @@ final class AppModel: ObservableObject {
     private let clipboardHistoryQueue = DispatchQueue(label: "nexus.clipboard.history")
     private var client: NexusClient?
     private var dataDirectory = URL(fileURLWithPath: "/")
+    private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     private var radio: BluetoothNearby?
     private var selfId = UUID()
     private let findAlarm = FindAlarm()
     private var pendingFind = false
     @Published var findPlaying = false
+    @Published var deviceDetails: [UUID: DeviceDetails] = [:]
+    private var deviceTimer: Timer?
     private var bridge: LanBridge?
     private var browser: LanBrowser?
     private var advertiser: LanAdvertiser?
@@ -159,6 +162,7 @@ final class AppModel: ObservableObject {
         let dataDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
         self.dataDirectory = dataDirectory
         loadClipboardHistory()
+        deviceDetails = DeviceDetailStore.read(from: deviceDetailFile)
         do {
             let client = try NexusClient(
                 dataDirectory: dataDirectory,
@@ -168,7 +172,8 @@ final class AppModel: ObservableObject {
                 autoAcceptFiles: false,
                 loopbackOnly: false
             )
-            try client.setCapabilities("file-transfer,clipboard")
+            try client.setCapabilities("file-transfer,clipboard,device-context,battery")
+            UIDevice.current.isBatteryMonitoringEnabled = true
             client.deliverOnMain = true
             client.onEvent = { [weak self] event in
                 Task { @MainActor in
@@ -268,6 +273,53 @@ final class AppModel: ObservableObject {
 
     func selectArea(_ area: AppArea) {
         self.area = area
+        watchDeviceDetails()
+    }
+
+    var localDevice: DeviceDetails { DeviceFacts.details() }
+
+    var deviceRows: [DeviceDetailRow] {
+        devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }.map { device in
+            DeviceDetailRow(
+                id: device.deviceId,
+                name: device.deviceName,
+                shares: device.capabilities.contains("device-context"),
+                details: deviceDetails[device.deviceId]
+            )
+        }
+    }
+
+    private func watchDeviceDetails() {
+        deviceTimer?.invalidate()
+        deviceTimer = nil
+        guard area == .device else { return }
+        requestDeviceDetails()
+        deviceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.requestDeviceDetails()
+            }
+        }
+    }
+
+    private func requestDeviceDetails() {
+        for device in devices where device.trust == .trusted && device.online && device.deviceId != selfId && device.capabilities.contains("device-context") {
+            try? client?.requestDeviceStatus(from: device.deviceId)
+        }
+    }
+
+    private func requestFreshDeviceDetails() {
+        let now = Date()
+        for device in devices where device.trust == .trusted && device.online && device.deviceId != selfId && device.capabilities.contains("device-context") {
+            let age = deviceDetails[device.deviceId].map { now.timeIntervalSince($0.updated) }
+            if age == nil || (age ?? 0) >= 30 {
+                try? client?.requestDeviceStatus(from: device.deviceId)
+            }
+        }
+    }
+
+    private func replyToDeviceStatus(from id: UUID) {
+        let facts = DeviceFacts.current()
+        try? client?.replyDeviceStatus(to: id, model: facts.model, system: facts.system, percent: facts.percent, state: facts.state)
     }
 
     func applyMedia(_ event: NexusMediaEvent) {
@@ -727,6 +779,7 @@ final class AppModel: ObservableObject {
             }
         }
         deliverSharedFiles()
+        requestFreshDeviceDetails()
     }
 
     /// A file handed over from the system share sheet.
@@ -997,6 +1050,12 @@ final class AppModel: ObservableObject {
                 rememberClipboardImage(data)
             }
             try? FileManager.default.removeItem(at: url)
+        case .deviceStatusRequested(let id):
+            replyToDeviceStatus(from: id)
+        case .deviceStatus(let id, let model, let system, let state, let percent):
+            let value = percent == UInt64.max ? nil : Int(percent)
+            deviceDetails[id] = DeviceDetails(model: DeviceFacts.present(model), system: system, percent: value, state: state, updated: Date())
+            DeviceDetailStore.write(deviceDetails, to: deviceDetailFile)
         case .other:
             break
         }
@@ -1075,30 +1134,4 @@ private func hexData(_ hex: String) -> Data {
         index = next
     }
     return data
-}
-
-private enum DeviceApproval {
-    static func confirm(reason: String, done: @escaping (_ ok: Bool, _ message: String?) -> Void) {
-        let context = LAContext()
-        var probe: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &probe) else {
-            DispatchQueue.main.async {
-                done(false, "Set a device passcode before pairing a new device.")
-            }
-            return
-        }
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, error in
-            let code = (error as? LAError)?.code
-            let cancelled = code == .userCancel || code == .appCancel || code == .systemCancel
-            DispatchQueue.main.async {
-                if ok {
-                    done(true, nil)
-                } else if cancelled {
-                    done(false, nil)
-                } else {
-                    done(false, "Pairing was not confirmed.")
-                }
-            }
-        }
-    }
 }

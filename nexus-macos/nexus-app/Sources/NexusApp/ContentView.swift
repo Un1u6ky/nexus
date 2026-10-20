@@ -1,5 +1,7 @@
 import AppKit
+import NexusClipboardSync
 import NexusCore
+import NexusDeviceContext
 import NexusFeatureMenu
 import NexusFindDevice
 import NexusFileTransfer
@@ -23,11 +25,42 @@ struct ContentView: View {
                 } else if let feature = model.plannedFeature {
                     PlannedFeatureView(feature: feature)
                 } else if model.area == .fileTransfer {
-                    fileTransfer
+                    FileTransferScreen(
+                        section: $model.section,
+                        devices: model.devices,
+                        selectedID: $model.selectedID,
+                        trusted: model.trusted,
+                        logs: model.logs,
+                        verbose: Binding(get: { model.verboseLogs }, set: { model.setVerbose($0) }),
+                        nameDraft: $model.nameDraft,
+                        rename: model.renameDevice,
+                        startupError: model.startupError,
+                        selected: model.selectedDevice,
+                        transfers: model.visibleTransfers,
+                        dropTargeted: $model.dropTargeted,
+                        statusMessage: model.statusMessage,
+                        refresh: model.refresh,
+                        removeTrusted: model.removeTrusted,
+                        blockTrusted: model.blockTrusted,
+                        send: { model.importing = true },
+                        paste: model.pasteCopiedFiles,
+                        cancel: model.cancel,
+                        dismiss: model.dismiss,
+                        drop: { model.send(urls: $0) },
+                        watchPaste: model.watchFilePaste
+                    )
                 } else if model.area == .remoteDesktop {
-                    RemoteDesktopView(model: model, desktop: desktop)
+                    RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() })
                 } else if model.area == .clipboardSync {
-                    ClipboardSyncView(model: model)
+                    ClipboardSyncView(
+                        peers: model.devices.filter { $0.trust == .trusted }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName) },
+                        enabled: $model.clipboardEnabled,
+                        history: model.clipboardHistory,
+                        status: model.statusMessage,
+                        refresh: model.refresh,
+                        copy: model.copyClipboardItem,
+                        appear: model.syncClipboardWatch
+                    )
                 } else if model.area == .remoteCamera {
                     RemoteCameraView(
                         phones: model.cameraPhones,
@@ -62,8 +95,21 @@ struct ContentView: View {
                         start: model.startRemoteAudio,
                         stop: model.stopRemoteAudio
                     )
+                } else if model.area == .device {
+                    DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: "This Mac")
                 } else {
-                    SharedPointerView(model: model)
+                    SharedPointerView(
+                        peers: model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName) },
+                        enabled: $model.sharedPointerEnabled,
+                        target: model.pointerTarget,
+                        neighborIDs: Set(model.pointerNeighbors.map(\.id)),
+                        announced: model.pointerAnnounced,
+                        away: model.pointerAway,
+                        needsAccessibility: model.pointerNeedsAccessibility,
+                        refresh: model.refresh,
+                        select: model.selectPointer,
+                        appear: model.syncPointer
+                    )
                 }
             }
             if model.menuOpen {
@@ -252,115 +298,13 @@ struct ContentView: View {
             return "mic"
         case .findDevice:
             return "speaker.wave.3"
+        case .device:
+            return "info.circle"
         }
     }
 
     private func closeMenu() {
         withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = false }
-    }
-
-    private var fileTransfer: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 300)
-                .frame(maxHeight: .infinity, alignment: .top)
-            Divider()
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .onAppear { model.watchFilePaste(true) }
-        .onDisappear { model.watchFilePaste(false) }
-    }
-
-    private var sidebar: some View {
-        VStack(spacing: 0) {
-            Picker("Section", selection: $model.section) {
-                ForEach(SidebarSection.allCases) { section in
-                    Text(section.rawValue).tag(section)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
-
-            HStack {
-                Spacer()
-                Button("Refresh") { model.refresh() }
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 4)
-
-            Group {
-                switch model.section {
-                case .nearby:
-                    deviceList
-                case .trusted:
-                    TrustedDevicesView(model: model)
-                case .log:
-                    DebugLogView(model: model)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            thisMac
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var deviceList: some View {
-        List(selection: $model.selectedID) {
-            if model.devices.isEmpty {
-                ContentUnavailableView(
-                    "No devices yet",
-                    systemImage: "dot.radiowaves.left.and.right",
-                    description: Text("Computers running Nexus on this network show up here.")
-                )
-            } else {
-                ForEach(model.devices) { device in
-                    DeviceRow(device: device)
-                        .tag(device.deviceId)
-                }
-            }
-        }
-    }
-
-    private var thisMac: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("This Mac")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("Name", text: $model.nameDraft)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { model.renameDevice(model.nameDraft) }
-            Button("Save name") { model.renameDevice(model.nameDraft) }
-                .disabled(model.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(12)
-    }
-
-    @ViewBuilder
-    private var detail: some View {
-        if let error = model.startupError {
-            ContentUnavailableView("Nexus could not start", systemImage: "exclamationmark.triangle", description: Text(error))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let device = model.selectedDevice {
-            DeviceDetailView(
-                device: device,
-                transfers: model.visibleTransfers,
-                dropTargeted: $model.dropTargeted,
-                statusMessage: model.statusMessage,
-                send: { model.importing = true },
-                paste: { model.pasteCopiedFiles() },
-                cancel: { model.cancel($0) },
-                dismiss: { model.dismiss($0) },
-                drop: { model.send(urls: $0) }
-            )
-        } else {
-            ContentUnavailableView("Nexus", systemImage: "laptopcomputer", description: Text("Select a computer to send files."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
     }
 }
 
@@ -423,199 +367,6 @@ private struct SettingsView: View {
     }
 }
 
-private struct DeviceRow: View {
-    let device: NearbyDevice
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: device.platform.symbol)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.deviceName)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var subtitle: String {
-        var parts = [device.platform.label]
-        if device.transports.contains(.localNetwork) { parts.append("LAN") }
-        if device.transports.contains(.bluetooth) { parts.append("BLE") }
-        parts.append(device.online ? "Online" : "Offline")
-        if !device.capabilities.isEmpty {
-            parts.append(device.capabilities.map(\.rawValue).joined(separator: ", "))
-        }
-        switch device.trust {
-        case .trusted: parts.append("Trusted")
-        case .blocked: parts.append("Blocked")
-        case .unknown: break
-        }
-        return parts.joined(separator: " · ")
-    }
-}
-
-private struct DeviceDetailView: View {
-    let device: NearbyDevice
-    let transfers: [TransferSnapshot]
-    @Binding var dropTargeted: Bool
-    let statusMessage: String?
-    let send: () -> Void
-    let paste: () -> Void
-    let cancel: (UUID) -> Void
-    let dismiss: (UUID) -> Void
-    let drop: ([URL]) -> Void
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(device.deviceName)
-                        .font(.largeTitle.bold())
-                    Text(connectionText)
-                        .foregroundStyle(.secondary)
-                }
-                if device.canSendFiles {
-                    dropZone
-                    HStack {
-                        Button("Send files", action: send)
-                            .keyboardShortcut("o", modifiers: .command)
-                        Button("Paste", action: paste)
-                    }
-                } else if device.trust == .blocked {
-                    Text("This device is blocked.")
-                } else {
-                    Text("Nexus can see this computer over Bluetooth, but it has not shared an address yet.")
-                        .foregroundStyle(.secondary)
-                }
-                if let statusMessage {
-                    Text(statusMessage)
-                        .foregroundStyle(.red)
-                }
-                ForEach(transfers) { transfer in
-                    TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
-                }
-            }
-            .padding(28)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private var connectionText: String {
-        if device.transports.contains(.localNetwork) {
-            if let host = device.lanService?.host, let port = device.lanService?.port {
-                return "On the local network · \(host):\(port)"
-            }
-            return "On the local network"
-        }
-        return "Nearby via Bluetooth"
-    }
-
-    private var dropZone: some View {
-        RoundedRectangle(cornerRadius: 12)
-            .strokeBorder(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [6]))
-            .background(dropTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
-            .frame(height: 120)
-            .overlay {
-                VStack(spacing: 6) {
-                    Image(systemName: "arrow.down.doc")
-                    Text("Drop files or a folder")
-                }
-                .foregroundStyle(.secondary)
-            }
-            .onDrop(of: [.fileURL, .folder], isTargeted: $dropTargeted) { providers in
-                load(providers)
-            }
-    }
-
-    private func load(_ providers: [NSItemProvider]) -> Bool {
-        var accepted = false
-        for provider in providers {
-            let type: String?
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                type = UTType.fileURL.identifier
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.folder.identifier) {
-                type = UTType.folder.identifier
-            } else {
-                type = nil
-            }
-            guard let type else { continue }
-            accepted = true
-            provider.loadItem(forTypeIdentifier: type) { item, _ in
-                let url: URL?
-                if let urlItem = item as? URL {
-                    url = urlItem
-                } else if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else {
-                    url = nil
-                }
-                if let url {
-                    DispatchQueue.main.async {
-                        drop([url])
-                    }
-                }
-            }
-        }
-        return accepted
-    }
-}
-
-private struct TransferProgressView: View {
-    let snapshot: TransferSnapshot
-    let cancel: () -> Void
-    let dismiss: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(snapshot.peerName)
-                    .font(.headline)
-                Spacer()
-                if snapshot.phase.isTerminal {
-                    Button(action: dismiss) {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove")
-                }
-            }
-            Text(snapshot.fileName)
-            ProgressView(value: snapshot.fraction)
-            Text("\(ByteFormat.format(snapshot.bytesDone)) / \(ByteFormat.format(snapshot.bytesTotal))")
-                .monospacedDigit()
-            HStack {
-                Text(snapshot.statusText)
-                if snapshot.speedBytesPerSecond > 1, !snapshot.phase.isTerminal {
-                    Text("· \(ByteFormat.format(Int64(snapshot.speedBytesPerSecond)))/s")
-                }
-                if let eta = snapshot.etaSeconds, !snapshot.phase.isTerminal {
-                    Text("· \(etaText(eta))")
-                }
-                Spacer()
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            if !snapshot.phase.isTerminal {
-                Button("Cancel", action: cancel)
-                    .buttonStyle(.bordered)
-            }
-        }
-        .padding(16)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func etaText(_ seconds: Double) -> String {
-        if seconds < 60 { return "\(Int(seconds.rounded())) s left" }
-        let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(minutes) min left" }
-        return "\(minutes / 60) h \(minutes % 60) min left"
-    }
-}
-
 private struct PairingSheet: View {
     let prompt: PairingPrompt
     let allow: () -> Void
@@ -639,103 +390,5 @@ private struct PairingSheet: View {
         }
         .padding(24)
         .frame(width: 440)
-    }
-}
-
-private struct IncomingSheet: View {
-    let offer: IncomingOffer
-    let directory: URL
-    let accept: () -> Void
-    let decline: () -> Void
-    let chooseFolder: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("\(offer.peerName) wants to send:")
-                .font(.title2.bold())
-            ForEach(offer.files) { file in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(file.filename)
-                    Text(ByteFormat.format(file.size))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            HStack {
-                Text(directory.lastPathComponent)
-                    .lineLimit(1)
-                Button("Choose folder…", action: chooseFolder)
-            }
-            .font(.callout)
-            HStack {
-                Spacer()
-                Button("Decline", role: .cancel, action: decline)
-                    .keyboardShortcut(.cancelAction)
-                Button("Accept", action: accept)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(24)
-        .frame(width: 440)
-    }
-}
-
-struct TrustedDevicesView: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        List(model.trusted) { record in
-            VStack(alignment: .leading, spacing: 6) {
-                Text(record.deviceName)
-                Text("\(record.platform.label) · \(record.state.rawValue) · \(record.publicKeyFingerprint.prefix(4).map { String(format: "%02x", $0) }.joined())")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Button("Remove") { model.removeTrusted(record.deviceId) }
-                    Button("Block") { model.blockTrusted(record.deviceId) }
-                        .disabled(record.state == .blocked)
-                }
-                .buttonStyle(.borderless)
-            }
-            .padding(.vertical, 4)
-        }
-    }
-}
-
-struct DebugLogView: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Verbose", isOn: Binding(
-                get: { model.verboseLogs },
-                set: { model.setVerbose($0) }
-            ))
-            .padding(.horizontal, 12)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        if model.logs.isEmpty {
-                            Text("Events from discovery, pairing, and transfers show up here.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(Array(model.logs.enumerated()), id: \.offset) { index, line in
-                            Text(line)
-                                .font(.system(size: 11, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(index)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-                }
-                .onChange(of: model.logs.count) { _, _ in
-                    if let last = model.logs.indices.last {
-                        proxy.scrollTo(last, anchor: .bottom)
-                    }
-                }
-            }
-        }
     }
 }

@@ -4,22 +4,24 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
-final class SendBridge: ObservableObject {
-    static let shared = SendBridge()
+public final class SendBridge: ObservableObject {
+    public static let shared = SendBridge()
 
-    @Published var paths: [String] = []
-    @Published var status = ""
-    var open: () -> Void = {}
-    var hideMain = false
+    @Published public var paths: [String] = []
+    @Published public var status = ""
+    public var open: () -> Void = {}
+    public var hideMain = false
     /// True only while a send is opening, so a reopen event does not surface the main window.
-    var suppressMain = false
+    public var suppressMain = false
+    public var userHasMainWindow: () -> Bool = { false }
+    public var noteMainWindowRequested: () -> Void = {}
+    public var launchIsQuiet: () -> Bool = { false }
 
-    func offer(_ paths: [String]) {
+    public func offer(_ paths: [String]) {
         let files = paths.filter { !$0.isEmpty }
         guard !files.isEmpty else { return }
         let mainVisible = NSApp.windows.contains { Self.isMainWindow($0) && $0.isVisible }
-        // A window that appeared only because this send launched Nexus is not one the user opened.
-        let keepMain = MainWindow.userRequested && mainVisible
+        let keepMain = SendOfferText.keepMain(userRequested: userHasMainWindow(), mainVisible: mainVisible)
         hideMain = !keepMain
         suppressMain = !keepMain
         self.paths = files
@@ -37,12 +39,12 @@ final class SendBridge: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             MainActor.assumeIsolated {
                 self?.suppressMain = false
-                MainWindow.userRequested = true
+                self?.noteMainWindowRequested()
             }
         }
     }
 
-    func concealMainWindow() {
+    public func concealMainWindow() {
         guard hideMain else { return }
         for window in NSApp.windows where window.identifier?.rawValue == "main" {
             window.orderOut(nil)
@@ -50,17 +52,16 @@ final class SendBridge: ObservableObject {
         NSApp.windows.first { $0.identifier?.rawValue == "send" }?.makeKeyAndOrderFront(nil)
     }
 
-    static func isMainWindow(_ window: NSWindow) -> Bool {
+    public static func isMainWindow(_ window: NSWindow) -> Bool {
         window.identifier?.rawValue == "main" && window.isVisible
     }
-
 }
 
-final class MainWindowHider: NSObject {
-    static let shared = MainWindowHider()
+public final class MainWindowHider: NSObject {
+    public static let shared = MainWindowHider()
     private var started = false
 
-    func start() {
+    public func start() {
         guard !started else { return }
         started = true
         NotificationCenter.default.addObserver(self, selector: #selector(hide), name: NSWindow.didBecomeKeyNotification, object: nil)
@@ -70,7 +71,7 @@ final class MainWindowHider: NSObject {
     @objc private func hide() {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                guard SendBridge.shared.hideMain || MainWindow.quietLaunch else { return }
+                guard SendBridge.shared.hideMain || SendBridge.shared.launchIsQuiet() else { return }
                 for window in NSApp.windows where window.identifier?.rawValue == "main" && window.isVisible {
                     window.orderOut(nil)
                 }
@@ -79,23 +80,27 @@ final class MainWindowHider: NSObject {
     }
 }
 
-func sendPaths(from url: URL) -> [String] {
-    guard url.scheme == "nexus-send" else { return [] }
-    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-    return items.filter { $0.name == "path" }.compactMap(\.value)
-}
-
-struct SendOfferView: View {
-    @ObservedObject var model: AppModel
+public struct SendOfferView: View {
+    var devices: [NearbyDevice]
+    var startupError: String?
+    var prepare: () -> Void
+    var send: (UUID, [URL]) -> Void
     @ObservedObject private var bridge = SendBridge.shared
 
-    private var devices: [NearbyDevice] {
-        model.devices
+    public init(devices: [NearbyDevice], startupError: String?, prepare: @escaping () -> Void, send: @escaping (UUID, [URL]) -> Void) {
+        self.devices = devices
+        self.startupError = startupError
+        self.prepare = prepare
+        self.send = send
+    }
+
+    private var targets: [NearbyDevice] {
+        devices
             .filter(\.canSendFiles)
             .sorted { $0.deviceName.localizedCaseInsensitiveCompare($1.deviceName) == .orderedAscending }
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(alignment: .center, spacing: 24) {
             fileColumn
                 .frame(width: 220)
@@ -103,19 +108,19 @@ struct SendOfferView: View {
                 Text("Devices:")
                     .font(.title3)
                 ZStack {
-                    if devices.isEmpty {
-                        Text(model.startupError ?? "Looking for devices…")
+                    if targets.isEmpty {
+                        Text(startupError ?? "Looking for devices…")
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        List(devices) { device in
+                        List(targets) { device in
                             Button {
                                 choose(device)
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.deviceName)
                                         .foregroundStyle(.primary)
-                                    Text(detail(device))
+                                    Text(SendOfferText.detail(platform: device.platform.label, trusted: device.trust == .trusted))
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                 }
@@ -140,7 +145,7 @@ struct SendOfferView: View {
         .padding(20)
         .frame(width: 680, height: 420)
         .background(SendWindowPlacement())
-        .onAppear { model.start() }
+        .onAppear { prepare() }
     }
 
     private var fileColumn: some View {
@@ -149,7 +154,7 @@ struct SendOfferView: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 96, height: 96)
-            Text(title)
+            Text(SendOfferText.title(paths: bridge.paths))
                 .font(.title3)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
@@ -160,16 +165,6 @@ struct SendOfferView: View {
                 .lineLimit(3)
         }
         .frame(maxHeight: .infinity)
-    }
-
-    private var title: String {
-        if bridge.paths.count == 1 {
-            return URL(fileURLWithPath: bridge.paths[0]).lastPathComponent
-        }
-        if bridge.paths.isEmpty {
-            return ""
-        }
-        return "\(bridge.paths.count) items"
     }
 
     private var subtitle: String {
@@ -186,57 +181,29 @@ struct SendOfferView: View {
         return NSWorkspace.shared.icon(for: .folder)
     }
 
-    private func detail(_ device: NearbyDevice) -> String {
-        let platform = device.platform.label
-        if device.trust == .trusted {
-            return "\(platform) · Trusted"
-        }
-        return platform
-    }
-
     private func choose(_ device: NearbyDevice) {
-        guard model.startupError == nil else {
-            bridge.status = model.startupError ?? "Nexus is still starting."
+        guard startupError == nil else {
+            bridge.status = startupError ?? "Nexus is still starting."
             return
         }
         let urls = bridge.paths.map { URL(fileURLWithPath: $0) }
         guard !urls.isEmpty else { return }
         bridge.status = "Sending to \(device.deviceName)."
-        model.selectedID = device.deviceId
-        model.section = .nearby
-        model.area = .fileTransfer
-        model.send(urls: urls)
+        send(device.deviceId, urls)
         SendWindowPlacement.close()
     }
 
     private func describe(_ path: String) -> String {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return "" }
-        if isDirectory.boolValue {
-            return "Folder"
-        }
+        if isDirectory.boolValue { return "Folder" }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
-        return formatBytes(bytes)
-    }
-
-    private func formatBytes(_ bytes: Int64) -> String {
-        let value = Double(bytes)
-        if bytes < 1_000 {
-            return "\(bytes) B"
-        }
-        if bytes < 1_000_000 {
-            return String(format: "%.1f KB", locale: Locale.current, value / 1_000)
-        }
-        if bytes < 1_000_000_000 {
-            return String(format: "%.1f MB", locale: Locale.current, value / 1_000_000)
-        }
-        return String(format: "%.2f GB", locale: Locale.current, value / 1_000_000_000)
+        return SendOfferText.sizeLabel(bytes)
     }
 }
 
 private struct SendWindowPlacement: NSViewRepresentable {
     func makeNSView(context: Context) -> PlacementView { PlacementView() }
-
     func updateNSView(_ nsView: PlacementView, context: Context) {}
 
     static func close() {
@@ -259,8 +226,8 @@ private final class PlacementView: NSView {
         let width: CGFloat = 680
         let height: CGFloat = 420
         var origin = NSPoint(x: mouse.x - width / 2, y: mouse.y - height + 48)
-        origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - width))
-        origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - height))
+        origin.x = min(Swift.max(origin.x, visible.minX), Swift.max(visible.minX, visible.maxX - width))
+        origin.y = min(Swift.max(origin.y, visible.minY), Swift.max(visible.minY, visible.maxY - height))
         window.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
         window.makeKeyAndOrderFront(nil)
     }

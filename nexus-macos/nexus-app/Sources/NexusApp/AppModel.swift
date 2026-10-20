@@ -1,9 +1,10 @@
 import AppKit
 import Combine
 import CryptoKit
-import LocalAuthentication
 import NexusClipboardSync
 import NexusCore
+import NexusDeviceContext
+import NexusSecureApproval
 import NexusSharedPointer
 import NexusFFI
 import NexusFeatureMenu
@@ -14,13 +15,6 @@ import NexusRemoteCamera
 import ServiceManagement
 import SwiftUI
 
-struct ClipboardHistoryItem: Identifiable {
-    let id: UUID
-    let text: String?
-    let image: Data?
-    let thumbnail: NSImage?
-}
-
 enum AppArea: String, CaseIterable, Identifiable {
     case fileTransfer = "File transfer"
     case remoteDesktop = "Remote desktop"
@@ -29,14 +23,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case remoteCamera = "Remote camera"
     case remoteAudio = "Remote audio"
     case findDevice = "Find device"
-
-    var id: String { rawValue }
-}
-
-enum SidebarSection: String, CaseIterable, Identifiable {
-    case nearby = "Nearby"
-    case trusted = "Trusted"
-    case log = "Log"
+    case device = "Device"
 
     var id: String { rawValue }
 }
@@ -89,6 +76,7 @@ final class AppModel: ObservableObject {
     @Published var audioSelection: UUID?
     @Published var cameraConnection = "Not connected"
     @Published var audioConnection = "Not connected"
+    private var mediaAttempt = 0
     @Published var cameraState = "Off"
     @Published var microphoneState = "Off"
     @Published var microphoneLevel = 0.0
@@ -109,10 +97,13 @@ final class AppModel: ObservableObject {
     private let clipboard = ClipboardBoard()
     private let pointer = SharedPointerEngine()
     private var dataDirectory = URL(fileURLWithPath: "/")
+    private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     private var radio: BluetoothNearby?
     private var selfId = UUID()
     private let findAlarm = FindAlarm()
     @Published var findPlaying = false
+    @Published var deviceDetails: [UUID: DeviceDetails] = [:]
+    private var deviceTimer: Timer?
     private var pollTimer: Timer?
     private var pasteMonitor: Any?
     private var fileNames: [UUID: String] = [:]
@@ -220,6 +211,7 @@ final class AppModel: ObservableObject {
         let dataDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
         self.dataDirectory = dataDirectory
         loadClipboardHistory()
+        deviceDetails = DeviceDetailStore.read(from: deviceDetailFile)
         do {
             let client = try NexusClient(
                 dataDirectory: dataDirectory,
@@ -229,7 +221,7 @@ final class AppModel: ObservableObject {
                 autoAcceptFiles: false,
                 loopbackOnly: false
             )
-            try client.setCapabilities("file-transfer,clipboard")
+            try client.setCapabilities("file-transfer,clipboard,device-context,battery")
             client.deliverOnMain = true
             client.onEvent = { [weak self] event in
                 Task { @MainActor in
@@ -355,6 +347,24 @@ final class AppModel: ObservableObject {
         return trustedPhones.count == 1 ? trustedPhones[0] : nil
     }
 
+    private func beginMediaWait() {
+        mediaAttempt += 1
+        let attempt = mediaAttempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.mediaAttempt == attempt else { return }
+                if self.audioWanted, self.audioConnection == "Connecting" {
+                    self.statusMessage = "The phone did not start the microphone."
+                    self.stopRemoteAudio()
+                }
+                if self.cameraWanted, self.cameraConnection == "Connecting" {
+                    self.statusMessage = "The phone did not start the camera."
+                    self.stopRemoteCamera()
+                }
+            }
+        }
+    }
+
     func startRemoteCamera() {
         guard let phone = cameraTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else { return }
         cameraSelection = phone.deviceId
@@ -366,6 +376,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopRemoteCamera() {
+        mediaAttempt += 1
         cameraWanted = false
         cameraPlayback.reset()
         cameraConnection = "Not connected"
@@ -384,6 +395,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopRemoteAudio() {
+        mediaAttempt += 1
         audioWanted = false
         audioPlayback.reset()
         audioConnection = "Not connected"
@@ -399,14 +411,18 @@ final class AppModel: ObservableObject {
             client.stopMedia()
             return
         }
+        var waiting = false
         if cameraWanted, cameraConnection == "Not connected" {
             cameraConnection = "Connecting"
             cameraState = "Off"
+            waiting = true
         }
         if audioWanted, audioConnection == "Not connected" {
             audioConnection = "Connecting"
             microphoneState = "Off"
+            waiting = true
         }
+        if waiting { beginMediaWait() }
         do {
             try client.openMedia(
                 host: host,
@@ -452,11 +468,15 @@ final class AppModel: ObservableObject {
                 microphoneState = "Off"
                 microphoneLevel = 0
             }
+            if cameraConnection != "Connecting", audioConnection != "Connecting" {
+                mediaAttempt += 1
+            }
         case .video(let timestampUs, let keyframe, let bytes):
             cameraPlayback.decode(bytes: bytes, timestampUs: timestampUs, keyframe: keyframe)
         case .audio(_, let bytes):
             audioPlayback.push(bytes)
         case .stopped:
+            mediaAttempt += 1
             cameraWanted = false
             audioWanted = false
             mediaHost = nil
@@ -476,6 +496,53 @@ final class AppModel: ObservableObject {
         plannedFeature = nil
         self.area = area
         syncClipboardWatch()
+        watchDeviceDetails()
+    }
+
+    var localDevice: DeviceDetails { DeviceFacts.details() }
+
+    var deviceRows: [DeviceDetailRow] {
+        devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }.map { device in
+            DeviceDetailRow(
+                id: device.deviceId,
+                name: device.deviceName,
+                shares: device.capabilities.contains("device-context"),
+                details: deviceDetails[device.deviceId]
+            )
+        }
+    }
+
+    private func watchDeviceDetails() {
+        deviceTimer?.invalidate()
+        deviceTimer = nil
+        guard area == .device else { return }
+        requestDeviceDetails()
+        deviceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.requestDeviceDetails()
+            }
+        }
+    }
+
+    private func requestDeviceDetails() {
+        for device in devices where device.trust == .trusted && device.online && device.deviceId != selfId && device.capabilities.contains("device-context") {
+            try? client?.requestDeviceStatus(from: device.deviceId)
+        }
+    }
+
+    private func requestFreshDeviceDetails() {
+        let now = Date()
+        for device in devices where device.trust == .trusted && device.online && device.deviceId != selfId && device.capabilities.contains("device-context") {
+            let age = deviceDetails[device.deviceId].map { now.timeIntervalSince($0.updated) }
+            if age == nil || (age ?? 0) >= 30 {
+                try? client?.requestDeviceStatus(from: device.deviceId)
+            }
+        }
+    }
+
+    private func replyToDeviceStatus(from id: UUID) {
+        let facts = DeviceFacts.current()
+        try? client?.replyDeviceStatus(to: id, model: facts.model, system: facts.system, percent: facts.percent, state: facts.state)
     }
 
     func selectPlanned(_ feature: PlannedFeature) {
@@ -608,7 +675,7 @@ final class AppModel: ObservableObject {
             return
         }
         var next = clipboardHistory
-        next.insert(ClipboardHistoryItem(id: UUID(), text: nil, image: data, thumbnail: Self.thumbnail(data)), at: 0)
+        next.insert(ClipboardHistoryItem(id: UUID(), text: nil, image: data, thumbnail: ClipboardCopy.thumbnail(data)), at: 0)
         clipboardHistory = Self.trimmed(next)
         clipboardPreview = data
         clipboardText = ""
@@ -635,7 +702,7 @@ final class AppModel: ObservableObject {
             if let name = record.image, name == (name as NSString).lastPathComponent {
                 let file = directory.appendingPathComponent(name)
                 guard let png = try? Data(contentsOf: file), !png.isEmpty else { continue }
-                items.append(ClipboardHistoryItem(id: UUID(), text: nil, image: png, thumbnail: Self.thumbnail(png)))
+                items.append(ClipboardHistoryItem(id: UUID(), text: nil, image: png, thumbnail: ClipboardCopy.thumbnail(png)))
             } else if let text = record.text, !text.isEmpty {
                 items.append(ClipboardHistoryItem(id: UUID(), text: text, image: nil, thumbnail: nil))
             }
@@ -679,17 +746,6 @@ final class AppModel: ObservableObject {
 
     private static func trimmed(_ items: [ClipboardHistoryItem]) -> [ClipboardHistoryItem] {
         items.count > 10 ? Array(items.prefix(10)) : items
-    }
-
-    private static func thumbnail(_ data: Data) -> NSImage? {
-        guard let source = NSImage(data: data), source.size.width > 0, source.size.height > 0 else { return nil }
-        let scale = min(280 / source.size.width, 120 / source.size.height, 1)
-        let target = NSSize(width: max(1, floor(source.size.width * scale)), height: max(1, floor(source.size.height * scale)))
-        let thumb = NSImage(size: target)
-        thumb.lockFocus()
-        source.draw(in: NSRect(origin: .zero, size: target), from: NSRect(origin: .zero, size: source.size), operation: .copy, fraction: 1)
-        thumb.unlockFocus()
-        return thumb
     }
 
     func watchFilePaste(_ on: Bool) {
@@ -871,6 +927,7 @@ final class AppModel: ObservableObject {
         }
         syncClipboardWatch()
         syncPointer()
+        requestFreshDeviceDetails()
     }
 
     var pointerComputers: [NearbyDevice] {
@@ -1032,6 +1089,12 @@ final class AppModel: ObservableObject {
                 rememberClipboardImage(data)
             }
             try? FileManager.default.removeItem(at: url)
+        case .deviceStatusRequested(let id):
+            replyToDeviceStatus(from: id)
+        case .deviceStatus(let id, let model, let system, let state, let percent):
+            let value = percent == UInt64.max ? nil : Int(percent)
+            deviceDetails[id] = DeviceDetails(model: DeviceFacts.present(model), system: system, percent: value, state: state, updated: Date())
+            DeviceDetailStore.write(deviceDetails, to: deviceDetailFile)
         case .other:
             break
         }
@@ -1110,30 +1173,4 @@ private func hexData(_ hex: String) -> Data {
         index = next
     }
     return data
-}
-
-private enum DeviceApproval {
-    static func confirm(reason: String, done: @escaping (_ ok: Bool, _ message: String?) -> Void) {
-        let context = LAContext()
-        var probe: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &probe) else {
-            DispatchQueue.main.async {
-                done(false, "Set a device passcode before pairing a new device.")
-            }
-            return
-        }
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, error in
-            let code = (error as? LAError)?.code
-            let cancelled = code == .userCancel || code == .appCancel || code == .systemCancel
-            DispatchQueue.main.async {
-                if ok {
-                    done(true, nil)
-                } else if cancelled {
-                    done(false, nil)
-                } else {
-                    done(false, "Pairing was not confirmed.")
-                }
-            }
-        }
-    }
 }

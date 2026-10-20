@@ -25,4 +25,8 @@ let rest = playback.count
 check(playback.pull(count: rest + 1) == nil, "an underrun stops playback")
 check(playback.pull(count: 10) == nil, "playback waits for the start threshold again")
 
+let script = MicrophoneDriverCleanup.removalScript
+check(script.contains("NexusMicrophone.driver"), "removal deletes the microphone driver")
+check(script.contains("if [ -d \"$app\" ]"), "removal leaves the driver while the app is still installed")
+
 print("remote audio tests passed")

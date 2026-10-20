@@ -1,12 +1,16 @@
 import AppKit
-import NexusRemoteDesktop
 import SwiftUI
 
-struct RemoteDesktopView: View {
-    @ObservedObject var model: AppModel
+public struct RemoteDesktopView: View {
     @ObservedObject var desktop: DesktopController
+    var identity: () -> (id: UUID, name: String)?
 
-    var body: some View {
+    public init(desktop: DesktopController, identity: @escaping () -> (id: UUID, name: String)?) {
+        self.desktop = desktop
+        self.identity = identity
+    }
+
+    public var body: some View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 300)
@@ -19,7 +23,7 @@ struct RemoteDesktopView: View {
             desktop.onHostStopped = { DesktopWindow.presentHostStopped() }
             desktop.onViewerDismissed = { DesktopWindow.closeQuietly() }
             desktop.onConnected = { DesktopWindow.show(controller: desktop) }
-            desktop.browse(selfID: model.localIdentity()?.id)
+            desktop.browse(selfID: identity()?.id)
         }
         .sheet(item: $desktop.incoming, onDismiss: { desktop.incomingDismissed() }) { request in
             VStack(alignment: .leading, spacing: 16) {
@@ -95,7 +99,7 @@ struct RemoteDesktopView: View {
                 Button("Stop sharing") { desktop.stopSharing() }
             } else {
                 Button("Share screen") {
-                    guard let identity = model.localIdentity() else { return }
+                    guard let identity = identity() else { return }
                     desktop.share(id: identity.id, name: identity.name)
                 }
             }
@@ -131,17 +135,18 @@ struct RemoteDesktopView: View {
     }
 }
 
-final class DesktopWindow: NSObject, NSWindowDelegate {
-    static let shared = DesktopWindow()
+public final class DesktopWindow: NSObject, NSWindowDelegate {
+    public static let shared = DesktopWindow()
+    public static var showMain: () -> Void = {}
     private var window: NSWindow?
     private weak var controller: DesktopController?
 
-    static var screenWindowID: UInt32? {
+    public static var screenWindowID: UInt32? {
         guard let number = shared.window?.windowNumber, number > 0 else { return nil }
         return UInt32(number)
     }
 
-    static func show(controller: DesktopController, title: String = "Remote desktop") {
+    public static func show(controller: DesktopController, title: String = "Remote desktop") {
         shared.open(controller, title: title)
     }
 
@@ -169,7 +174,7 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
         self.window = window
     }
 
-    static func closeQuietly() {
+    public static func closeQuietly() {
         DispatchQueue.main.async {
             let window = shared.window
             shared.window = nil
@@ -178,14 +183,14 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    static func presentHostStopped() {
+    public static func presentHostStopped() {
         DispatchQueue.main.async {
             let window = shared.window
             shared.window = nil
             window?.delegate = nil
             window?.close()
             MainActor.assumeIsolated {
-                MainWindow.show()
+                showMain()
             }
             let alert = NSAlert()
             alert.messageText = "The other computer stopped sharing."
@@ -198,7 +203,7 @@ final class DesktopWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    func windowWillClose(_ notification: Notification) {
+    public func windowWillClose(_ notification: Notification) {
         controller?.closeView()
         window = nil
     }

@@ -26,6 +26,19 @@ public enum PasteboardAccess {
         UIPasteboard.general.image = image
     }
 
+    public static func explanation(enabled: Bool, peerNames: [String]) -> String {
+        if !enabled {
+            return "Clipboard sync is off. Copies stay on this iPhone."
+        }
+        if peerNames.isEmpty {
+            return "Pair a computer in File transfer. Paste then sends the current text or photo."
+        }
+        if peerNames.count == 1, let name = peerNames.first {
+            return "Paste sends the current text or photo to \(name). Nexus does not watch the clipboard while this app is in the background."
+        }
+        return "Paste sends the current text or photo to every trusted computer. Nexus does not watch the clipboard while this app is in the background."
+    }
+
     public static func thumbnail(_ data: Data) -> UIImage? {
         guard let source = UIImage(data: data), source.size.width > 0, source.size.height > 0 else { return nil }
         let scale = min(280 / source.size.width, 120 / source.size.height, 1)

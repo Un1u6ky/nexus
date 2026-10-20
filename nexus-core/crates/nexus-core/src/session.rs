@@ -10,7 +10,7 @@ use base64::Engine;
 use nexus_protocol::{
     canonical_hello, canonical_pair_request, canonical_pair_response, decode_message, encode_message, fingerprint,
     random_bytes, sign_p256, verify_p256, CapabilitiesBody, ErrorBody, FileChunk, FileMetadataBody,
-    ClipboardImageChunk, ClipboardTextBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MediaAssembler,
+    ClipboardImageChunk, ClipboardTextBody, DeviceStatusBody, DeviceStatusRequestBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MediaAssembler,
     MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody, PairRequestBody, PairResponseBody, PingBody,
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
@@ -164,6 +164,16 @@ pub enum Command {
         ack: oneshot::Sender<Result<(), NexusError>>,
     },
     Ping {
+        ack: oneshot::Sender<Result<(), NexusError>>,
+    },
+    RequestDeviceStatus {
+        ack: oneshot::Sender<Result<(), NexusError>>,
+    },
+    ReplyDeviceStatus {
+        model: String,
+        system: String,
+        battery_percent: Option<u8>,
+        battery_state: String,
         ack: oneshot::Sender<Result<(), NexusError>>,
     },
     Close,
@@ -530,7 +540,7 @@ impl Lane {
         let index = self.waiting.iter().position(|command| match command {
             Command::SendClipboardImage { .. } => self.image.is_none(),
             Command::SendFile { .. } => self.file.is_none(),
-            Command::SendClipboard { .. } | Command::Ping { .. } | Command::Close => true,
+            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::Close => true,
         })?;
         self.waiting.remove(index)
     }
@@ -561,7 +571,7 @@ fn fail_command(command: Command, err: NexusError) {
         Command::SendClipboardImage { ack, .. } => {
             let _ = ack.send(Err(err));
         }
-        Command::Ping { ack } => {
+        Command::Ping { ack } | Command::RequestDeviceStatus { ack } | Command::ReplyDeviceStatus { ack, .. } => {
             let _ = ack.send(Err(err));
         }
         Command::Close => {}
@@ -724,6 +734,27 @@ async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer
         }
         Command::Ping { ack } => {
             let result = ping(link).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
+        Command::RequestDeviceStatus { ack } => {
+            let result = send_msg(link, ProtocolMessage::DeviceStatusRequest(DeviceStatusRequestBody {})).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
+        Command::ReplyDeviceStatus { model, system, battery_percent, battery_state, ack } => {
+            let result = send_msg(
+                link,
+                ProtocolMessage::DeviceStatus(DeviceStatusBody {
+                    model,
+                    system,
+                    battery_percent,
+                    battery_state,
+                }),
+            )
+            .await;
             let broken = result.as_ref().err().is_some_and(link_closed);
             let _ = ack.send(result);
             broken
@@ -1289,6 +1320,40 @@ fn verify_pair_response(public_key: &PublicKeyBytes, body: &PairResponseBody, no
     verify_p256(public_key, &message, &signature).map_err(|e| NexusError::Protocol(e.to_string()))
 }
 
+fn device_status_allowed(shared: &Shared, peer: &VerifiedPeer) -> bool {
+    if !peer.info.capabilities.iter().any(|item| item == "device-context") {
+        return false;
+    }
+    shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted
+}
+
+pub(crate) fn accepted_status(body: DeviceStatusBody) -> Option<DeviceStatusBody> {
+    let model = body.model.trim();
+    let system = body.system.trim();
+    if model.is_empty() || system.is_empty() || model.len() > 128 || system.len() > 128 {
+        return None;
+    }
+    let battery_state = match body.battery_state.as_str() {
+        "charging" | "full" | "unplugged" | "none" => body.battery_state,
+        _ => return None,
+    };
+    let battery_percent = if battery_state == "none" {
+        None
+    } else {
+        let percent = body.battery_percent?;
+        if percent > 100 {
+            return None;
+        }
+        Some(percent)
+    };
+    Some(DeviceStatusBody {
+        model: model.to_string(),
+        system: system.to_string(),
+        battery_percent,
+        battery_state,
+    })
+}
+
 async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
     match message {
         ProtocolMessage::Ping(body) => send_msg(link, ProtocolMessage::Pong(body)).await,
@@ -1315,12 +1380,39 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
             }
             Ok(())
         }
+        ProtocolMessage::DeviceStatusRequest(_) => {
+            if device_status_allowed(shared, peer) {
+                (shared.emit)(NexusEvent::DeviceStatusRequested { device_id: peer.info.device_id });
+            }
+            Ok(())
+        }
+        ProtocolMessage::DeviceStatus(body) => {
+            if device_status_allowed(shared, peer) {
+                if let Some(status) = accepted_status(body) {
+                    (shared.emit)(NexusEvent::DeviceStatus {
+                        device_id: peer.info.device_id,
+                        model: status.model,
+                        system: status.system,
+                        battery_state: status.battery_state,
+                        battery_percent: status.battery_percent,
+                    });
+                }
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
 
 async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
-    if matches!(message, ProtocolMessage::Ping(_) | ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_)) {
+    if matches!(
+        message,
+        ProtocolMessage::Ping(_)
+            | ProtocolMessage::ClipboardText(_)
+            | ProtocolMessage::ClipboardImage(_)
+            | ProtocolMessage::DeviceStatusRequest(_)
+            | ProtocolMessage::DeviceStatus(_)
+    ) {
         return handle_side(link, shared, peer, message).await;
     }
     match message {
@@ -1562,7 +1654,7 @@ async fn drain_transfer_side(link: &mut TlsLink, shared: &Shared, peer: &Verifie
                 (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
                 return Ok(true);
             }
-            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_))) => {
+            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_))) => {
                 handle_side(link, shared, peer, message).await?;
             }
             Some(_) => return Err(NexusError::Protocol("unexpected transfer frame".into())),
@@ -1575,7 +1667,7 @@ async fn recv_skipping_side(link: &mut TlsLink, shared: &Shared, peer: &Verified
     loop {
         let message = recv(link).await?;
         match message {
-            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_)) => {
+            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_)) => {
                 handle_side(link, shared, peer, side).await?;
             }
             other => return Ok(other),
@@ -1830,7 +1922,7 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
                     (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
                     return Err(NexusError::Cancelled);
                 }
-                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_)) => {
+                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_)) => {
                     handle_side(link, shared, peer, side).await?;
                 }
                 _ => return Err(NexusError::Protocol("unexpected transfer frame".into())),

@@ -76,4 +76,14 @@ pub enum NexusEvent {
         device_id: Uuid,
         path: String,
     },
+    DeviceStatusRequested {
+        device_id: Uuid,
+    },
+    DeviceStatus {
+        device_id: Uuid,
+        model: String,
+        system: String,
+        battery_state: String,
+        battery_percent: Option<u8>,
+    },
 }

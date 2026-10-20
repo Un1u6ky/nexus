@@ -67,6 +67,8 @@ public enum NexusEventModel: Sendable, Equatable {
     case error(String)
     case clipboard(UUID, String)
     case clipboardImage(UUID, String)
+    case deviceStatusRequested(UUID)
+    case deviceStatus(UUID, String, String, String, UInt64)
     case other
 }
 
@@ -303,6 +305,23 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
+    public func requestDeviceStatus(from peer: UUID) throws {
+        var id = NexusUuid(bytes: peer.uuid)
+        try check(nexus_request_device_status(core, &id))
+    }
+
+    public func replyDeviceStatus(to peer: UUID, model: String, system: String, percent: Int?, state: String) throws {
+        var id = NexusUuid(bytes: peer.uuid)
+        let percent = Int32(percent ?? -1)
+        try model.withCString { model in
+            try system.withCString { system in
+                try state.withCString { state in
+                    try check(nexus_reply_device_status(core, &id, model, system, percent, state))
+                }
+            }
+        }
+    }
+
     public func sendClipboardImage(_ data: Data, to peer: UUID) throws {
         var id = NexusUuid(bytes: peer.uuid)
         try data.withUnsafeBytes { raw in
@@ -513,6 +532,10 @@ public final class NexusClient: @unchecked Sendable {
             return .clipboard(device, message)
         case NEXUS_EVENT_CLIPBOARD_IMAGE:
             return .clipboardImage(device, message)
+        case NEXUS_EVENT_DEVICE_STATUS_REQUEST:
+            return .deviceStatusRequested(device)
+        case NEXUS_EVENT_DEVICE_STATUS:
+            return .deviceStatus(device, name, platform, message, event.bytes_done)
         case NEXUS_EVENT_ERROR:
             return .error(sanitized(message, fallback: "Something went wrong."))
         default:

@@ -12,7 +12,8 @@ pub use error::ProtocolError;
 pub use find::{open_find, seal_find, FindPacket, FIND_PACKET_LEN, FIND_PLAY, FIND_STOP};
 pub use frame::{decode_frame, encode_frame, try_decode, Frame, FrameReader, HEADER_LEN, MAGIC, MAX_CHUNK_DATA, MAX_CONTROL, VERSION};
 pub use message::{
-    decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, ErrorBody, FileChunk, FileMetadataBody,
+    decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, DeviceStatusBody,
+    DeviceStatusRequestBody, ErrorBody, FileChunk, FileMetadataBody,
     FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MEDIA_KEYFRAME, MediaAssembler, MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody,
     PairRequestBody, PairResponseBody, PingBody, ProtocolMessage, TrustRevokeBody,
 };

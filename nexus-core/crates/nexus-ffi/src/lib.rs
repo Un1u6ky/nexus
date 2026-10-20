@@ -36,6 +36,8 @@ pub const NEXUS_EVENT_PAIRING_COMPLETED: i32 = 11;
 pub const NEXUS_EVENT_TRANSFER_CANCELLED: i32 = 12;
 pub const NEXUS_EVENT_CLIPBOARD: i32 = 13;
 pub const NEXUS_EVENT_CLIPBOARD_IMAGE: i32 = 14;
+pub const NEXUS_EVENT_DEVICE_STATUS_REQUEST: i32 = 15;
+pub const NEXUS_EVENT_DEVICE_STATUS: i32 = 16;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -223,6 +225,8 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::TransferCancelled { .. } => NEXUS_EVENT_TRANSFER_CANCELLED,
         NexusEvent::ClipboardReceived { .. } => NEXUS_EVENT_CLIPBOARD,
         NexusEvent::ClipboardImageReceived { .. } => NEXUS_EVENT_CLIPBOARD_IMAGE,
+        NexusEvent::DeviceStatusRequested { .. } => NEXUS_EVENT_DEVICE_STATUS_REQUEST,
+        NexusEvent::DeviceStatus { .. } => NEXUS_EVENT_DEVICE_STATUS,
         _ => NEXUS_EVENT_OTHER,
     }
 }
@@ -262,6 +266,13 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         }
         NexusEvent::ClipboardImageReceived { device_id, path } => {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), path.clone(), 0, 0, 0, -1)
+        }
+        NexusEvent::DeviceStatusRequested { device_id } => {
+            (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::DeviceStatus { device_id, model, system, battery_state, battery_percent } => {
+            let percent = battery_percent.map(u64::from).unwrap_or(u64::MAX);
+            (*device_id, Uuid::nil(), model.clone(), system.clone(), String::new(), String::new(), battery_state.clone(), percent, 0, 0, -1)
         }
         _ => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1),
     };
@@ -640,6 +651,48 @@ pub unsafe extern "C" fn nexus_send_clipboard(core: *mut NexusCore, peer: *const
         Err(err) => return fail(err),
     };
     match (*core).node.send_clipboard(uuid_from(&*peer), &text) {
+        Ok(()) => ok(),
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_request_device_status(core: *mut NexusCore, peer: *const NexusUuid) -> NexusResult {
+    if core.is_null() || peer.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    match (*core).node.request_device_status(uuid_from(&*peer)) {
+        Ok(()) => ok(),
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_reply_device_status(
+    core: *mut NexusCore,
+    peer: *const NexusUuid,
+    model: *const c_char,
+    system: *const c_char,
+    percent: c_int,
+    state: *const c_char,
+) -> NexusResult {
+    if core.is_null() || peer.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let model = match c_str(model) {
+        Ok(model) => model,
+        Err(err) => return fail(err),
+    };
+    let system = match c_str(system) {
+        Ok(system) => system,
+        Err(err) => return fail(err),
+    };
+    let state = match c_str(state) {
+        Ok(state) => state,
+        Err(err) => return fail(err),
+    };
+    let battery_percent = if percent < 0 { None } else { u8::try_from(percent).ok() };
+    match (*core).node.reply_device_status(uuid_from(&*peer), &model, &system, battery_percent, &state) {
         Ok(()) => ok(),
         Err(err) => fail(err),
     }

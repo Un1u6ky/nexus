@@ -18,6 +18,8 @@ pub mod ty {
     pub const PONG: u16 = 0x0007;
     pub const ERROR: u16 = 0x0008;
     pub const TRUST_REVOKE: u16 = 0x0009;
+    pub const DEVICE_STATUS_REQUEST: u16 = 0x000A;
+    pub const DEVICE_STATUS: u16 = 0x000B;
     pub const FILE_TRANSFER_REQUEST: u16 = 0x0101;
     pub const FILE_TRANSFER_ACCEPT: u16 = 0x0102;
     pub const FILE_TRANSFER_REJECT: u16 = 0x0103;

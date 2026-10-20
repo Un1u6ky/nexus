@@ -1,20 +1,49 @@
 import AppKit
-import NexusCore
 import SwiftUI
 
-struct ClipboardSyncView: View {
-    @ObservedObject var model: AppModel
+public struct ClipboardPeer: Identifiable, Equatable {
+    public var id: UUID
+    public var name: String
 
-    private var peers: [NearbyDevice] {
-        model.devices.filter { $0.trust == .trusted }
+    public init(id: UUID, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+public struct ClipboardSyncView: View {
+    var peers: [ClipboardPeer]
+    @Binding var enabled: Bool
+    var history: [ClipboardHistoryItem]
+    var status: String?
+    var refresh: () -> Void
+    var copy: (UUID) -> Void
+    var appear: () -> Void
+
+    public init(
+        peers: [ClipboardPeer],
+        enabled: Binding<Bool>,
+        history: [ClipboardHistoryItem],
+        status: String?,
+        refresh: @escaping () -> Void,
+        copy: @escaping (UUID) -> Void,
+        appear: @escaping () -> Void
+    ) {
+        self.peers = peers
+        _enabled = enabled
+        self.history = history
+        self.status = status
+        self.refresh = refresh
+        self.copy = copy
+        self.appear = appear
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack {
                     Spacer()
-                    Button("Refresh") { model.refresh() }
+                    Button("Refresh", action: refresh)
                         .controlSize(.small)
                 }
                 .padding(.horizontal, 12)
@@ -28,7 +57,7 @@ struct ClipboardSyncView: View {
                         )
                     } else {
                         ForEach(peers) { device in
-                            Text(device.deviceName)
+                            Text(device.name)
                         }
                     }
                 }
@@ -38,30 +67,19 @@ struct ClipboardSyncView: View {
             .background(Color(nsColor: .windowBackgroundColor))
             Divider()
             VStack(alignment: .leading, spacing: 16) {
-                Toggle("Sync clipboard", isOn: $model.clipboardEnabled)
+                Toggle("Sync clipboard", isOn: $enabled)
                     .toggleStyle(.switch)
-                if !model.clipboardEnabled {
-                    Text("Clipboard sync is off. Copies stay on this Mac.")
-                        .foregroundStyle(.secondary)
-                } else if peers.isEmpty {
-                    Text("Pair a computer in File transfer. A copy on this Mac then goes to its clipboard.")
-                        .foregroundStyle(.secondary)
-                } else if peers.count == 1, let peer = peers.first {
-                    Text("Copy text or a photo with Command+C. Paste on \(peer.deviceName) with its usual Paste. Recent copies stay here.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here.")
-                        .foregroundStyle(.secondary)
-                }
-                if model.clipboardHistory.isEmpty {
-                    if model.clipboardEnabled, !peers.isEmpty {
+                Text(ClipboardCopy.explanation(enabled: enabled, peerNames: peers.map(\.name)))
+                    .foregroundStyle(.secondary)
+                if history.isEmpty {
+                    if enabled, !peers.isEmpty {
                         Text("Nothing copied yet.")
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                 } else {
                     List {
-                        ForEach(model.clipboardHistory) { item in
+                        ForEach(history) { item in
                             HStack(alignment: .center, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     if let thumbnail = item.thumbnail {
@@ -74,7 +92,7 @@ struct ClipboardSyncView: View {
                                         .lineLimit(4)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                Button("Copy") { model.copyClipboardItem(item.id) }
+                                Button("Copy") { copy(item.id) }
                             }
                             .padding(.vertical, 4)
                         }
@@ -82,7 +100,7 @@ struct ClipboardSyncView: View {
                     .scrollContentBackground(.hidden)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                if let status = model.statusMessage, !status.isEmpty {
+                if let status, !status.isEmpty {
                     Text(status)
                         .foregroundStyle(.red)
                 }
@@ -90,6 +108,6 @@ struct ClipboardSyncView: View {
             .padding(28)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .onAppear { model.syncClipboardWatch() }
+        .onAppear(perform: appear)
     }
 }

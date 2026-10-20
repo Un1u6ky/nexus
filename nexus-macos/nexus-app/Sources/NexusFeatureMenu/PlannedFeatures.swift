@@ -1,10 +1,8 @@
 import NexusActivityHandoff
-import NexusBattery
 import NexusCalendar
 import NexusCalls
 import NexusContacts
 import NexusCore
-import NexusDeviceContext
 import NexusDeviceControl
 import NexusMediaControl
 import NexusMediaStreaming
@@ -22,10 +20,8 @@ public extension PlannedFeature {
         .notifications,
         .calls,
         .messages,
-        .deviceContext,
         .deviceControl,
         .presence,
-        .battery,
         .photoLibrary,
         .contacts,
         .calendar,

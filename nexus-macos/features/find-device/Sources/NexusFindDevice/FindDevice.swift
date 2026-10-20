@@ -107,8 +107,8 @@ public final class FindAlarm {
     }
 }
 
-enum FindTone {
-    static let samples: [Float] = {
+public enum FindTone {
+    public static let samples: [Float] = {
         let rate = 48_000
         let count = rate * 20
         var out = [Float](repeating: 0, count: count)

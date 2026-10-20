@@ -31,6 +31,10 @@ let package = Package(
         .executable(name: "nexus-pointer-tests", targets: ["nexus-pointer-tests"]),
         .executable(name: "nexus-camera-tests", targets: ["nexus-camera-tests"]),
         .executable(name: "nexus-audio-tests", targets: ["nexus-audio-tests"]),
+        .executable(name: "nexus-battery-tests", targets: ["nexus-battery-tests"]),
+        .executable(name: "nexus-device-context-tests", targets: ["nexus-device-context-tests"]),
+        .executable(name: "nexus-approval-tests", targets: ["nexus-approval-tests"]),
+        .executable(name: "nexus-find-tests", targets: ["nexus-find-tests"]),
     ],
     targets: [
         .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
@@ -48,8 +52,14 @@ let package = Package(
         ),
         .target(
             name: "NexusFileTransfer",
+            dependencies: ["NexusCore"],
             path: "features/file-transfer/Sources/NexusFileTransfer",
-            swiftSettings: settings
+            swiftSettings: settings,
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreAudio"),
+            ]
         ),
         .target(
             name: "NexusClipboardSync",
@@ -83,11 +93,26 @@ let package = Package(
         .target(name: "NexusNotifications", dependencies: ["NexusCore"], path: "features/notifications/Sources/NexusNotifications", swiftSettings: settings),
         .target(name: "NexusCalls", dependencies: ["NexusCore"], path: "features/calls/Sources/NexusCalls", swiftSettings: settings),
         .target(name: "NexusMessages", dependencies: ["NexusCore"], path: "features/messages/Sources/NexusMessages", swiftSettings: settings),
-        .target(name: "NexusDeviceContext", dependencies: ["NexusCore"], path: "features/device-context/Sources/NexusDeviceContext", swiftSettings: settings),
-        .target(name: "NexusSecureApproval", dependencies: ["NexusCore"], path: "features/secure-approval/Sources/NexusSecureApproval", swiftSettings: settings),
+        .target(
+            name: "NexusDeviceContext",
+            dependencies: ["NexusBattery"],
+            path: "features/device-context/Sources/NexusDeviceContext",
+            swiftSettings: settings
+        ),
+        .target(
+            name: "NexusSecureApproval",
+            path: "features/secure-approval/Sources/NexusSecureApproval",
+            swiftSettings: settings,
+            linkerSettings: [.linkedFramework("LocalAuthentication")]
+        ),
         .target(name: "NexusDeviceControl", dependencies: ["NexusCore"], path: "features/device-control/Sources/NexusDeviceControl", swiftSettings: settings),
         .target(name: "NexusPresence", dependencies: ["NexusCore"], path: "features/presence/Sources/NexusPresence", swiftSettings: settings),
-        .target(name: "NexusBattery", dependencies: ["NexusCore"], path: "features/battery/Sources/NexusBattery", swiftSettings: settings),
+        .target(
+            name: "NexusBattery",
+            path: "features/battery/Sources/NexusBattery",
+            swiftSettings: settings,
+            linkerSettings: [.linkedFramework("IOKit")]
+        ),
         .target(name: "NexusPhotoLibrary", dependencies: ["NexusCore"], path: "features/photo-library/Sources/NexusPhotoLibrary", swiftSettings: settings),
         .target(name: "NexusContacts", dependencies: ["NexusCore"], path: "features/contacts/Sources/NexusContacts", swiftSettings: settings),
         .target(name: "NexusCalendar", dependencies: ["NexusCore"], path: "features/calendar/Sources/NexusCalendar", swiftSettings: settings),
@@ -124,11 +149,8 @@ let package = Package(
                 "NexusNotifications",
                 "NexusCalls",
                 "NexusMessages",
-                "NexusDeviceContext",
-                "NexusSecureApproval",
                 "NexusDeviceControl",
                 "NexusPresence",
-                "NexusBattery",
                 "NexusPhotoLibrary",
                 "NexusContacts",
                 "NexusCalendar",
@@ -155,12 +177,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [
                 .linkedFramework("CoreBluetooth"),
-                .linkedFramework("LocalAuthentication"),
             ]
         ),
         .executableTarget(
@@ -191,7 +212,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "nexus-file-tests",
-            dependencies: ["NexusFileTransfer"],
+            dependencies: ["NexusFileTransfer", "NexusCore"],
             path: "features/file-transfer/Tests/FileTransferTests",
             swiftSettings: settings
         ),
@@ -217,6 +238,31 @@ let package = Package(
             name: "nexus-feature-tests",
             dependencies: ["NexusFeatureMenu"],
             path: "nexus-app/Tests/FeatureListTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-battery-tests",
+            dependencies: ["NexusBattery"],
+            path: "features/battery/Tests/BatteryTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-device-context-tests",
+            dependencies: ["NexusDeviceContext"],
+            path: "features/device-context/Tests/DeviceContextTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-approval-tests",
+            dependencies: ["NexusSecureApproval"],
+            path: "features/secure-approval/Tests/ApprovalTests",
+            swiftSettings: settings,
+            linkerSettings: [.linkedFramework("LocalAuthentication")]
+        ),
+        .executableTarget(
+            name: "nexus-find-tests",
+            dependencies: ["NexusFindDevice"],
+            path: "features/find-device/Tests/FindDeviceTests",
             swiftSettings: settings
         ),
     ]

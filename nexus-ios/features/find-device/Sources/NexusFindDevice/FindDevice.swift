@@ -1,5 +1,49 @@
 import AVFoundation
 import Foundation
+import SwiftUI
+
+struct FindPeer: Identifiable, Equatable {
+    var id: UUID
+    var name: String
+}
+
+struct FindDeviceScreen: View {
+    var peers: [FindPeer]
+    var playingHere: Bool
+    var play: (UUID) -> Void
+    var stopRemote: (UUID) -> Void
+    var stopHere: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Play a sound on a trusted device that is nearby. This iPhone does not search for itself.")
+                .foregroundStyle(.secondary)
+            if playingHere {
+                HStack {
+                    Text("This iPhone is playing a sound.")
+                    Spacer()
+                    Button("Stop", action: stopHere)
+                }
+            }
+            if peers.isEmpty {
+                Text("No trusted device is nearby.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(peers) { peer in
+                    HStack {
+                        Text(peer.name)
+                        Spacer()
+                        Button("Play sound") { play(peer.id) }
+                        Button("Stop") { stopRemote(peer.id) }
+                    }
+                }
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24)
+    }
+}
 
 final class FindAlarm {
     private let engine = AVAudioEngine()

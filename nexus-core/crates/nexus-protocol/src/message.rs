@@ -38,6 +38,19 @@ pub struct DeviceInfoBody {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeviceStatusRequestBody {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStatusBody {
+    pub model: String,
+    pub system: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<u8>,
+    pub battery_state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilitiesBody {
     pub device_id: Uuid,
@@ -341,6 +354,8 @@ pub enum ProtocolMessage {
     Pong(PingBody),
     Error(ErrorBody),
     TrustRevoke(TrustRevokeBody),
+    DeviceStatusRequest(DeviceStatusRequestBody),
+    DeviceStatus(DeviceStatusBody),
     FileTransferRequest(FileTransferRequestBody),
     FileTransferAccept(FileTransferCompleteBody),
     FileTransferReject(ErrorBody),
@@ -369,6 +384,8 @@ impl ProtocolMessage {
             Self::Pong(_) => ty::PONG,
             Self::Error(_) => ty::ERROR,
             Self::TrustRevoke(_) => ty::TRUST_REVOKE,
+            Self::DeviceStatusRequest(_) => ty::DEVICE_STATUS_REQUEST,
+            Self::DeviceStatus(_) => ty::DEVICE_STATUS,
             Self::FileTransferRequest(_) => ty::FILE_TRANSFER_REQUEST,
             Self::FileTransferAccept(_) => ty::FILE_TRANSFER_ACCEPT,
             Self::FileTransferReject(_) => ty::FILE_TRANSFER_REJECT,
@@ -397,6 +414,8 @@ pub fn encode_message(message: &ProtocolMessage) -> Result<Vec<u8>, ProtocolErro
         ProtocolMessage::Ping(b) | ProtocolMessage::Pong(b) => json(b)?,
         ProtocolMessage::Error(b) | ProtocolMessage::FileTransferReject(b) => json(b)?,
         ProtocolMessage::TrustRevoke(b) => json(b)?,
+        ProtocolMessage::DeviceStatusRequest(b) => json(b)?,
+        ProtocolMessage::DeviceStatus(b) => json(b)?,
         ProtocolMessage::FileTransferRequest(b) => json(b)?,
         ProtocolMessage::FileMetadata(b) => json(b)?,
         ProtocolMessage::FileChunk(b) => b.encode()?,
@@ -430,6 +449,8 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
         ty::PONG => ProtocolMessage::Pong(from_json(p)?),
         ty::ERROR => ProtocolMessage::Error(from_json(p)?),
         ty::TRUST_REVOKE => ProtocolMessage::TrustRevoke(from_json(p)?),
+        ty::DEVICE_STATUS_REQUEST => ProtocolMessage::DeviceStatusRequest(from_json(p)?),
+        ty::DEVICE_STATUS => ProtocolMessage::DeviceStatus(from_json(p)?),
         ty::FILE_TRANSFER_REQUEST => ProtocolMessage::FileTransferRequest(from_json(p)?),
         ty::FILE_TRANSFER_ACCEPT => ProtocolMessage::FileTransferAccept(from_json(p)?),
         ty::FILE_TRANSFER_REJECT => ProtocolMessage::FileTransferReject(from_json(p)?),
@@ -534,5 +555,23 @@ mod tests {
             payload: b"not-json".to_vec(),
         };
         assert_eq!(decode_message(&frame), Err(ProtocolError::Malformed));
+    }
+
+    #[test]
+    fn device_status_round_trip() {
+        let request = ProtocolMessage::DeviceStatusRequest(DeviceStatusRequestBody {});
+        let request_bytes = encode_message(&request).unwrap();
+        let mut reader = frame::FrameReader::default();
+        reader.push(&request_bytes);
+        assert_eq!(decode_message(&reader.next_frame().unwrap().unwrap()).unwrap(), request);
+        let status = ProtocolMessage::DeviceStatus(DeviceStatusBody {
+            model: "Mac14,6".into(),
+            system: "macOS 15.0.0".into(),
+            battery_percent: Some(87),
+            battery_state: "charging".into(),
+        });
+        let bytes = encode_message(&status).unwrap();
+        reader.push(&bytes);
+        assert_eq!(decode_message(&reader.next_frame().unwrap().unwrap()).unwrap(), status);
     }
 }

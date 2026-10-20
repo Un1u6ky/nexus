@@ -151,6 +151,7 @@ public final class ClipboardBoard {
         let count = surface.changeCount
         guard count != changeCount else { return }
         changeCount = count
+        guard watch.watching else { return }
         if let image = surface.readImage(), !image.isEmpty {
             onLocalCopy?(.image(image))
             return
@@ -158,5 +159,45 @@ public final class ClipboardBoard {
         if let text = watch.observe(surface.readText()) {
             onLocalCopy?(.text(text))
         }
+    }
+}
+
+public struct ClipboardHistoryItem: Identifiable {
+    public let id: UUID
+    public let text: String?
+    public let image: Data?
+    public let thumbnail: NSImage?
+
+    public init(id: UUID, text: String?, image: Data?, thumbnail: NSImage?) {
+        self.id = id
+        self.text = text
+        self.image = image
+        self.thumbnail = thumbnail
+    }
+}
+
+public enum ClipboardCopy {
+    public static func explanation(enabled: Bool, peerNames: [String]) -> String {
+        if !enabled {
+            return "Clipboard sync is off. Copies stay on this Mac."
+        }
+        if peerNames.isEmpty {
+            return "Pair a computer in File transfer. A copy on this Mac then goes to its clipboard."
+        }
+        if peerNames.count == 1, let name = peerNames.first {
+            return "Copy text or a photo with Command+C. Paste on \(name) with its usual Paste. Recent copies stay here."
+        }
+        return "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here."
+    }
+
+    public static func thumbnail(_ data: Data) -> NSImage? {
+        guard let source = NSImage(data: data), source.size.width > 0, source.size.height > 0 else { return nil }
+        let scale = min(280 / source.size.width, 120 / source.size.height, 1)
+        let target = NSSize(width: max(1, floor(source.size.width * scale)), height: max(1, floor(source.size.height * scale)))
+        let thumb = NSImage(size: target)
+        thumb.lockFocus()
+        source.draw(in: NSRect(origin: .zero, size: target), from: NSRect(origin: .zero, size: source.size), operation: .copy, fraction: 1)
+        thumb.unlockFocus()
+        return thumb
     }
 }

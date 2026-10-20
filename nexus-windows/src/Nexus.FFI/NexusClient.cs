@@ -407,6 +407,7 @@ public sealed class NexusClient : IDisposable
             12 => new NexusEvent.Cancelled(transfer),
             13 => new NexusEvent.Clipboard(device, message),
             14 => new NexusEvent.ClipboardImage(device, message),
+            15 or 16 => new NexusEvent.Other(),
             _ => new NexusEvent.Other(),
         };
         try

@@ -24,6 +24,7 @@ pub enum Capability {
     SecureApproval,
     Presence,
     RemoteAudio,
+    Battery,
 }
 
 impl Capability {
@@ -52,6 +53,7 @@ impl Capability {
             Self::SecureApproval => "secure-approval",
             Self::Presence => "presence",
             Self::RemoteAudio => "remote-audio",
+            Self::Battery => "battery",
         }
     }
 }
@@ -77,6 +79,7 @@ pub fn parse_capability(name: &str) -> Option<Capability> {
         "secure-approval" => Capability::SecureApproval,
         "presence" => Capability::Presence,
         "remote-audio" => Capability::RemoteAudio,
+        "battery" => Capability::Battery,
         _ => return None,
     })
 }

@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import NexusFileTransfer
 import NexusRemoteAudio
 import NexusRemoteDesktop
 import SwiftUI
@@ -20,7 +21,17 @@ struct NexusMain: App {
         .defaultSize(width: 920, height: 600)
 
         Window("Nexus", id: "send") {
-            SendOfferView(model: model)
+            SendOfferView(
+                devices: model.devices,
+                startupError: model.startupError,
+                prepare: model.start,
+                send: { id, urls in
+                    model.selectedID = id
+                    model.section = .nearby
+                    model.area = .fileTransfer
+                    model.send(urls: urls)
+                }
+            )
         }
         .defaultSize(width: 680, height: 420)
         .windowResizability(.contentSize)
@@ -38,6 +49,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchSettled = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            SendBridge.shared.userHasMainWindow = { MainWindow.userRequested }
+            SendBridge.shared.noteMainWindowRequested = { MainWindow.userRequested = true }
+            SendBridge.shared.launchIsQuiet = { MainWindow.quietLaunch }
+            DesktopWindow.showMain = { MainWindow.show() }
+        }
         guard Self.openedAtLogin() else { return }
         MainActor.assumeIsolated {
             MainWindow.quietLaunch = true
@@ -130,7 +147,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
         guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: text) else { return }
-        offerSend(sendPaths(from: url))
+        offerSend(SendOfferText.paths(from: url))
     }
 
     private func offerSend(_ paths: [String]) {

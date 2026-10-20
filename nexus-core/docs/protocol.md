@@ -56,6 +56,12 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 `CLIPBOARD_IMAGE` — не JSON. Заголовок 32 байта: id 16, offset u64, total u64, затем байты PNG. Кусок не больше 64 КиБ, всё фото не больше 200 МиБ. Картинка собирается по id и появляется у получателя после последнего куска.
 
+## Сведения об устройстве
+
+`DEVICE_STATUS_REQUEST` — пустой JSON. Его принимает только доверенное устройство, которое само объявило `device-context`. Иначе кадр игнорируется.
+
+`DEVICE_STATUS` — JSON `{ "model", "system", "batteryPercent", "batteryState" }`. `batteryPercent` от 0 до 100 либо отсутствует. `batteryState`: `charging`, `full`, `unplugged`, `none`. При `none` процента нет.
+
 ## Камера и микрофон
 
 Одна медиасессия на процесс. Новый `MEDIA_OPEN` заменяет прежнюю и не шлёт ей ложный `Stopped`. Mac — клиент: он открывает сессию и может её остановить. iPhone — сервер: оно отвечает `MEDIA_READY` и шлёт куски.
@@ -81,6 +87,8 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | PONG | `0x0007` |
 | ERROR | `0x0008` |
 | TRUST_REVOKE | `0x0009` |
+| DEVICE_STATUS_REQUEST | `0x000A` |
+| DEVICE_STATUS | `0x000B` |
 | FILE_TRANSFER_REQUEST | `0x0101` |
 | FILE_TRANSFER_ACCEPT | `0x0102` |
 | FILE_TRANSFER_REJECT | `0x0103` |

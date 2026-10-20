@@ -28,8 +28,8 @@ swiftc -parse-as-library -module-name NexusFinderSync -O -swift-version 5 \
     -framework AppKit -framework FinderSync \
     -Xlinker -bundle \
     -o "$SYNC/MacOS/NexusFinderSync" \
-    nexus-app/Sources/finder-sync/FinderSync.swift
-cp nexus-app/Sources/finder-sync/Info.plist "$SYNC/Info.plist"
+    features/file-transfer/finder-sync/FinderSync.swift
+cp features/file-transfer/finder-sync/Info.plist "$SYNC/Info.plist"
 codesign --force --sign "$SIGN" --entitlements App/FinderSync.entitlements "$APP/Contents/PlugIns/NexusFinderSync.appex"
 
 CAM="$APP/Contents/PlugIns/NexusCamera.appex/Contents"
@@ -39,24 +39,24 @@ swiftc -parse-as-library -module-name NexusCamera -O -swift-version 5 \
     -framework Foundation -framework CoreMedia -framework CoreMediaIO -framework CoreVideo \
     -Xlinker -e -Xlinker _NSExtensionMain \
     -o "$CAM/MacOS/NexusCamera" \
-    nexus-app/Sources/camera-extension/CameraExtension.swift
-cp nexus-app/Sources/camera-extension/Info.plist "$CAM/Info.plist"
+    features/remote-camera/camera-extension/CameraExtension.swift
+cp features/remote-camera/camera-extension/Info.plist "$CAM/Info.plist"
 codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements "$APP/Contents/PlugIns/NexusCamera.appex"
 
 MIC="$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents"
 mkdir -p "$MIC/MacOS"
 clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
     -o "$MIC/MacOS/NexusMicrophone" \
-    nexus-app/Sources/microphone-driver/NexusMicrophone.c
-cp nexus-app/Sources/microphone-driver/Info.plist "$MIC/Info.plist"
+    features/remote-audio/microphone-driver/NexusMicrophone.c
+cp features/remote-audio/microphone-driver/Info.plist "$MIC/Info.plist"
 codesign --force --sign "$SIGN" "$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
 
 DAL="App/NexusCamera.plugin/Contents"
 mkdir -p "$DAL/MacOS"
 clang -bundle -O2 -Wno-deprecated-declarations -framework CoreMedia -framework CoreMediaIO -framework CoreVideo -framework CoreFoundation \
     -o "$DAL/MacOS/NexusCamera" \
-    nexus-app/Sources/camera-plugin/NexusCameraPlugin.c
-cp nexus-app/Sources/camera-plugin/Info.plist "$DAL/Info.plist"
+    features/remote-camera/camera-plugin/NexusCameraPlugin.c
+cp features/remote-camera/camera-plugin/Info.plist "$DAL/Info.plist"
 codesign --force --sign "$SIGN" "App/NexusCamera.plugin"
 
 codesign --force --sign "$SIGN" --entitlements App/Nexus.entitlements "$APP"

@@ -85,11 +85,86 @@ stub!(MediaStreaming, "media-streaming", MediaStreaming, "media-playback", Stub,
 stub!(NotificationMirror, "notifications", Notifications, "notifications", Stub, NotImplemented);
 stub!(Calls, "calls", Calls, "microphone", Stub, NotImplemented);
 stub!(Messages, "messages", Messages, "contacts", Stub, NotImplemented);
-stub!(DeviceContext, "device-context", DeviceContext, "device-info", Stub, NotImplemented);
-stub!(Authentication, "authentication", Authentication, "local-authentication", PlatformSpecific, Unsupported);
-stub!(SecureApproval, "secure-approval", SecureApproval, "local-authentication", Stub, NotImplemented);
 stub!(DeviceControl, "device-control", DeviceControl, "device-admin", Stub, NotImplemented);
 stub!(Presence, "presence", Presence, "local-network", Stub, NotImplemented);
+
+pub struct DeviceContextFeature;
+
+impl Feature for DeviceContextFeature {
+    fn name(&self) -> &'static str {
+        "device-context"
+    }
+    fn capability(&self) -> Capability {
+        Capability::DeviceContext
+    }
+    fn permission(&self) -> PermissionRequirement {
+        PermissionRequirement {
+            feature: "device-context".into(),
+            permission: "device-info".into(),
+        }
+    }
+    fn status(&self) -> FeatureStatus {
+        FeatureStatus::Implemented
+    }
+    fn state(&self) -> FeatureState {
+        FeatureState::Idle
+    }
+    fn start(&mut self) -> Result<(), NexusError> {
+        Ok(())
+    }
+}
+
+pub struct SecureApprovalFeature;
+
+impl Feature for SecureApprovalFeature {
+    fn name(&self) -> &'static str {
+        "secure-approval"
+    }
+    fn capability(&self) -> Capability {
+        Capability::SecureApproval
+    }
+    fn permission(&self) -> PermissionRequirement {
+        PermissionRequirement {
+            feature: "secure-approval".into(),
+            permission: "local-authentication".into(),
+        }
+    }
+    fn status(&self) -> FeatureStatus {
+        FeatureStatus::Implemented
+    }
+    fn state(&self) -> FeatureState {
+        FeatureState::Idle
+    }
+    fn start(&mut self) -> Result<(), NexusError> {
+        Ok(())
+    }
+}
+
+pub struct BatteryFeature;
+
+impl Feature for BatteryFeature {
+    fn name(&self) -> &'static str {
+        "battery"
+    }
+    fn capability(&self) -> Capability {
+        Capability::Battery
+    }
+    fn permission(&self) -> PermissionRequirement {
+        PermissionRequirement {
+            feature: "battery".into(),
+            permission: "device-info".into(),
+        }
+    }
+    fn status(&self) -> FeatureStatus {
+        FeatureStatus::Implemented
+    }
+    fn state(&self) -> FeatureState {
+        FeatureState::Idle
+    }
+    fn start(&mut self) -> Result<(), NexusError> {
+        Ok(())
+    }
+}
 
 pub struct ClipboardSyncFeature;
 
@@ -157,9 +232,9 @@ pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
         ("notifications", FeatureStatus::Stub, "notifications"),
         ("calls", FeatureStatus::Stub, "microphone"),
         ("messages", FeatureStatus::Stub, "contacts"),
-        ("device-context", FeatureStatus::Stub, "device-info"),
-        ("authentication", FeatureStatus::PlatformSpecific, "local-authentication"),
-        ("secure-approval", FeatureStatus::Stub, "local-authentication"),
+        ("device-context", FeatureStatus::Implemented, "device-info"),
+        ("battery", FeatureStatus::Implemented, "device-info"),
+        ("secure-approval", FeatureStatus::Implemented, "local-authentication"),
         ("device-control", FeatureStatus::Stub, "device-admin"),
         ("presence", FeatureStatus::Stub, "local-network"),
     ]
@@ -177,11 +252,20 @@ pub fn invoke_stub(name: &str) -> Result<(), NexusError> {
         "notifications" => Box::new(NotificationMirror::new()),
         "calls" => Box::new(Calls::new()),
         "messages" => Box::new(Messages::new()),
-        "device-context" => Box::new(DeviceContext::new()),
-        "authentication" => Box::new(Authentication::new()),
-        "secure-approval" => Box::new(SecureApproval::new()),
+        "secure-approval" => {
+            let mut feature = SecureApprovalFeature;
+            return feature.start();
+        }
         "device-control" => Box::new(DeviceControl::new()),
         "presence" => Box::new(Presence::new()),
+        "device-context" => {
+            let mut feature = DeviceContextFeature;
+            return feature.start();
+        }
+        "battery" => {
+            let mut feature = BatteryFeature;
+            return feature.start();
+        }
         "file-transfer" => {
             let mut feature = FileTransferFeature;
             return feature.start();

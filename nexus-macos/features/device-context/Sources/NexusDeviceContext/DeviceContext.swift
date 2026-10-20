@@ -1,10 +1,306 @@
-import NexusCore
+import Darwin
+import NexusBattery
+import SwiftUI
 
-public extension PlannedFeature {
-    static let deviceContext = PlannedFeature(
-        id: "device-context",
-        title: "Device context",
-        symbol: "info.circle",
-        summary: "Another computer can see this Mac's name, model, and system."
-    )
+public struct DeviceDetails: Equatable {
+    public var model: String
+    public var system: String
+    public var percent: Int?
+    public var state: String
+    public var updated: Date
+
+    public init(model: String, system: String, percent: Int?, state: String, updated: Date) {
+        self.model = model
+        self.system = system
+        self.percent = percent
+        self.state = state
+        self.updated = updated
+    }
+}
+
+public enum DeviceDetailStore {
+    private struct Record: Codable {
+        var id: UUID
+        var model: String
+        var system: String
+        var percent: Int?
+        var state: String
+        var updated: TimeInterval
+    }
+
+    public static func read(from url: URL) -> [UUID: DeviceDetails] {
+        guard let data = try? Data(contentsOf: url),
+              let records = try? JSONDecoder().decode([Record].self, from: data) else { return [:] }
+        var details: [UUID: DeviceDetails] = [:]
+        for record in records {
+            details[record.id] = DeviceDetails(
+                model: record.model,
+                system: record.system,
+                percent: record.percent,
+                state: record.state,
+                updated: Date(timeIntervalSince1970: record.updated)
+            )
+        }
+        return details
+    }
+
+    public static func write(_ details: [UUID: DeviceDetails], to url: URL) {
+        let records = details.map { id, item in
+            Record(
+                id: id,
+                model: item.model,
+                system: item.system,
+                percent: item.percent,
+                state: item.state,
+                updated: item.updated.timeIntervalSince1970
+            )
+        }.sorted { $0.id.uuidString < $1.id.uuidString }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
+public struct DeviceDetailRow: Identifiable, Equatable {
+    public var id: UUID
+    public var name: String
+    public var shares: Bool
+    public var details: DeviceDetails?
+
+    public init(id: UUID, name: String, shares: Bool, details: DeviceDetails?) {
+        self.id = id
+        self.name = name
+        self.shares = shares
+        self.details = details
+    }
+}
+
+public enum DeviceFacts {
+    public static func current() -> (model: String, system: String, percent: Int?, state: String) {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let system = "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+        let battery = MacBattery.read()
+        return (macModel(), system, battery.percent, battery.state)
+    }
+
+    public static func details() -> DeviceDetails {
+        let facts = current()
+        return DeviceDetails(model: facts.model, system: facts.system, percent: facts.percent, state: facts.state, updated: Date())
+    }
+
+    public static func present(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let known = catalog[trimmed] { return known }
+        return trimmed
+    }
+
+    private static var cachedMac: String?
+
+    private static func macModel() -> String {
+        if let cachedMac { return cachedMac }
+        let family = present(hardwareID())
+        let name: String
+        if let chip = chipName(), !family.localizedCaseInsensitiveContains(chip) {
+            name = "\(family) · \(chip)"
+        } else {
+            name = family
+        }
+        cachedMac = name
+        return name
+    }
+
+    private static func chipName() -> String? {
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        guard size > 1 else { return nil }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0 else { return nil }
+        let brand = String(cString: bytes).replacingOccurrences(of: "Apple ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return brand.isEmpty ? nil : brand
+    }
+
+    private static func hardwareID() -> String {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        guard size > 1 else { return "Mac" }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0 else { return "Mac" }
+        let model = String(cString: bytes)
+        return model.isEmpty ? "Mac" : model
+    }
+
+    private static let catalog: [String: String] = loadCatalog()
+
+    private struct SystemType {
+        var identifier: String
+        var description: String?
+        var parents: [String]
+        var codes: [String]
+    }
+
+    private static func loadCatalog() -> [String: String] {
+        let root = URL(fileURLWithPath: "/System/Library/CoreServices/CoreTypes.bundle", isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return [:] }
+        var types: [String: SystemType] = [:]
+        for case let url as URL in enumerator {
+            guard url.pathExtension == "plist" else { continue }
+            guard let data = try? Data(contentsOf: url),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let declarations = plist["UTExportedTypeDeclarations"] as? [[String: Any]] else { continue }
+            for item in declarations {
+                guard let identifier = item["UTTypeIdentifier"] as? String else { continue }
+                let tags = item["UTTypeTagSpecification"] as? [String: Any]
+                types[identifier] = SystemType(
+                    identifier: identifier,
+                    description: item["UTTypeDescription"] as? String,
+                    parents: stringList(item["UTTypeConformsTo"]),
+                    codes: modelCodes(tags?["com.apple.device-model-code"])
+                )
+            }
+        }
+        var names: [String: String] = [:]
+        for code in Set(types.values.flatMap(\.codes)) {
+            guard let name = marketingName(for: code, types: types) else { continue }
+            let normalized = name == "Mac Mini" ? "Mac mini" : name
+            if let existing = names[code], existing.count >= normalized.count { continue }
+            names[code] = normalized
+        }
+        return names
+    }
+
+    private static func marketingName(for code: String, types: [String: SystemType]) -> String? {
+        let starts = types.values.filter { $0.codes.contains(code) }
+        let direct = starts.compactMap { type -> String? in
+            let description = type.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return description.isEmpty ? nil : description
+        }
+        if let best = direct.max(by: { $0.count < $1.count }) { return best }
+        var queue = Array(starts)
+        var seen = Set<String>()
+        var index = 0
+        while index < queue.count {
+            let type = queue[index]
+            index += 1
+            if !seen.insert(type.identifier).inserted { continue }
+            let description = type.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !description.isEmpty { return description }
+            for parent in type.parents {
+                if let next = types[parent] { queue.append(next) }
+            }
+        }
+        return nil
+    }
+
+    private static func stringList(_ value: Any?) -> [String] {
+        if let one = value as? String { return [one] }
+        if let many = value as? [String] { return many }
+        if let many = value as? [Any] { return many.compactMap { $0 as? String } }
+        return []
+    }
+
+    private static func modelCodes(_ value: Any?) -> [String] {
+        stringList(value).compactMap { item in
+            let code = String(item.split(separator: "@", maxSplits: 1).first ?? "")
+            return code.contains(",") ? code : nil
+        }
+    }
+}
+
+public struct DeviceScreen: View {
+    public var localName: String
+    public var local: DeviceDetails
+    public var peers: [DeviceDetailRow]
+    public var caption: String
+
+    public init(localName: String, local: DeviceDetails, peers: [DeviceDetailRow], caption: String) {
+        self.localName = localName
+        self.local = local
+        self.peers = peers
+        self.caption = caption
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Device")
+                .font(.title2.bold())
+            Text("Model, system, and battery of this Mac and of trusted devices nearby.")
+                .foregroundStyle(.secondary)
+            DeviceCard(name: localName, caption: caption, details: local)
+            if peers.isEmpty {
+                Text("No trusted device is nearby.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(peers) { peer in
+                    if peer.shares, let details = peer.details {
+                        DeviceCard(name: peer.name, caption: nil, details: details)
+                    } else if peer.shares {
+                        waitingCard(peer.name, "Waiting for details.")
+                    } else {
+                        waitingCard(peer.name, "This device does not share its details.")
+                    }
+                }
+            }
+            Spacer()
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func waitingCard(_ name: String, _ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.headline)
+            Text(message).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+private struct DeviceCard: View {
+    var name: String
+    var caption: String?
+    var details: DeviceDetails
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.title2)
+                    .frame(width: 44, height: 44)
+                    .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(details.model)
+                        .font(.headline)
+                    if !captionLine.isEmpty {
+                        Text(captionLine)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(details.system)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            BatteryMeter(percent: details.percent, state: details.state, updated: details.updated)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var captionLine: String {
+        if let caption, !caption.isEmpty, caption != details.model { return caption }
+        if !name.isEmpty, name != details.model { return name }
+        return ""
+    }
+
+    private var symbol: String {
+        let text = (details.model + " " + details.system).lowercased()
+        if text.contains("iphone") || text.contains("ios") { return "iphone" }
+        if text.contains("ipad") { return "ipad" }
+        if text.contains("macbook") { return "laptopcomputer" }
+        return "desktopcomputer"
+    }
 }

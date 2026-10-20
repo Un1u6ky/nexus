@@ -1,10 +1,10 @@
 import Foundation
 
 /// Removes Nexus Microphone after the app bundle is gone. macOS does not notify an app when it is deleted.
-enum MicrophoneDriverCleanup {
+public enum MicrophoneDriverCleanup {
     private static let label = "local.nexus.macos.remove-microphone"
 
-    static func install() {
+    public static func install() {
         let fileManager = FileManager.default
         let home = fileManager.homeDirectoryForCurrentUser
         let support = home.appendingPathComponent("Library/Application Support/Nexus", isDirectory: true)
@@ -13,7 +13,7 @@ enum MicrophoneDriverCleanup {
         do {
             try fileManager.createDirectory(at: support, withIntermediateDirectories: true)
             try fileManager.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try scriptBody.write(to: script, atomically: true, encoding: .utf8)
+            try removalScript.write(to: script, atomically: true, encoding: .utf8)
             try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
             let job: [String: Any] = [
                 "Label": label,
@@ -47,7 +47,7 @@ enum MicrophoneDriverCleanup {
         }
     }
 
-    private static let scriptBody = """
+    public static let removalScript = """
     #!/bin/bash
     set -u
     app="${1:-}"
