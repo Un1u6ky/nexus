@@ -68,6 +68,8 @@ struct NearbySight {
     seen: Instant,
     hosts: Vec<String>,
     port: u16,
+    lan: bool,
+    bluetooth: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -344,15 +346,33 @@ impl NexusNode {
         if id == self.inner.identity.device_id {
             return;
         }
-        let mut hosts: Vec<String> = hosts.split(',').map(str::trim).filter(|host| !host.is_empty()).map(str::to_string).collect();
+        let reported: Vec<String> = hosts.split(',').map(str::trim).filter(|host| !host.is_empty()).map(str::to_string).collect();
+        let from_browser = !fingerprint.is_empty() && !reported.is_empty() && port != 0;
+        let from_radio = fingerprint.is_empty();
+        let mut hosts = reported;
         let mut port = port;
+        let mut fingerprint = fingerprint.to_string();
+        let mut lan = from_browser;
+        let mut bluetooth = from_radio;
         let mut nearby = self.inner.nearby.lock().expect("nearby");
         if let Some(existing) = nearby.get(&id) {
-            if hosts.is_empty() {
+            bluetooth = bluetooth || existing.bluetooth;
+            if from_browser {
+                lan = true;
+            } else if existing.lan {
+                lan = true;
                 hosts = existing.hosts.clone();
-            }
-            if port == 0 {
                 port = existing.port;
+                if fingerprint.is_empty() {
+                    fingerprint = existing.fingerprint.clone();
+                }
+            } else {
+                if hosts.is_empty() {
+                    hosts = existing.hosts.clone();
+                }
+                if port == 0 {
+                    port = existing.port;
+                }
             }
         }
         nearby.insert(
@@ -360,10 +380,12 @@ impl NexusNode {
             NearbySight {
                 name: name.to_string(),
                 platform: platform.to_string(),
-                fingerprint: fingerprint.to_string(),
+                fingerprint,
                 seen: Instant::now(),
                 hosts,
                 port,
+                lan,
+                bluetooth,
             },
         );
     }
@@ -864,33 +886,36 @@ impl NexusNode {
                     sight.fingerprint.clone(),
                     sight.hosts.clone(),
                     sight.port,
+                    sight.lan,
+                    sight.bluetooth,
                 )
             })
             .collect();
-        for (id, name, platform, fingerprint, hosts, port) in sights {
+        for (id, name, platform, fingerprint, hosts, port, lan, bluetooth) in sights {
             if id == myself {
                 continue;
             }
             if let Some(existing) = found.iter_mut().find(|item| item.device_id == id) {
-                existing.bluetooth = true;
+                if bluetooth {
+                    existing.bluetooth = true;
+                }
+                if lan {
+                    existing.lan = true;
+                    let ranked = ranked_endpoints(&hosts);
+                    if !ranked.is_empty() {
+                        existing.host = ranked[0].clone();
+                        existing.port = port;
+                        existing.endpoints = ranked;
+                    }
+                }
                 if existing.platform.is_empty() && !platform.is_empty() {
                     existing.platform = platform.clone();
                 }
-                for host in hosts {
-                    if !host.is_empty() && !existing.endpoints.iter().any(|item| item == &host) {
-                        existing.endpoints.push(host);
-                    }
-                }
-                let ranked = ranked_endpoints(&existing.endpoints);
-                if !ranked.is_empty() {
-                    existing.host = ranked[0].clone();
-                    existing.endpoints = ranked;
-                }
-                if existing.port == 0 && port != 0 {
-                    existing.port = port;
-                }
                 if existing.name.is_empty() {
                     existing.name = name;
+                }
+                if existing.fingerprint.is_empty() && !fingerprint.is_empty() {
+                    existing.fingerprint = fingerprint;
                 }
                 continue;
             }
@@ -907,8 +932,8 @@ impl NexusNode {
                 host,
                 port,
                 endpoints,
-                bluetooth: true,
-                lan: false,
+                bluetooth,
+                lan,
             });
         }
         let connected: HashSet<Uuid> = self.inner.peers.lock().expect("peers").keys().copied().collect();
