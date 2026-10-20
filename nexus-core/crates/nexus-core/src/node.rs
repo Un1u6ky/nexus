@@ -804,10 +804,13 @@ impl NexusNode {
     }
 
     pub fn trust_label(&self, device_id: Uuid, fingerprint: &str) -> String {
-        if fingerprint.is_empty() {
-            return "unknown".into();
-        }
-        match self.inner.trust.lock().expect("trust").evaluate(device_id, fingerprint) {
+        let trust = self.inner.trust.lock().expect("trust");
+        let decision = if fingerprint.is_empty() {
+            trust.stored(device_id)
+        } else {
+            trust.evaluate(device_id, fingerprint)
+        };
+        match decision {
             crate::trust::TrustDecision::Trusted => "trusted".into(),
             crate::trust::TrustDecision::Blocked => "blocked".into(),
             crate::trust::TrustDecision::Unknown => "unknown".into(),
@@ -901,7 +904,7 @@ impl NexusNode {
                 name,
                 platform,
                 fingerprint,
-                capabilities: vec!["file-transfer".into()],
+                capabilities: Vec::new(),
                 common: Vec::new(),
                 host,
                 port,

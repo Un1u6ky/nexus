@@ -61,6 +61,21 @@ public enum DeviceDetailStore {
     }
 }
 
+public enum DeviceCardChoice: Equatable {
+    case details
+    case waiting
+    case withheld
+}
+
+/// A saved card stays on screen. An empty list, or the file-transfer placeholder from Bluetooth, still means the real list is unknown.
+public func deviceCardChoice(capabilities: [String], hasSavedDetails: Bool) -> DeviceCardChoice {
+    if hasSavedDetails { return .details }
+    if capabilities.contains("device-context") || capabilities.isEmpty || capabilities == ["file-transfer"] {
+        return .waiting
+    }
+    return .withheld
+}
+
 public struct DeviceDetailRow: Identifiable, Equatable {
     public var id: UUID
     public var name: String

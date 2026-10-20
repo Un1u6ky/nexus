@@ -205,7 +205,7 @@ impl LocalNetworkDiscovery {
         for (packet, from) in incoming {
             self.handle_probe(&packet, from);
         }
-        let due = self.probed_at.map(|at| at.elapsed() >= Duration::from_secs(5)).unwrap_or(true);
+        let due = self.probed_at.map(|at| at.elapsed() >= Duration::from_secs(1)).unwrap_or(true);
         if !due {
             return;
         }

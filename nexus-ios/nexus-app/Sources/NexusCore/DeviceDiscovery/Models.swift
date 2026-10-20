@@ -42,7 +42,7 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     }
 
     public var canSendFiles: Bool {
-        let files = capabilities.contains(.fileTransfer)
+        let files = capabilities.isEmpty || capabilities.contains(.fileTransfer)
         let lan = transports.contains(.localNetwork) && lanService?.host?.isEmpty == false && (lanService?.port ?? 0) != 0
         return trust != .blocked && online && files && lan
     }

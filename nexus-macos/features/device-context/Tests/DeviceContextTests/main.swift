@@ -32,6 +32,10 @@ let file = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-
 let saved = DeviceDetails(model: "iPhone 16 Pro", system: "iOS 27.0.1", percent: 70, state: "unplugged", updated: Date(timeIntervalSince1970: 1_700_000_000))
 DeviceDetailStore.write([id: saved], to: file)
 let loaded = DeviceDetailStore.read(from: file)
+check(deviceCardChoice(capabilities: ["file-transfer"], hasSavedDetails: true) == .details, "a saved card stays even when Bluetooth only knows about file transfer")
+check(deviceCardChoice(capabilities: [], hasSavedDetails: false) == .waiting, "an unknown capability list still waits for details")
+check(deviceCardChoice(capabilities: ["file-transfer"], hasSavedDetails: false) == .waiting, "the Bluetooth placeholder still waits for details")
+check(deviceCardChoice(capabilities: ["file-transfer", "clipboard"], hasSavedDetails: false) == .withheld, "a real list without device details is withheld")
 check(loaded[id] == saved, "device details survive being saved and opened again")
 check(DeviceDetailStore.read(from: file.deletingLastPathComponent().appendingPathComponent("missing-device-details.json")).isEmpty, "a missing file is an empty list")
 

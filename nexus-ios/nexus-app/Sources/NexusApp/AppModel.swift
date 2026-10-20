@@ -83,6 +83,8 @@ final class AppModel: ObservableObject {
     private var pendingFind = false
     @Published var findPlaying = false
     @Published var deviceDetails: [UUID: DeviceDetails] = [:]
+    private var rememberedDevices: [UUID: (device: NearbyDevice, seen: Date)] = [:]
+    private var statusAsked: [UUID: Date] = [:]
     private var deviceTimer: Timer?
     private var bridge: LanBridge?
     private var browser: LanBrowser?
@@ -279,14 +281,24 @@ final class AppModel: ObservableObject {
     var localDevice: DeviceDetails { DeviceFacts.details() }
 
     var deviceRows: [DeviceDetailRow] {
-        devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }.map { device in
+        let live = devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }
+        var rows = live.map { device in
             DeviceDetailRow(
                 id: device.deviceId,
                 name: device.deviceName,
-                shares: device.capabilities.contains("device-context"),
+                shares: deviceCardChoice(
+                    capabilities: device.capabilities.map(\.rawValue),
+                    hasSavedDetails: deviceDetails[device.deviceId] != nil
+                ) != .withheld,
                 details: deviceDetails[device.deviceId]
             )
         }
+        let shown = Set(rows.map(\.id))
+        for record in trusted where record.state == .trusted && record.deviceId != selfId && !shown.contains(record.deviceId) {
+            guard let details = deviceDetails[record.deviceId] else { continue }
+            rows.append(DeviceDetailRow(id: record.deviceId, name: record.deviceName, shares: true, details: details))
+        }
+        return rows
     }
 
     private func watchDeviceDetails() {
@@ -301,20 +313,58 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func asksForDetails(_ device: NearbyDevice) -> Bool {
+        guard device.trust == .trusted, device.online, device.deviceId != selfId else { return false }
+        return deviceCardChoice(capabilities: device.capabilities.map(\.rawValue), hasSavedDetails: false) == .waiting
+    }
+
     private func requestDeviceDetails() {
-        for device in devices where device.trust == .trusted && device.online && device.deviceId != selfId && device.capabilities.contains("device-context") {
+        let now = Date()
+        for device in devices where asksForDetails(device) {
+            statusAsked[device.deviceId] = now
             try? client?.requestDeviceStatus(from: device.deviceId)
         }
     }
 
     private func requestFreshDeviceDetails() {
         let now = Date()
-        for device in devices where device.trust == .trusted && device.online && device.deviceId != selfId && device.capabilities.contains("device-context") {
+        for device in devices where asksForDetails(device) {
             let age = deviceDetails[device.deviceId].map { now.timeIntervalSince($0.updated) }
-            if age == nil || (age ?? 0) >= 30 {
+            let asked = statusAsked[device.deviceId].map { now.timeIntervalSince($0) } ?? .infinity
+            let due = age == nil || (age ?? 0) >= 30
+            if due && asked >= 2 {
+                statusAsked[device.deviceId] = now
                 try? client?.requestDeviceStatus(from: device.deviceId)
             }
         }
+    }
+
+    private func retainDevices(_ live: [NearbyDevice]) -> [NearbyDevice] {
+        let now = Date()
+        let liveIds = Set(live.map(\.deviceId))
+        var kept: [NearbyDevice] = []
+        for device in live {
+            var current = device
+            if let previous = rememberedDevices[device.deviceId]?.device,
+               previous.capabilities.contains("device-context"),
+               !current.capabilities.contains("device-context") {
+                current.capabilities = previous.capabilities
+            }
+            kept.append(current)
+            rememberedDevices[device.deviceId] = (current, now)
+        }
+        var expired: [UUID] = []
+        for (id, item) in rememberedDevices where !liveIds.contains(id) {
+            if item.device.trust == .trusted && now.timeIntervalSince(item.seen) < 20 {
+                kept.append(item.device)
+            } else {
+                expired.append(id)
+            }
+        }
+        for id in expired {
+            rememberedDevices.removeValue(forKey: id)
+        }
+        return kept
     }
 
     private func replyToDeviceStatus(from id: UUID) {
@@ -759,7 +809,7 @@ final class AppModel: ObservableObject {
         records: [(id: UUID, name: String, fingerprint: String, state: NexusTrust, platform: String)]?
     ) {
         if let found {
-            devices = found.map(nearbyDevice)
+            devices = retainDevices(found.map(nearbyDevice))
             for device in found {
                 peerNames[device.id] = device.name
             }

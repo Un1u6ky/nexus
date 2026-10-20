@@ -53,6 +53,20 @@ enum DeviceDetailStore {
     }
 }
 
+enum DeviceCardChoice: Equatable {
+    case details
+    case waiting
+    case withheld
+}
+
+func deviceCardChoice(capabilities: [String], hasSavedDetails: Bool) -> DeviceCardChoice {
+    if hasSavedDetails { return .details }
+    if capabilities.contains("device-context") || capabilities.isEmpty || capabilities == ["file-transfer"] {
+        return .waiting
+    }
+    return .withheld
+}
+
 struct DeviceDetailRow: Identifiable, Equatable {
     var id: UUID
     var name: String

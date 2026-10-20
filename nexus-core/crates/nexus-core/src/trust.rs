@@ -73,6 +73,22 @@ impl TrustStore {
         fs::write(path, text).map_err(|e| NexusError::Io(e.to_string()))
     }
 
+    /// A Bluetooth sight often has no fingerprint. The saved device id is still the same phone or Mac.
+    pub fn stored(&self, device_id: Uuid) -> TrustDecision {
+        let Some(record) = self.records.get(&device_id) else {
+            return TrustDecision::Unknown;
+        };
+        if let Some(expiry) = record.session_expires_unix {
+            if now_unix() > expiry {
+                return TrustDecision::Unknown;
+            }
+        }
+        match record.state {
+            TrustState::Trusted => TrustDecision::Trusted,
+            TrustState::Blocked => TrustDecision::Blocked,
+        }
+    }
+
     pub fn evaluate(&self, device_id: Uuid, fingerprint: &str) -> TrustDecision {
         let Some(record) = self.records.get(&device_id) else {
             return TrustDecision::Unknown;
@@ -184,6 +200,7 @@ mod tests {
         assert_eq!(store.list()[0].platform, "windows");
         assert_eq!(store.evaluate(id, "aa"), TrustDecision::Trusted);
         assert_eq!(store.evaluate(id, "bb"), TrustDecision::Unknown);
+        assert_eq!(store.stored(id), TrustDecision::Trusted);
     }
 
     #[test]
