@@ -12,9 +12,12 @@ public enum SidebarSection: String, CaseIterable, Identifiable {
 }
 
 public enum DeviceLink {
-    public static func line(lan: Bool, host: String?, port: UInt16?) -> String {
+    public static func line(lan: Bool, host: String?, port: UInt16?, online: Bool = true) -> String {
+        if !online {
+            return "Offline"
+        }
         if lan {
-            if let host, let port {
+            if let host, let port, !host.isEmpty, port != 0 {
                 return "On the local network · \(host):\(port)"
             }
             return "On the local network"
@@ -282,7 +285,12 @@ public struct DeviceDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(device.deviceName)
                         .font(.largeTitle.bold())
-                    Text(DeviceLink.line(lan: device.transports.contains(.localNetwork), host: device.lanService?.host, port: device.lanService?.port))
+                    Text(DeviceLink.line(
+                        lan: device.transports.contains(.localNetwork),
+                        host: device.lanService?.host,
+                        port: device.lanService?.port,
+                        online: device.online
+                    ))
                         .foregroundStyle(.secondary)
                 }
                 if device.canSendFiles {
@@ -292,6 +300,9 @@ public struct DeviceDetailView: View {
                             .keyboardShortcut("o", modifiers: .command)
                         Button("Paste", action: paste)
                     }
+                } else if !device.online {
+                    Text("Offline")
+                        .foregroundStyle(.secondary)
                 } else if device.trust == .blocked {
                     Text("This device is blocked.")
                 } else {

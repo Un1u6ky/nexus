@@ -58,6 +58,7 @@ check(TransferProgressText.eta(90) == "1 min left", "a longer transfer is shown 
 check(TransferProgressText.eta(3660) == "1 h 1 min left", "a long transfer is shown in hours")
 check(DeviceLink.line(lan: true, host: "10.0.0.2", port: 47622) == "On the local network · 10.0.0.2:47622", "a local address includes the host and port")
 check(DeviceLink.line(lan: false, host: nil, port: nil) == "Nearby via Bluetooth", "a computer without a network address is nearby")
+check(DeviceLink.line(lan: true, host: "10.0.0.2", port: 47622, online: false) == "Offline", "a device that left the network is offline")
 check(DeviceLink.summary(platform: "Mac", lan: true, bluetooth: false, online: true, capabilities: ["file-transfer"], trust: .trusted) == "Mac · LAN · Online · file-transfer · Trusted", "a device row lists how it was found")
 
 let knock = TransferCue.samples(.sending)

@@ -348,10 +348,8 @@ impl NexusNode {
         let mut port = port;
         let mut nearby = self.inner.nearby.lock().expect("nearby");
         if let Some(existing) = nearby.get(&id) {
-            for host in &existing.hosts {
-                if !hosts.iter().any(|item| item == host) {
-                    hosts.push(host.clone());
-                }
+            if hosts.is_empty() {
+                hosts = existing.hosts.clone();
             }
             if port == 0 {
                 port = existing.port;
@@ -912,6 +910,17 @@ impl NexusNode {
                 bluetooth: true,
                 lan: false,
             });
+        }
+        let connected: HashSet<Uuid> = self.inner.peers.lock().expect("peers").keys().copied().collect();
+        for peer in &mut found {
+            let on_lan = peer.lan || connected.contains(&peer.device_id);
+            if on_lan {
+                peer.lan = true;
+            } else {
+                peer.host.clear();
+                peer.port = 0;
+                peer.endpoints.clear();
+            }
         }
         found.retain(|peer| peer.device_id != myself);
         let mut trust = self.inner.trust.lock().expect("trust");

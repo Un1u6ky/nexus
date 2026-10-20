@@ -576,18 +576,28 @@ final class AppModel: ObservableObject {
             kept.append(current)
             rememberedDevices[device.deviceId] = (current, now)
         }
-        var expired: [UUID] = []
-        for (id, item) in rememberedDevices where !liveIds.contains(id) {
-            if item.device.trust == .trusted && now.timeIntervalSince(item.seen) < 20 {
-                kept.append(item.device)
-            } else {
-                expired.append(id)
-            }
-        }
-        for id in expired {
+        let forgotten = rememberedDevices.keys.filter { !liveIds.contains($0) }
+        for id in forgotten {
             rememberedDevices.removeValue(forKey: id)
         }
+        for record in trusted where record.state == .trusted && record.deviceId != selfId && !liveIds.contains(record.deviceId) {
+            kept.append(offlineDevice(record))
+        }
         return kept
+    }
+
+    private func offlineDevice(_ record: TrustedDeviceRecord) -> NearbyDevice {
+        NearbyDevice(
+            deviceId: record.deviceId,
+            deviceName: record.deviceName,
+            platform: record.platform,
+            protocolVersion: 1,
+            publicKeyX963: record.publicKeyFingerprint,
+            capabilities: [],
+            transports: [],
+            trust: .trusted,
+            online: false
+        )
     }
 
     private func replyToDeviceStatus(from id: UUID) {

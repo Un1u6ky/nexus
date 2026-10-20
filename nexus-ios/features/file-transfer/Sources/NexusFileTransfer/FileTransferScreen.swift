@@ -122,7 +122,7 @@ struct FileTransferView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            Text(device.canSendFiles ? "Ready to send." : "This computer is not ready for a file yet.")
+            Text(device.canSendFiles ? "Ready to send." : (device.online ? "This computer is not ready for a file yet." : "Offline"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if device.canSendFiles {
