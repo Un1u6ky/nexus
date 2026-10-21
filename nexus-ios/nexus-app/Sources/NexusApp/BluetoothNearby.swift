@@ -59,10 +59,13 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     /// Backgrounding used to resume into every nearby radio packet on the main thread.
+    /// Advertising stops too, so other devices drop this phone instead of keeping a dead address.
     func pause() {
         queue.async { [weak self] in
-            self?.scanning = false
-            self?.central?.stopScan()
+            guard let self else { return }
+            self.scanning = false
+            self.central?.stopScan()
+            self.peripheralManager?.stopAdvertising()
         }
     }
 
@@ -70,6 +73,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         queue.async { [weak self] in
             guard let self else { return }
             self.scanning = true
+            self.publish()
             guard let central = self.central, central.state == .poweredOn else { return }
             self.scan(central)
         }

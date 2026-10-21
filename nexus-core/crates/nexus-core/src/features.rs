@@ -76,11 +76,11 @@ macro_rules! stub {
 }
 
 stub!(ActivityHandoff, "activity-handoff", Handoff, "user-activity", Stub, NotImplemented);
-stub!(RemoteCamera, "remote-camera", Camera, "camera", Stub, NotImplemented);
-stub!(RemoteAudio, "remote-audio", RemoteAudio, "microphone", Stub, NotImplemented);
-stub!(RemoteInput, "remote-input", RemoteInput, "input-monitoring", Stub, NotImplemented);
+stub!(RemoteCamera, "remote-camera", Camera, "camera", PlatformSpecific, Unsupported);
+stub!(RemoteAudio, "remote-audio", RemoteAudio, "microphone", PlatformSpecific, Unsupported);
+stub!(RemoteInput, "remote-input", RemoteInput, "input-monitoring", PlatformSpecific, Unsupported);
 stub!(VirtualDisplay, "virtual-display", Display, "screen-capture", Stub, NotImplemented);
-stub!(ScreenMirror, "screen-mirror", ScreenMirroring, "screen-capture", Stub, NotImplemented);
+stub!(ScreenMirror, "screen-mirror", ScreenMirroring, "screen-capture", PlatformSpecific, Unsupported);
 stub!(MediaStreaming, "media-streaming", MediaStreaming, "media-playback", Stub, NotImplemented);
 stub!(NotificationMirror, "notifications", Notifications, "notifications", Stub, NotImplemented);
 stub!(Calls, "calls", Calls, "microphone", Stub, NotImplemented);
@@ -223,11 +223,11 @@ pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
         ("file-transfer", FeatureStatus::Implemented, "filesystem.read"),
         ("clipboard-sync", FeatureStatus::Implemented, "clipboard.read"),
         ("activity-handoff", FeatureStatus::Stub, "user-activity"),
-        ("remote-camera", FeatureStatus::Stub, "camera"),
-        ("remote-audio", FeatureStatus::Stub, "microphone"),
-        ("remote-input", FeatureStatus::Stub, "input-monitoring"),
+        ("remote-camera", FeatureStatus::PlatformSpecific, "camera"),
+        ("remote-audio", FeatureStatus::PlatformSpecific, "microphone"),
+        ("remote-input", FeatureStatus::PlatformSpecific, "input-monitoring"),
         ("virtual-display", FeatureStatus::Stub, "screen-capture"),
-        ("screen-mirror", FeatureStatus::Stub, "screen-capture"),
+        ("screen-mirror", FeatureStatus::PlatformSpecific, "screen-capture"),
         ("media-streaming", FeatureStatus::Stub, "media-playback"),
         ("notifications", FeatureStatus::Stub, "notifications"),
         ("calls", FeatureStatus::Stub, "microphone"),
@@ -300,5 +300,14 @@ mod tests {
         assert_eq!(handoff.state(), FeatureState::Idle);
         assert!(handoff.start().is_err());
         assert_eq!(handoff.state(), FeatureState::Failed);
+    }
+
+    #[test]
+    fn platform_features_are_owned_outside_the_core() {
+        for name in ["remote-camera", "remote-audio", "remote-input", "screen-mirror"] {
+            let (_, status, _) = feature_catalog().into_iter().find(|(item, _, _)| *item == name).unwrap();
+            assert_eq!(status, FeatureStatus::PlatformSpecific, "{name}");
+            assert!(matches!(invoke_stub(name), Err(NexusError::Unsupported)), "{name}");
+        }
     }
 }

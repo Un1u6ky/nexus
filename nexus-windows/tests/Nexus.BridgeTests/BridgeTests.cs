@@ -37,8 +37,11 @@ public class BridgeTests
 
             var peer = client.Connect("127.0.0.1", port);
             Assert.Equal(serverId.Id, peer);
-            Wait(() => client.Devices().Any(device => device.Id == serverId.Id && device.Host == "127.0.0.1"));
+            Wait(() => client.Devices().Any(device => device.Id == serverId.Id && device.Trust == NexusTrust.Trusted));
             var listed = client.Devices().Single(device => device.Id == serverId.Id);
+            Assert.Equal("", listed.Host);
+            Assert.False(listed.Lan);
+            Assert.True(listed.Bluetooth);
             Assert.Contains("file-transfer", listed.Capabilities);
             Assert.Equal(NexusTrust.Trusted, listed.Trust);
             Assert.True(listed.Online);

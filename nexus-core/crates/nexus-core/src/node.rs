@@ -61,15 +61,35 @@ pub struct PeerInfo {
     pub lan: bool,
 }
 
-struct NearbySight {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SightSource {
+    Lan = 1,
+    Bluetooth = 2,
+}
+
+impl SightSource {
+    pub fn from_code(code: i32) -> Result<Self, NexusError> {
+        match code {
+            1 => Ok(Self::Lan),
+            2 => Ok(Self::Bluetooth),
+            _ => Err(NexusError::InvalidArgument("unknown sight source".into())),
+        }
+    }
+}
+
+struct Observation {
     name: String,
     platform: String,
     fingerprint: String,
     seen: Instant,
     hosts: Vec<String>,
     port: u16,
-    lan: bool,
-    bluetooth: bool,
+}
+
+#[derive(Default)]
+struct NearbyRecord {
+    lan: Option<Observation>,
+    bluetooth: Option<Observation>,
 }
 
 #[derive(Debug, Clone)]
@@ -111,7 +131,7 @@ struct Inner {
     transport: Mutex<Option<Arc<tokio::sync::Mutex<TlsTransport>>>>,
     discovery: Mutex<Option<LocalNetworkDiscovery>>,
     accept: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    nearby: Mutex<HashMap<Uuid, NearbySight>>,
+    nearby: Mutex<HashMap<Uuid, NearbyRecord>>,
     status_connect: Mutex<HashSet<Uuid>>,
 }
 
@@ -336,58 +356,37 @@ impl NexusNode {
     }
 
     pub fn note_nearby(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str) {
-        if id == self.inner.identity.device_id {
-            return;
-        }
-        self.note_nearby_at(id, name, platform, fingerprint, "", 0);
+        self.note_observed(id, name, platform, fingerprint, "", 0, SightSource::Bluetooth);
     }
 
-    pub fn note_nearby_at(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str, hosts: &str, port: u16) {
+    /// `source` says which radio produced this report. A Bluetooth report does not
+    /// write a LAN address. A mesh address in it is kept: that is the Tailscale
+    /// address an exit node would otherwise hide.
+    pub fn note_observed(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str, hosts: &str, port: u16, source: SightSource) {
         if id == self.inner.identity.device_id {
             return;
         }
-        let reported: Vec<String> = hosts.split(',').map(str::trim).filter(|host| !host.is_empty()).map(str::to_string).collect();
-        let from_browser = !fingerprint.is_empty() && !reported.is_empty() && port != 0;
-        let from_radio = fingerprint.is_empty();
-        let mut hosts = reported;
-        let mut port = port;
-        let mut fingerprint = fingerprint.to_string();
-        let mut lan = from_browser;
-        let mut bluetooth = from_radio;
+        let reported: Vec<String> = hosts
+            .split(',')
+            .map(str::trim)
+            .filter(|host| !host.is_empty())
+            .filter(|host| source == SightSource::Lan || nexus_discovery::mesh_host(host))
+            .map(str::to_string)
+            .collect();
+        let observation = Observation {
+            name: name.to_string(),
+            platform: platform.to_string(),
+            fingerprint: fingerprint.to_string(),
+            seen: Instant::now(),
+            hosts: reported.clone(),
+            port: if source == SightSource::Lan || !reported.is_empty() { port } else { 0 },
+        };
         let mut nearby = self.inner.nearby.lock().expect("nearby");
-        if let Some(existing) = nearby.get(&id) {
-            bluetooth = bluetooth || existing.bluetooth;
-            if from_browser {
-                lan = true;
-            } else if existing.lan {
-                lan = true;
-                hosts = existing.hosts.clone();
-                port = existing.port;
-                if fingerprint.is_empty() {
-                    fingerprint = existing.fingerprint.clone();
-                }
-            } else {
-                if hosts.is_empty() {
-                    hosts = existing.hosts.clone();
-                }
-                if port == 0 {
-                    port = existing.port;
-                }
-            }
+        let record = nearby.entry(id).or_default();
+        match source {
+            SightSource::Lan => record.lan = Some(observation),
+            SightSource::Bluetooth => record.bluetooth = Some(observation),
         }
-        nearby.insert(
-            id,
-            NearbySight {
-                name: name.to_string(),
-                platform: platform.to_string(),
-                fingerprint,
-                seen: Instant::now(),
-                hosts,
-                port,
-                lan,
-                bluetooth,
-            },
-        );
     }
 
     pub fn cancel_transfer(&self, id: Uuid) {
@@ -395,18 +394,20 @@ impl NexusNode {
     }
 
     pub fn send_file(&self, peer: Uuid, path: &Path) -> Result<String, NexusError> {
-        let info = self
-            .inner
-            .peers
-            .lock()
-            .expect("peers")
-            .get(&peer)
-            .cloned()
-            .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
-        if !info.host.is_empty() && info.port != 0 {
-            return self.send_direct(&info.host, info.port, path);
+        if let Some((host, port)) = self.lan_endpoint(peer) {
+            return self.send_direct(&host, port, path);
         }
         self.send_on_link(peer, path)
+    }
+
+    /// The address the device list publishes. A remembered session host is not an address.
+    fn lan_endpoint(&self, peer: Uuid) -> Option<(String, u16)> {
+        let item = self.discover().ok()?.into_iter().find(|item| item.device_id == peer)?;
+        if item.lan && !item.host.is_empty() && item.port != 0 {
+            Some((item.host, item.port))
+        } else {
+            None
+        }
     }
 
     fn send_direct(&self, host: &str, port: u16, path: &Path) -> Result<String, NexusError> {
@@ -843,15 +844,18 @@ impl NexusNode {
         if let Some(discovery) = self.inner.discovery.lock().expect("discovery").as_mut() {
             let peers = discovery.poll().map_err(|e| NexusError::Io(e.to_string()))?;
             for peer in peers {
+                if peer.host.is_empty() || peer.port == 0 {
+                    continue;
+                }
+                let hosts = if peer.endpoints.is_empty() { peer.host.clone() } else { peer.endpoints.join(",") };
+                self.note_observed(peer.device_id, &peer.name, &peer.platform, &peer.fingerprint, &hosts, peer.port, SightSource::Lan);
                 if let Some(existing) = found.iter_mut().find(|item| item.device_id == peer.device_id) {
                     existing.lan = true;
+                    existing.host = peer.host;
+                    existing.port = peer.port;
+                    existing.endpoints = peer.endpoints.clone();
                     if existing.platform.is_empty() && !peer.platform.is_empty() {
                         existing.platform = peer.platform.clone();
-                    }
-                    if !peer.host.is_empty() {
-                        existing.host = peer.host;
-                        existing.port = peer.port;
-                        existing.endpoints = peer.endpoints.clone();
                     }
                     continue;
                 }
@@ -877,19 +881,7 @@ impl NexusNode {
             .lock()
             .expect("nearby")
             .iter()
-            .filter(|(_, sight)| now.duration_since(sight.seen) < Duration::from_secs(120))
-            .map(|(id, sight)| {
-                (
-                    *id,
-                    sight.name.clone(),
-                    sight.platform.clone(),
-                    sight.fingerprint.clone(),
-                    sight.hosts.clone(),
-                    sight.port,
-                    sight.lan,
-                    sight.bluetooth,
-                )
-            })
+            .filter_map(|(id, record)| observed_peer(*id, record, now))
             .collect();
         for (id, name, platform, fingerprint, hosts, port, lan, bluetooth) in sights {
             if id == myself {
@@ -901,11 +893,12 @@ impl NexusNode {
                 }
                 if lan {
                     existing.lan = true;
-                    let ranked = ranked_endpoints(&hosts);
-                    if !ranked.is_empty() {
-                        existing.host = ranked[0].clone();
+                    if port != 0 && !hosts.is_empty() {
+                        let ranked = ranked_endpoints(&hosts);
+                        let endpoints = if ranked.is_empty() { hosts } else { ranked };
+                        existing.host = endpoints[0].clone();
                         existing.port = port;
-                        existing.endpoints = ranked;
+                        existing.endpoints = endpoints;
                     }
                 }
                 if existing.platform.is_empty() && !platform.is_empty() {
@@ -936,18 +929,14 @@ impl NexusNode {
                 lan,
             });
         }
-        let connected: HashSet<Uuid> = self.inner.peers.lock().expect("peers").keys().copied().collect();
         for peer in &mut found {
-            let on_lan = peer.lan || connected.contains(&peer.device_id);
-            if on_lan {
-                peer.lan = true;
-            } else {
+            if !peer.lan {
                 peer.host.clear();
                 peer.port = 0;
                 peer.endpoints.clear();
             }
         }
-        found.retain(|peer| peer.device_id != myself);
+        found.retain(|peer| peer.device_id != myself && (peer.lan || peer.bluetooth));
         let mut trust = self.inner.trust.lock().expect("trust");
         let mut changed = false;
         for peer in &found {
@@ -1024,6 +1013,42 @@ fn parse_socket(host: &str, port: u16) -> Result<SocketAddr, NexusError> {
         .ok_or_else(|| NexusError::InvalidArgument(format!("bad address {host}")))
 }
 
+fn observed_peer(id: Uuid, record: &NearbyRecord, now: Instant) -> Option<(Uuid, String, String, String, Vec<String>, u16, bool, bool)> {
+    let fresh = |obs: &Observation| now.duration_since(obs.seen) < Duration::from_secs(4);
+    let lan = record.lan.as_ref().filter(|obs| fresh(obs));
+    let radio = record.bluetooth.as_ref().filter(|obs| fresh(obs));
+    if lan.is_none() && radio.is_none() {
+        return None;
+    }
+    let text = |get: fn(&Observation) -> &String| -> String {
+        lan.map(get)
+            .filter(|value| !value.is_empty())
+            .or_else(|| radio.map(get).filter(|value| !value.is_empty()))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut hosts = lan.map(|obs| obs.hosts.clone()).unwrap_or_default();
+    if let Some(radio) = radio {
+        for host in &radio.hosts {
+            if !hosts.iter().any(|have| have == host) {
+                hosts.push(host.clone());
+            }
+        }
+    }
+    let port = lan.map(|obs| obs.port).filter(|port| *port != 0).unwrap_or_else(|| radio.map(|obs| obs.port).unwrap_or(0));
+    let reachable = lan.is_some() || radio.is_some_and(|obs| !obs.hosts.is_empty() && obs.port != 0);
+    Some((
+        id,
+        text(|obs| &obs.name),
+        text(|obs| &obs.platform),
+        text(|obs| &obs.fingerprint),
+        hosts,
+        port,
+        reachable,
+        radio.is_some(),
+    ))
+}
+
 fn material_of(identity: &Identity) -> TlsMaterial {
     TlsMaterial {
         cert_der: identity.certificate_der.clone(),
@@ -1078,6 +1103,63 @@ mod tests {
         let addr = parse_socket("2001:db8::1", 9).unwrap();
         assert_eq!(addr.port(), 9);
         assert!(addr.is_ipv6());
+    }
+
+    #[test]
+    fn a_radio_report_does_not_replace_a_lan_address() {
+        let node = temp_node("sights", false);
+        let id = Uuid::new_v4();
+        node.note_observed(id, "Phone", "ios", "abc", "192.168.1.9", 47622, SightSource::Lan);
+        node.note_observed(id, "Phone", "ios", "", "10.0.0.5", 1, SightSource::Bluetooth);
+        let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
+        assert!(peer.lan);
+        assert!(peer.bluetooth);
+        assert_eq!(peer.host, "192.168.1.9");
+        assert_eq!(peer.port, 47622);
+        assert_eq!(peer.fingerprint, "abc");
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    #[test]
+    fn bluetooth_alone_has_no_lan_address() {
+        let node = temp_node("ble-only", false);
+        let id = Uuid::new_v4();
+        node.note_observed(id, "Phone", "ios", "", "192.168.1.9", 47622, SightSource::Bluetooth);
+        let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
+        assert!(peer.bluetooth);
+        assert!(!peer.lan);
+        assert!(peer.host.is_empty());
+        assert_eq!(peer.port, 0);
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_radio_mesh_address_is_reachable() {
+        let node = temp_node("ble-mesh", false);
+        let id = Uuid::new_v4();
+        node.note_observed(id, "Mac", "macos", "", "192.168.1.140,100.100.7.113", 47622, SightSource::Bluetooth);
+        let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
+        assert!(peer.bluetooth);
+        assert!(peer.lan);
+        assert_eq!(peer.port, 47622);
+        assert!(peer.endpoints.iter().any(|host| host == "100.100.7.113"));
+        assert!(peer.endpoints.iter().all(|host| host != "192.168.1.140"));
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_session_is_not_a_lan_address() {
+        let server = temp_node("sess-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("sess-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        assert!(client.discover().unwrap().iter().all(|peer| peer.device_id != id));
+        let file = client.inner.config.data_dir.join("note.txt");
+        std::fs::write(&file, b"via-link").unwrap();
+        client.send_file(id, &file).unwrap();
+        assert_eq!(std::fs::read(server.inner.config.save_dir.join("note.txt")).unwrap(), b"via-link");
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
 
     #[test]

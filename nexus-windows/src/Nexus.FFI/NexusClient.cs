@@ -9,6 +9,12 @@ public enum NexusTrust
     Blocked,
 }
 
+public enum NearbySource
+{
+    Lan = 1,
+    Bluetooth = 2,
+}
+
 public sealed class NexusDevice
 {
     public required Guid Id { get; init; }
@@ -21,6 +27,7 @@ public sealed class NexusDevice
     public required NexusTrust Trust { get; init; }
     public required bool Online { get; init; }
     public required bool Bluetooth { get; init; }
+    public required bool Lan { get; init; }
 }
 
 public sealed class NexusTransfer
@@ -49,6 +56,7 @@ public abstract record NexusEvent
     public sealed record Error(string Message) : NexusEvent;
     public sealed record Clipboard(Guid Id, string Text) : NexusEvent;
     public sealed record ClipboardImage(Guid Id, string Path) : NexusEvent;
+    public sealed record DeviceStatus(Guid Id, string Model, string SystemName, string BatteryState, int BatteryPercent) : NexusEvent;
     public sealed record Other : NexusEvent;
 }
 
@@ -194,6 +202,7 @@ public sealed class NexusClient : IDisposable
                     },
                     Online = peer.online != 0,
                     Bluetooth = peer.bluetooth != 0,
+                    Lan = peer.lan != 0,
                 });
             }
 
@@ -237,13 +246,13 @@ public sealed class NexusClient : IDisposable
 
     public void NoteNearby(Guid id, string name, string platform, string fingerprint)
     {
-        NoteNearbyAt(id, name, platform, fingerprint, "", 0);
+        NoteNearbyAt(id, name, platform, fingerprint, "", 0, NearbySource.Bluetooth);
     }
 
-    public void NoteNearbyAt(Guid id, string name, string platform, string fingerprint, string hosts, ushort listenPort)
+    public void NoteNearbyAt(Guid id, string name, string platform, string fingerprint, string hosts, ushort listenPort, NearbySource source)
     {
         var device = NexusNative.WriteUuid(id);
-        Check(NexusNative.NoteNearbyAt(Handle, ref device, name, platform, fingerprint, hosts, listenPort));
+        Check(NexusNative.NoteNearbyAt(Handle, ref device, name, platform, fingerprint, hosts, listenPort, (int)source));
     }
 
     public Guid ConnectDevice(Guid id)
@@ -407,7 +416,8 @@ public sealed class NexusClient : IDisposable
             12 => new NexusEvent.Cancelled(transfer),
             13 => new NexusEvent.Clipboard(device, message),
             14 => new NexusEvent.ClipboardImage(device, message),
-            15 or 16 => new NexusEvent.Other(),
+            15 => new NexusEvent.Other(),
+            16 => new NexusEvent.DeviceStatus(device, NexusNative.Read(native.model), NexusNative.Read(native.system_name), NexusNative.Read(native.battery_state), native.battery_percent),
             _ => new NexusEvent.Other(),
         };
         try
@@ -597,7 +607,7 @@ static class NexusNative
         public byte B0, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 112)]
+    [StructLayout(LayoutKind.Explicit, Size = 144)]
     public struct Event
     {
         [FieldOffset(0)] public int kind;
@@ -612,6 +622,10 @@ static class NexusNative
         [FieldOffset(88)] public ulong bytes_total;
         [FieldOffset(96)] public ulong speed_bytes_per_second;
         [FieldOffset(104)] public long eta_ms;
+        [FieldOffset(112)] public IntPtr model;
+        [FieldOffset(120)] public IntPtr system_name;
+        [FieldOffset(128)] public IntPtr battery_state;
+        [FieldOffset(136)] public int battery_percent;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 80)]
@@ -627,6 +641,7 @@ static class NexusNative
         [FieldOffset(64)] public int trust;
         [FieldOffset(68)] public int online;
         [FieldOffset(72)] public int bluetooth;
+        [FieldOffset(76)] public int lan;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -694,7 +709,7 @@ static class NexusNative
     public static extern Result NoteNearby(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_note_nearby_at")]
-    public static extern Result NoteNearbyAt(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint, [MarshalAs(UnmanagedType.LPUTF8Str)] string hosts, ushort listenPort);
+    public static extern Result NoteNearbyAt(IntPtr core, ref Uuid device, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string platform, [MarshalAs(UnmanagedType.LPUTF8Str)] string fingerprint, [MarshalAs(UnmanagedType.LPUTF8Str)] string hosts, ushort listenPort, int source);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_connect_device")]
     public static extern Result ConnectDevice(IntPtr core, ref Uuid device, ref Uuid peer);

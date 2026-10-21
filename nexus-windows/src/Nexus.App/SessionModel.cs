@@ -757,7 +757,7 @@ public sealed class SessionModel : IDisposable
     NearbyDevice Map(NexusDevice device)
     {
         var transports = new HashSet<TransportKind>();
-        if (device.Host.Length > 0 && device.Port > 0)
+        if (device.Lan && device.Host.Length > 0 && device.Port > 0)
         {
             transports.Add(TransportKind.LocalNetwork);
         }
@@ -777,14 +777,14 @@ public sealed class SessionModel : IDisposable
             PublicKeyX963 = Array.Empty<byte>(),
             Capabilities = device.Capabilities.Select(item => new Capability(item)).ToArray(),
             Transports = transports,
-            Lan = device.Host.Length == 0 ? null : new LanService
+            Lan = device.Lan && device.Host.Length > 0 ? new LanService
             {
                 Name = device.Name,
                 Type = "_nexus._tcp",
                 Domain = "local.",
                 Host = device.Host,
                 Port = device.Port,
-            },
+            } : null,
             Trust = device.Trust switch
             {
                 NexusTrust.Trusted => TrustState.Trusted,

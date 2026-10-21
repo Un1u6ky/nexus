@@ -18,8 +18,9 @@ public struct NexusDevice: Identifiable, Equatable, Sendable {
     public var trust: NexusTrust
     public var online: Bool
     public var bluetooth: Bool
+    public var lan: Bool
 
-    public init(id: UUID, name: String, platform: String, host: String, port: UInt16, fingerprint: String, capabilities: [String], trust: NexusTrust, online: Bool, bluetooth: Bool = false) {
+    public init(id: UUID, name: String, platform: String, host: String, port: UInt16, fingerprint: String, capabilities: [String], trust: NexusTrust, online: Bool, bluetooth: Bool = false, lan: Bool = false) {
         self.id = id
         self.name = name
         self.platform = platform
@@ -30,7 +31,13 @@ public struct NexusDevice: Identifiable, Equatable, Sendable {
         self.trust = trust
         self.online = online
         self.bluetooth = bluetooth
+        self.lan = lan
     }
+}
+
+public enum NearbySource: Int32, Sendable {
+    case lan = 1
+    case bluetooth = 2
 }
 
 public enum NexusTransferState: String, Sendable, Equatable {
@@ -99,6 +106,11 @@ public enum NexusError: Error, Equatable, Sendable {
 }
 
 private func sanitized(_ message: String, fallback: String) -> String {
+    var message = message
+    let prefix = "invalid argument: "
+    if message.lowercased().hasPrefix(prefix) {
+        message.removeFirst(prefix.count)
+    }
     let lower = message.lowercased()
     if lower.contains("panic") || lower.contains("rust") || message.contains("/") {
         return fallback
@@ -242,7 +254,8 @@ public final class NexusClient: @unchecked Sendable {
                 capabilities: copy(peer.capabilities).split(separator: ",").map { String($0) }.filter { !$0.isEmpty },
                 trust: trust(peer.trust),
                 online: peer.online != 0,
-                bluetooth: peer.bluetooth != 0
+                bluetooth: peer.bluetooth != 0,
+                lan: peer.lan != 0
             )
         }
     }
@@ -261,16 +274,16 @@ public final class NexusClient: @unchecked Sendable {
     }
 
     public func noteNearby(id: UUID, name: String, platform: String, fingerprint: String) throws {
-        try noteNearbyAt(id: id, name: name, platform: platform, fingerprint: fingerprint, hosts: "", listenPort: 0)
+        try noteNearbyAt(id: id, name: name, platform: platform, fingerprint: fingerprint, hosts: "", listenPort: 0, source: .bluetooth)
     }
 
-    public func noteNearbyAt(id: UUID, name: String, platform: String, fingerprint: String, hosts: String, listenPort: UInt16) throws {
+    public func noteNearbyAt(id: UUID, name: String, platform: String, fingerprint: String, hosts: String, listenPort: UInt16, source: NearbySource) throws {
         var device = NexusUuid(bytes: id.uuid)
         try name.withCString { name in
             try platform.withCString { platform in
                 try fingerprint.withCString { fingerprint in
                     try hosts.withCString { hosts in
-                        try check(nexus_note_nearby_at(core, &device, name, platform, fingerprint, hosts, listenPort))
+                        try check(nexus_note_nearby_at(core, &device, name, platform, fingerprint, hosts, listenPort, source.rawValue))
                     }
                 }
             }
@@ -535,7 +548,8 @@ public final class NexusClient: @unchecked Sendable {
         case NEXUS_EVENT_DEVICE_STATUS_REQUEST:
             return .deviceStatusRequested(device)
         case NEXUS_EVENT_DEVICE_STATUS:
-            return .deviceStatus(device, name, platform, message, event.bytes_done)
+            let percent = event.battery_percent < 0 ? UInt64.max : UInt64(event.battery_percent)
+            return .deviceStatus(device, copy(event.model), copy(event.system_name), copy(event.battery_state), percent)
         case NEXUS_EVENT_ERROR:
             return .error(sanitized(message, fallback: "Something went wrong."))
         default:

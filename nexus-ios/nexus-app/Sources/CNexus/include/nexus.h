@@ -62,6 +62,11 @@ typedef struct NexusEvent {
     uint64_t bytes_total;
     uint64_t speed_bytes_per_second;
     int64_t eta_ms;
+    /* Device status. Transfer fields above stay unused for that event. battery_percent is -1 when there is no battery. */
+    const char *model;
+    const char *system_name;
+    const char *battery_state;
+    int32_t battery_percent;
 } NexusEvent;
 
 typedef void (*NexusEventCallback)(const NexusEvent *event, void *user_data);
@@ -82,6 +87,7 @@ typedef struct NexusPeer {
     int32_t trust;
     int32_t online;
     int32_t bluetooth;
+    int32_t lan;
 } NexusPeer;
 
 typedef struct NexusPeerList {
@@ -125,11 +131,22 @@ typedef struct NexusMediaC {
 } NexusMediaC;
 
 typedef void (*NexusMediaCallback)(const NexusMediaC *event, void *user_data);
+
+typedef struct NexusMediaPace {
+    uint64_t tcp_wait_us;
+    uint64_t worker_us;
+    uint32_t bundled;
+    uint32_t fresh;
+    uint32_t read_bytes;
+    int32_t ack;
+} NexusMediaPace;
+
 void nexus_set_media_callback(NexusCore *core, NexusMediaCallback callback, void *user_data);
 NexusResult nexus_media_open(NexusCore *core, const char *host, uint16_t port, int video, int audio, uint16_t max_width, uint16_t max_height, uint16_t max_fps);
 NexusResult nexus_media_ready(NexusCore *core, uint16_t width, uint16_t height, uint16_t fps, uint32_t sample_rate, uint16_t channels);
 NexusResult nexus_media_send(NexusCore *core, int video, uint16_t flags, uint64_t timestamp_us, const uint8_t *bytes, size_t len);
 void nexus_media_stop(NexusCore *core);
+void nexus_media_pace(NexusMediaPace *out);
 void nexus_string_free(char *value);
 void nexus_string_list_free(NexusStringList list);
 
@@ -156,7 +173,8 @@ NexusResult nexus_rename(NexusCore *core, const char *name);
 NexusResult nexus_set_save_dir(NexusCore *core, const char *path);
 NexusResult nexus_note_nearby(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint);
 NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, NexusUuid *out_id);
-NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port);
+/* source: 1 local network, 2 Bluetooth. A Bluetooth report does not supply the address. */
+NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port, int32_t source);
 void nexus_cancel_transfer(NexusCore *core, const NexusUuid *transfer);
 
 /* Shared pointer. The 40-byte packet and the edge landing. Capture and input stay on the platform. */

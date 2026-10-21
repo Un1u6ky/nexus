@@ -95,6 +95,9 @@ pub struct LocalNetworkDiscovery {
     probe: Option<UdpSocket>,
     lan_probe: Vec<PinnedProbe>,
     probed_at: Option<Instant>,
+    /// Peers learned from a direct probe. An mDNS removal must not forget them:
+    /// an exit node drops multicast while the Tailscale address still answers.
+    fresh_probe: BTreeMap<Uuid, Instant>,
     tailscale: Arc<Mutex<Vec<Ipv4Addr>>>,
     tailscale_busy: Arc<AtomicBool>,
 }
@@ -110,6 +113,7 @@ impl LocalNetworkDiscovery {
             probe: None,
             lan_probe: Vec::new(),
             probed_at: None,
+            fresh_probe: BTreeMap::new(),
             tailscale: Arc::new(Mutex::new(Vec::new())),
             tailscale_busy: Arc::new(AtomicBool::new(false)),
         }
@@ -213,10 +217,26 @@ impl LocalNetworkDiscovery {
         self.kick_tailscale();
         let peers = self.tailscale.lock().expect("tailscale peers").clone();
         self.refresh_lan_probes();
-        let query = probe_query();
-        for dest in probe_destinations(&peers) {
+        let query = self.ad.as_ref().and_then(probe_query_from_ad).unwrap_or_else(|| probe_query().to_vec());
+        let known = self.known_addresses();
+        for dest in probe_destinations(&peers, &known) {
             self.send_via(&query, dest);
         }
+    }
+
+    fn known_addresses(&self) -> Vec<Ipv4Addr> {
+        let mut ips = Vec::new();
+        for peer in self.seen.values() {
+            if let Ok(ip) = peer.host.parse::<Ipv4Addr>() {
+                ips.push(ip);
+            }
+            for endpoint in &peer.endpoints {
+                if let Ok(ip) = endpoint.parse::<Ipv4Addr>() {
+                    ips.push(ip);
+                }
+            }
+        }
+        ips
     }
 
     fn send_via(&self, packet: &[u8], dest: SocketAddr) {
@@ -254,21 +274,31 @@ impl LocalNetworkDiscovery {
 
     fn handle_probe(&mut self, packet: &[u8], from: SocketAddr) {
         if probe_is_query(packet) {
+            // The sender's identity rides in the query, so the side that cannot
+            // list Tailscale peers (the phone) still learns who knocked.
+            if let Some(query) = decode_probe_kind(packet, 1) {
+                self.remember_probe(query, from);
+            }
             let Some(reply) = self.ad.as_ref().and_then(probe_reply) else {
                 return;
             };
             self.send_via(&reply, from);
             return;
         }
-        let Some(reply) = decode_probe_reply(packet) else {
+        let Some(reply) = decode_probe_kind(packet, 2) else {
             return;
         };
+        self.remember_probe(reply, from);
+    }
+
+    fn remember_probe(&mut self, reply: ProbeReply, from: SocketAddr) {
         if self.own_id() == Some(reply.id) {
             return;
         }
         let IpAddr::V4(source) = from.ip() else {
             return;
         };
+        self.fresh_probe.insert(reply.id, Instant::now());
         let mut endpoints = vec![source.to_string()];
         endpoints.extend(reply.addresses.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_string));
         if let Some(existing) = self.seen.get_mut(&reply.id) {
@@ -279,6 +309,18 @@ impl LocalNetworkDiscovery {
             }
             if reply.port != 0 {
                 existing.port = reply.port;
+            }
+            if existing.name.is_empty() {
+                existing.name = reply.name;
+            }
+            if existing.platform.is_empty() {
+                existing.platform = reply.platform;
+            }
+            if existing.fingerprint.is_empty() {
+                existing.fingerprint = reply.fingerprint;
+            }
+            if existing.capabilities.is_empty() {
+                existing.capabilities = reply.caps.split(',').filter(|item| !item.is_empty()).map(|item| item.to_string()).collect();
             }
             order_peer(existing);
             return;
@@ -375,18 +417,28 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
                             }
                         }
                         order_peer(&mut peer);
-                        self.seen.insert(peer.device_id, peer);
+                        let id = peer.device_id;
+                        self.seen.insert(id, peer);
+                        // The resolve is not a heartbeat. A later one must not keep a
+                        // peer that has stopped answering probes.
+                        self.fresh_probe.entry(id).or_insert_with(Instant::now);
                     }
                 }
                 mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => {
                     if let Some(id) = self.names.remove(&fullname) {
-                        self.seen.remove(&id);
+                        let probed = self.fresh_probe.get(&id).is_some_and(|at| at.elapsed() < Duration::from_secs(6));
+                        if !probed {
+                            self.seen.remove(&id);
+                        }
                     }
                 }
                 _ => {}
             }
         }
         self.exchange_probe();
+        const HEARD_FOR: Duration = Duration::from_secs(6);
+        self.seen.retain(|id, _| self.fresh_probe.get(id).is_some_and(|at| at.elapsed() < HEARD_FOR));
+        self.fresh_probe.retain(|_, at| at.elapsed() < HEARD_FOR);
         Ok(self.seen.values().cloned().collect())
     }
 }
@@ -422,6 +474,11 @@ fn peer_from_info(info: &mdns_sd::ServiceInfo) -> Option<DiscoveredPeer> {
 /// When a same-subnet address exists, the others are dropped: connecting to
 /// cellular, a bridge, or IPv6 and then reporting that last failure is what
 /// surfaces as "No route to host (os error 65)".
+/// A Tailscale, Hamachi, or other mesh address. Ordinary LAN addresses are not.
+pub fn mesh_host(host: &str) -> bool {
+    host.parse::<Ipv4Addr>().ok().and_then(overlay_id).is_some()
+}
+
 pub fn rank_addresses(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
     let mine: Vec<Ipv4Addr> = lan_ipv4s().iter().filter_map(|host| host.parse().ok()).collect();
     rank_with(addresses, &mine)
@@ -702,8 +759,17 @@ struct ProbeReply {
 }
 
 fn probe_reply(ad: &Advertisement) -> Option<Vec<u8>> {
+    encode_probe_ad(ad, 2)
+}
+
+fn probe_query_from_ad(ad: &Advertisement) -> Option<Vec<u8>> {
+    encode_probe_ad(ad, 1)
+}
+
+fn encode_probe_ad(ad: &Advertisement, kind: u8) -> Option<Vec<u8>> {
     let id = Uuid::parse_str(&txt_value(ad, "id")?).ok()?;
-    Some(encode_probe_reply(
+    Some(encode_probe_packet(
+        kind,
         id,
         ad.port,
         &txt_value(ad, "name").unwrap_or_else(|| ad.instance.clone()),
@@ -714,11 +780,16 @@ fn probe_reply(ad: &Advertisement) -> Option<Vec<u8>> {
     ))
 }
 
+#[cfg(test)]
 fn encode_probe_reply(id: Uuid, port: u16, name: &str, platform: &str, fingerprint: &str, caps: &str, addresses: &str) -> Vec<u8> {
+    encode_probe_packet(2, id, port, name, platform, fingerprint, caps, addresses)
+}
+
+fn encode_probe_packet(kind: u8, id: Uuid, port: u16, name: &str, platform: &str, fingerprint: &str, caps: &str, addresses: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(80);
     out.extend_from_slice(b"NXOV");
     out.push(1);
-    out.push(2);
+    out.push(kind);
     out.extend_from_slice(id.as_bytes());
     out.extend_from_slice(&port.to_be_bytes());
     for field in [name, platform, fingerprint, caps, addresses] {
@@ -730,8 +801,13 @@ fn encode_probe_reply(id: Uuid, port: u16, name: &str, platform: &str, fingerpri
     out
 }
 
+#[cfg(test)]
 fn decode_probe_reply(packet: &[u8]) -> Option<ProbeReply> {
-    if packet.len() < 24 || !packet.starts_with(b"NXOV") || packet[4] != 1 || packet[5] != 2 {
+    decode_probe_kind(packet, 2)
+}
+
+fn decode_probe_kind(packet: &[u8], kind: u8) -> Option<ProbeReply> {
+    if packet.len() < 24 || !packet.starts_with(b"NXOV") || packet[4] != 1 || packet[5] != kind {
         return None;
     }
     let id = Uuid::from_bytes(packet[6..22].try_into().ok()?);
@@ -771,10 +847,10 @@ fn txt_value(ad: &Advertisement, key: &str) -> Option<String> {
     ad.txt.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone())
 }
 
-fn probe_destinations(peers: &[Ipv4Addr]) -> Vec<SocketAddr> {
+fn probe_destinations(peers: &[Ipv4Addr], extra: &[Ipv4Addr]) -> Vec<SocketAddr> {
     let mine = lan_ipv4s();
     let mut dest = Vec::new();
-    for ip in peers {
+    for ip in peers.iter().chain(extra) {
         if mine.iter().any(|own| own == &ip.to_string()) {
             continue;
         }
@@ -915,7 +991,7 @@ fn tailscale_peers() -> Vec<Ipv4Addr> {
         let Ok(output) = tailscale_output(&bin) else {
             continue;
         };
-        if output.status.success() {
+        if output.status.success() && !output.stdout.is_empty() {
             return peers_from_status(&output.stdout);
         }
     }
@@ -926,6 +1002,8 @@ fn tailscale_peers() -> Vec<Ipv4Addr> {
 fn tailscale_output(bin: &std::path::Path) -> std::io::Result<std::process::Output> {
     let mut command = Command::new(bin);
     command.args(["status", "--json"]);
+    // The Mac app has no TERM. The Tailscale CLI then exits without peers.
+    command.env("TERM", "dumb");
     // tailscale.exe is a console program. Without this flag Windows opens a
     // command window for the status check and closes it as soon as it exits.
     #[cfg(target_os = "windows")]
@@ -1192,6 +1270,12 @@ mod tests {
         assert_eq!(reply.fingerprint, "abcd");
         assert_eq!(reply.caps, "file-transfer");
         assert_eq!(reply.addresses, "100.111.2.8,192.168.1.140");
+        let query = encode_probe_packet(1, id, 4312, "Mac", "macos", "abcd", "file-transfer", "100.100.7.113");
+        assert!(probe_is_query(&query));
+        let heard = decode_probe_kind(&query, 1).expect("query");
+        assert_eq!(heard.port, 4312);
+        assert_eq!(heard.addresses, "100.100.7.113");
+        assert!(decode_probe_kind(&probe_query(), 1).is_none());
         let legacy = encode_probe_reply(id, 4312, "Mac", "macos", "abcd", "file-transfer", "");
         let without_addresses = &legacy[..legacy.len() - 1];
         assert_eq!(decode_probe_reply(without_addresses).expect("legacy").addresses, "");

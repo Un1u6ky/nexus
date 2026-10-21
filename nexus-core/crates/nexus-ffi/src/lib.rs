@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 
-use nexus_core::{MediaNotice, NexusError, NexusEvent, NexusNode, NodeConfig};
+use nexus_core::{MediaNotice, NexusError, NexusEvent, NexusNode, NodeConfig, SightSource};
 
 mod pointer;
 use uuid::Uuid;
@@ -64,6 +64,10 @@ pub struct NexusEventC {
     pub bytes_total: u64,
     pub speed_bytes_per_second: u64,
     pub eta_ms: i64,
+    pub model: *const c_char,
+    pub system_name: *const c_char,
+    pub battery_state: *const c_char,
+    pub battery_percent: i32,
 }
 
 #[repr(C)]
@@ -84,6 +88,7 @@ pub struct NexusPeer {
     pub trust: i32,
     pub online: i32,
     pub bluetooth: i32,
+    pub lan: i32,
 }
 
 #[repr(C)]
@@ -270,17 +275,25 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::DeviceStatusRequested { device_id } => {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
         }
-        NexusEvent::DeviceStatus { device_id, model, system, battery_state, battery_percent } => {
-            let percent = battery_percent.map(u64::from).unwrap_or(u64::MAX);
-            (*device_id, Uuid::nil(), model.clone(), system.clone(), String::new(), String::new(), battery_state.clone(), percent, 0, 0, -1)
+        NexusEvent::DeviceStatus { device_id, .. } => {
+            (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
         }
         _ => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1),
+    };
+    let (model, system_name, battery_state, battery_percent) = match &event {
+        NexusEvent::DeviceStatus { model, system, battery_state, battery_percent, .. } => {
+            (model.clone(), system.clone(), battery_state.clone(), battery_percent.map(i32::from).unwrap_or(-1))
+        }
+        _ => (String::new(), String::new(), String::new(), -1),
     };
     let name = cstring(&name);
     let platform = cstring(&platform);
     let fingerprint = cstring(&fingerprint);
     let sha = cstring(&sha);
     let message = cstring(&message);
+    let model = cstring(&model);
+    let system_name = cstring(&system_name);
+    let battery_state = cstring(&battery_state);
     let c_event = NexusEventC {
         kind: event_kind(&event),
         device_id: uuid_of(device),
@@ -294,6 +307,10 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         bytes_total: total,
         speed_bytes_per_second: speed,
         eta_ms: eta,
+        model: model.as_ptr(),
+        system_name: system_name.as_ptr(),
+        battery_state: battery_state.as_ptr(),
+        battery_percent,
     };
     unsafe { (callback.function)(&c_event, callback.user_data) };
 }
@@ -913,6 +930,7 @@ pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut Nex
                     trust,
                     online: 1,
                     bluetooth: if peer.bluetooth { 1 } else { 0 },
+                    lan: if peer.lan { 1 } else { 0 },
                 });
             }
             let count = items.len();
@@ -1013,6 +1031,7 @@ pub unsafe extern "C" fn nexus_note_nearby_at(
     fingerprint: *const c_char,
     hosts: *const c_char,
     listen_port: u16,
+    source: i32,
 ) -> NexusResult {
     if core.is_null() || device.is_null() {
         return fail(NexusError::InvalidArgument("null argument".into()));
@@ -1041,7 +1060,11 @@ pub unsafe extern "C" fn nexus_note_nearby_at(
             Err(err) => return fail(err),
         }
     };
-    (*core).node.note_nearby_at(uuid_from(&*device), &name, &platform, &fingerprint, &hosts, listen_port);
+    let source = match SightSource::from_code(source) {
+        Ok(source) => source,
+        Err(err) => return fail(err),
+    };
+    (*core).node.note_observed(uuid_from(&*device), &name, &platform, &fingerprint, &hosts, listen_port, source);
     ok()
 }
 
@@ -1074,13 +1097,16 @@ mod tests {
     #[test]
     fn c_layout_matches_the_csharp_wrapper() {
         assert_eq!(std::mem::offset_of!(NexusResult, message), 8);
-        assert_eq!(std::mem::size_of::<NexusEventC>(), 112);
+        assert_eq!(std::mem::size_of::<NexusEventC>(), 144);
         assert_eq!(std::mem::offset_of!(NexusEventC, name), 40);
         assert_eq!(std::mem::offset_of!(NexusEventC, bytes_done), 80);
+        assert_eq!(std::mem::offset_of!(NexusEventC, model), 112);
+        assert_eq!(std::mem::offset_of!(NexusEventC, battery_percent), 136);
         assert_eq!(std::mem::size_of::<NexusPeer>(), 80);
         assert_eq!(std::mem::offset_of!(NexusPeer, port), 40);
         assert_eq!(std::mem::offset_of!(NexusPeer, fingerprint), 48);
         assert_eq!(std::mem::offset_of!(NexusPeer, bluetooth), 72);
+        assert_eq!(std::mem::offset_of!(NexusPeer, lan), 76);
     }
 
     unsafe fn temp(name: &str) -> (PathBuf, *mut NexusCore) {

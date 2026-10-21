@@ -301,7 +301,7 @@ sealed class BluetoothNearby : IDisposable
                 var listen = (ushort)((data[18] << 8) | data[19]);
                 try
                 {
-                    client.NoteNearbyAt(id, name, PlatformName(data[1]), "", string.Join(",", hosts), listen);
+                    client.NoteNearbyAt(id, name, PlatformName(data[1]), "", string.Join(",", hosts), listen, NearbySource.Bluetooth);
                 }
                 catch (NexusException)
                 {

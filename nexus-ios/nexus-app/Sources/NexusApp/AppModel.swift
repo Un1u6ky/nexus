@@ -206,7 +206,8 @@ final class AppModel: ObservableObject {
                     platform: sighting.platform,
                     fingerprint: "",
                     hosts: sighting.hosts,
-                    listenPort: sighting.listenPort
+                    listenPort: sighting.listenPort,
+                    source: .bluetooth
                 )
             }
             radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort)
@@ -229,7 +230,8 @@ final class AppModel: ObservableObject {
                     platform: platform,
                     fingerprint: fingerprint,
                     hosts: hosts,
-                    listenPort: listen
+                    listenPort: listen,
+                    source: .lan
                 )
             }
             browser.start()
@@ -548,9 +550,9 @@ final class AppModel: ObservableObject {
 
     func sendClipboard(_ text: String) {
         guard clipboardEnabled else { return }
-        let targets = devices.filter { $0.trust == .trusted }
+        let targets = clipboardTargets()
         guard !targets.isEmpty else {
-            statusMessage = "Pair a computer in File transfer first."
+            statusMessage = clipboardUnavailable()
             return
         }
         guard !text.isEmpty, text.utf8.count <= 200 * 1024 * 1024 else {
@@ -582,9 +584,9 @@ final class AppModel: ObservableObject {
 
     func sendClipboardImage(_ data: Data) {
         guard clipboardEnabled else { return }
-        let targets = devices.filter { $0.trust == .trusted }
+        let targets = clipboardTargets()
         guard !targets.isEmpty else {
-            statusMessage = "Pair a computer in File transfer first."
+            statusMessage = clipboardUnavailable()
             return
         }
         guard !data.isEmpty, data.count <= 200 * 1024 * 1024 else {
@@ -970,6 +972,24 @@ final class AppModel: ObservableObject {
         items.count > 10 ? Array(items.prefix(10)) : items
     }
 
+    /// Clipboard travels on the file connection, so a trusted device that is only nearby has nowhere to send.
+    private func clipboardTargets() -> [NearbyDevice] {
+        devices.filter { device in
+            device.trust == .trusted
+                && device.online
+                && device.transports.contains(.localNetwork)
+                && device.lanService?.host?.isEmpty == false
+                && (device.lanService?.port ?? 0) != 0
+        }
+    }
+
+    private func clipboardUnavailable() -> String {
+        if devices.contains(where: { $0.trust == .trusted }) {
+            return "No trusted computer is on this network."
+        }
+        return "Pair a computer in File transfer first."
+    }
+
     nonisolated private static func shouldReconnect(_ error: NexusError) -> Bool {
         switch error {
         case .invalidArgument(let message), .io(let message):
@@ -1162,7 +1182,7 @@ final class AppModel: ObservableObject {
 
     private func nearbyDevice(_ device: NexusDevice) -> NearbyDevice {
         var transports = Set<TransportKind>()
-        if !device.host.isEmpty, device.port != 0 {
+        if device.lan, !device.host.isEmpty, device.port != 0 {
             transports.insert(.localNetwork)
         }
         if device.bluetooth {
@@ -1176,7 +1196,7 @@ final class AppModel: ObservableObject {
             publicKeyX963: Data(device.fingerprint.utf8),
             capabilities: device.capabilities.map { Capability(rawValue: $0) },
             transports: transports,
-            lanService: device.host.isEmpty ? nil : LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port),
+            lanService: device.lan && !device.host.isEmpty ? LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port) : nil,
             trust: TrustState(rawValue: device.trust.rawValue) ?? .unknown,
             online: device.online
         )

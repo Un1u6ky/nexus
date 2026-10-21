@@ -62,6 +62,11 @@ typedef struct NexusEvent {
     uint64_t bytes_total;
     uint64_t speed_bytes_per_second;
     int64_t eta_ms;
+    /* Device status. Transfer fields above stay unused for that event. battery_percent is -1 when there is no battery. */
+    const char *model;
+    const char *system_name;
+    const char *battery_state;
+    int32_t battery_percent;
 } NexusEvent;
 
 typedef void (*NexusEventCallback)(const NexusEvent *event, void *user_data);
@@ -82,6 +87,7 @@ typedef struct NexusPeer {
     int32_t trust;
     int32_t online;
     int32_t bluetooth;
+    int32_t lan;
 } NexusPeer;
 
 typedef struct NexusPeerList {
@@ -167,7 +173,8 @@ NexusResult nexus_rename(NexusCore *core, const char *name);
 NexusResult nexus_set_save_dir(NexusCore *core, const char *path);
 NexusResult nexus_note_nearby(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint);
 NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, NexusUuid *out_id);
-NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port);
+/* source: 1 local network, 2 Bluetooth. A Bluetooth report does not supply the address. */
+NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port, int32_t source);
 void nexus_cancel_transfer(NexusCore *core, const NexusUuid *transfer);
 
 /* Shared pointer. The 40-byte packet and the edge landing. Capture and input stay on the platform. */
