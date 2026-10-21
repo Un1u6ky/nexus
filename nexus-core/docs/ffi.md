@@ -1,6 +1,6 @@
 # C ABI
 
-`include/nexus.h` и крейт `nexus-ffi` — граница ядра. `nexus-macos` вызывает её из Swift. Проверка самого ABI — Rust-тесты `nexus-ffi` и программа `tests/ffi-harness`, которую собирает `cc` и линкует со статической библиотекой.
+`include/nexus.h` и крейт `nexus-ffi` — граница ядра. `nexus-macos` и `nexus-ios` вызывают её из Swift, `nexus-windows` из C#, `nexus-android` из Kotlin через JNI. Проверка самого ABI — Rust-тесты `nexus-ffi` и программа `tests/ffi-harness`, которую собирает `cc` и линкует со статической библиотекой.
 
 Два `NexusCore` в harness — разные устройства: у каждого свой временный каталог и свой `identity.json`. Общий trust store не используется. Путь: create, start, connect, HELLO, CAPABILITIES, pair, trust, отправка файла, приём, сверка SHA-256, события, stop, destroy. После `destroy` оба каталога удаляются.
 
@@ -71,6 +71,6 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 `nexus_set_media_callback` ставит отдельный callback, не `NexusEvent`. Указатели внутри `NexusMediaC` живут только на время вызова. Байты нужно скопировать до возврата.
 
-`nexus_media_open` открывает вторую TLS-сессию с уже доверенным устройством. Его зовёт Mac. `video` и `audio` — `0` или `1`. `nexus_media_ready` и `nexus_media_send` зовёт iPhone: первое сообщает размер кадра и формат звука, второе отдаёт один кадр или один блок PCM. `video` в отправке — `1` для кадра и `0` для звука. `nexus_media_stop` закрывает сессию.
+`nexus_media_open` открывает вторую TLS-сессию с уже доверенным устройством. Его зовут Mac и Windows. `video` и `audio` — `0` или `1`. `nexus_media_ready` и `nexus_media_send` зовут iPhone и Android: первое сообщает размер кадра и формат звука, второе отдаёт один кадр или один блок PCM. `video` в отправке — `1` для кадра и `0` для звука. `nexus_media_stop` закрывает сессию.
 
 `kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. В `OPENED` бит 0 поля `flags` — видео, бит 1 — звук. Перед `nexus_core_destroy` callback снимается тем же вызовом с `NULL`.

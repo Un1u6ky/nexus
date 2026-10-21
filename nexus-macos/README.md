@@ -18,9 +18,9 @@ Nexus ищет компьютеры и телефон рядом и в лока�
 - Список устройств приходит из ядра: mDNS `_nexus._tcp`. Окно само Bonjour не запускает. Телефон в списке подписан Phone.
 - Подтверждение Allow / Reject, список доверенных, Block и Remove.
 - Отправка одного или нескольких файлов и папки, приём в Downloads или в выбранную папку.
-- Буфер обмена с доверенным компьютером и с iPhone: текст и фото.
+- Буфер обмена с доверенным компьютером, с iPhone и с телефоном на Android: текст и фото.
 - Удалённый стол и общий курсор с компьютером Windows. Телефоны в общий курсор не входят.
-- Remote audio с доверенного iPhone: шкала уровня и системный вход Nexus Microphone. Вход виден, только пока Nexus запущен. Звук в колонки не выводится. Удаление приложения снимает этот драйвер.
+- Remote audio с доверенного iPhone или телефона на Android: шкала уровня и системный вход Nexus Microphone. Вход виден, только пока Nexus запущен. Звук в колонки не выводится. Удаление приложения снимает этот драйвер.
 - Remote camera в меню нет. Код приёма кадров остаётся, расширение камеры не регистрируется: системная камера для других программ требует платный Apple Developer Program.
 - Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`.
 - CLI для проверки с Windows без окна.
@@ -71,9 +71,9 @@ On one LAN the file goes directly: a home Wi‑Fi or the same router. Across dif
 - The device list comes from the core: mDNS `_nexus._tcp`. The window does not run Bonjour itself. A phone is labeled Phone.
 - Allow / Reject, a trusted list, Block, and Remove.
 - Sending one or more files and a folder, saving into Downloads or a chosen folder.
-- Clipboard sync with a trusted computer and with an iPhone: text and a photo.
+- Clipboard sync with a trusted computer, an iPhone, and an Android phone: text and a photo.
 - Remote desktop and the shared pointer with a Windows computer. Phones are not in the pointer list.
-- Remote audio from a trusted iPhone: a level meter and the Nexus Microphone input. The input is listed only while Nexus is running. The sound is not played through the speakers. Deleting the app removes that driver.
+- Remote audio from a trusted iPhone or Android phone: a level meter and the Nexus Microphone input. The input is listed only while Nexus is running. The sound is not played through the speakers. Deleting the app removes that driver.
 - Remote camera is not in the menu. The receive path stays in the tree, and the camera extension is not registered: a system camera for other apps needs a paid Apple Developer Program membership.
 - Size and SHA-256 checks, cancel, and rejection of names such as `../../file`.
 - A CLI for checking a Windows peer without the window.

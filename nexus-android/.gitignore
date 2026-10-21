@@ -19,3 +19,5 @@ captures/
 .idea/*.iml
 *.iml
 .idea/
+core/src/main/jniLibs/
+app/

@@ -9,15 +9,15 @@ nexus/
 ├── nexus-macos     # SwiftUI
 ├── nexus-windows   # C#/WinUI
 ├── nexus-ios       # SwiftUI
-├── nexus-android   # Kotlin screen stub
+├── nexus-android   # Kotlin
 └── nexus-linux     # C++/Qt placeholder
 ```
 
 ## Русский
 
-Один проект для передачи файлов между своими устройствами, экрана между компьютерами и микрофона с камерой с iPhone на Mac. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
+Один проект для передачи файлов между своими устройствами, экрана между компьютерами и микрофона с камерой с iPhone и телефона на Android на Mac и Windows. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
-`nexus-macos`, `nexus-windows` и `nexus-ios` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Файл идёт по Wi-Fi, Ethernet или mesh-сети вроде Tailscale. На Android и Linux пока только экраны-заглушки, без ядра.
+`nexus-macos`, `nexus-windows`, `nexus-ios` и `nexus-android` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Файл идёт по Wi-Fi, Ethernet или mesh-сети вроде Tailscale. На Linux пока только экран-заглушка, без ядра.
 
 
 | Каталог         | Что внутри                                                                                                        |
@@ -28,7 +28,7 @@ nexus/
 | `nexus-windows` | Существующее окно WinUI 3                                                                                         |
 | `nexus-ios`     | Существующее окно SwiftUI. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md)                    |
 | `nexus-linux`   | Окно-заглушка на C++ и Qt. К ядру не подключено                                                                   |
-| `nexus-android` | Экран-заглушка на Kotlin. Ядро ещё не подключено. Как открыть: [nexus-android/README.md](nexus-android/README.md) |
+| `nexus-android` | Окно на Kotlin. Ядро подключено. Как поставить на телефон: [nexus-android/README.md](nexus-android/README.md) |
 
 
 Подробности ядра: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
@@ -128,13 +128,13 @@ cmake --build build
 
 ### Android
 
-Экран-заглушка в `nexus-android`. Ядро не подключено. Открывается в Android Studio: File → Open → папка `nexus-android`, затем Run на эмуляторе. Шаги: [nexus-android/README.md](nexus-android/README.md).
+Приложение лежит в `nexus-android` и открывается в Android Studio. Ядро подключено: передача файлов, буфер обмена, камера, микрофон, поиск устройства и карточка Device. Готовый APK — `nexus-android/app/Nexus.apk`. Шаги: [nexus-android/README.md](nexus-android/README.md).
 
 ## English
 
-One project for sending files between your own devices, a screen between computers, and an iPhone microphone and camera to a Mac. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
+One project for sending files between your own devices, a screen between computers, and an iPhone or Android phone microphone and camera to a Mac or Windows. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
-`nexus-macos`, `nexus-windows`, and `nexus-ios` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. A file travels over Wi-Fi, Ethernet, or a mesh network such as Tailscale. Android and Linux are screen stubs and do not call the core yet.
+`nexus-macos`, `nexus-windows`, `nexus-ios`, and `nexus-android` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. A file travels over Wi-Fi, Ethernet, or a mesh network such as Tailscale. Linux is a screen stub and does not call the core yet.
 
 
 | Directory       | What it holds                                                                                                |
@@ -145,7 +145,7 @@ One project for sending files between your own devices, a screen between compute
 | `nexus-windows` | The existing WinUI 3 window                                                                                  |
 | `nexus-ios`     | The existing SwiftUI window. Install notes: [nexus-ios/README.md](nexus-ios/README.md)                       |
 | `nexus-linux`   | A C++ and Qt placeholder window. It does not call the core                                                   |
-| `nexus-android` | Kotlin screen stub. The core is not linked. Open notes: [nexus-android/README.md](nexus-android/README.md)   |
+| `nexus-android` | The Kotlin window. The core is linked. Install notes: [nexus-android/README.md](nexus-android/README.md)    |
 
 
 Core notes: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
@@ -245,4 +245,4 @@ cmake --build build
 
 ### Android
 
-The screen stub is in `nexus-android` and opens in Android Studio. The core is not linked. Steps: [nexus-android/README.md](nexus-android/README.md).
+The app is in `nexus-android` and opens in Android Studio. The core is linked for file transfer, clipboard sync, the camera, the microphone, Find device, and the Device card. The built APK is `nexus-android/app/Nexus.apk`. Steps: [nexus-android/README.md](nexus-android/README.md).

@@ -1,6 +1,6 @@
 # [AGENTS.md](http://AGENTS.md)
 
-Nexus sends files between a person's own computers, can show one computer's screen to another on the same LAN, and can take an iPhone microphone and camera onto a Mac. The shared behavior lives in Rust. Each operating system keeps its own screen. This is not AirDrop and not an Apple protocol.
+Nexus sends files between a person's own computers, can show one computer's screen to another on the same LAN, and can take an iPhone or Android phone microphone and camera onto a Mac or Windows. The shared behavior lives in Rust. Each operating system keeps its own screen. This is not AirDrop and not an Apple protocol.
 
 Read this file before changing the repository. Platform notes: [README.md](README.md), [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [nexus-core/docs/protocol.md](nexus-core/docs/protocol.md), [nexus-core/docs/ffi.md](nexus-core/docs/ffi.md).
 
@@ -25,8 +25,8 @@ nexus/
 │   │   ├── file-transfer/   Transfer progress and incoming-file models
 │   │   ├── clipboard-sync/  Text and photo pasteboard sync
 │   │   ├── remote-desktop/  Screen capture, JPEG/HEVC, NXRD. Not linked to Rust
-│   │   ├── remote-audio/    iPhone microphone: level meter and Nexus Microphone
-│   │   ├── remote-camera/   iPhone camera. Hidden in the Mac menu
+│   │   ├── remote-audio/    Phone microphone: level meter and Nexus Microphone
+│   │   ├── remote-camera/   Phone camera. Hidden in the Mac menu
 │   │   └── shared-pointer/  Pointer between Mac and Windows computers
 │   ├── Scripts/package-app.sh
 │   └── App/Nexus.app    Built app. Gitignored
@@ -39,7 +39,11 @@ nexus/
 │       └── Nexus.Cli/
 ├── nexus-ios/           SwiftUI app. Xcode project. Links the Rust core for files, clipboard, camera, and microphone
 ├── nexus-linux/         C++ / Qt 6 window stub. Core is not linked
-├── nexus-android/       Kotlin screen stub. Android Studio project. Core is not linked
+├── nexus-android/       Kotlin app. Android Studio project. Links the Rust core for files, clipboard, camera, and microphone
+│   ├── nexus-app/       Window and session
+│   ├── core/            JNI
+│   ├── features/        One folder per feature
+│   └── app/             Built apk. Gitignored
 └── assets/
 ```
 
@@ -47,7 +51,7 @@ On Mac, `nexus-macos/nexus-app/Sources/NexusCore` is the window models for the d
 
 ## What belongs where
 
-Rust owns identity, trust, pairing, the NXS1 session, LAN discovery for files, TLS, and file bytes. Mac and Windows call it through the C ABI in `include/nexus.h`.
+Rust owns identity, trust, pairing, the NXS1 session, LAN discovery for files, TLS, and file bytes. Mac, Windows, iPhone, and Android call it through the C ABI in `include/nexus.h`.
 
 Screen capture, windows, Metal, DXGI, VideoToolbox, and Media Foundation stay in Swift and C#. Do not move pixels, textures, or input events into Rust. A Rust type that owns the frame bytes would copy them across the FFI.
 
@@ -64,9 +68,9 @@ Remote desktop is a separate UDP channel. It does not use NXS1, TLS, or the file
 
 The Windows host sends the shared screen as hardware HEVC. Capture writes one NV12 texture while the encoder reads the other, so a slow encoder does not stop the next capture. The picture flag stays clear on that path. VideoToolbox HEVC encode and the Windows HEVC decode path stay in the tree. A JPEG picture packet is still shown if one arrives. Each group of fragments has two parity packets, so one or two lost fragments can be rebuilt. The picture and the pointer packet are sealed with the two device keys. A keyframe is still sent about once an hour unless the viewer asks for one.
 
-Phone media is a second NXS1 TLS connection. It uses the same handshake and trust as files and does not replace the file channel. The Mac opens it. The iPhone sends H.264 camera bytes and 48 kHz mono PCM. Rust splits those bytes into frames. Decode, the level meter, and the Nexus Microphone driver stay in Swift. Remote audio stays in the Mac menu: the Mac shows a level meter, writes the Nexus Microphone input, and does not play the microphone through the speakers. The input is listed only while the Nexus process is alive. The camera and the microphone share that one session. Starting or stopping one side leaves the other running. Capture runs only while the iPhone app is on screen, and the screen stays awake while either capture is live. The Mac menu hides Remote camera. The camera extension is not registered: a system camera for other apps needs a paid Apple Developer Program membership. The camera code stays in the tree.
+Phone media is a second NXS1 TLS connection. It uses the same handshake and trust as files and does not replace the file channel. The Mac opens it. The iPhone and the Android phone send H.264 camera bytes and 48 kHz mono PCM. Rust splits those bytes into frames. Decode, the level meter, and the Nexus Microphone driver stay in Swift. Remote audio stays in the Mac menu: the Mac shows a level meter, writes the Nexus Microphone input, and does not play the microphone through the speakers. The input is listed only while the Nexus process is alive. The camera and the microphone share that one session. Starting or stopping one side leaves the other running. Capture runs only while the phone app is on screen, and the screen stays awake while either capture is live. The Mac menu hides Remote camera. The camera extension is not registered: a system camera for other apps needs a paid Apple Developer Program membership. The camera code stays in the tree.
 
-Out of scope unless a request says otherwise: more than the main display for remote desktop, Android and Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
+Out of scope unless a request says otherwise: more than the main display for remote desktop, Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
 
 ## Working on the code
 
@@ -85,7 +89,7 @@ The Mac app links `target/release/libnexus_ffi.a`. Package it from `nexus-macos`
 
 This Mac checkout has no .NET SDK and no Windows toolchain. Change Windows sources here, then say that `nexus-windows/Nexus.sln` has to be rebuilt on Windows. Do not claim the Windows app was run here.
 
-iOS builds only in Xcode (`nexus-ios/Nexus.xcodeproj`) and links `libnexus_ffi.a`. Android builds in Android Studio (`nexus-android`). The Linux stub builds with CMake. Android and Linux do not link Rust.
+iOS builds only in Xcode (`nexus-ios/Nexus.xcodeproj`) and links `libnexus_ffi.a`. Android builds in Android Studio (`nexus-android`) and links `libnexus_ffi.so`. The Linux stub builds with CMake and does not link Rust.
 
 Remote-desktop input on a Mac host needs Accessibility permission. Screen capture needs Screen Recording. A build that posts clicks or keys must keep prompting for Accessibility instead of silently dropping the events.
 

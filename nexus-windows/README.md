@@ -21,7 +21,7 @@ Nexus ищет компьютеры рядом и в локальной сети
 - Передача в обе стороны потоком, SHA-256 по ходу записи, отмена и отказ от имён вроде `../../file.exe`.
 - CLI для проверки с Mac без окна.
 
-В этом окне есть буфер обмена с Mac и iPhone, удалённый стол и общий курсор с Mac. Телефоны в общий курсор не входят. Пока нет: камера и микрофон с телефона, уведомления, облако и аккаунты. Android и Linux к ядру не подключены. По Bluetooth байты файла не идут.
+В этом окне есть буфер обмена с Mac, iPhone и телефоном на Android, удалённый стол и общий курсор с Mac. Телефоны в общий курсор не входят. Камера и микрофон приходят с iPhone и с Android. Пока нет: уведомления, облако и аккаунты. Linux к ядру не подключён. По Bluetooth байты файла не идут.
 
 ### Сборка
 
@@ -89,7 +89,7 @@ On one LAN the file goes directly. Bluetooth only notices that a device is close
 - Streaming file transfer both ways, SHA-256 while writing, cancel, and rejection of names such as `../../file.exe`.
 - CLI for a Mac check without the window.
 
-This window has clipboard sync with a Mac and an iPhone, plus remote desktop and the shared pointer with a Mac. Phones are not in the pointer list. Not in this window: the phone camera and microphone, notifications, cloud, and accounts. Android and Linux do not call the core. Bluetooth never carries file bytes.
+This window has clipboard sync with a Mac, an iPhone, and an Android phone, plus remote desktop and the shared pointer with a Mac. Phones are not in the pointer list. The camera and microphone arrive from an iPhone and from Android. Not in this window: notifications, cloud, and accounts. Linux does not call the core. Bluetooth never carries file bytes.
 
 ### Build
 

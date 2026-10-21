@@ -1,0 +1,80 @@
+package nexus.android
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
+
+class MainActivity : ComponentActivity() {
+    private val model by lazy { androidx.lifecycle.ViewModelProvider(this)[AppModel::class.java] }
+    private var asked = false
+
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        model.start()
+        share(intent)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        model.keepAwake = { awake ->
+            if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        setContent { NexusApp(model) }
+        val missing = needed().filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            model.start()
+            share(intent)
+        } else if (!asked) {
+            asked = true
+            permissions.launch(missing.toTypedArray())
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.setActive(true)
+    }
+
+    override fun onStop() {
+        model.setActive(false)
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        share(intent)
+    }
+
+    private fun share(intent: Intent?) {
+        if (intent == null) return
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
+        if (uris.isEmpty()) return
+        model.receiveShare(uris)
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    private fun needed(): List<String> {
+        val names = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) {
+            names += Manifest.permission.NEARBY_WIFI_DEVICES
+            names += Manifest.permission.BLUETOOTH_SCAN
+            names += Manifest.permission.BLUETOOTH_CONNECT
+            names += Manifest.permission.BLUETOOTH_ADVERTISE
+        } else {
+            names += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        return names
+    }
+}

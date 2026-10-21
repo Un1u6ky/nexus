@@ -1,0 +1,450 @@
+package nexus.android.find
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattServer
+import android.bluetooth.BluetoothGattServerCallback
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelUuid
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.UUID
+
+data class NearbyAdvertisement(
+    val id: UUID,
+    val name: String,
+    val platform: String,
+    val hosts: String,
+    val listenPort: Int,
+)
+
+class BluetoothNearby(private val context: Context) {
+    var onNearby: ((NearbyAdvertisement) -> Unit)? = null
+    var onFind: ((ByteArray) -> Unit)? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val manager = context.getSystemService(BluetoothManager::class.java)
+    private val adapter = manager?.adapter
+    private var server: BluetoothGattServer? = null
+    private var scanning = false
+    private var deviceId = UUID(0, 0)
+    private var deviceName = "Nexus"
+    private var listenPort = 0
+    private var fallback = false
+    private val pending = HashMap<UUID, ByteArray>()
+    private val partial = HashMap<String, ByteArray>()
+    private val byRadio = HashMap<String, UUID>()
+    private val byNexus = HashMap<UUID, BluetoothDevice>()
+    private val gattOf = HashMap<String, BluetoothGatt>()
+
+    fun start(id: UUID, name: String, port: Int) {
+        deviceId = id
+        deviceName = name
+        listenPort = port
+        scanning = true
+        openServer()
+        scan()
+    }
+
+    fun pause() {
+        scanning = false
+        adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
+    }
+
+    fun resume() {
+        scanning = true
+        publish()
+        scan()
+    }
+
+    fun rename(name: String) {
+        deviceName = name
+        publish()
+    }
+
+    fun updateListenPort(port: Int) {
+        if (port == 0) return
+        listenPort = port
+        publish()
+    }
+
+    fun ring(id: UUID, packet: ByteArray) {
+        pending[id] = packet
+        val device = byNexus[id] ?: return
+        connect(device)
+    }
+
+    fun stop() {
+        pause()
+        gattOf.values.forEach { runCatching { it.close() } }
+        gattOf.clear()
+        server?.close()
+        server = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun scan() {
+        if (!scanning) return
+        val scanner = adapter?.bluetoothLeScanner ?: return
+        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build()
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        runCatching { scanner.startScan(listOf(filter), settings, scanCallback) }
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val record = result.scanRecord
+            val payload = record?.getManufacturerSpecificData(0x4E58)
+            val sighting = payload?.let { parse(it, result.device.name ?: record.deviceName) }
+            if (sighting != null) {
+                remember(result.device, sighting.id)
+                main.post { onNearby?.invoke(sighting) }
+                if (pending.containsKey(sighting.id)) connect(result.device)
+                return
+            }
+            if (byRadio.containsKey(result.device.address)) return
+            connect(result.device)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connect(device: BluetoothDevice) {
+        if (gattOf.containsKey(device.address)) return
+        val gatt = if (Build.VERSION.SDK_INT >= 23) {
+            device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } else {
+            device.connectGatt(context, false, gattCallback)
+        }
+        if (gatt != null) gattOf[device.address] = gatt
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                gatt.requestMtu(185)
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                gatt.close()
+                gattOf.remove(gatt.device.address)
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            gatt.discoverServices()
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            val service = gatt.getService(SERVICE) ?: return
+            val nexus = byRadio[gatt.device.address]
+            val packet = nexus?.let { pending[it] }
+            val find = service.getCharacteristic(FIND)
+            if (packet != null && find != null) write(gatt, find, packet)
+            service.getCharacteristic(INFO)?.let { gatt.readCharacteristic(it) }
+        }
+
+        override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            deliverRead(gatt, characteristic)
+        }
+
+        override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            deliverRead(gatt, characteristic, value)
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (characteristic.uuid != FIND) return
+            val nexus = byRadio[gatt.device.address]
+            if (status == BluetoothGatt.GATT_SUCCESS && nexus != null) pending.remove(nexus)
+            gatt.disconnect()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun deliverRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray? = null) {
+        if (characteristic.uuid != INFO) return
+        @Suppress("DEPRECATION")
+        val bytes = value ?: characteristic.value ?: return
+        val sighting = parse(bytes, gatt.device.name) ?: return
+        remember(gatt.device, sighting.id)
+        main.post { onNearby?.invoke(sighting) }
+        val packet = pending[sighting.id]
+        val find = characteristic.service?.getCharacteristic(FIND)
+        if (packet != null && find != null) {
+            write(gatt, find, packet)
+            return
+        }
+        if (packet == null) gatt.disconnect()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun write(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, packet: ByteArray) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            gatt.writeCharacteristic(characteristic, packet, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+        } else {
+            @Suppress("DEPRECATION")
+            characteristic.value = packet
+            @Suppress("DEPRECATION")
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            @Suppress("DEPRECATION")
+            gatt.writeCharacteristic(characteristic)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openServer() {
+        server = manager?.openGattServer(context, serverCallback)
+        val service = BluetoothGattService(SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        service.addCharacteristic(
+            BluetoothGattCharacteristic(
+                INFO,
+                BluetoothGattCharacteristic.PROPERTY_READ,
+                BluetoothGattCharacteristic.PERMISSION_READ,
+            ),
+        )
+        service.addCharacteristic(
+            BluetoothGattCharacteristic(
+                FIND,
+                BluetoothGattCharacteristic.PROPERTY_WRITE,
+                BluetoothGattCharacteristic.PERMISSION_WRITE,
+            ),
+        )
+        server?.addService(service)
+    }
+
+    private val serverCallback = object : BluetoothGattServerCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onServiceAdded(status: Int, service: BluetoothGattService) {
+            if (status == BluetoothGatt.GATT_SUCCESS) publish()
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onCharacteristicReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic) {
+            if (characteristic.uuid != INFO) {
+                server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
+                return
+            }
+            val payload = presence()
+            val slice = if (offset >= payload.size) ByteArray(0) else payload.copyOfRange(offset, payload.size)
+            server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, slice)
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onCharacteristicWriteRequest(
+            device: BluetoothDevice,
+            requestId: Int,
+            characteristic: BluetoothGattCharacteristic,
+            preparedWrite: Boolean,
+            responseNeeded: Boolean,
+            offset: Int,
+            value: ByteArray?,
+        ) {
+            if (characteristic.uuid != FIND) {
+                if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
+                return
+            }
+            val incoming = value ?: ByteArray(0)
+            val previous = if (offset == 0) ByteArray(0) else partial[device.address] ?: ByteArray(0)
+            val merged = ByteArray(maxOf(previous.size, offset + incoming.size))
+            previous.copyInto(merged)
+            incoming.copyInto(merged, offset)
+            if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+            if (preparedWrite) {
+                partial[device.address] = merged
+            } else {
+                partial.remove(device.address)
+                main.post { onFind?.invoke(merged) }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
+            val packet = partial.remove(device.address)
+            server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+            if (execute && packet != null) main.post { onFind?.invoke(packet) }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun publish() {
+        val advertiser = adapter?.bluetoothLeAdvertiser ?: return
+        advertiser.stopAdvertising(advertiseCallback)
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setConnectable(true)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .build()
+        val full = runCatching {
+            AdvertiseData.Builder()
+                .addServiceUuid(ParcelUuid(SERVICE))
+                .setIncludeDeviceName(false)
+                .addManufacturerData(0x4E58, presence())
+                .build()
+        }.getOrNull()
+        fallback = full == null
+        val data = full ?: AdvertiseData.Builder()
+            .addServiceUuid(ParcelUuid(SERVICE))
+            .setIncludeDeviceName(true)
+            .build()
+        runCatching { advertiser.startAdvertising(settings, data, advertiseCallback) }
+    }
+
+    private val advertiseCallback = object : AdvertiseCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onStartFailure(errorCode: Int) {
+            if (fallback) return
+            fallback = true
+            val advertiser = adapter?.bluetoothLeAdvertiser ?: return
+            advertiser.stopAdvertising(this)
+            val settings = AdvertiseSettings.Builder()
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                .setConnectable(true)
+                .build()
+            val data = AdvertiseData.Builder()
+                .addServiceUuid(ParcelUuid(SERVICE))
+                .setIncludeDeviceName(true)
+                .build()
+            advertiser.startAdvertising(settings, data, this)
+        }
+    }
+
+    private fun remember(device: BluetoothDevice, id: UUID) {
+        byRadio[device.address] = id
+        byNexus[id] = device
+    }
+
+    private fun presence(): ByteArray {
+        val addresses = ipv4()
+        val name = deviceName.toByteArray(Charsets.UTF_8)
+        val id = nexus.android.core.uuidBytes(deviceId)
+        val out = ByteArray(2 + 16 + 2 + 1 + addresses.size * 4 + name.size)
+        out[0] = 2
+        out[1] = 5
+        id.copyInto(out, 2)
+        out[18] = (listenPort shr 8).toByte()
+        out[19] = listenPort.toByte()
+        out[20] = addresses.size.toByte()
+        addresses.forEachIndexed { index, address -> address.copyInto(out, 21 + index * 4) }
+        name.copyInto(out, 21 + addresses.size * 4)
+        return out
+    }
+
+    companion object {
+        val SERVICE: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")
+        val INFO: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757302")
+        val FIND: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757303")
+
+        fun parse(data: ByteArray, fallbackName: String?): NearbyAdvertisement? {
+            var bytes = data
+            if (bytes.size >= 2 && bytes[0] == 0x58.toByte() && bytes[1] == 0x4E.toByte()) {
+                bytes = bytes.copyOfRange(2, bytes.size)
+            }
+            if (bytes.size >= 21 && bytes[0] == 2.toByte() && bytes[1].toInt() in 1..5) {
+                val count = bytes[20].toInt() and 0xff
+                val body = 21 + count * 4
+                if (count <= 8 && bytes.size >= body) {
+                    val hosts = (0 until count).joinToString(",") { index ->
+                        val base = 21 + index * 4
+                        "${bytes[base].toInt() and 0xff}.${bytes[base + 1].toInt() and 0xff}.${bytes[base + 2].toInt() and 0xff}.${bytes[base + 3].toInt() and 0xff}"
+                    }
+                    val name = bytes.copyOfRange(body, bytes.size).toString(Charsets.UTF_8).ifBlank { fallbackName ?: "Nexus" }
+                    return NearbyAdvertisement(uuidAt(bytes, 2), name, platformName(bytes[1].toInt() and 0xff), hosts, ((bytes[18].toInt() and 0xff) shl 8) or (bytes[19].toInt() and 0xff))
+                }
+            }
+            return null
+        }
+
+        private fun uuidAt(bytes: ByteArray, start: Int): UUID {
+            var hi = 0L
+            var lo = 0L
+            for (index in 0 until 8) {
+                hi = (hi shl 8) or (bytes[start + index].toLong() and 0xff)
+                lo = (lo shl 8) or (bytes[start + 8 + index].toLong() and 0xff)
+            }
+            return UUID(hi, lo)
+        }
+
+        private fun platformName(code: Int) = when (code) {
+            1 -> "macos"
+            2 -> "windows"
+            3 -> "linux"
+            4 -> "ios"
+            5 -> "android"
+            else -> "macos"
+        }
+
+        private fun ipv4(): List<ByteArray> {
+            val primary = ArrayList<ByteArray>()
+            val extra = ArrayList<ByteArray>()
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+            for (iface in interfaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name ?: continue
+                for (address in iface.inetAddresses) {
+                    if (address !is Inet4Address) continue
+                    val bytes = address.address
+                    if (!publish(name, bytes)) continue
+                    if (name == "wlan0") primary.add(bytes) else extra.add(bytes)
+                }
+            }
+            return (primary + extra).take(8)
+        }
+
+        private fun publish(name: String, bytes: ByteArray): Boolean {
+            if (bytes.size != 4 || !routable(bytes) || junk(name)) return false
+            if (mesh(name)) return true
+            if (anonymous(name)) return false
+            return ordinary(name) && privateLan(bytes)
+        }
+
+        private fun routable(bytes: ByteArray): Boolean {
+            val a = bytes[0].toInt() and 0xff
+            val b = bytes[1].toInt() and 0xff
+            if (a == 0 || a == 127 || a >= 224) return false
+            if (a == 169 && b == 254) return false
+            return !(a == 198 && (b == 18 || b == 19))
+        }
+
+        private fun privateLan(bytes: ByteArray): Boolean {
+            val a = bytes[0].toInt() and 0xff
+            val b = bytes[1].toInt() and 0xff
+            if (a == 10) return true
+            if (a == 172 && b in 16..31) return true
+            return a == 192 && b == 168
+        }
+
+        private fun junk(name: String): Boolean {
+            val lower = name.lowercase()
+            if (lower == "lo" || lower.startsWith("rmnet") || lower.startsWith("dummy")) return true
+            return listOf("docker", "vmware", "vbox", "tunl").any { lower.contains(it) }
+        }
+
+        private fun mesh(name: String): Boolean {
+            val lower = name.lowercase()
+            return listOf("tailscale", "wireguard", "zerotier", "netbird").any { lower.contains(it) }
+        }
+
+        private fun anonymous(name: String): Boolean = name.lowercase().contains("tun") && !mesh(name)
+
+        private fun ordinary(name: String): Boolean = !junk(name) && !anonymous(name) && !mesh(name)
+    }
+}
