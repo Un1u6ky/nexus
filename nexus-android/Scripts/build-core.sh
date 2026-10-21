@@ -36,7 +36,7 @@ export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$X64_CC"
 export CC_x86_64_linux_android="$X64_CC"
 export AR_x86_64_linux_android="$AR"
 export CARGO_TARGET_DIR="$REPO/target"
-PAGE="-C link-arg=-Wl,-z,max-page-size=16384"
+PAGE="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libnexus_ffi.so"
 if [ -n "${RUSTFLAGS:-}" ]; then
     export RUSTFLAGS="$RUSTFLAGS $PAGE"
 else

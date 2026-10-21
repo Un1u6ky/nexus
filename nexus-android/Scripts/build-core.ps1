@@ -41,7 +41,7 @@ $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = $x64Cc
 $env:CC_x86_64_linux_android = $x64Cc
 $env:AR_x86_64_linux_android = $ar
 $env:CARGO_TARGET_DIR = Join-Path $Repo "target"
-$page = "-C link-arg=-Wl,-z,max-page-size=16384"
+$page = "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libnexus_ffi.so"
 if ($env:RUSTFLAGS) { $env:RUSTFLAGS = "$env:RUSTFLAGS $page" } else { $env:RUSTFLAGS = $page }
 
 if (Get-Command rustup -ErrorAction SilentlyContinue) {
