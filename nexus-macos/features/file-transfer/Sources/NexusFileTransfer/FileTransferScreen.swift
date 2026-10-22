@@ -172,8 +172,13 @@ public struct FileTransferScreen: View {
                 )
             } else {
                 ForEach(devices) { device in
-                    DeviceRow(device: device)
-                        .tag(device.deviceId)
+                    Button {
+                        selectedID = device.deviceId
+                    } label: {
+                        DeviceRow(device: device)
+                    }
+                    .buttonStyle(.plain)
+                    .tag(device.deviceId)
                 }
             }
         }
@@ -241,8 +246,11 @@ public struct DeviceRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

@@ -67,6 +67,8 @@ struct FileTransferView: View {
                         sendShared(device.deviceId)
                     } label: {
                         DeviceRow(device: device)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(selectedID == device.deviceId ? Color.accentColor.opacity(0.14) : Color.clear)
@@ -233,8 +235,11 @@ struct DeviceRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

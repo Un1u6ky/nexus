@@ -12,6 +12,7 @@ struct NearbyAdvertisement {
 
 /// Radio only. The characteristic carries an address. File bytes never use this socket.
 final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelegate, CBPeripheralDelegate {
+    static let findPacket = 155
     static let service = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757301")
     static let info = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757302")
     static let find = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757303")
@@ -28,17 +29,24 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var peripheralOf: [UUID: CBPeripheral] = [:]
     private var nexusOf: [UUID: UUID] = [:]
     private var pending: [UUID: Data] = [:]
+    private var findParts: [UUID: Data] = [:]
     private var advertisedFallback = false
 
     func ring(device: UUID, packet: Data) {
         pending[device] = packet
-        guard let peripheral = peripheralOf[device], let central else { return }
-        peripheral.delegate = self
-        if peripheral.state == .connected {
-            peripheral.discoverServices([Self.service])
-        } else {
-            central.connect(peripheral)
+        if let peripheral = peripheralOf[device], let central {
+            peripheral.delegate = self
+            if peripheral.state == .connected {
+                peripheral.discoverServices([Self.service])
+            } else {
+                central.connect(peripheral)
+            }
+            return
         }
+        seen.removeAll()
+        guard let central, central.state == .poweredOn else { return }
+        central.stopScan()
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
     }
 
     func start(id: UUID, name: String, listenPort: UInt16) {
@@ -66,20 +74,19 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let fallback = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
-        if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data {
-            let bytes = [UInt8](data)
-            if bytes.count >= 2, bytes[0] == 0x58, bytes[1] == 0x4E, let sighting = Self.parse(data, fallbackName: fallback) {
-                remember(peripheral, nexus: sighting.id)
-                onNearby?(sighting)
-                if pending[sighting.id] != nil {
-                    peripheral.delegate = self
-                    central.connect(peripheral)
-                }
-                return
-            }
-        }
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
-        guard services.contains(Self.service) else { return }
+        let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        let ours = manufacturer.map { Self.nexusManufacturer($0) } ?? false
+        if ours, let manufacturer, let sighting = Self.parse(manufacturer, fallbackName: fallback) {
+            remember(peripheral, nexus: sighting.id)
+            onNearby?(sighting)
+            if pending[sighting.id] != nil {
+                peripheral.delegate = self
+                central.connect(peripheral)
+            }
+            return
+        }
+        guard ours || services.contains(Self.service) else { return }
         guard seen[peripheral.identifier] == nil else { return }
         seen[peripheral.identifier] = peripheral
         peripheral.delegate = self
@@ -139,8 +146,20 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
                 peripheral.respond(to: request, withResult: .attributeNotFound)
                 continue
             }
+            let centralID = request.central.identifier
+            var packet = request.offset == 0 ? Data() : (findParts[centralID] ?? Data())
+            let end = request.offset + value.count
+            if packet.count < end {
+                packet.append(Data(repeating: 0, count: end - packet.count))
+            }
+            packet.replaceSubrange(request.offset..<end, with: value)
             peripheral.respond(to: request, withResult: .success)
-            onFind?(value)
+            if packet.count >= Self.findPacket {
+                findParts[centralID] = nil
+                onFind?(Data(packet.prefix(Self.findPacket)))
+            } else {
+                findParts[centralID] = packet
+            }
         }
     }
 
@@ -152,6 +171,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     private func publish() {
         guard let peripheralManager, peripheralManager.state == .poweredOn else { return }
+        advertisedFallback = false
         peripheralManager.stopAdvertising()
         peripheralManager.removeAllServices()
         let payload = presencePayload()
@@ -198,24 +218,24 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         if bytes.count >= 2, bytes[0] == 0x58, bytes[1] == 0x4E {
             bytes.removeFirst(2)
         }
-        if bytes.count >= 21, bytes[0] == 2, (1...5).contains(bytes[1]) {
+        if bytes.count >= 2, bytes[0] == 2, (1...5).contains(bytes[1]) {
+            guard bytes.count >= 21 else { return nil }
             let count = Int(bytes[20])
             let body = 21 + count * 4
-            if count <= 8, bytes.count >= body {
-                let hosts = (0..<count).map { index -> String in
-                    let base = 21 + index * 4
-                    return "\(bytes[base]).\(bytes[base + 1]).\(bytes[base + 2]).\(bytes[base + 3])"
-                }.joined(separator: ",")
-                let nameBytes = bytes.dropFirst(body)
-                let name = String(data: Data(nameBytes), encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName ?? "Nexus"
-                return NearbyAdvertisement(
-                    id: uuid(bytes, start: 2),
-                    name: name,
-                    platform: platformName(bytes[1]),
-                    hosts: hosts,
-                    listenPort: UInt16(bytes[18]) << 8 | UInt16(bytes[19])
-                )
-            }
+            guard count <= 8, bytes.count >= body else { return nil }
+            let hosts = (0..<count).map { index -> String in
+                let base = 21 + index * 4
+                return "\(bytes[base]).\(bytes[base + 1]).\(bytes[base + 2]).\(bytes[base + 3])"
+            }.joined(separator: ",")
+            let nameBytes = bytes.dropFirst(body)
+            let name = String(data: Data(nameBytes), encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName ?? "Nexus"
+            return NearbyAdvertisement(
+                id: uuid(bytes, start: 2),
+                name: name,
+                platform: platformName(bytes[1]),
+                hosts: hosts,
+                listenPort: UInt16(bytes[18]) << 8 | UInt16(bytes[19])
+            )
         }
         let idStart: Int
         if bytes.count >= 19, bytes[0] == 0x58, bytes[1] == 0x4E {
@@ -229,6 +249,11 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         let nameBytes = bytes.dropFirst(idStart + 16)
         let name = String(data: Data(nameBytes), encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName ?? "Nexus"
         return NearbyAdvertisement(id: uuid(bytes, start: idStart), name: name, platform: platformName(bytes[idStart - 1]), hosts: "", listenPort: 0)
+    }
+
+    private static func nexusManufacturer(_ data: Data) -> Bool {
+        let bytes = [UInt8](data)
+        return bytes.count >= 2 && bytes[0] == 0x58 && bytes[1] == 0x4E
     }
 
     private static func uuid(_ bytes: [UInt8], start: Int) -> UUID {
