@@ -15,6 +15,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nexus.ClipboardSync;
+using Nexus.SecureApproval;
 using Nexus.SharedPointer;
 using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
@@ -288,6 +289,9 @@ public sealed partial class MainWindow : Window
         var pointerMode = mode == "pointer";
         var cameraMode = mode == "camera";
         var microphoneMode = mode == "microphone";
+        var deviceMode = mode == "device";
+        var findMode = mode == "find";
+        model.DevicePageOpen = deviceMode;
         var showDevice = !settingsOpen && files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = !settingsOpen && files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
@@ -318,6 +322,17 @@ public sealed partial class MainWindow : Window
         MicrophoneList.Visibility = microphoneMode ? Visibility.Visible : Visibility.Collapsed;
         CameraDetail.Visibility = !settingsOpen && cameraMode ? Visibility.Visible : Visibility.Collapsed;
         MicrophoneDetail.Visibility = !settingsOpen && microphoneMode ? Visibility.Visible : Visibility.Collapsed;
+        DeviceDetail.Visibility = !settingsOpen && deviceMode ? Visibility.Visible : Visibility.Collapsed;
+        FindDetail.Visibility = !settingsOpen && findMode ? Visibility.Visible : Visibility.Collapsed;
+        FindList.Visibility = findMode ? Visibility.Visible : Visibility.Collapsed;
+        DeviceHint.Visibility = deviceMode ? Visibility.Visible : Visibility.Collapsed;
+        if (!ReferenceEquals(FindList.ItemsSource, model.FindPeers))
+        {
+            FindList.ItemsSource = model.FindPeers;
+        }
+
+        RenderDevice();
+        RenderFind();
         RenderDesktop();
         RenderPhone();
         if (device is not null && showDevice)
@@ -661,14 +676,42 @@ public sealed partial class MainWindow : Window
             Activate();
         }
 
+        var status = new TextBlock { TextWrapping = TextWrapping.WrapWholeWords };
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(new TextBlock
+        {
+            Text = $"Allow this {prompt.Platform} device?\nKey fingerprint {prompt.FingerprintHex}\n\nAllow asks for Windows Hello.",
+            TextWrapping = TextWrapping.WrapWholeWords,
+        });
+        body.Children.Add(status);
         var dialog = new ContentDialog
         {
             Title = $"{prompt.DeviceName} wants to connect",
-            Content = $"Allow this {prompt.Platform} device?\nKey fingerprint {prompt.FingerprintHex}",
+            Content = body,
             PrimaryButtonText = "Allow",
             CloseButtonText = "Reject",
             XamlRoot = Content.XamlRoot,
             DefaultButton = ContentDialogButton.Close,
+        };
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            var deferral = args.GetDeferral();
+            try
+            {
+                var decision = await DeviceApproval.Confirm($"Allow {prompt.DeviceName} to pair with this PC.");
+                if (decision.Confirmed)
+                {
+                    args.Cancel = false;
+                    return;
+                }
+
+                status.Text = decision.Message ?? "";
+            }
+            finally
+            {
+                deferral.Complete();
+            }
         };
         var result = await dialog.ShowAsync();
         return result == ContentDialogResult.Primary;
@@ -702,6 +745,7 @@ public sealed partial class MainWindow : Window
         if (device.Lan?.Host is { Length: > 0 } host && device.Lan.Port is int port and > 0) parts.Add($"{host}:{port}");
         if (device.Trust == TrustState.Trusted) parts.Add("Trusted");
         if (device.Trust == TrustState.Blocked) parts.Add("Blocked");
+        if (!device.Online) parts.Add("Offline");
         return string.Join(" · ", parts);
     }
 
@@ -750,6 +794,8 @@ public sealed partial class MainWindow : Window
             "pointer" => "Shared pointer",
             "camera" => "Remote camera",
             "microphone" => "Remote microphone",
+            "device" => "Device",
+            "find" => "Find device",
             _ => "File transfer",
         };
         SyncDesktopPeers();
@@ -794,12 +840,16 @@ public sealed partial class MainWindow : Window
         PointerMenuLabel.Foreground = mode == "pointer" ? accent : plain;
         CameraMenuLabel.Foreground = mode == "camera" ? accent : plain;
         MicrophoneMenuLabel.Foreground = mode == "microphone" ? accent : plain;
+        DeviceMenuLabel.Foreground = mode == "device" ? accent : plain;
+        FindMenuLabel.Foreground = mode == "find" ? accent : plain;
         FileMenuButton.Background = mode == "files" ? mark : clear;
         DesktopMenuButton.Background = mode == "desktop" ? mark : clear;
         ClipboardMenuButton.Background = mode == "clipboard" ? mark : clear;
         PointerMenuButton.Background = mode == "pointer" ? mark : clear;
         CameraMenuButton.Background = mode == "camera" ? mark : clear;
         MicrophoneMenuButton.Background = mode == "microphone" ? mark : clear;
+        DeviceMenuButton.Background = mode == "device" ? mark : clear;
+        FindMenuButton.Background = mode == "find" ? mark : clear;
         menuClosing = false;
         SlideMenu(true);
     }
@@ -847,6 +897,73 @@ public sealed partial class MainWindow : Window
         settingsOpen = false;
         HideMenu();
         Render();
+    }
+
+    private void ShowDevice(object sender, RoutedEventArgs e)
+    {
+        mode = "device";
+        settingsOpen = false;
+        HideMenu();
+        Render();
+        model.Refresh();
+    }
+
+    private void ShowFind(object sender, RoutedEventArgs e)
+    {
+        mode = "find";
+        settingsOpen = false;
+        HideMenu();
+        Render();
+    }
+
+    private void FindSelected(object sender, SelectionChangedEventArgs e) => Render();
+
+    private void PlayFind(object sender, RoutedEventArgs e)
+    {
+        if (FindList.SelectedItem is FindPeer peer)
+        {
+            model.PlayFind(peer.Id);
+        }
+    }
+
+    private void StopFind(object sender, RoutedEventArgs e)
+    {
+        if (FindList.SelectedItem is FindPeer peer)
+        {
+            model.StopFind(peer.Id);
+        }
+    }
+
+    private void RenderDevice()
+    {
+        if (mode != "device")
+        {
+            return;
+        }
+
+        DeviceCards.Children.Clear();
+        foreach (var card in model.DeviceCards())
+        {
+            DeviceCards.Children.Add(new TextBlock { Text = card.Title, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] });
+            DeviceCards.Children.Add(new TextBlock
+            {
+                Text = card.Body,
+                TextWrapping = TextWrapping.WrapWholeWords,
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            });
+        }
+    }
+
+    private void RenderFind()
+    {
+        var peer = FindList.SelectedItem as FindPeer;
+        var show = mode == "find" && peer is not null;
+        FindEmpty.Visibility = mode == "find" && peer is null ? Visibility.Visible : Visibility.Collapsed;
+        FindPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (peer is not null)
+        {
+            FindPeerName.Text = peer.Name;
+        }
     }
 
     private void ShowPointer(object sender, RoutedEventArgs e)

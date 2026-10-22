@@ -56,6 +56,7 @@ public abstract record NexusEvent
     public sealed record Error(string Message) : NexusEvent;
     public sealed record Clipboard(Guid Id, string Text) : NexusEvent;
     public sealed record ClipboardImage(Guid Id, string Path) : NexusEvent;
+    public sealed record DeviceStatusRequested(Guid Id) : NexusEvent;
     public sealed record DeviceStatus(Guid Id, string Model, string SystemName, string BatteryState, int BatteryPercent) : NexusEvent;
     public sealed record Other : NexusEvent;
 }
@@ -272,6 +273,31 @@ public sealed class NexusClient : IDisposable
 
     public void SetCapabilities(string names) => Check(NexusNative.SetCapabilities(Handle, names));
 
+    public void RequestDeviceStatus(Guid peer)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        Check(NexusNative.RequestDeviceStatus(Handle, ref id));
+    }
+
+    public void ReplyDeviceStatus(Guid peer, string model, string system, int percent, string state)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        Check(NexusNative.ReplyDeviceStatus(Handle, ref id, model, system, percent, state));
+    }
+
+    public byte[] SealFind(bool play)
+    {
+        var packet = new byte[155];
+        Check(NexusNative.FindSeal(Handle, play ? 1 : 0, packet, (nuint)packet.Length));
+        return packet;
+    }
+
+    public bool OpenFind(byte[] packet)
+    {
+        Check(NexusNative.FindOpen(Handle, packet, (nuint)packet.Length, out var play));
+        return play != 0;
+    }
+
     public void SendClipboard(string text, Guid peer)
     {
         var id = NexusNative.WriteUuid(peer);
@@ -416,7 +442,7 @@ public sealed class NexusClient : IDisposable
             12 => new NexusEvent.Cancelled(transfer),
             13 => new NexusEvent.Clipboard(device, message),
             14 => new NexusEvent.ClipboardImage(device, message),
-            15 => new NexusEvent.Other(),
+            15 => new NexusEvent.DeviceStatusRequested(device),
             16 => new NexusEvent.DeviceStatus(device, NexusNative.Read(native.model), NexusNative.Read(native.system_name), NexusNative.Read(native.battery_state), native.battery_percent),
             _ => new NexusEvent.Other(),
         };
@@ -728,6 +754,18 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_set_capabilities")]
     public static extern Result SetCapabilities(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string names);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_request_device_status")]
+    public static extern Result RequestDeviceStatus(IntPtr core, ref Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_reply_device_status")]
+    public static extern Result ReplyDeviceStatus(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string model, [MarshalAs(UnmanagedType.LPUTF8Str)] string system, int percent, [MarshalAs(UnmanagedType.LPUTF8Str)] string state);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_seal")]
+    public static extern Result FindSeal(IntPtr core, int play, byte[] packet, nuint length);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_open")]
+    public static extern Result FindOpen(IntPtr core, byte[] packet, nuint length, out int play);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_cancel")]
     public static extern void Cancel(IntPtr core);

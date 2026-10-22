@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using Windows.Foundation;
 using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
 
@@ -13,20 +14,44 @@ sealed class BluetoothNearby : IDisposable
 {
     public static readonly Guid ServiceId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757301");
     public static readonly Guid InfoId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757302");
+    public static readonly Guid FindId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757303");
     const ushort CompanyId = 0x4E58;
     const byte Platform = 2;
 
     readonly NexusClient client;
     readonly HashSet<ulong> reading = new();
     readonly Dictionary<ulong, DateTimeOffset> lastGatt = new();
+    readonly object radiosGate = new();
+    readonly Dictionary<Guid, Radio> radios = new();
+    readonly Dictionary<Guid, byte[]> pendingFind = new();
+    readonly Dictionary<string, MemoryStream> findWrites = new();
+    readonly Dictionary<ulong, ConnectedRadio> links = new();
+    readonly SemaphoreSlim writeGate = new(1, 1);
     BluetoothLEAdvertisementWatcher? watcher;
-    BluetoothLEAdvertisementPublisher? publisher;
     GattServiceProvider? provider;
+    GattLocalCharacteristic? infoCharacteristic;
+    GattLocalCharacteristic? findCharacteristic;
     Guid deviceId;
     string deviceName = "Nexus";
     bool reported;
 
     public Action<string>? OnDiagnostic { get; set; }
+    public Action<byte[]>? OnFind { get; set; }
+
+    public void Ring(Guid id, byte[] packet)
+    {
+        Radio radio;
+        lock (radiosGate)
+        {
+            pendingFind[id] = packet;
+            if (!radios.TryGetValue(id, out radio))
+            {
+                return;
+            }
+        }
+
+        _ = WriteFind(radio, packet);
+    }
 
     public BluetoothNearby(NexusClient client)
     {
@@ -48,7 +73,6 @@ sealed class BluetoothNearby : IDisposable
             Report($"Bluetooth scan failed: {exception.Message}");
         }
 
-        PublishBeacon(extended: true);
         _ = PublishAsync();
     }
 
@@ -56,95 +80,38 @@ sealed class BluetoothNearby : IDisposable
     {
         deviceId = id;
         deviceName = name;
-        PublishBeacon(extended: true);
         _ = PublishAsync();
     }
 
     public void Dispose()
     {
         watcher?.Stop();
-        publisher?.Stop();
         provider?.StopAdvertising();
+        if (infoCharacteristic is not null)
+        {
+            infoCharacteristic.ReadRequested -= OnInfoRead;
+        }
+
+        if (findCharacteristic is not null)
+        {
+            findCharacteristic.WriteRequested -= OnFindWrite;
+        }
+
         watcher = null;
-        publisher = null;
         provider = null;
-    }
-
-    void PublishBeacon(bool extended)
-    {
-        try
+        infoCharacteristic = null;
+        findCharacteristic = null;
+        List<ConnectedRadio> open;
+        lock (radiosGate)
         {
-            publisher?.Stop();
-            var next = new BluetoothLEAdvertisementPublisher();
-            if (extended && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            {
-                next.UseExtendedAdvertisement = true;
-            }
-
-            var payload = extended ? Payload() : CompactPayload();
-            next.Advertisement.ManufacturerData.Add(new BluetoothLEManufacturerData
-            {
-                CompanyId = CompanyId,
-                Data = Bytes(payload),
-            });
-            if (extended)
-            {
-                AddServiceUuid(next.Advertisement);
-            }
-
-            next.StatusChanged += (_, args) =>
-            {
-                if (args.Status != BluetoothLEAdvertisementPublisherStatus.Aborted)
-                {
-                    return;
-                }
-
-                if (extended)
-                {
-                    PublishBeacon(extended: false);
-                    return;
-                }
-
-                Report($"Bluetooth advertise stopped ({args.Error}).");
-            };
-            next.Start();
-            publisher = next;
+            open = links.Values.ToList();
+            links.Clear();
         }
-        catch (Exception exception)
+
+        foreach (var link in open)
         {
-            if (extended)
-            {
-                PublishBeacon(extended: false);
-                return;
-            }
-
-            Report($"Bluetooth advertise failed: {exception.Message}");
+            link.Dispose();
         }
-    }
-
-    static void AddServiceUuid(BluetoothLEAdvertisement advertisement)
-    {
-        try
-        {
-            var writer = new DataWriter();
-            writer.WriteBytes(ServiceId.ToByteArray());
-            advertisement.DataSections.Add(new BluetoothLEAdvertisementDataSection(0x07, writer.DetachBuffer()));
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    byte[] CompactPayload()
-    {
-        var payload = new byte[21];
-        payload[0] = 2;
-        payload[1] = Platform;
-        Convert.FromHexString(deviceId.ToString("N")).CopyTo(payload, 2);
-        var listen = client.ListeningPort;
-        payload[18] = (byte)(listen >> 8);
-        payload[19] = (byte)listen;
-        return payload;
     }
 
     void Report(string message)
@@ -168,9 +135,18 @@ sealed class BluetoothNearby : IDisposable
             {
                 CharacteristicProperties = GattCharacteristicProperties.Read,
                 ReadProtectionLevel = GattProtectionLevel.Plain,
-                StaticValue = Bytes(Payload()),
             };
-            await created.ServiceProvider.Service.CreateCharacteristicAsync(InfoId, parameters);
+            var info = await created.ServiceProvider.Service.CreateCharacteristicAsync(InfoId, parameters);
+            info.Characteristic.ReadRequested += OnInfoRead;
+            infoCharacteristic = info.Characteristic;
+            var find = new GattLocalCharacteristicParameters
+            {
+                CharacteristicProperties = GattCharacteristicProperties.Write | GattCharacteristicProperties.ReliableWrites,
+                WriteProtectionLevel = GattProtectionLevel.Plain,
+            };
+            var written = await created.ServiceProvider.Service.CreateCharacteristicAsync(FindId, find);
+            written.Characteristic.WriteRequested += OnFindWrite;
+            findCharacteristic = written.Characteristic;
             created.ServiceProvider.StartAdvertising(new GattServiceProviderAdvertisingParameters
             {
                 IsConnectable = true,
@@ -184,6 +160,293 @@ sealed class BluetoothNearby : IDisposable
         }
     }
 
+    async void OnInfoRead(GattLocalCharacteristic sender, GattReadRequestedEventArgs args)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            var request = await args.GetRequestAsync();
+            if (request is null)
+            {
+                return;
+            }
+
+            var payload = Payload();
+            var offset = (int)request.Offset;
+            if (offset < 0 || offset > payload.Length)
+            {
+                request.RespondWithValue(Bytes(Array.Empty<byte>()));
+                return;
+            }
+
+            var available = payload.Length - offset;
+            var count = request.Length == 0 ? available : Math.Min(available, (int)request.Length);
+            request.RespondWithValue(Bytes(payload.AsSpan(offset, count).ToArray()));
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    async void OnFindWrite(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            var request = await args.GetRequestAsync();
+            if (request is null)
+            {
+                return;
+            }
+
+            CryptographicBuffer.CopyToByteArray(request.Value, out byte[] chunk);
+            var key = args.Session.DeviceId.Id;
+            byte[]? packet = null;
+            lock (findWrites)
+            {
+                if (!findWrites.TryGetValue(key, out var buffer) || request.Offset == 0)
+                {
+                    buffer = new MemoryStream();
+                    findWrites[key] = buffer;
+                }
+
+                if (request.Offset > buffer.Length)
+                {
+                    buffer.SetLength(request.Offset);
+                }
+
+                buffer.Position = request.Offset;
+                buffer.Write(chunk, 0, chunk.Length);
+                if (buffer.Length >= 155)
+                {
+                    packet = buffer.ToArray()[..155];
+                    findWrites.Remove(key);
+                }
+            }
+
+            request.Respond();
+            if (packet is not null)
+            {
+                OnFind?.Invoke(packet);
+            }
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    async Task WriteFind(Radio radio, byte[] packet)
+    {
+        await writeGate.WaitAsync();
+        try
+        {
+            ConnectedRadio? link = null;
+            lock (radiosGate)
+            {
+                links.TryGetValue(radio.Address, out link);
+            }
+
+            if (link is not null && link.Device.ConnectionStatus == BluetoothConnectionStatus.Connected)
+            {
+                if (await SendFind(link.Characteristic, packet))
+                {
+                    return;
+                }
+
+                ForgetLink(radio.Address);
+            }
+
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                if (await WriteFindOnce(radio, packet))
+                {
+                    return;
+                }
+
+                await Task.Delay(400);
+            }
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    async Task<bool> WriteFindOnce(Radio radio, byte[] packet)
+    {
+        BluetoothLEDevice? device = null;
+        var keep = false;
+        try
+        {
+            device = await BluetoothLEDevice.FromBluetoothAddressAsync(radio.Address, radio.Type);
+            if (device?.BluetoothDeviceId is not { } remote)
+            {
+                return false;
+            }
+
+            var session = await GattSession.FromDeviceIdAsync(remote);
+            session.MaintainConnection = true;
+            GattDeviceServicesResult? services = null;
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                services = await device.GetGattServicesForUuidAsync(ServiceId, BluetoothCacheMode.Uncached);
+                if (services.Status == GattCommunicationStatus.Success && services.Services.Count > 0)
+                {
+                    break;
+                }
+
+                await Task.Delay(300);
+            }
+
+            if (services is null || services.Status != GattCommunicationStatus.Success || services.Services.Count == 0)
+            {
+                return false;
+            }
+
+            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(FindId, BluetoothCacheMode.Uncached);
+            if (characteristics.Status != GattCommunicationStatus.Success || characteristics.Characteristics.Count == 0)
+            {
+                return false;
+            }
+
+            await WaitForRoom(session, packet.Length + 3);
+            var characteristic = characteristics.Characteristics[0];
+            if (!await SendFind(characteristic, packet))
+            {
+                return false;
+            }
+
+            var address = radio.Address;
+            device.ConnectionStatusChanged += (_, _) =>
+            {
+                try
+                {
+                    if (device.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                    {
+                        return;
+                    }
+                }
+                catch (Exception)
+                {
+                    return;
+                }
+
+                ForgetLink(address);
+            };
+            ForgetLink(address);
+            lock (radiosGate)
+            {
+                links[address] = new ConnectedRadio(device, characteristic);
+            }
+            keep = true;
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            if (!keep)
+            {
+                device?.Dispose();
+            }
+        }
+    }
+
+    static async Task<bool> SendFind(GattCharacteristic characteristic, byte[] packet)
+    {
+        try
+        {
+            var written = await characteristic.WriteValueWithResultAsync(Bytes(packet), GattWriteOption.WriteWithResponse);
+            if (written.Status == GattCommunicationStatus.Success)
+            {
+                return true;
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        try
+        {
+            var transaction = new GattReliableWriteTransaction();
+            transaction.WriteValue(characteristic, Bytes(packet));
+            return await transaction.CommitAsync() == GattCommunicationStatus.Success;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    void ForgetLink(ulong address)
+    {
+        ConnectedRadio? link;
+        lock (radiosGate)
+        {
+            if (!links.Remove(address, out link))
+            {
+                return;
+            }
+        }
+
+        link.Dispose();
+    }
+
+    sealed class ConnectedRadio : IDisposable
+    {
+        public BluetoothLEDevice Device { get; }
+        public GattCharacteristic Characteristic { get; }
+
+        public ConnectedRadio(BluetoothLEDevice device, GattCharacteristic characteristic)
+        {
+            Device = device;
+            Characteristic = characteristic;
+        }
+
+        public void Dispose() => Device.Dispose();
+    }
+
+    static async Task WaitForRoom(GattSession session, int needed)
+    {
+        if (session.MaxPduSize >= needed)
+        {
+            return;
+        }
+
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TypedEventHandler<GattSession, object> changed = (sender, _) =>
+        {
+            if (sender.MaxPduSize >= needed)
+            {
+                ready.TrySetResult();
+            }
+        };
+        session.MaxPduSizeChanged += changed;
+        try
+        {
+            if (session.MaxPduSize >= needed)
+            {
+                return;
+            }
+
+            await Task.WhenAny(ready.Task, Task.Delay(2000));
+        }
+        finally
+        {
+            session.MaxPduSizeChanged -= changed;
+        }
+    }
+
     void OnReceived(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
     {
         foreach (var item in args.Advertisement.ManufacturerData)
@@ -194,8 +457,14 @@ sealed class BluetoothNearby : IDisposable
             }
 
             CryptographicBuffer.CopyToByteArray(item.Data, out byte[] data);
-            if (TryNote(data, args.Advertisement.LocalName))
+            var addressType = AddressType(args);
+            if (TryNote(data, args.Advertisement.LocalName, args.BluetoothAddress, addressType, out var pending))
             {
+                if (pending is not null)
+                {
+                    _ = WriteFind(new Radio(args.BluetoothAddress, addressType), pending);
+                }
+
                 return;
             }
         }
@@ -223,92 +492,110 @@ sealed class BluetoothNearby : IDisposable
             }
         }
 
-        _ = ReadAsync(args.BluetoothAddress, args.Advertisement.LocalName);
+        _ = ReadAsync(args.BluetoothAddress, AddressType(args), args.Advertisement.LocalName);
     }
 
-    async Task ReadAsync(ulong address, string localName)
+    async Task ReadAsync(ulong address, BluetoothAddressType addressType, string localName)
     {
+        BluetoothLEDevice? device = null;
+        byte[]? pending = null;
         try
         {
-            var device = await BluetoothLEDevice.FromBluetoothAddressAsync(address);
+            device = await BluetoothLEDevice.FromBluetoothAddressAsync(address, addressType);
             if (device is null)
             {
                 return;
             }
 
-            var services = await device.GetGattServicesForUuidAsync(ServiceId);
+            var services = await device.GetGattServicesForUuidAsync(ServiceId, BluetoothCacheMode.Uncached);
             if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0)
             {
                 return;
             }
 
-            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(InfoId);
+            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(InfoId, BluetoothCacheMode.Uncached);
             if (characteristics.Status != GattCommunicationStatus.Success || characteristics.Characteristics.Count == 0)
             {
                 return;
             }
 
-            var value = await characteristics.Characteristics[0].ReadValueAsync();
+            var value = await characteristics.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Uncached);
             if (value.Status != GattCommunicationStatus.Success)
             {
                 return;
             }
 
             CryptographicBuffer.CopyToByteArray(value.Value, out byte[] data);
-            TryNote(data, localName);
+            TryNote(data, localName, address, addressType, out pending);
         }
         catch (Exception)
         {
         }
         finally
         {
+            device?.Dispose();
             lock (reading)
             {
                 reading.Remove(address);
             }
         }
+
+        if (pending is not null)
+        {
+            await WriteFind(new Radio(address, addressType), pending);
+        }
     }
 
-    bool TryNote(byte[] data, string localName)
+    bool TryNote(byte[] data, string localName, ulong address, BluetoothAddressType addressType, out byte[]? pending)
     {
-        if (data.Length >= 21 && data[0] == 2 && data[1] is >= 1 and <= 5)
+        pending = null;
+        if (data.Length >= 2 && data[0] == 2 && data[1] is >= 1 and <= 5)
         {
+            if (data.Length < 21)
+            {
+                return false;
+            }
+
             var count = data[20];
             var body = 21 + count * 4;
-            if (count <= 8 && data.Length >= body)
+            if (count > 8 || data.Length < body)
             {
-                var id = Guid.Parse(Convert.ToHexString(data.AsSpan(2, 16)));
-                if (id == deviceId)
-                {
-                    return true;
-                }
+                return false;
+            }
 
-                var hosts = new List<string>();
-                for (var index = 0; index < count; index++)
-                {
-                    var offset = 21 + index * 4;
-                    hosts.Add($"{data[offset]}.{data[offset + 1]}.{data[offset + 2]}.{data[offset + 3]}");
-                }
-
-                var name = data.Length > body
-                    ? System.Text.Encoding.UTF8.GetString(data, body, data.Length - body)
-                    : localName;
-                if (string.IsNullOrWhiteSpace(name))
-                {
-                    name = "Nexus";
-                }
-
-                var listen = (ushort)((data[18] << 8) | data[19]);
-                try
-                {
-                    client.NoteNearbyAt(id, name, PlatformName(data[1]), "", string.Join(",", hosts), listen, NearbySource.Bluetooth);
-                }
-                catch (NexusException)
-                {
-                }
-
+            var id = Guid.Parse(Convert.ToHexString(data.AsSpan(2, 16)));
+            if (id == deviceId)
+            {
                 return true;
             }
+
+            pending = Remember(id, address, addressType);
+
+            var hosts = new List<string>();
+            for (var index = 0; index < count; index++)
+            {
+                var offset = 21 + index * 4;
+                hosts.Add($"{data[offset]}.{data[offset + 1]}.{data[offset + 2]}.{data[offset + 3]}");
+            }
+
+            var name = data.Length > body
+                ? System.Text.Encoding.UTF8.GetString(data, body, data.Length - body)
+                : localName;
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                name = "Nexus";
+            }
+
+            var listen = (ushort)((data[18] << 8) | data[19]);
+            try
+            {
+                client.NoteNearbyAt(id, name, PlatformName(data[1]), "", string.Join(",", hosts), listen, NearbySource.Bluetooth);
+            }
+            catch (NexusException)
+            {
+            }
+
+            return true;
         }
 
         if (data.Length < 17)
@@ -321,6 +608,8 @@ sealed class BluetoothNearby : IDisposable
         {
             return true;
         }
+
+        pending = Remember(legacyId, address, addressType);
 
         var legacyName = data.Length > 17
             ? System.Text.Encoding.UTF8.GetString(data, 17, data.Length - 17)
@@ -577,6 +866,33 @@ sealed class BluetoothNearby : IDisposable
 
         return false;
     }
+
+    static BluetoothAddressType AddressType(BluetoothLEAdvertisementReceivedEventArgs args)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            return args.BluetoothAddressType;
+        }
+
+        return BluetoothAddressType.Public;
+    }
+
+    byte[]? Remember(Guid id, ulong address, BluetoothAddressType addressType)
+    {
+        if (address == 0)
+        {
+            return null;
+        }
+
+        lock (radiosGate)
+        {
+            radios[id] = new Radio(address, addressType);
+            pendingFind.Remove(id, out var packet);
+            return packet;
+        }
+    }
+
+    readonly record struct Radio(ulong Address, BluetoothAddressType Type);
 
     static IBuffer Bytes(byte[] value) => CryptographicBuffer.CreateFromByteArray(value);
 

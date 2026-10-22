@@ -336,17 +336,21 @@ impl NexusNode {
 
     pub fn connect_device(&self, id: Uuid) -> Result<Uuid, NexusError> {
         let peer = self.discover()?.into_iter().find(|peer| peer.device_id == id);
-        let Some(peer) = peer else {
+        let (endpoints, port) = if let Some(peer) = peer {
+            let mut endpoints = peer.endpoints.clone();
+            if endpoints.is_empty() && !peer.host.is_empty() {
+                endpoints.push(peer.host.clone());
+            }
+            (endpoints, peer.port)
+        } else if let Some((endpoints, port)) = self.remembered_lan(id) {
+            (endpoints, port)
+        } else {
             return Err(NexusError::InvalidArgument("That device is not on this network.".into()));
         };
-        let mut endpoints = peer.endpoints.clone();
-        if endpoints.is_empty() && !peer.host.is_empty() {
-            endpoints.push(peer.host.clone());
-        }
         let mut failure = None;
-        if peer.port != 0 {
+        if port != 0 {
             for host in endpoints.iter().filter(|host| !host.is_empty()) {
-                match self.connect(host, peer.port) {
+                match self.connect(host, port) {
                     Ok(connected) => return Ok(connected),
                     Err(err) => failure = Some(err),
                 }
@@ -402,12 +406,28 @@ impl NexusNode {
 
     /// The address the device list publishes. A remembered session host is not an address.
     fn lan_endpoint(&self, peer: Uuid) -> Option<(String, u16)> {
-        let item = self.discover().ok()?.into_iter().find(|item| item.device_id == peer)?;
-        if item.lan && !item.host.is_empty() && item.port != 0 {
-            Some((item.host, item.port))
-        } else {
-            None
+        if let Some(item) = self.discover().ok().and_then(|list| list.into_iter().find(|item| item.device_id == peer)) {
+            if item.lan && !item.host.is_empty() && item.port != 0 {
+                return Some((item.host, item.port));
+            }
         }
+        // The list only keeps a device for a few seconds. A file dropped on a
+        // row that was just online still has an address to try.
+        let (endpoints, port) = self.remembered_lan(peer)?;
+        let host = endpoints.into_iter().find(|host| !host.is_empty())?;
+        (port != 0).then_some((host, port))
+    }
+
+    /// Last LAN address from the past half minute. The on-screen list is stricter.
+    fn remembered_lan(&self, id: Uuid) -> Option<(Vec<String>, u16)> {
+        let nearby = self.inner.nearby.lock().expect("nearby");
+        let obs = nearby.get(&id)?.lan.as_ref()?;
+        if obs.seen.elapsed() > Duration::from_secs(30) || obs.port == 0 || obs.hosts.is_empty() {
+            return None;
+        }
+        let ranked = ranked_endpoints(&obs.hosts);
+        let endpoints = if ranked.is_empty() { obs.hosts.clone() } else { ranked };
+        Some((endpoints, obs.port))
     }
 
     fn send_direct(&self, host: &str, port: u16, path: &Path) -> Result<String, NexusError> {

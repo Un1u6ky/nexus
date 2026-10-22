@@ -36,7 +36,11 @@ nexus/
 │       ├── Nexus.FileTransfer/
 │       ├── Nexus.FFI/
 │       ├── Nexus.RemoteDesktop/
-│       └── Nexus.Cli/
+│       ├── Nexus.Cli/
+│       ├── Nexus.Battery/
+│       ├── Nexus.DeviceContext/
+│       ├── Nexus.SecureApproval/
+│       └── Nexus.FindDevice/
 ├── nexus-ios/           SwiftUI app. Xcode project. Links the Rust core for files, clipboard, camera, and microphone
 ├── nexus-linux/         C++ / Qt 6 window stub. Core is not linked
 ├── nexus-android/       Kotlin app. Android Studio project. Links the Rust core for files, clipboard, camera, and microphone

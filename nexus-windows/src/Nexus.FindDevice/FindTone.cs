@@ -1,0 +1,107 @@
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Windows.Storage.Streams;
+
+namespace Nexus.FindDevice;
+
+/// <summary>The same 20 second burst the Mac and iPhone play. It stops when Nexus exits.</summary>
+public static class FindTone
+{
+    static MediaPlayer? player;
+
+    public static void Play()
+    {
+        Stop();
+        var wav = Samples();
+        var stream = new InMemoryRandomAccessStream();
+        using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+        {
+            writer.WriteBytes(wav);
+            writer.StoreAsync().AsTask().GetAwaiter().GetResult();
+        }
+
+        stream.Seek(0);
+        var next = new MediaPlayer { AutoPlay = false };
+        next.Source = MediaSource.CreateFromStream(stream, "audio/wav");
+        next.Play();
+        player = next;
+    }
+
+    public static void Stop()
+    {
+        if (player is null)
+        {
+            return;
+        }
+
+        player.Pause();
+        player.Source = null;
+        player.Dispose();
+        player = null;
+    }
+
+    static byte[] Samples()
+    {
+        const int rate = 48_000;
+        const int seconds = 20;
+        var count = rate * seconds;
+        var pcm = new byte[44 + count * 2];
+        WriteHeader(pcm, count);
+        for (var index = 0; index < count; index++)
+        {
+            var time = index / (double)rate;
+            var cycle = time % 0.6;
+            float sample = 0;
+            if (cycle < 0.22)
+            {
+                var low = Math.Sin(2 * Math.PI * 880 * time);
+                var high = Math.Sin(2 * Math.PI * 3520 * time);
+                sample = (float)(low * 0.62 + high * 0.33);
+            }
+
+            var value = (short)Math.Clamp((int)(sample * short.MaxValue), short.MinValue, short.MaxValue);
+            pcm[44 + index * 2] = (byte)value;
+            pcm[45 + index * 2] = (byte)(value >> 8);
+        }
+
+        return pcm;
+    }
+
+    static void WriteHeader(byte[] wav, int frames)
+    {
+        var data = frames * 2;
+        wav[0] = (byte)'R';
+        wav[1] = (byte)'I';
+        wav[2] = (byte)'F';
+        wav[3] = (byte)'F';
+        Write32(wav, 4, 36 + data);
+        wav[8] = (byte)'W';
+        wav[9] = (byte)'A';
+        wav[10] = (byte)'V';
+        wav[11] = (byte)'E';
+        wav[12] = (byte)'f';
+        wav[13] = (byte)'m';
+        wav[14] = (byte)'t';
+        wav[15] = (byte)' ';
+        Write32(wav, 16, 16);
+        wav[20] = 1;
+        wav[22] = 1;
+        Write32(wav, 24, 48_000);
+        Write32(wav, 28, 48_000 * 2);
+        wav[32] = 2;
+        wav[34] = 16;
+        wav[36] = (byte)'d';
+        wav[37] = (byte)'a';
+        wav[38] = (byte)'t';
+        wav[39] = (byte)'a';
+        Write32(wav, 40, data);
+    }
+
+    static void Write32(byte[] wav, int offset, int value)
+    {
+        wav[offset] = (byte)value;
+        wav[offset + 1] = (byte)(value >> 8);
+        wav[offset + 2] = (byte)(value >> 16);
+        wav[offset + 3] = (byte)(value >> 24);
+    }
+}

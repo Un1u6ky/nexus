@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
+using Nexus.Battery;
+using Nexus.DeviceContext;
 using Nexus.DeviceDiscovery;
+using Nexus.FindDevice;
 using Nexus.LocalNetworkDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
@@ -18,6 +21,7 @@ public sealed class SessionModel : IDisposable
     readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> peerNames = new();
     NexusClient? client;
     BluetoothNearby? radio;
+    DeviceDetailStore? details;
     NearbyDevice? selected;
     bool disposed;
 
@@ -29,6 +33,8 @@ public sealed class SessionModel : IDisposable
 
     public ObservableCollection<NearbyDevice> Devices { get; } = new();
     public ObservableCollection<TrustedDeviceRecord> Trusted { get; } = new();
+    public ObservableCollection<FindPeer> FindPeers { get; } = new();
+    public bool DevicePageOpen { get; set; }
     public ObservableCollection<string> Lines { get; } = new();
     public string StartupError { get; private set; } = "";
     public string StatusMessage { get; private set; } = "";
@@ -41,6 +47,9 @@ public sealed class SessionModel : IDisposable
     readonly HashSet<Guid> cancelRequested = new();
     readonly HashSet<Guid> loggedTransfer = new();
     readonly HashSet<Guid> seenDevices = new();
+    readonly Dictionary<Guid, string[]> rememberedCapabilities = new();
+    readonly Dictionary<Guid, DateTimeOffset> statusAsked = new();
+    DateTimeOffset devicePageAsked;
     readonly Dictionary<Guid, TransferSnapshot> transfers = new();
     long lastProgressUi;
     public TransferSnapshot? ActiveTransfer => transfers.Values.FirstOrDefault(item => !item.Phase.IsTerminal()) ?? transfers.Values.LastOrDefault();
@@ -168,7 +177,8 @@ public sealed class SessionModel : IDisposable
             Directory.CreateDirectory(save);
             dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
-            core.SetCapabilities("file-transfer,clipboard");
+            details = new DeviceDetailStore(data);
+            core.SetCapabilities("file-transfer,clipboard,device-context,battery");
             core.Event += OnEvent;
             core.Media += notice => Media?.Invoke(notice);
             core.Start();
@@ -178,6 +188,7 @@ public sealed class SessionModel : IDisposable
             LocalId = identity.Id;
             radio = new BluetoothNearby(core);
             radio.OnDiagnostic = Note;
+            radio.OnFind = ReceiveFind;
             radio.Start(identity.Id, identity.Name);
             Refresh();
             _ = PollAsync();
@@ -309,6 +320,22 @@ public sealed class SessionModel : IDisposable
         }
     }
 
+    static Guid ConnectForSend(NexusClient core, NearbyDevice device)
+    {
+        if (device.Online && device.Lan?.Host is { Length: > 0 } host && device.Lan.Port is int port and > 0)
+        {
+            try
+            {
+                return core.Connect(host, (ushort)port);
+            }
+            catch (NexusException)
+            {
+            }
+        }
+
+        return core.ConnectDevice(device.DeviceId);
+    }
+
     void SendOne(NexusClient core, NearbyDevice device, string path)
     {
         try
@@ -318,7 +345,7 @@ public sealed class SessionModel : IDisposable
                 pendingNames.Enqueue(Path.GetFileName(path));
             }
 
-            var peer = core.ConnectDevice(device.DeviceId);
+            var peer = ConnectForSend(core, device);
             core.SendFile(path, peer);
             dispatcher.TryEnqueue(Refresh);
         }
@@ -409,6 +436,7 @@ public sealed class SessionModel : IDisposable
         }
 
         disposed = true;
+        FindTone.Stop();
         radio?.Dispose();
         client?.Dispose();
         client = null;
@@ -562,6 +590,13 @@ public sealed class SessionModel : IDisposable
             case NexusEvent.ClipboardImage image when image.Path.Length > 0:
                 dispatcher.TryEnqueue(() => ClipboardImageArrived?.Invoke(image.Path));
                 break;
+            case NexusEvent.DeviceStatusRequested requested:
+                ReplyDeviceStatus(requested.Id);
+                break;
+            case NexusEvent.DeviceStatus status:
+                SaveDeviceStatus(status);
+                dispatcher.TryEnqueue(() => Changed?.Invoke());
+                break;
             case NexusEvent.Error error when error.Message.Length > 0:
                 Note(error.Message);
                 var text = error.Message;
@@ -651,10 +686,12 @@ public sealed class SessionModel : IDisposable
         try
         {
             var selectedId = selected?.DeviceId;
-            var found = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
+            var live = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
             var trusted = client.Trusted().OrderBy(record => record.Id).ToArray();
-            Track(found);
-            if (SameDevices(found) && SameTrusted(trusted))
+            var found = WithOffline(live, trusted);
+            Track(live);
+            RequestDeviceDetails(found);
+            if (SameDevices(found) && SameTrusted(trusted) && SameFind(found))
             {
                 return;
             }
@@ -668,6 +705,7 @@ public sealed class SessionModel : IDisposable
             }
 
             selected = found.FirstOrDefault(device => device.DeviceId == selectedId);
+            SyncFind(found);
             Trusted.Clear();
             foreach (var record in trusted)
             {
@@ -768,6 +806,18 @@ public sealed class SessionModel : IDisposable
         }
 
         DevicePlatforms.TryFromWire(device.Platform, out var platform);
+        var names = device.Capabilities.ToArray();
+        if (rememberedCapabilities.TryGetValue(device.Id, out var previous)
+            && previous.Contains("device-context")
+            && !names.Contains("device-context"))
+        {
+            names = previous;
+        }
+        else
+        {
+            rememberedCapabilities[device.Id] = names;
+        }
+
         return new NearbyDevice
         {
             DeviceId = device.Id,
@@ -775,7 +825,7 @@ public sealed class SessionModel : IDisposable
             Platform = platform,
             ProtocolVersion = 1,
             PublicKeyX963 = Array.Empty<byte>(),
-            Capabilities = device.Capabilities.Select(item => new Capability(item)).ToArray(),
+            Capabilities = names.Select(item => new Capability(item)).ToArray(),
             Transports = transports,
             Lan = device.Lan && device.Host.Length > 0 ? new LanService
             {
@@ -794,6 +844,207 @@ public sealed class SessionModel : IDisposable
             LastSeen = DateTimeOffset.UtcNow,
             Online = device.Online,
         };
+    }
+
+    NearbyDevice[] WithOffline(NearbyDevice[] live, IReadOnlyList<(Guid Id, string Name, string Fingerprint, NexusTrust Trust, string Platform)> trusted)
+    {
+        var present = live.Select(device => device.DeviceId).ToHashSet();
+        var merged = live.ToList();
+        foreach (var record in trusted)
+        {
+            if (record.Trust != NexusTrust.Trusted || record.Id == LocalId || present.Contains(record.Id))
+            {
+                continue;
+            }
+
+            DevicePlatforms.TryFromWire(record.Platform, out var platform);
+            merged.Add(new NearbyDevice
+            {
+                DeviceId = record.Id,
+                DeviceName = record.Name,
+                Platform = platform,
+                ProtocolVersion = 1,
+                PublicKeyX963 = Array.Empty<byte>(),
+                Capabilities = Array.Empty<Capability>(),
+                Transports = new HashSet<TransportKind>(),
+                Trust = TrustState.Trusted,
+                LastSeen = DateTimeOffset.UtcNow,
+                Online = false,
+            });
+        }
+
+        return merged.ToArray();
+    }
+
+    void RequestDeviceDetails(IReadOnlyList<NearbyDevice> devices)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var pageDue = DevicePageOpen && (devicePageAsked == default || now - devicePageAsked >= TimeSpan.FromSeconds(30));
+        if (pageDue)
+        {
+            devicePageAsked = now;
+        }
+
+        if (!DevicePageOpen)
+        {
+            devicePageAsked = default;
+        }
+
+        foreach (var device in devices)
+        {
+            if (device.Trust != TrustState.Trusted || !device.Online || device.DeviceId == LocalId || !DeviceFacts.Shares(device.Capabilities.Select(item => item.RawValue)))
+            {
+                continue;
+            }
+
+            var saved = details?.Get(device.DeviceId);
+            var age = saved is null ? TimeSpan.MaxValue : now - saved.Updated;
+            var asked = statusAsked.TryGetValue(device.DeviceId, out var when) ? now - when : TimeSpan.MaxValue;
+            if ((pageDue || saved is null || age >= TimeSpan.FromSeconds(30)) && asked >= TimeSpan.FromSeconds(2))
+            {
+                statusAsked[device.DeviceId] = now;
+                try
+                {
+                    client?.RequestDeviceStatus(device.DeviceId);
+                }
+                catch (NexusException)
+                {
+                }
+            }
+        }
+    }
+
+    void ReplyDeviceStatus(Guid id)
+    {
+        var facts = DeviceFacts.Read();
+        try
+        {
+            client?.ReplyDeviceStatus(id, facts.Model, facts.SystemName, facts.Percent ?? -1, facts.State);
+        }
+        catch (NexusException exception)
+        {
+            Post(exception.UserMessage);
+        }
+    }
+
+    void SaveDeviceStatus(NexusEvent.DeviceStatus status)
+    {
+        details?.Put(status.Id, new DeviceDetail
+        {
+            Model = status.Model,
+            SystemName = status.SystemName,
+            Percent = status.BatteryPercent,
+            State = string.IsNullOrEmpty(status.BatteryState) ? "none" : status.BatteryState,
+            Updated = DateTimeOffset.UtcNow,
+        });
+    }
+
+    public IReadOnlyList<DeviceCard> DeviceCards()
+    {
+        var local = DeviceFacts.Read();
+        var cards = new List<DeviceCard>
+        {
+            new("This PC", $"{local.Model}\n{local.SystemName}\n{WindowsBattery.Line(local.Percent, local.State)}"),
+        };
+        foreach (var device in Devices.Where(item => item.Trust == TrustState.Trusted && item.DeviceId != LocalId))
+        {
+            var saved = details?.Get(device.DeviceId);
+            if (saved is not null)
+            {
+                var percent = saved.Percent < 0 ? (int?)null : saved.Percent;
+                cards.Add(new DeviceCard(device.DeviceName, $"{saved.Model}\n{saved.SystemName}\n{WindowsBattery.Line(percent, saved.State)}\nUpdated {saved.Updated.ToLocalTime():t}"));
+            }
+            else if (DeviceFacts.Shares(device.Capabilities.Select(item => item.RawValue)))
+            {
+                cards.Add(new DeviceCard(device.DeviceName, "Waiting for details."));
+            }
+            else
+            {
+                cards.Add(new DeviceCard(device.DeviceName, "This device does not share its details."));
+            }
+        }
+
+        return cards;
+    }
+
+    public void PlayFind(Guid id) => SendFind(id, true);
+
+    public void StopFind(Guid id) => SendFind(id, false);
+
+    void SendFind(Guid id, bool play)
+    {
+        if (client is null || radio is null)
+        {
+            return;
+        }
+
+        try
+        {
+            radio.Ring(id, client.SealFind(play));
+        }
+        catch (NexusException exception)
+        {
+            StatusMessage = exception.UserMessage;
+            Changed?.Invoke();
+        }
+    }
+
+    void ReceiveFind(byte[] packet)
+    {
+        bool play;
+        try
+        {
+            play = client?.OpenFind(packet) == true;
+        }
+        catch (NexusException)
+        {
+            return;
+        }
+
+        dispatcher.TryEnqueue(() =>
+        {
+            if (play)
+            {
+                FindTone.Play();
+            }
+            else
+            {
+                FindTone.Stop();
+            }
+        });
+    }
+
+    static IEnumerable<NearbyDevice> Findable(IReadOnlyList<NearbyDevice> devices, Guid localId)
+    {
+        return devices.Where(device => device.Trust == TrustState.Trusted && device.Online && device.DeviceId != localId);
+    }
+
+    void SyncFind(IReadOnlyList<NearbyDevice> devices)
+    {
+        FindPeers.Clear();
+        foreach (var device in Findable(devices, LocalId))
+        {
+            FindPeers.Add(new FindPeer(device.DeviceId, device.DeviceName));
+        }
+    }
+
+    bool SameFind(IReadOnlyList<NearbyDevice> devices)
+    {
+        var peers = Findable(devices, LocalId).ToArray();
+        if (peers.Length != FindPeers.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < peers.Length; index++)
+        {
+            if (FindPeers[index].Id != peers[index].DeviceId || FindPeers[index].Name != peers[index].DeviceName)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     void Track(IReadOnlyList<NearbyDevice> found)
@@ -903,3 +1154,7 @@ public sealed class SessionModel : IDisposable
         }
     }
 }
+
+public sealed record FindPeer(Guid Id, string Name);
+
+public readonly record struct DeviceCard(string Title, string Body);

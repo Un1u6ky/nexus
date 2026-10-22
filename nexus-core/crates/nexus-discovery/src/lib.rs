@@ -194,17 +194,12 @@ impl LocalNetworkDiscovery {
     }
 
     fn exchange_probe(&mut self) {
-        let Some(socket) = self.probe.as_ref() else {
-            return;
-        };
         let mut incoming = Vec::new();
-        let mut buf = [0u8; 512];
-        for _ in 0..32 {
-            match socket.recv_from(&mut buf) {
-                Ok((len, from)) => incoming.push((buf[..len].to_vec(), from)),
-                Err(err) if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut => break,
-                Err(_) => break,
-            }
+        if let Some(socket) = self.probe.as_ref() {
+            drain_probe(socket, &mut incoming);
+        }
+        for probe in &self.lan_probe {
+            drain_probe(&probe.socket, &mut incoming);
         }
         for (packet, from) in incoming {
             self.handle_probe(&packet, from);
@@ -253,21 +248,31 @@ impl LocalNetworkDiscovery {
     }
 
     fn refresh_lan_probes(&mut self) {
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        // Linux has no per-NIC pin here. Mac, iOS, and Windows each keep a
+        // socket on Ethernet and on Wi-Fi, so a probe for one subnet does not
+        // leave through the other — or through an exit node.
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
         {
             self.lan_probe.clear();
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         {
             let wanted = physical_lan();
             let same = self.lan_probe.len() == wanted.len()
-                && self.lan_probe.iter().zip(wanted.iter()).all(|(have, want)| have.name == want.0 && have.addr == want.1 && have.mask == want.2);
+                && self.lan_probe.iter().zip(wanted.iter()).all(|(have, want)| have.name == want.name && have.addr == want.addr && have.mask == want.mask);
             if same {
                 return;
             }
             self.lan_probe = wanted
                 .into_iter()
-                .filter_map(|(name, addr, mask)| bind_pinned_udp(&name, addr).map(|socket| PinnedProbe { name, addr, mask, socket }))
+                .filter_map(|nic| {
+                    bind_pinned_udp(&nic.name, nic.addr, nic.index).map(|socket| PinnedProbe {
+                        name: nic.name,
+                        addr: nic.addr,
+                        mask: nic.mask,
+                        socket,
+                    })
+                })
                 .collect();
         }
     }
@@ -905,8 +910,27 @@ fn same_masked(left: Ipv4Addr, right: Ipv4Addr, mask: Ipv4Addr) -> bool {
     mask != 0 && (u32::from(left) & mask) == (u32::from(right) & mask)
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-fn physical_lan() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
+fn drain_probe(socket: &UdpSocket, incoming: &mut Vec<(Vec<u8>, SocketAddr)>) {
+    let mut buf = [0u8; 512];
+    for _ in 0..32 {
+        match socket.recv_from(&mut buf) {
+            Ok((len, from)) => incoming.push((buf[..len].to_vec(), from)),
+            Err(err) if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut => break,
+            Err(_) => break,
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+struct LanNic {
+    name: String,
+    addr: Ipv4Addr,
+    mask: Ipv4Addr,
+    index: Option<u32>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+fn physical_lan() -> Vec<LanNic> {
     let Ok(list) = if_addrs::get_if_addrs() else {
         return Vec::new();
     };
@@ -915,28 +939,43 @@ fn physical_lan() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
         let if_addrs::IfAddr::V4(addr) = iface.addr else {
             continue;
         };
-        if !physical_nic(&iface.name) || overlay_id(addr.ip).is_some() || !addr.ip.is_private() {
+        if !probe_nic(&iface.name) || overlay_id(addr.ip).is_some() || !addr.ip.is_private() {
             continue;
         }
-        out.push((iface.name, addr.ip, addr.netmask));
+        out.push(LanNic {
+            name: iface.name,
+            addr: addr.ip,
+            mask: addr.netmask,
+            index: iface.index,
+        });
     }
-    out.sort();
-    out.dedup();
+    out.sort_by(|left, right| left.name.cmp(&right.name).then(left.addr.cmp(&right.addr)));
+    out.dedup_by(|left, right| left.name == right.name && left.addr == right.addr);
     out
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-fn physical_nic(name: &str) -> bool {
-    let rest = name.strip_prefix("en").unwrap_or("");
-    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+/// Wi-Fi and Ethernet. A tunnel, a virtual switch, or a mesh adapter is not a
+/// place to send the LAN probe.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+fn probe_nic(name: &str) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        let rest = name.strip_prefix("en").unwrap_or("");
+        return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        ordinary_nic(name)
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn bind_pinned_udp(name: &str, addr: Ipv4Addr) -> Option<UdpSocket> {
+fn bind_pinned_udp(name: &str, addr: Ipv4Addr, _index: Option<u32>) -> Option<UdpSocket> {
     use std::os::fd::AsRawFd;
 
     let socket = UdpSocket::bind((addr, 0)).ok()?;
     let _ = socket.set_broadcast(true);
+    socket.set_nonblocking(true).ok()?;
     let Ok(c_name) = std::ffi::CString::new(name) else {
         return Some(socket);
     };
@@ -955,6 +994,39 @@ fn bind_pinned_udp(name: &str, addr: Ipv4Addr) -> Option<UdpSocket> {
         )
     };
     Some(socket)
+}
+
+/// Bind the probe to this adapter's own address and force unicast out of it.
+/// An exit node otherwise takes the packet that was meant for Wi-Fi.
+#[cfg(windows)]
+fn bind_pinned_udp(_name: &str, addr: Ipv4Addr, index: Option<u32>) -> Option<UdpSocket> {
+    use std::os::windows::io::AsRawSocket;
+
+    let socket = UdpSocket::bind((addr, 0)).ok()?;
+    let _ = socket.set_broadcast(true);
+    socket.set_nonblocking(true).ok()?;
+    let Some(index) = index else {
+        return Some(socket);
+    };
+    const IPPROTO_IP: i32 = 0;
+    const IP_UNICAST_IF: i32 = 31;
+    let value = index.to_be();
+    let _ = unsafe {
+        setsockopt(
+            socket.as_raw_socket(),
+            IPPROTO_IP,
+            IP_UNICAST_IF,
+            &value as *const u32 as *const u8,
+            std::mem::size_of::<u32>() as i32,
+        )
+    };
+    Some(socket)
+}
+
+#[cfg(windows)]
+#[link(name = "ws2_32")]
+extern "system" {
+    fn setsockopt(s: std::os::windows::raw::SOCKET, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
 }
 
 fn mesh_broadcasts() -> Vec<Ipv4Addr> {
@@ -1085,6 +1157,16 @@ pub fn merge(into: &mut BTreeMap<Uuid, DiscoveredPeer>, peers: Vec<DiscoveredPee
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_keeps_ethernet_and_wifi_for_probes() {
+        assert!(probe_nic("Ethernet"));
+        assert!(probe_nic("Wi-Fi"));
+        assert!(probe_nic("WLAN"));
+        assert!(!probe_nic("Tailscale"));
+        assert!(!probe_nic("vEthernet (WSL)"));
+    }
 
     #[test]
     fn wifi_broadcast_stays_on_that_subnet() {

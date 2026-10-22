@@ -29,8 +29,11 @@ async fn connect_within(addr: SocketAddr) -> Result<TcpStream, TransportError> {
 }
 
 async fn connect_default(addr: SocketAddr) -> Result<TcpStream, TransportError> {
-    match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(addr)).await {
-        Ok(Ok(stream)) => Ok(stream),
+        match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(addr)).await {
+        Ok(Ok(stream)) => {
+            widen(&stream);
+            Ok(stream)
+        }
         Ok(Err(err)) => Err(TransportError::Io(err.to_string())),
         Err(_) => Err(TransportError::Timeout),
     }
@@ -40,32 +43,33 @@ async fn connect_default(addr: SocketAddr) -> Result<TcpStream, TransportError> 
 /// mesh address is only reachable on the physical interface, so the socket is
 /// pinned there before the tunnel can swallow it.
 async fn connect_on_lan(addr: SocketAddr) -> Option<Result<TcpStream, TransportError>> {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
     {
         let SocketAddr::V4(dest) = addr else {
             return None;
         };
-        let (name, source) = lan_interface(*dest.ip())?;
+        let (name, source, index) = lan_interface(*dest.ip())?;
         let socket = match tokio::net::TcpSocket::new_v4() {
             Ok(socket) => socket,
             Err(err) => return Some(Err(TransportError::Io(err.to_string()))),
         };
-        if let Err(err) = pin_to_interface(&socket, &name) {
+        if let Err(err) = pin_to_interface(&socket, &name, index) {
             return Some(Err(TransportError::Io(err.to_string())));
         }
         if let Err(err) = socket.bind(SocketAddr::new(source.into(), 0)) {
             return Some(Err(TransportError::Io(err.to_string())));
         }
+        widen_socket(&socket);
         return Some(connect_default_socket(socket, addr).await);
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
     {
         let _ = addr;
         None
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 async fn connect_default_socket(socket: tokio::net::TcpSocket, addr: SocketAddr) -> Result<TcpStream, TransportError> {
     match tokio::time::timeout(Duration::from_secs(2), socket.connect(addr)).await {
         Ok(Ok(stream)) => Ok(stream),
@@ -75,7 +79,7 @@ async fn connect_default_socket(socket: tokio::net::TcpSocket, addr: SocketAddr)
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn pin_to_interface(socket: &tokio::net::TcpSocket, name: &str) -> std::io::Result<()> {
+fn pin_to_interface(socket: &tokio::net::TcpSocket, name: &str, _index: Option<u32>) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
 
     let c_name = std::ffi::CString::new(name).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
@@ -99,19 +103,63 @@ fn pin_to_interface(socket: &tokio::net::TcpSocket, name: &str) -> std::io::Resu
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-fn lan_interface(dest: Ipv4Addr) -> Option<(String, Ipv4Addr)> {
+/// The index is already the adapter's IPv4 interface index. Winsock wants it
+/// in network order so an exit node cannot take the SYN off this NIC.
+#[cfg(windows)]
+fn pin_to_interface(socket: &tokio::net::TcpSocket, _name: &str, index: Option<u32>) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+
+    let Some(index) = index else {
+        return Ok(());
+    };
+    const IPPROTO_IP: i32 = 0;
+    const IP_UNICAST_IF: i32 = 31;
+    let value = index.to_be();
+    let rc = unsafe {
+        setsockopt(
+            socket.as_raw_socket(),
+            IPPROTO_IP,
+            IP_UNICAST_IF,
+            &value as *const u32 as *const u8,
+            std::mem::size_of::<u32>() as i32,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[link(name = "ws2_32")]
+extern "system" {
+    fn setsockopt(
+        s: std::os::windows::raw::SOCKET,
+        level: i32,
+        optname: i32,
+        optval: *const u8,
+        optlen: i32,
+    ) -> i32;
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+fn lan_interface(dest: Ipv4Addr) -> Option<(String, Ipv4Addr, Option<u32>)> {
     let list = if_addrs::get_if_addrs().ok()?;
     let nics: Vec<Nic> = list
-        .into_iter()
+        .iter()
         .filter_map(|iface| {
-            let if_addrs::IfAddr::V4(addr) = iface.addr else {
+            let if_addrs::IfAddr::V4(ref addr) = iface.addr else {
                 return None;
             };
-            Some(Nic { name: iface.name, addr: addr.ip, mask: addr.netmask })
+            Some(Nic { name: iface.name.clone(), addr: addr.ip, mask: addr.netmask })
         })
         .collect();
-    lan_bind_target(dest, &nics)
+    let (name, source) = lan_bind_target(dest, &nics)?;
+    let index = list
+        .iter()
+        .find(|iface| iface.name == name && matches!(iface.addr, if_addrs::IfAddr::V4(ref addr) if addr.ip == source))
+        .and_then(|iface| iface.index);
+    Some((name, source, index))
 }
 
 struct Nic {
@@ -133,13 +181,88 @@ fn lan_bind_target(dest: Ipv4Addr, nics: &[Nic]) -> Option<(String, Ipv4Addr)> {
 }
 
 fn physical_nic(name: &str) -> bool {
+    if name.is_empty() || virtual_nic(name) {
+        return false;
+    }
     let rest = name.strip_prefix("en").unwrap_or("");
-    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+    if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("ethernet") || lower.starts_with("wi-fi") || lower.starts_with("wifi") || lower.starts_with("wlan") {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn virtual_nic(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    const NEEDLES: &[&str] = &[
+        "utun", "wintun", "tun", "tap", "tailscale", "wireguard", "vethernet", "hyper-v", "wsl", "docker", "bluetooth",
+        "loopback", "nordlynx",
+    ];
+    NEEDLES.iter().any(|needle| name.contains(needle))
 }
 
 fn same_net(dest: Ipv4Addr, addr: Ipv4Addr, mask: Ipv4Addr) -> bool {
     let mask = u32::from(mask);
     mask != 0 && (u32::from(dest) & mask) == (u32::from(addr) & mask)
+}
+
+/// The default window is one 64 KB chunk. On Wi-Fi that is about 1.6 MB/s,
+/// and a delayed acknowledgement drops it to tens of KB/s.
+const SOCKET_BUFFER: i32 = 4 * 1024 * 1024;
+
+fn widen(stream: &TcpStream) {
+    let _ = stream.set_nodelay(true);
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::io::AsRawSocket;
+        set_socket_buffers(stream.as_raw_socket());
+    }
+    #[cfg(unix)]
+    unsafe {
+        use std::os::fd::AsRawFd;
+        set_socket_buffers(stream.as_raw_fd());
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+fn widen_socket(socket: &tokio::net::TcpSocket) {
+    let _ = socket.set_nodelay(true);
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::io::AsRawSocket;
+        set_socket_buffers(socket.as_raw_socket());
+    }
+    #[cfg(unix)]
+    unsafe {
+        use std::os::fd::AsRawFd;
+        set_socket_buffers(socket.as_raw_fd());
+    }
+}
+
+#[cfg(windows)]
+unsafe fn set_socket_buffers(socket: std::os::windows::raw::SOCKET) {
+    const SOL_SOCKET: i32 = 0xffff;
+    const SO_SNDBUF: i32 = 0x1001;
+    const SO_RCVBUF: i32 = 0x1002;
+    let _ = setsockopt(socket, SOL_SOCKET, SO_SNDBUF, &SOCKET_BUFFER as *const i32 as *const u8, 4);
+    let _ = setsockopt(socket, SOL_SOCKET, SO_RCVBUF, &SOCKET_BUFFER as *const i32 as *const u8, 4);
+}
+
+#[cfg(unix)]
+unsafe fn set_socket_buffers(socket: std::os::fd::RawFd) {
+    let len = std::mem::size_of::<i32>() as libc::socklen_t;
+    let _ = libc::setsockopt(socket, libc::SOL_SOCKET, libc::SO_SNDBUF, &SOCKET_BUFFER as *const i32 as *const libc::c_void, len);
+    let _ = libc::setsockopt(socket, libc::SOL_SOCKET, libc::SO_RCVBUF, &SOCKET_BUFFER as *const i32 as *const libc::c_void, len);
 }
 
 #[derive(Debug)]
@@ -440,6 +563,7 @@ impl TlsTransport {
     pub async fn accept(&mut self) -> Result<(TlsLink, [u8; 32]), TransportError> {
         let listener = self.listener.as_mut().ok_or_else(|| TransportError::Io("not listening".into()))?;
         let (stream, _) = listener.accept().await.map_err(|e| TransportError::Io(e.to_string()))?;
+        widen(&stream);
         self.accept_stream(stream).await
     }
 
@@ -514,5 +638,16 @@ mod tests {
         let nics = [nic("utun4", "192.168.1.173", "255.255.255.0")];
         let dest: Ipv4Addr = "192.168.1.20".parse().unwrap();
         assert_eq!(lan_bind_target(dest, &nics), None);
+    }
+
+    #[test]
+    fn ethernet_and_wifi_pick_the_shared_subnet() {
+        let nics = [
+            nic("Ethernet", "192.168.1.10", "255.255.255.0"),
+            nic("Wi-Fi", "10.0.0.5", "255.255.255.0"),
+            nic("Tailscale", "100.64.1.8", "255.255.255.255"),
+        ];
+        let dest: Ipv4Addr = "10.0.0.20".parse().unwrap();
+        assert_eq!(lan_bind_target(dest, &nics), Some(("Wi-Fi".into(), "10.0.0.5".parse().unwrap())));
     }
 }

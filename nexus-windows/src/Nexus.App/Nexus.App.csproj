@@ -43,6 +43,10 @@
     <ProjectReference Include="..\Nexus.RemoteCamera\Nexus.RemoteCamera.csproj" />
     <ProjectReference Include="..\Nexus.RemoteAudio\Nexus.RemoteAudio.csproj" />
     <ProjectReference Include="..\Nexus.FFI\Nexus.FFI.csproj" />
+    <ProjectReference Include="..\Nexus.Battery\Nexus.Battery.csproj" />
+    <ProjectReference Include="..\Nexus.DeviceContext\Nexus.DeviceContext.csproj" />
+    <ProjectReference Include="..\Nexus.SecureApproval\Nexus.SecureApproval.csproj" />
+    <ProjectReference Include="..\Nexus.FindDevice\Nexus.FindDevice.csproj" />
     <ProjectReference Include="..\Nexus.Shell\Nexus.Shell.csproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
