@@ -30,7 +30,7 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
         case .macos: return "Mac"
         case .windows: return "Windows"
         case .linux: return "Linux"
-        case .ios: return "Phone"
+        case .ios: return "iOS"
         case .android: return "Android"
         }
     }
@@ -39,7 +39,8 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
         switch self {
         case .macos, .linux: return "laptopcomputer"
         case .windows: return "pc"
-        case .ios, .android: return "iphone"
+        case .ios: return "iphone"
+        case .android: return "smartphone"
         }
     }
 }

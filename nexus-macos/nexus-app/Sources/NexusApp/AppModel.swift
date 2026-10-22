@@ -301,13 +301,7 @@ final class AppModel: ObservableObject {
     }
 
     var trustedPhones: [NearbyDevice] {
-        devices.filter { device in
-            device.trust == .trusted
-                && device.platform == .ios
-                && device.online
-                && device.lanService?.host?.isEmpty == false
-                && (device.lanService?.port ?? 0) > 0
-        }
+        reachableMedia([.ios])
     }
 
     var cameraPhones: [CameraPhone] {
@@ -315,7 +309,7 @@ final class AppModel: ObservableObject {
     }
 
     var audioPhones: [AudioPhone] {
-        trustedPhones.map { AudioPhone(id: $0.deviceId, name: $0.deviceName) }
+        reachableMedia([.ios, .android]).map { AudioPhone(id: $0.deviceId, name: $0.deviceName) }
     }
 
     var canStartCamera: Bool {
@@ -339,7 +333,21 @@ final class AppModel: ObservableObject {
     }
 
     private var audioTarget: NearbyDevice? {
-        phone(selected: audioSelection)
+        let phones = reachableMedia([.ios, .android])
+        if let audioSelection, let phone = phones.first(where: { $0.deviceId == audioSelection }) {
+            return phone
+        }
+        return phones.count == 1 ? phones[0] : nil
+    }
+
+    private func reachableMedia(_ platforms: Set<DevicePlatform>) -> [NearbyDevice] {
+        devices.filter { device in
+            device.trust == .trusted
+                && platforms.contains(device.platform)
+                && device.online
+                && device.lanService?.host?.isEmpty == false
+                && (device.lanService?.port ?? 0) > 0
+        }
     }
 
     private func phone(selected: UUID?) -> NearbyDevice? {

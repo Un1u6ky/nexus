@@ -313,6 +313,7 @@ private struct DeviceCard: View {
 
     private var symbol: String {
         let text = (details.model + " " + details.system).lowercased()
+        if text.contains("android") { return "smartphone" }
         if text.contains("iphone") || text.contains("ios") { return "iphone" }
         if text.contains("ipad") { return "ipad" }
         if text.contains("macbook") { return "laptopcomputer" }

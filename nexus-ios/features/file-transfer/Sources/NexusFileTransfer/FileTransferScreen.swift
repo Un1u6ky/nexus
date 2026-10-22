@@ -220,7 +220,7 @@ struct DeviceRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: device.platform == .windows ? "pc" : device.platform == .ios ? "iphone" : "laptopcomputer")
+            Image(systemName: device.platform == .windows ? "pc" : device.platform == .ios ? "iphone" : device.platform == .android ? "smartphone" : "laptopcomputer")
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.deviceName)
