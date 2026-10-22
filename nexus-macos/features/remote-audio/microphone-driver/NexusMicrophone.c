@@ -34,11 +34,9 @@ struct MicShare {
 
 static AudioServerPlugInDriverRef gDriver = NULL;
 static AudioServerPlugInHostRef gHost = NULL;
-static const UInt32 kLatency = 4800;
-static const UInt32 kMaxLag = 9600;
+static const UInt32 kLatency = 3840;
+static const UInt32 kMaxLag = 7680;
 static UInt32 gIOClients = 0;
-static UInt32 gRead = 0;
-static Boolean gReadStarted = false;
 static UInt64 gAnchorHost = 0;
 static Float64 gTicksPerFrame = 0;
 static struct MicShare* gShare = NULL;
@@ -557,6 +555,8 @@ static OSStatus NexusSetPropertyData(AudioServerPlugInDriverRef driver, AudioObj
     return kAudioHardwareUnknownPropertyError;
 }
 
+static void forgetReader(UInt32 client);
+
 static OSStatus NexusStartIO(AudioServerPlugInDriverRef driver, AudioObjectID device, UInt32 client) {
     (void)driver; (void)device; (void)client;
     pthread_mutex_lock(&gLock);
@@ -571,7 +571,7 @@ static OSStatus NexusStopIO(AudioServerPlugInDriverRef driver, AudioObjectID dev
     (void)driver; (void)device; (void)client;
     pthread_mutex_lock(&gLock);
     if (gIOClients > 0) gIOClients -= 1;
-    if (gIOClients == 0) gReadStarted = false;
+    forgetReader(client);
     pthread_mutex_unlock(&gLock);
     return kAudioHardwareNoError;
 }
@@ -605,29 +605,61 @@ static OSStatus NexusBeginIO(AudioServerPlugInDriverRef driver, AudioObjectID de
     return kAudioHardwareNoError;
 }
 
+struct Reader {
+    _Atomic UInt32 key;
+    UInt32 position;
+    Boolean primed;
+};
+
+static struct Reader gReaders[16];
+
+static struct Reader* readerFor(UInt32 client) {
+    UInt32 key = client + 1;
+    for (int i = 0; i < 16; i++) {
+        if (atomic_load_explicit(&gReaders[i].key, memory_order_acquire) == key) return &gReaders[i];
+    }
+    for (int i = 0; i < 16; i++) {
+        UInt32 empty = 0;
+        if (atomic_compare_exchange_strong_explicit(&gReaders[i].key, &empty, key, memory_order_acq_rel, memory_order_acquire)) {
+            gReaders[i].primed = false;
+            return &gReaders[i];
+        }
+        if (empty == key) return &gReaders[i];
+    }
+    return &gReaders[0];
+}
+
+static void forgetReader(UInt32 client) {
+    UInt32 key = client + 1;
+    for (int i = 0; i < 16; i++) {
+        UInt32 current = key;
+        atomic_compare_exchange_strong_explicit(&gReaders[i].key, &current, 0, memory_order_acq_rel, memory_order_relaxed);
+    }
+}
+
 static OSStatus NexusDoIO(AudioServerPlugInDriverRef driver, AudioObjectID device, AudioObjectID stream, UInt32 client, UInt32 operation, UInt32 frames, const AudioServerPlugInIOCycleInfo* info, void* mainBuffer, void* secondaryBuffer) {
-    (void)driver; (void)device; (void)stream; (void)client; (void)operation; (void)info; (void)secondaryBuffer;
+    (void)driver; (void)device; (void)stream; (void)operation; (void)info; (void)secondaryBuffer;
     Float32* out = mainBuffer;
-    if (!out) return kAudioHardwareNoError;
+    if (!out || frames == 0) return kAudioHardwareNoError;
     memset(out, 0, (size_t)frames * 8);
     struct MicShare* share = gShare;
     if (!share || share->magic != kMagic) return kAudioHardwareNoError;
-    UInt32 write = atomic_load_explicit((_Atomic UInt32*)&share->write, memory_order_acquire);
-    if (write == 0) return kAudioHardwareNoError;
-    if (!gReadStarted || write < gRead || write - gRead > kCapacity) {
-        if (write < kLatency) return kAudioHardwareNoError;
-        gRead = write - kLatency;
-        gReadStarted = true;
-    } else if (write - gRead > kMaxLag) {
-        gRead = write - kLatency;
+    UInt32 cursor = atomic_load_explicit((_Atomic UInt32*)&share->write, memory_order_acquire);
+    if (cursor == 0) return kAudioHardwareNoError;
+    struct Reader* reader = readerFor(client);
+    if (!reader->primed || cursor < reader->position || cursor - reader->position > kCapacity) {
+        if (cursor < kLatency) return kAudioHardwareNoError;
+        reader->position = cursor - kLatency;
+        reader->primed = true;
+    } else if (cursor - reader->position > kMaxLag) {
+        reader->position = cursor - kLatency;
     }
     for (UInt32 frame = 0; frame < frames; frame++) {
-        if (gRead >= write) break;
-        SInt16 raw = share->samples[gRead % kCapacity];
-        Float32 sample = (Float32)raw / 32768.0f;
+        if (reader->position >= cursor) break;
+        Float32 sample = (Float32)share->samples[reader->position % kCapacity] / 32768.0f;
         out[frame * 2] = sample;
         out[frame * 2 + 1] = sample;
-        gRead += 1;
+        reader->position += 1;
     }
     return kAudioHardwareNoError;
 }
