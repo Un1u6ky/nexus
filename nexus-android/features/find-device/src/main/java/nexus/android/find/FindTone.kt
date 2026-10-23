@@ -1,68 +1,111 @@
 package nexus.android.find
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
-import kotlin.math.PI
-import kotlin.math.sin
+import android.os.Build
+import kotlin.math.min
 
-class FindTone {
+// TODO: the find-device sound still does not play on the phone.
+class FindTone(private val context: Context) {
     @Volatile private var playing = false
-    private var thread: Thread? = null
+    @Volatile private var generation = 0
+    @Volatile private var track: AudioTrack? = null
+    private var worker: Thread? = null
 
     fun play(): Boolean {
         stop()
+        val token = ++generation
         playing = true
-        val worker = Thread {
-            val rate = 48_000
-            val block = ShortArray(rate / 10)
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(rate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build(),
-                )
-                .setBufferSizeInBytes(block.size * 2)
-                .setTransferMode(AudioTrack.MODE_STREAM)
+        val thread = Thread {
+            val attributes = AudioAttributes.Builder()
+                .setLegacyStreamType(AudioManager.STREAM_ALARM)
                 .build()
+            val format = AudioFormat.Builder()
+                .setSampleRate(FindSamples.rate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val minBytes = AudioTrack.getMinBufferSize(
+                FindSamples.rate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            val current = try {
+                AudioTrack.Builder()
+                    .setAudioAttributes(attributes)
+                    .setAudioFormat(format)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(maxOf(minBytes, FindSamples.rate * 2))
+                    .build()
+            } catch (_: Exception) {
+                if (generation == token) playing = false
+                return@Thread
+            }
+            if (generation != token || current.state != AudioTrack.STATE_INITIALIZED) {
+                current.release()
+                if (generation == token) playing = false
+                return@Thread
+            }
+            track = current
+            focus(attributes)
+            current.play()
+            val chunkFrames = 2048
+            val chunk = ByteArray(chunkFrames * 2)
+            var index = 0
             try {
-                track.play()
-                var sample = 0
-                val total = rate * 20
-                while (playing && sample < total) {
-                    val frequency = if ((sample / rate) % 2 == 0) 880.0 else 660.0
-                    for (index in block.indices) {
-                        val time = (sample + index).toDouble() / rate
-                        block[index] = (sin(2 * PI * frequency * time) * 8000).toInt().toShort()
+                while (playing && generation == token && index < FindSamples.count) {
+                    val frames = min(chunkFrames, FindSamples.count - index)
+                    FindSamples.write(chunk, index, frames)
+                    var wrote = 0
+                    val bytes = frames * 2
+                    while (playing && generation == token && wrote < bytes) {
+                        val count = current.write(chunk, wrote, bytes - wrote, AudioTrack.WRITE_BLOCKING)
+                        if (count < 0) break
+                        wrote += count
                     }
-                    track.write(block, 0, block.size)
-                    sample += block.size
+                    index += frames
+                }
+                var spins = 0
+                while (playing && generation == token && current.playState == AudioTrack.PLAYSTATE_PLAYING && current.playbackHeadPosition < index && spins < 500) {
+                    Thread.sleep(40)
+                    spins++
                 }
             } catch (_: Exception) {
             } finally {
-                playing = false
-                runCatching { track.stop() }
-                track.release()
+                if (track === current) track = null
+                runCatching { current.pause() }
+                runCatching { current.flush() }
+                runCatching { current.release() }
+                if (generation == token) playing = false
             }
         }
-        thread = worker
-        worker.start()
+        worker = thread
+        thread.start()
         return true
     }
 
     fun stop() {
+        generation++
         playing = false
-        thread?.join(500)
-        thread = null
+        val current = track
+        runCatching { current?.pause() }
+        runCatching { current?.flush() }
+        worker?.join(500)
+        worker = null
     }
 
     fun isPlaying(): Boolean = playing
+
+    private fun focus(attributes: AudioAttributes) {
+        val manager = context.getSystemService(AudioManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            val request = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attributes)
+                .build()
+            manager.requestAudioFocus(request)
+        }
+    }
 }

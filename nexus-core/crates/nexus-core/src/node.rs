@@ -567,7 +567,7 @@ impl NexusNode {
                 .lock()
                 .expect("peers")
                 .get(&peer)
-                .is_some_and(|item| item.capabilities.iter().any(|name| name == "device-context"));
+                .is_some_and(|item| item.capabilities.is_empty() || item.capabilities.iter().any(|name| name == "device-context"));
             if !shares {
                 return;
             }

@@ -7,6 +7,9 @@ import java.util.UUID
 class NexusClient {
     private var handle = 0L
     private val main = Handler(Looper.getMainLooper())
+    private val progressLock = Any()
+    private var pendingProgress: NexusEvent.TransferProgress? = null
+    private var progressDue = false
 
     @Volatile var onEvent: ((NexusEvent) -> Unit)? = null
     @Volatile var onMedia: ((NexusMedia) -> Unit)? = null
@@ -161,8 +164,27 @@ class NexusClient {
             6 -> NexusEvent.Error(sanitize(message, "Something went wrong."))
             else -> NexusEvent.Other
         }
-        val handler = onEvent
-        main.post { handler?.invoke(event) }
+        publish(event)
+    }
+
+    /** Progress for a large file arrives once per chunk. Keep the latest and post it a few times a second. */
+    private fun publish(event: NexusEvent) {
+        if (event is NexusEvent.TransferProgress) {
+            synchronized(progressLock) {
+                pendingProgress = event
+                if (progressDue) return
+                progressDue = true
+            }
+            main.postDelayed({
+                val next = synchronized(progressLock) {
+                    progressDue = false
+                    pendingProgress.also { pendingProgress = null }
+                }
+                next?.let { onEvent?.invoke(it) }
+            }, 200)
+            return
+        }
+        main.post { onEvent?.invoke(event) }
     }
 
     @Suppress("unused")

@@ -283,7 +283,7 @@
             </Grid>
             <Grid x:Name="MicrophoneDetail" Visibility="Collapsed">
                 <StackPanel x:Name="MicrophoneEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                    <TextBlock Text="Remote microphone" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Remote audio" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
                     <TextBlock Text="No trusted phone is on this network." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
                 </StackPanel>
                 <StackPanel x:Name="MicrophonePanel" Visibility="Collapsed" Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
@@ -439,7 +439,7 @@
                         BorderThickness="0">
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <SymbolIcon Symbol="Microphone" />
-                            <TextBlock x:Name="MicrophoneMenuLabel" Text="Remote microphone" VerticalAlignment="Center" />
+                            <TextBlock x:Name="MicrophoneMenuLabel" Text="Remote audio" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button

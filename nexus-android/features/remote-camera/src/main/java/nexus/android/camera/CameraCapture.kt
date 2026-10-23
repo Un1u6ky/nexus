@@ -1,13 +1,12 @@
 package nexus.android.camera
 
 import android.content.Context
-import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
-import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -15,9 +14,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
-import android.util.Size
+import android.view.Surface
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
 
 class CameraCapture(
     context: Context,
@@ -30,12 +28,12 @@ class CameraCapture(
     private var handler: Handler? = null
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
-    private var reader: android.media.ImageReader? = null
+    private var pump: CameraPump? = null
     private var codec: MediaCodec? = null
+    private var encoderSurface: Surface? = null
     private var header = ByteArray(0)
     private var frames = 0
     private var interval = 1
-    private var started = 0L
     @Volatile private var running = false
 
     fun start(maxWidth: Int, maxHeight: Int, maxFps: Int) {
@@ -54,12 +52,13 @@ class CameraCapture(
         handler?.post {
             session?.close()
             device?.close()
-            reader?.close()
+            pump?.close()
             runCatching { codec?.stop() }
             codec?.release()
             session = null
             device = null
-            reader = null
+            pump = null
+            encoderSurface = null
             codec = null
         }
         thread?.quitSafely()
@@ -71,6 +70,7 @@ class CameraCapture(
             failed("This phone has no camera.")
             return
         }
+        val loop = handler ?: return
         try {
             val id = cameraId(cameras) ?: run {
                 failed("This phone has no camera.")
@@ -79,47 +79,57 @@ class CameraCapture(
             val characteristics = cameras.getCameraCharacteristics(id)
             val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
             val mirror = facing == CameraCharacteristics.LENS_FACING_FRONT
-            val capW = if (maxWidth > 0) minOf(1920, maxWidth) else 1280
-            val capH = if (maxHeight > 0) minOf(1080, maxHeight) else 720
-            val fps = if (maxFps > 0) minOf(60, maxFps) else 30
+            val sensor = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            val (capW, capH) = CameraFrame.caps(maxWidth, maxHeight)
             val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            val sizes = map?.getOutputSizes(ImageFormat.YUV_420_888) ?: arrayOf(Size(1280, 720))
-            val size = sizes
-                .filter { fits(it.width, it.height, capW, capH) }
-                .maxByOrNull { it.width * it.height }
-                ?: sizes.minByOrNull { it.width * it.height }
-                ?: Size(1280, 720)
+            val sizes = map?.getOutputSizes(SurfaceTexture::class.java)?.map { it.width to it.height } ?: listOf(1280 to 720)
+            val (width, height) = CameraFrame.choose(sizes, capW, capH)
+            val (outW, outH) = CameraFrame.outputSize(width, height, sensor)
+            val ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.map { it.lower to it.upper }
+                .orEmpty()
+            val fps = CameraFrame.reportedFps(ranges, maxFps)
             interval = maxOf(fps * 2, 1)
-            val portraitW = if (size.width >= size.height) size.height else size.width
-            val portraitH = if (size.width >= size.height) size.width else size.height
-            startEncoder(portraitW, portraitH, fps)
-            reader = android.media.ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
-            reader?.setOnImageAvailableListener({ imageReader ->
-                val image = imageReader.acquireLatestImage() ?: return@setOnImageAvailableListener
-                try {
-                    if (running) encode(image, mirror)
-                } finally {
-                    image.close()
-                }
-            }, handler)
+            val encoder = startEncoder(outW, outH, fps)
+            val surface = encoder.createInputSurface()
+            encoderSurface = surface
+            encoder.start()
+            codec = encoder
+            val drawer = CameraPump(width, height, outW, outH, sensor, mirror)
+            if (!drawer.open(surface, loop) { onFrame(encoder) }) {
+                drawer.close()
+                surface.release()
+                encoderSurface = null
+                codec = null
+                runCatching { encoder.stop() }
+                encoder.release()
+                failed("The camera could not start.")
+                return
+            }
+            pump = drawer
+            val preview = drawer.input ?: run {
+                failed("The camera could not start.")
+                return
+            }
             cameras.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
-                    val surface = reader?.surface ?: return
-                    camera.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                    camera.createCaptureSession(listOf(preview), object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(capture: CameraCaptureSession) {
                             session = capture
                             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                            request.addTarget(surface)
-                            fpsRange(characteristics, fps)?.let { request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
-                            capture.setRepeatingRequest(request.build(), null, handler)
-                            ready(portraitW, portraitH, fps)
+                            request.addTarget(preview)
+                            CameraFrame.controlRange(ranges, fps)?.let { range ->
+                                request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(range.first, range.second))
+                            }
+                            capture.setRepeatingRequest(request.build(), null, loop)
+                            ready(outW, outH, fps)
                         }
 
                         override fun onConfigureFailed(capture: CameraCaptureSession) {
                             failed("The camera could not start.")
                         }
-                    }, handler)
+                    }, loop)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
@@ -130,8 +140,17 @@ class CameraCapture(
                     camera.close()
                     failed("The camera could not start.")
                 }
-            }, handler)
+            }, loop)
         } catch (error: Exception) {
+            pump?.close()
+            pump = null
+            val encoder = codec
+            codec = null
+            encoderSurface = null
+            if (encoder != null) {
+                runCatching { encoder.stop() }
+                encoder.release()
+            }
             failed(error.message ?: "The camera could not start.")
         }
     }
@@ -143,21 +162,10 @@ class CameraCapture(
         } ?: ids.firstOrNull()
     }
 
-    private fun fits(width: Int, height: Int, capW: Int, capH: Int): Boolean {
-        val longSide = maxOf(width, height)
-        val shortSide = minOf(width, height)
-        return longSide <= maxOf(capW, capH) && shortSide <= minOf(capW, capH)
-    }
-
-    private fun fpsRange(characteristics: CameraCharacteristics, fps: Int): Range<Int>? {
-        val ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: return null
-        return ranges.firstOrNull { fps in it.lower..it.upper } ?: ranges.maxByOrNull { it.upper }
-    }
-
-    private fun startEncoder(width: Int, height: Int, fps: Int) {
+    private fun startEncoder(width: Int, height: Int, fps: Int): MediaCodec {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar)
-        format.setInteger(MediaFormat.KEY_BIT_RATE, if (maxOf(width, height) >= 1920) 8_000_000 else 3_000_000)
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        format.setInteger(MediaFormat.KEY_BIT_RATE, if (maxOf(width, height) >= 1920) 8_000_000 else 4_000_000)
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         format.setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -165,32 +173,19 @@ class CameraCapture(
         if (Build.VERSION.SDK_INT >= 30) format.setInteger(MediaFormat.KEY_LATENCY, 0)
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        encoder.start()
-        codec = encoder
-        started = 0
         frames = 0
         header = ByteArray(0)
+        return encoder
     }
 
-    private fun encode(image: Image, mirror: Boolean) {
-        val encoder = codec ?: return
+    private fun onFrame(encoder: MediaCodec) {
+        if (!running) return
         if (frames % interval == 0) {
             val params = android.os.Bundle()
             params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
-            encoder.setParameters(params)
+            runCatching { encoder.setParameters(params) }
         }
-        val nv12 = portraitNv12(image, mirror)
-        val index = encoder.dequeueInputBuffer(10_000)
-        if (index >= 0) {
-            val input = encoder.getInputBuffer(index) ?: return
-            if (input.capacity() < nv12.size) return
-            input.clear()
-            input.put(nv12)
-            val now = System.nanoTime() / 1000
-            if (started == 0L) started = now
-            encoder.queueInputBuffer(index, 0, nv12.size, now - started, 0)
-            frames++
-        }
+        frames++
         drain(encoder)
     }
 
@@ -259,62 +254,4 @@ internal fun toAnnexB(data: ByteArray): ByteArray {
         index += length
     }
     return if (out.size() == 0) data else out.toByteArray()
-}
-
-private fun portraitNv12(image: Image, mirror: Boolean): ByteArray {
-    val width = image.width
-    val height = image.height
-    val rotate = width >= height
-    val outW = if (rotate) height else width
-    val outH = if (rotate) width else height
-    val nv12 = ByteArray(outW * outH * 3 / 2)
-    val y = image.planes[0]
-    val u = image.planes[1]
-    val v = image.planes[2]
-    val yBuf = y.buffer
-    val uBuf = u.buffer
-    val vBuf = v.buffer
-    fun sample(buffer: ByteBuffer, row: Int, pixel: Int, x: Int, yPos: Int): Int {
-        val offset = yPos * row + x * pixel
-        if (offset < 0 || offset >= buffer.limit()) return 0
-        return buffer.get(offset).toInt() and 0xff
-    }
-    for (dy in 0 until outH) {
-        for (dx in 0 until outW) {
-            val sx: Int
-            val sy: Int
-            if (rotate) {
-                val px = if (mirror) outW - 1 - dx else dx
-                sx = dy
-                sy = height - 1 - px
-            } else {
-                sx = if (mirror) outW - 1 - dx else dx
-                sy = dy
-            }
-            nv12[dy * outW + dx] = sample(yBuf, y.rowStride, y.pixelStride, sx, sy).toByte()
-        }
-    }
-    val chroma = outW * outH
-    var dy = 0
-    while (dy < outH) {
-        var dx = 0
-        while (dx < outW) {
-            val sx: Int
-            val sy: Int
-            if (rotate) {
-                val px = if (mirror) outW - 1 - dx else dx
-                sx = dy
-                sy = height - 1 - px
-            } else {
-                sx = if (mirror) outW - 1 - dx else dx
-                sy = dy
-            }
-            val offset = chroma + (dy / 2) * outW + dx
-            nv12[offset] = sample(uBuf, u.rowStride, u.pixelStride, sx, sy).toByte()
-            nv12[offset + 1] = sample(vBuf, v.rowStride, v.pixelStride, sx, sy).toByte()
-            dx += 2
-        }
-        dy += 2
-    }
-    return nv12
 }

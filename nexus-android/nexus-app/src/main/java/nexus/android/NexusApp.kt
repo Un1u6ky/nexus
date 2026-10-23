@@ -1,27 +1,43 @@
 package nexus.android
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import nexus.android.audio.AudioScreen
 import nexus.android.camera.CameraScreen
@@ -54,17 +71,27 @@ fun NexusApp(model: AppModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         model.sendPicked(uris)
     }
-    MaterialTheme(colorScheme = lightColorScheme()) {
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        model.sendPicked(uris)
+    }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) model.chooseSaveFolder(uri)
+    }
+    NexusTheme {
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 topBar = {
                     TopAppBar(
                         title = { Text("Nexus") },
                         navigationIcon = {
-                            IconButton(onClick = { menu = true }) { Text("☰") }
+                            IconButton(onClick = { menu = true }) {
+                                Icon(Icons.Filled.Menu, contentDescription = "Menu")
+                            }
                         },
                         actions = {
-                            IconButton(onClick = { model.settingsOpen = true }) { Text("⚙") }
+                            IconButton(onClick = { model.settingsOpen = true }) {
+                                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                            }
                         },
                     )
                 },
@@ -88,7 +115,7 @@ fun NexusApp(model: AppModel) {
                         else -> FileTransferScreen(
                             section = model.section,
                             onSection = { model.section = it },
-                            devices = model.devices,
+                            devices = model.nearby,
                             trusted = model.trusted,
                             logs = model.logs,
                             selectedId = model.selectedId,
@@ -97,6 +124,9 @@ fun NexusApp(model: AppModel) {
                             status = model.status,
                             startupError = model.startupError,
                             onSend = { picker.launch(arrayOf("*/*")) },
+                            onSendPhotos = {
+                                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
                             onRemoveTrust = model::removeTrust,
                             onBlock = model::block,
                             onCancel = model::cancel,
@@ -105,30 +135,9 @@ fun NexusApp(model: AppModel) {
                     }
                 }
             }
-            if (menu) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).clickable { menu = false })
-                Column(
-                    Modifier
-                        .width(280.dp)
-                        .fillMaxHeight()
-                        .background(Color.White)
-                        .padding(top = 48.dp),
-                ) {
-                    Text("Nexus", modifier = Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge)
-                    areas.forEach { name ->
-                        Text(
-                            name,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    model.select(name)
-                                    menu = false
-                                }
-                                .background(if (model.area == name) Color(0x221B6B4A) else Color.Transparent)
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
-                        )
-                    }
-                }
+            FeatureDrawer(open = menu, selected = model.area, onClose = { menu = false }) { name ->
+                model.select(name)
+                menu = false
             }
         }
     }
@@ -141,7 +150,8 @@ fun NexusApp(model: AppModel) {
                     Text("This phone")
                     TextField(value = model.nameDraft, onValueChange = { model.nameDraft = it }, label = { Text("Name") })
                     Text("Save folder")
-                    Text(model.savePath)
+                    Text(model.saveFolderLabel)
+                    TextButton(onClick = { folder.launch(null) }) { Text("Choose folder") }
                     Text("Incoming files are saved here.")
                 }
             },
@@ -154,11 +164,11 @@ fun NexusApp(model: AppModel) {
             dismissButton = { TextButton(onClick = { model.settingsOpen = false }) { Text("Done") } },
         )
     }
-    model.pairing?.let { prompt ->
+    model.pairing?.takeIf { !model.confirming }?.let { prompt ->
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Pair with ${prompt.name}") },
-            text = { Text(prompt.fingerprint) },
+            text = { Text("${prompt.fingerprint}\n\nAccept asks for this phone's fingerprint, face, or passcode.") },
             confirmButton = { TextButton(onClick = model::allowPairing) { Text("Accept") } },
             dismissButton = { TextButton(onClick = model::rejectPairing) { Text("Decline") } },
         )
@@ -197,6 +207,53 @@ fun NexusApp(model: AppModel) {
             dismissButton = { TextButton(onClick = model::dismissShare) { Text("Cancel") } },
         )
     }
+}
+
+@Composable
+private fun FeatureDrawer(open: Boolean, selected: String, onClose: () -> Unit, onSelect: (String) -> Unit) {
+    val progress by animateFloatAsState(
+        targetValue = if (open) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+        label = "menu",
+    )
+    if (progress == 0f) return
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = maxWidth * 0.55f
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.35f * progress))
+                .clickable(onClick = onClose),
+        )
+        Column(
+            Modifier
+                .offset(x = width * (progress - 1f))
+                .width(width)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(top = 48.dp),
+        ) {
+            Text("Nexus", modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp), style = MaterialTheme.typography.titleLarge)
+            areas.forEach { name ->
+                NavigationDrawerItem(
+                    label = { Text(name) },
+                    selected = selected == name,
+                    onClick = { onSelect(name) },
+                    icon = { Icon(areaIcon(name), contentDescription = null) },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun areaIcon(name: String): ImageVector = when (name) {
+    "File transfer" -> Icons.Filled.SwapHoriz
+    "Clipboard sync" -> Icons.Filled.ContentPaste
+    "Remote camera" -> Icons.Filled.PhotoCamera
+    "Remote audio" -> Icons.Filled.Mic
+    "Find device" -> Icons.Filled.VolumeUp
+    else -> Icons.Filled.Smartphone
 }
 
 private fun clipboardFooter(model: AppModel): String {

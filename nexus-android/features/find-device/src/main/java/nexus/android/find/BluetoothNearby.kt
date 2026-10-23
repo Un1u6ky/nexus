@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattServer
 import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
@@ -14,7 +15,6 @@ import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -88,6 +88,12 @@ class BluetoothNearby(private val context: Context) {
     fun ring(id: UUID, packet: ByteArray) {
         pending[id] = packet
         val device = byNexus[id] ?: return
+        val existing = gattOf[device.address]
+        if (existing != null) {
+            val find = existing.getService(SERVICE)?.getCharacteristic(FIND)
+            if (find != null) write(existing, find, packet)
+            return
+        }
         connect(device)
     }
 
@@ -103,9 +109,9 @@ class BluetoothNearby(private val context: Context) {
     private fun scan() {
         if (!scanning) return
         val scanner = adapter?.bluetoothLeScanner ?: return
-        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        runCatching { scanner.startScan(listOf(filter), settings, scanCallback) }
+        runCatching { scanner.stopScan(scanCallback) }
+        runCatching { scanner.startScan(null, settings, scanCallback) }
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -120,6 +126,7 @@ class BluetoothNearby(private val context: Context) {
                 if (pending.containsKey(sighting.id)) connect(result.device)
                 return
             }
+            if (!advertises(record)) return
             if (byRadio.containsKey(result.device.address)) return
             connect(result.device)
         }
@@ -140,7 +147,7 @@ class BluetoothNearby(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                gatt.requestMtu(185)
+                if (!gatt.requestMtu(185)) gatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 gatt.close()
                 gattOf.remove(gatt.device.address)
@@ -175,7 +182,6 @@ class BluetoothNearby(private val context: Context) {
             if (characteristic.uuid != FIND) return
             val nexus = byRadio[gatt.device.address]
             if (status == BluetoothGatt.GATT_SUCCESS && nexus != null) pending.remove(nexus)
-            gatt.disconnect()
         }
     }
 
@@ -221,13 +227,19 @@ class BluetoothNearby(private val context: Context) {
                 BluetoothGattCharacteristic.PERMISSION_READ,
             ),
         )
-        service.addCharacteristic(
-            BluetoothGattCharacteristic(
-                FIND,
-                BluetoothGattCharacteristic.PROPERTY_WRITE,
-                BluetoothGattCharacteristic.PERMISSION_WRITE,
-            ),
+        val find = BluetoothGattCharacteristic(
+            FIND,
+            BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_EXTENDED_PROPS,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
         )
+        val extended = BluetoothGattDescriptor(
+            UUID.fromString("00002900-0000-1000-8000-00805f9b34fb"),
+            BluetoothGattDescriptor.PERMISSION_READ,
+        )
+        @Suppress("DEPRECATION")
+        extended.value = byteArrayOf(0x01, 0x00)
+        find.addDescriptor(extended)
+        service.addCharacteristic(find)
         server?.addService(service)
     }
 
@@ -267,12 +279,11 @@ class BluetoothNearby(private val context: Context) {
             val merged = ByteArray(maxOf(previous.size, offset + incoming.size))
             previous.copyInto(merged)
             incoming.copyInto(merged, offset)
+            partial[device.address] = merged
             if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
-            if (preparedWrite) {
-                partial[device.address] = merged
-            } else {
+            if (!preparedWrite && merged.size >= 155) {
                 partial.remove(device.address)
-                main.post { onFind?.invoke(merged) }
+                main.post { onFind?.invoke(merged.copyOf(155)) }
             }
         }
 
@@ -280,7 +291,7 @@ class BluetoothNearby(private val context: Context) {
         override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
             val packet = partial.remove(device.address)
             server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
-            if (execute && packet != null) main.post { onFind?.invoke(packet) }
+            if (execute && packet != null && packet.size >= 155) main.post { onFind?.invoke(packet.copyOf(155)) }
         }
     }
 
@@ -293,19 +304,16 @@ class BluetoothNearby(private val context: Context) {
             .setConnectable(true)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .build()
-        val full = runCatching {
-            AdvertiseData.Builder()
-                .addServiceUuid(ParcelUuid(SERVICE))
-                .setIncludeDeviceName(false)
-                .addManufacturerData(0x4E58, presence())
-                .build()
-        }.getOrNull()
-        fallback = full == null
-        val data = full ?: AdvertiseData.Builder()
+        val data = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
             .addServiceUuid(ParcelUuid(SERVICE))
-            .setIncludeDeviceName(true)
             .build()
-        runCatching { advertiser.startAdvertising(settings, data, advertiseCallback) }
+        val response = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .addManufacturerData(0x4E58, advertPresence())
+            .build()
+        fallback = false
+        runCatching { advertiser.startAdvertising(settings, data, response, advertiseCallback) }
     }
 
     private val advertiseCallback = object : AdvertiseCallback() {
@@ -325,6 +333,68 @@ class BluetoothNearby(private val context: Context) {
                 .build()
             advertiser.startAdvertising(settings, data, this)
         }
+    }
+
+    private fun advertPresence(): ByteArray {
+        val full = presence()
+        if (full.size <= 24) return full
+        val name = deviceName.toByteArray(Charsets.UTF_8)
+        val room = (24 - 21).coerceAtLeast(0)
+        val trimmed = if (name.size > room) name.copyOf(room) else name
+        val out = ByteArray(21 + trimmed.size)
+        out[0] = 2
+        out[1] = 5
+        nexus.android.core.uuidBytes(deviceId).copyInto(out, 2)
+        out[18] = (listenPort shr 8).toByte()
+        out[19] = listenPort.toByte()
+        trimmed.copyInto(out, 21)
+        return out
+    }
+
+    private fun advertises(record: android.bluetooth.le.ScanRecord?): Boolean {
+        if (record == null) return false
+        if (record.serviceUuids?.any { it.uuid == SERVICE } == true) return true
+        val raw = record.bytes ?: return false
+        var index = 0
+        while (index < raw.size) {
+            val length = raw[index].toInt() and 0xff
+            if (length == 0 || index + length >= raw.size) break
+            val type = raw[index + 1].toInt() and 0xff
+            if (type == 0x06 || type == 0x07) {
+                var cursor = index + 2
+                val end = index + 1 + length
+                while (cursor + 16 <= end) {
+                    if (matchesService(raw, cursor)) return true
+                    cursor += 16
+                }
+            }
+            index += length + 1
+        }
+        return false
+    }
+
+    private fun matchesService(raw: ByteArray, start: Int): Boolean {
+        val msb = SERVICE.mostSignificantBits
+        val lsb = SERVICE.leastSignificantBits
+        val expected = byteArrayOf(
+            (msb ushr 32).toByte(),
+            (msb ushr 40).toByte(),
+            (msb ushr 48).toByte(),
+            (msb ushr 56).toByte(),
+            (msb ushr 16).toByte(),
+            (msb ushr 24).toByte(),
+            msb.toByte(),
+            (msb ushr 8).toByte(),
+            (lsb ushr 56).toByte(),
+            (lsb ushr 48).toByte(),
+            (lsb ushr 40).toByte(),
+            (lsb ushr 32).toByte(),
+            (lsb ushr 24).toByte(),
+            (lsb ushr 16).toByte(),
+            (lsb ushr 8).toByte(),
+            lsb.toByte(),
+        )
+        return expected.indices.all { raw[start + it] == expected[it] }
     }
 
     private fun remember(device: BluetoothDevice, id: UUID) {

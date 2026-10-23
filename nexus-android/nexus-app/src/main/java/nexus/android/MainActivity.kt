@@ -15,6 +15,10 @@ class MainActivity : ComponentActivity() {
     private val model by lazy { androidx.lifecycle.ViewModelProvider(this)[AppModel::class.java] }
     private var asked = false
 
+    private val approval = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        model.finishApproval(result.resultCode == RESULT_OK, result.data?.getStringExtra(ApprovalActivity.MESSAGE))
+    }
+
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         model.start()
         share(intent)
@@ -22,6 +26,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        model.requestApproval = { reason ->
+            approval.launch(ApprovalActivity.intent(this, reason))
+        }
         model.keepAwake = { awake ->
             if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

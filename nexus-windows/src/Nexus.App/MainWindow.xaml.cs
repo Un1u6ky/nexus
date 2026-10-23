@@ -793,7 +793,7 @@ public sealed partial class MainWindow : Window
             "clipboard" => "Clipboard sync",
             "pointer" => "Shared pointer",
             "camera" => "Remote camera",
-            "microphone" => "Remote microphone",
+            "microphone" => "Remote audio",
             "device" => "Device",
             "find" => "Find device",
             _ => "File transfer",

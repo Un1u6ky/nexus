@@ -37,7 +37,7 @@ public sealed class PhoneMedia : IDisposable
 
     public IReadOnlyList<NearbyDevice> Phones => model.Devices.Where(device =>
         device.Trust == TrustState.Trusted
-        && device.Platform == DevicePlatform.Ios
+        && (device.Platform == DevicePlatform.Ios || device.Platform == DevicePlatform.Android)
         && device.Online
         && !string.IsNullOrEmpty(device.Lan?.Host)
         && device.Lan?.Port is > 0).ToList();
