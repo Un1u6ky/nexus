@@ -7,6 +7,7 @@ public enum PointerKind: UInt8 {
     case button = 4
     case scroll = 5
     case leave = 6
+    case key = 7
 }
 
 public struct PointerPacket: Equatable {

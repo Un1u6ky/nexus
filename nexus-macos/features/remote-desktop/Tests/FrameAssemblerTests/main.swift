@@ -98,4 +98,22 @@ check(hevc?.sample == Data([0x00, 0x00, 0x00, 0x02, 0x02, 0xAA]), "an annex slic
 let packedUnit = HevcAccessUnit.accessUnit(packed)
 check(packedUnit?.sets == unpacked?.sets && packedUnit?.sample == unpacked?.sample, "a packed hevc payload still unpacks")
 
+let wide = Data(repeating: 0xAB, count: DesktopPacket.shardSize * 2 + 40)
+let widePackets = DesktopPacket.protectedVideoPackets(session: 1, frameID: 9, timestamp: 1, width: 16, height: 16, keyframe: true, payload: wide)
+check(DesktopPacket.maxDatagram == 1200, "a desktop datagram fits a 1280-byte path")
+check(widePackets.allSatisfy { $0.encode().count + DesktopPacket.sealOverhead <= DesktopPacket.maxDatagram }, "a fragment stays inside 1200 bytes")
+var wideAssembler = FrameAssembler()
+var wideFrame: AssembledFrame?
+for packet in widePackets {
+    wideFrame = wideAssembler.ingest(packet) ?? wideFrame
+}
+check(wideFrame?.payload == wide, "shorter fragments still rejoin")
+
+check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "", online: true, computer: true) == "100.64.1.8", "a mesh session address is the desktop target")
+check(DesktopTarget.choose(sessionHost: "192.168.1.10,100.64.1.8", mdnsHost: "100.64.9.9", online: true, computer: true) == "192.168.1.10", "a local session address stays ahead of the mesh")
+check(DesktopTarget.choose(sessionHost: "", mdnsHost: "192.168.1.20", online: true, computer: true) == "192.168.1.20", "mDNS is the fallback when the session has no host")
+check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "192.168.1.20", online: false, computer: true) == nil, "an offline computer is not a desktop target")
+check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "", online: true, computer: false) == nil, "a phone is not a desktop target")
+check(DesktopTarget.port == 47623, "the desktop listens on the fixed port")
+
 print("remote desktop packet tests passed")

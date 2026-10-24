@@ -57,3 +57,16 @@ flowchart TD
 Реализованы сессия, обнаружение по LAN, pairing, trust, передача файлов и буфер между Mac, Windows, iPhone и Android, а также вторая TLS-сессия камеры и микрофона с iPhone и Android на Mac и Windows. Формула общего курсора тоже в ядре, пиксели и ввод — нет. Декодирование кадра и запись в Nexus Microphone — тоже не в ядре. Остальные фичи из каталога — trait, состояние и `NotImplemented` или `Unsupported`. Успех не подделывается.
 
 Платформа показывает диалоги разрешений сама. Ядро возвращает `PermissionRequired { feature, permission }`.
+
+## Приложения
+
+Mac, Windows, iPhone и Android вызывают ядро через FFI. Окно и список устройств остаются в приложении. Код фичи из каталога лежит в своей папке, а не в окне. Тест пишется вместе с фичей.
+
+| Приложение | Окно | Папка фичи | Тест |
+| --- | --- | --- | --- |
+| `nexus-macos` | `nexus-app` | `features/<имя>` | `features/<имя>/Tests` |
+| `nexus-windows` | `src/Nexus.App` | `src/Nexus.<Имя>` | `tests/Nexus.<Имя>.Tests` |
+| `nexus-ios` | `nexus-app` | `features/<имя>` | `NexusDeviceTests` |
+| `nexus-android` | `nexus-app` | `features/<имя>` | `features/<имя>/src/test` |
+
+`nexus-ios` — приложение SwiftUI. Проект `Nexus.xcodeproj` линкует `libnexus_ffi.a`. Окно, сессия и вызов ядра лежат в `nexus-app`: `NexusApp` держит экран, `NexusFFI` говорит с C ABI, `NexusCore` держит список устройств. Рядом папки фич: передача файлов, буфер, камера, микрофон, батарея, сведения об устройстве, подтверждение пары и поиск. В меню iPhone есть передача файлов, буфер, камера и микрофон. Удалённого стола и общего курсора на iPhone нет. Камера и микрофон снимаются, только пока Nexus на экране, и уходят на доверенный компьютер вторым TLS-соединением. `NexusDeviceTests` проверяет эти фичи без отдельного протокола.

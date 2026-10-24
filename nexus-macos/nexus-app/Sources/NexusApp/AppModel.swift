@@ -61,7 +61,15 @@ final class AppModel: ObservableObject {
         didSet {
             guard sharedPointerEnabled != oldValue else { return }
             UserDefaults.standard.set(sharedPointerEnabled, forKey: "Nexus.sharedPointerEnabled")
+            if !sharedPointerEnabled { sharedKeyboardEnabled = false }
             syncPointer()
+        }
+    }
+    @Published var sharedKeyboardEnabled = false {
+        didSet {
+            guard sharedKeyboardEnabled != oldValue else { return }
+            UserDefaults.standard.set(sharedKeyboardEnabled, forKey: "Nexus.sharedKeyboardEnabled")
+            pointer.setKeyboard(sharedPointerEnabled && sharedKeyboardEnabled)
         }
     }
     @Published var clipboardEnabled = true {
@@ -145,6 +153,21 @@ final class AppModel: ObservableObject {
         }
         if UserDefaults.standard.object(forKey: "Nexus.sharedPointerEnabled") != nil {
             sharedPointerEnabled = UserDefaults.standard.bool(forKey: "Nexus.sharedPointerEnabled")
+        }
+        if sharedPointerEnabled, UserDefaults.standard.object(forKey: "Nexus.sharedKeyboardEnabled") != nil {
+            sharedKeyboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.sharedKeyboardEnabled")
+        }
+        pointer.draggedPaths = {
+            let board = NSPasteboard(name: .drag)
+            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            return urls.filter(\.isFileURL).map(\.path)
+        }
+        pointer.onFiles = { [weak self] id, paths in
+            let urls = paths.map { URL(fileURLWithPath: $0) }
+            Task { @MainActor in
+                guard let self, let device = self.devices.first(where: { $0.deviceId == id }), device.platform != .ios, device.platform != .android else { return }
+                self.send(urls: urls, to: id)
+            }
         }
         audioPlayback.onLevel = { [weak self] level in
             Task { @MainActor in
@@ -870,8 +893,13 @@ final class AppModel: ObservableObject {
     }
 
     func send(urls: [URL]) {
+        guard let selectedID else { return }
+        send(urls: urls, to: selectedID)
+    }
+
+    func send(urls: [URL], to id: UUID) {
         guard !urls.isEmpty else { return }
-        guard let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }) else { return }
+        guard let device = devices.first(where: { $0.deviceId == id }) else { return }
         guard device.canSendFiles else { return }
         statusMessage = nil
         TransferChime.sending()
@@ -1041,6 +1069,7 @@ final class AppModel: ObservableObject {
             pointerTarget = ids.count == 1 ? ids.first : nil
         }
         pointer.setTarget(pointerTarget)
+        pointer.setKeyboard(sharedPointerEnabled && sharedKeyboardEnabled)
         if let identity = localIdentity() {
             pointer.setEnabled(sharedPointerEnabled, id: identity.id, name: identity.name)
         }
@@ -1048,6 +1077,14 @@ final class AppModel: ObservableObject {
     }
 
     private var installDesktop: ((Data, @escaping (UUID, Data) -> Data?) -> Void)?
+
+    func bindPointerInput(_ key: @escaping (UInt16, Bool, UInt8) -> Void) {
+        pointer.onKey = { code, down, modifiers in
+            DispatchQueue.main.async {
+                key(code, down, modifiers)
+            }
+        }
+    }
 
     func bindDesktop(_ install: @escaping (Data, @escaping (UUID, Data) -> Data?) -> Void) {
         installDesktop = install

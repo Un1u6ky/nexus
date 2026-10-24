@@ -10,7 +10,7 @@ Windows client inside [Nexus](../README.md). The WinUI window is unchanged. The 
 
 Nexus ищет компьютеры рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую.
 
-В одной локальной сети файл идёт напрямую. Bluetooth только замечает, что устройство близко, и байты по нему не идут. Между разными сетями файл идёт по mesh-адресу, например Tailscale.
+В одной локальной сети файл идёт напрямую. Bluetooth только замечает, что устройство близко, и байты по нему не идут. Между разными сетями файл идёт по mesh-адресу, например Tailscale. Удалённый стол идёт на тот же адрес, включая Tailscale.
 
 ### Что есть в этом клиенте
 
@@ -78,7 +78,7 @@ dotnet run --project src\Nexus.Cli -- send --host <ip> --port 8765 C:\path\to\fi
 
 Nexus finds computers nearby and on the local network, remembers them by key rather than by name, and transfers files directly.
 
-On one LAN the file goes directly. Bluetooth only notices that a device is close and never carries the bytes. Across different networks the file uses a mesh address, such as Tailscale.
+On one LAN the file goes directly. Bluetooth only notices that a device is close and never carries the bytes. Across different networks the file uses a mesh address, such as Tailscale. Remote desktop uses that same address, including Tailscale.
 
 ### What this client does
 

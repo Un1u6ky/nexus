@@ -13,6 +13,8 @@ public final class DesktopController: ObservableObject {
 
     private let browser = DesktopBrowser()
     private let advertiser = DesktopAdvertiser()
+    private var discovered: [DesktopPeer] = []
+    private var computers: [DesktopComputer] = []
     private var host: DesktopHost?
     private var hostSocket: DesktopSocket?
     private let viewer = DesktopViewer()
@@ -33,14 +35,8 @@ public final class DesktopController: ObservableObject {
     public init() {
         browser.onPeers = { [weak self] peers in
             guard let self else { return }
-            self.peers = peers
-            self.host?.setPeers(peers)
-            guard let id = self.viewingPeer, self.viewing else { return }
-            if peers.contains(where: { $0.id == id }) {
-                self.viewingMissingSince = nil
-            } else if self.viewingMissingSince == nil {
-                self.viewingMissingSince = .now
-            }
+            self.discovered = peers
+            self.publishPeers()
         }
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()
@@ -67,6 +63,37 @@ public final class DesktopController: ObservableObject {
 
     public func refreshList() {
         browser.refresh()
+    }
+
+    public func setComputers(_ found: [DesktopComputer]) {
+        computers = found
+        publishPeers()
+    }
+
+    private func publishPeers() {
+        var merged = discovered
+        for computer in computers where computer.phone {
+            merged.removeAll { $0.id == computer.id }
+        }
+        for computer in computers where !computer.phone {
+            let mdns = discovered.first { $0.id == computer.id }
+            guard let host = DesktopTarget.choose(sessionHost: computer.host, mdnsHost: mdns?.host ?? "", online: computer.online, computer: true) else { continue }
+            let peer = DesktopPeer(id: computer.id, name: computer.name.isEmpty ? (mdns?.name ?? computer.name) : computer.name, host: host, port: DesktopTarget.port)
+            if let index = merged.firstIndex(where: { $0.id == computer.id }) {
+                merged[index] = peer
+            } else {
+                merged.append(peer)
+            }
+        }
+        merged.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        peers = merged
+        host?.setPeers(merged)
+        guard let id = viewingPeer, viewing else { return }
+        if merged.contains(where: { $0.id == id }) {
+            viewingMissingSince = nil
+        } else if viewingMissingSince == nil {
+            viewingMissingSince = .now
+        }
     }
 
     public func setIdentity(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {

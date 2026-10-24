@@ -18,7 +18,7 @@ public struct DesktopPacket {
     public static let magic = [UInt8]("NXRD".utf8)
     public static let version: UInt8 = 1
     public static let headerSize = 28
-    public static let maxDatagram = 1400
+    public static let maxDatagram = 1200
     public static let sealOverhead = 28
     public static let maxPayload = maxDatagram - headerSize - sealOverhead
     public static let fecGroup = 8

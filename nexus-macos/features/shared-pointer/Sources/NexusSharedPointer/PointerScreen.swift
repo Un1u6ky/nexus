@@ -13,6 +13,7 @@ public struct PointerComputer: Identifiable, Equatable {
 public struct SharedPointerView: View {
     var peers: [PointerComputer]
     @Binding var enabled: Bool
+    @Binding var keyboard: Bool
     var target: UUID?
     var neighborIDs: Set<UUID>
     var announced: Set<UUID>
@@ -25,6 +26,7 @@ public struct SharedPointerView: View {
     public init(
         peers: [PointerComputer],
         enabled: Binding<Bool>,
+        keyboard: Binding<Bool>,
         target: UUID?,
         neighborIDs: Set<UUID>,
         announced: Set<UUID>,
@@ -36,6 +38,7 @@ public struct SharedPointerView: View {
     ) {
         self.peers = peers
         _enabled = enabled
+        _keyboard = keyboard
         self.target = target
         self.neighborIDs = neighborIDs
         self.announced = announced
@@ -80,6 +83,10 @@ public struct SharedPointerView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Toggle("Share pointer", isOn: $enabled)
                     .toggleStyle(.switch)
+                if enabled {
+                    Toggle("Shared Keyboard", isOn: $keyboard)
+                        .toggleStyle(.switch)
+                }
                 if !enabled {
                     Text("Shared pointer is off. The pointer stays on this Mac.")
                         .foregroundStyle(.secondary)

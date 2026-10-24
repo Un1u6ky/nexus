@@ -5,6 +5,7 @@ using Microsoft.Win32;
 using System.Text.Json.Serialization;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
@@ -138,6 +139,7 @@ public sealed partial class MainWindow : Window
         LoadClipboardSwitch();
         LoadAutostart();
         LoadPointerSwitch();
+        LoadKeyboardSwitch();
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
         pointer.AnnouncedChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerAnnounced(items));
         pointer.AwayChanged += away => DispatcherQueue.TryEnqueue(() =>
@@ -145,6 +147,8 @@ public sealed partial class MainWindow : Window
             pointerAway = away;
             ShowPointerPanel();
         });
+        pointer.DraggedFiles = DraggedFiles;
+        pointer.SendFiles = (id, paths) => _ = model.SendToAsync(id, paths);
         windowReady = true;
         clipboard.SetWatching(ClipboardEnabled.IsOn);
         clipboard.LocalCopy += SendLocalClipboard;
@@ -1207,7 +1211,23 @@ public sealed partial class MainWindow : Window
         }
 
         SavePointerSwitch();
+        if (!PointerEnabled.IsOn)
+        {
+            KeyboardEnabled.IsOn = false;
+        }
+
         Render();
+    }
+
+    private void KeyboardEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (!windowReady)
+        {
+            return;
+        }
+
+        SaveKeyboardSwitch();
+        pointer.SetKeyboard(PointerEnabled.IsOn && KeyboardEnabled.IsOn);
     }
 
     private void PointerSelected(object sender, SelectionChangedEventArgs e)
@@ -1225,6 +1245,11 @@ public sealed partial class MainWindow : Window
     private static string PointerSwitchPath()
     {
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "shared-pointer.txt");
+    }
+
+    private static string KeyboardSwitchPath()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "shared-keyboard.txt");
     }
 
     private void LoadPointerSwitch()
@@ -1248,6 +1273,33 @@ public sealed partial class MainWindow : Window
             var path = PointerSwitchPath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, PointerEnabled.IsOn ? "on" : "off");
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void LoadKeyboardSwitch()
+    {
+        try
+        {
+            if (File.ReadAllText(KeyboardSwitchPath()).Trim() == "on")
+            {
+                KeyboardEnabled.IsOn = true;
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void SaveKeyboardSwitch()
+    {
+        try
+        {
+            var path = KeyboardSwitchPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, KeyboardEnabled.IsOn ? "on" : "off");
         }
         catch (Exception)
         {
@@ -1311,6 +1363,7 @@ public sealed partial class MainWindow : Window
         if (windowReady && model.LocalId != Guid.Empty)
         {
             pointer.SetEnabled(PointerEnabled.IsOn, model.LocalId, model.DeviceName);
+            pointer.SetKeyboard(PointerEnabled.IsOn && KeyboardEnabled.IsOn);
         }
 
         ShowPointerPanel();
@@ -1319,6 +1372,7 @@ public sealed partial class MainWindow : Window
     private void ShowPointerPanel()
     {
         var on = PointerEnabled.IsOn;
+        KeyboardEnabled.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         PointerOffNote.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         PointerAwayNote.Visibility = on && pointerAway ? Visibility.Visible : Visibility.Collapsed;
         var peer = pointerPeers.FirstOrDefault(item => item.Id == selectedPointer);
@@ -1860,6 +1914,17 @@ public sealed partial class MainWindow : Window
 
     private void SyncDesktopPeers()
     {
+        desktop.SetComputers(model.Devices
+            .Where(device => device.Trust == TrustState.Trusted)
+            .Select(device => new DesktopComputer
+            {
+                Id = device.DeviceId,
+                Name = device.DeviceName,
+                Host = device.Lan?.Host ?? "",
+                Online = device.Online,
+                Phone = device.Platform is DevicePlatform.Ios or DevicePlatform.Android,
+            })
+            .ToArray());
         var incoming = desktop.Peers;
         syncingDesktop = true;
         try
@@ -2010,6 +2075,57 @@ public sealed partial class MainWindow : Window
         return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
     }
 
+    static string[] DraggedFiles()
+    {
+        if (OleGetClipboard(out var data) != 0 || data is null)
+        {
+            return Array.Empty<string>();
+        }
+
+        try
+        {
+            var format = new FORMATETC
+            {
+                cfFormat = 15,
+                dwAspect = DVASPECT.DVASPECT_CONTENT,
+                lindex = -1,
+                tymed = TYMED.TYMED_HGLOBAL,
+            };
+            data.GetData(ref format, out var medium);
+            if (medium.unionmember == IntPtr.Zero)
+            {
+                return Array.Empty<string>();
+            }
+
+            try
+            {
+                var count = DragQueryFile(medium.unionmember, 0xFFFFFFFF, null, 0);
+                var paths = new string[count];
+                for (uint index = 0; index < count; index++)
+                {
+                    var length = (int)DragQueryFile(medium.unionmember, index, null, 0);
+                    var buffer = new StringBuilder(length + 1);
+                    DragQueryFile(medium.unionmember, index, buffer, buffer.Capacity);
+                    paths[index] = buffer.ToString();
+                }
+
+                return paths.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+            }
+            finally
+            {
+                ReleaseStgMedium(ref medium);
+            }
+        }
+        catch (Exception)
+        {
+            return Array.Empty<string>();
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(data);
+        }
+    }
+
     static string[] CopiedFiles()
     {
         if (!OpenClipboard(IntPtr.Zero))
@@ -2042,6 +2158,12 @@ public sealed partial class MainWindow : Window
             CloseClipboard();
         }
     }
+
+    [DllImport("ole32.dll")]
+    static extern int OleGetClipboard(out IDataObject data);
+
+    [DllImport("ole32.dll")]
+    static extern void ReleaseStgMedium(ref STGMEDIUM medium);
 
     [DllImport("user32.dll")]
     static extern bool OpenClipboard(IntPtr owner);

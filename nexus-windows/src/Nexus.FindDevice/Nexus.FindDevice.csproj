@@ -7,4 +7,7 @@
     <RootNamespace>Nexus.FindDevice</RootNamespace>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Nexus.FindDevice.Tests" />
+  </ItemGroup>
 </Project>

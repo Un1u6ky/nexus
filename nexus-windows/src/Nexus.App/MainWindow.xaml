@@ -251,6 +251,7 @@
                 <StackPanel Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
                     <TextBlock Text="Shared pointer" Style="{StaticResource TitleTextBlockStyle}" />
                     <ToggleSwitch x:Name="PointerEnabled" Header="Share pointer" IsOn="False" Toggled="PointerEnabledChanged" />
+                    <ToggleSwitch x:Name="KeyboardEnabled" Header="Shared Keyboard" IsOn="False" Visibility="Collapsed" Toggled="KeyboardEnabledChanged" />
                     <TextBlock x:Name="PointerOffNote" Text="Shared pointer is off. The pointer stays on this computer." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                     <TextBlock x:Name="PointerHint" Text="" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                     <TextBlock x:Name="PointerAwayNote" Text="The pointer is on the other computer." Visibility="Collapsed" TextWrapping="WrapWholeWords" />

@@ -8,6 +8,7 @@ public enum PointerKind : byte
     Button = 4,
     Scroll = 5,
     Leave = 6,
+    Key = 7,
 }
 
 public readonly record struct PointerPacket(

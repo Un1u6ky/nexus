@@ -78,7 +78,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func start() async throws -> UInt16 {
-        let port = try socket.bind()
+        let port = try socket.bind(port: DesktopTarget.port)
         running = true
         let thread = Thread { [weak self] in
             while let self, self.running {

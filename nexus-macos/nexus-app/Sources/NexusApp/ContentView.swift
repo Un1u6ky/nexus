@@ -1,4 +1,6 @@
 import AppKit
+import ApplicationServices
+import NexusRemoteDesktop
 import NexusClipboardSync
 import NexusCore
 import NexusDeviceContext
@@ -7,7 +9,6 @@ import NexusFindDevice
 import NexusFileTransfer
 import NexusRemoteAudio
 import NexusRemoteCamera
-import NexusRemoteDesktop
 import NexusSharedPointer
 import SwiftUI
 import UniformTypeIdentifiers
@@ -101,6 +102,7 @@ struct ContentView: View {
                     SharedPointerView(
                         peers: model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName) },
                         enabled: $model.sharedPointerEnabled,
+                        keyboard: $model.sharedKeyboardEnabled,
                         target: model.pointerTarget,
                         neighborIDs: Set(model.pointerNeighbors.map(\.id)),
                         announced: model.pointerAnnounced,
@@ -129,6 +131,22 @@ struct ContentView: View {
             model.bindDesktop { key, agree in
                 desktop.setIdentity(publicKey: key, agree: agree)
             }
+            desktop.setComputers(desktopComputers)
+            model.bindPointerInput { code, down, modifiers in
+                if code == KeyModifiers.language {
+                    if down { DesktopControl.selectNextLanguage() }
+                    return
+                }
+                if !AXIsProcessTrusted() {
+                    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                    AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                    return
+                }
+                DesktopControl.key(code: CGKeyCode(code), down: down, flags: KeyModifiers.eventFlags(modifiers))
+            }
+        }
+        .onChange(of: model.devices) { _, _ in
+            desktop.setComputers(desktopComputers)
         }
         .task { model.start() }
         .sheet(item: $model.pairingPrompt) { prompt in
@@ -364,6 +382,18 @@ private struct SettingsView: View {
             .frame(maxWidth: 560, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var desktopComputers: [DesktopComputer] {
+        model.devices.filter { $0.trust == .trusted }.map { device in
+            DesktopComputer(
+                id: device.deviceId,
+                name: device.deviceName,
+                host: device.lanService?.host ?? "",
+                online: device.online,
+                phone: device.platform == .ios || device.platform == .android
+            )
+        }
     }
 }
 

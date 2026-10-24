@@ -23,11 +23,18 @@ public final class SharedPointerEngine {
     public var onAnnounced: ((Set<UUID>) -> Void)?
     public var onAway: ((Bool) -> Void)?
     public var onAccessibility: ((Bool) -> Void)?
+    public var onKey: ((UInt16, Bool, UInt8) -> Void)?
+    public var draggedPaths: () -> [String] = { [] }
+    public var onFiles: ((UUID, [String]) -> Void)?
     public private(set) var needsAccessibility = false
 
     private let queue = DispatchQueue(label: "nexus.pointer")
     private let lock = NSLock()
     private var enabled = false
+    private var keyboard = false
+    private var dragging = false
+    private var dragSent = false
+    private var languageArmed = false
     private var identity = UUID()
     private var name = "Mac"
     private var trusted: Set<UUID> = []
@@ -94,6 +101,17 @@ public final class SharedPointerEngine {
                 self.publish()
                 self.publishAnnounced()
                 self.scheduleBrowse(false)
+            }
+        }
+    }
+
+    public func setKeyboard(_ on: Bool) {
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.keyboard = on
+            if !on {
+                self.languageArmed = false
             }
         }
     }
@@ -182,17 +200,29 @@ public final class SharedPointerEngine {
         let dx = Int(event.getIntegerValueField(.mouseEventDeltaX))
         let dy = Int(event.getIntegerValueField(.mouseEventDeltaY))
         switch type {
+        case .keyDown, .keyUp, .flagsChanged:
+            if keyboard, away {
+                sendKey(type, event)
+                swallow = true
+            }
+        case .leftMouseDown, .leftMouseUp:
+            let down = type == .leftMouseDown
+            dragging = down
+            if !down { dragSent = false }
+            if away {
+                noteButton(0, down: down)
+                swallow = true
+            }
         case .scrollWheel:
             if away {
                 let delta = Int(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
                 send(PointerPacket(kind: .scroll, id: identity, x: spot.x, y: spot.y, scroll: delta), to: target)
                 swallow = true
             }
-        case .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp:
-            let button: UInt8 = type == .rightMouseDown || type == .rightMouseUp ? 1 : 0
-            let down = type == .leftMouseDown || type == .rightMouseDown
+        case .rightMouseDown, .rightMouseUp:
+            let down = type == .rightMouseDown
             if away {
-                noteButton(button, down: down)
+                noteButton(1, down: down)
                 swallow = true
             }
         default:
@@ -233,6 +263,7 @@ public final class SharedPointerEngine {
             away = true
             onAway?(true)
             send(PointerPacket(kind: .enter, id: identity, x: next.x, y: next.y), to: target)
+            offerFiles(to: target)
             park(screen)
         case .remote(let next):
             spot = next
@@ -242,8 +273,52 @@ public final class SharedPointerEngine {
             spot = next
             send(PointerPacket(kind: .leave, id: identity), to: target)
             away = false
+            dragSent = false
             onAway?(false)
             place(next, screen: screen)
+        }
+    }
+
+    private func offerFiles(to id: UUID) {
+        guard dragging, !dragSent else { return }
+        let paths = draggedPaths()
+        guard let offer = PointerDrag.offer(entered: true, buttonDown: true, paths: paths, neighbor: id) else { return }
+        dragSent = true
+        onFiles?(offer.id, offer.paths)
+    }
+
+    private func sendKey(_ type: CGEventType, _ event: CGEvent) {
+        let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        var modifiers: UInt8 = 0
+        let flags = event.flags
+        if flags.contains(.maskShift) { modifiers |= 1 }
+        if flags.contains(.maskControl) { modifiers |= 2 }
+        if flags.contains(.maskAlternate) { modifiers |= 4 }
+        if flags.contains(.maskCommand) { modifiers |= 8 }
+        if flags.contains(.maskAlphaShift) { modifiers |= 16 }
+        let wire = PointerKeys.macWire(keyCode: code, modifiers: modifiers)
+        if wire.code == PointerKeys.language {
+            guard type != .keyUp, !languageArmed else { return }
+            languageArmed = true
+            send(PointerPacket(kind: .key, id: identity, x: Int(PointerKeys.language), down: true), to: target)
+            send(PointerPacket(kind: .key, id: identity, x: Int(PointerKeys.language), down: false), to: target)
+            return
+        }
+        languageArmed = false
+        if type == .flagsChanged {
+            send(PointerPacket(kind: .key, id: identity, x: Int(wire.code), button: wire.modifiers, down: modifierDown(code, flags)), to: target)
+            return
+        }
+        send(PointerPacket(kind: .key, id: identity, x: Int(wire.code), button: wire.modifiers, down: type == .keyDown), to: target)
+    }
+
+    private func modifierDown(_ code: UInt16, _ flags: CGEventFlags) -> Bool {
+        switch code {
+        case 0x38, 0x3C: return flags.contains(.maskShift)
+        case 0x3B, 0x3E: return flags.contains(.maskControl)
+        case 0x3A, 0x3D: return flags.contains(.maskAlternate)
+        case 0x37, 0x36: return flags.contains(.maskCommand)
+        default: return true
         }
     }
 
@@ -314,6 +389,9 @@ public final class SharedPointerEngine {
         case .scroll:
             receiving = true
             injectScroll(packet.scroll)
+        case .key:
+            receiving = true
+            onKey?(UInt16(clamping: packet.x), packet.down, packet.button)
         case .leave:
             showCursor()
             receiving = false
@@ -610,7 +688,7 @@ public final class SharedPointerEngine {
 
     private func startTap() {
         guard tap == nil else { return }
-        let mask = [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel]
+        let mask = [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .keyDown, .keyUp, .flagsChanged]
             .reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let user = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, user in

@@ -41,7 +41,19 @@ nexus/
 │       ├── Nexus.DeviceContext/
 │       ├── Nexus.SecureApproval/
 │       └── Nexus.FindDevice/
-├── nexus-ios/           SwiftUI app. Xcode project. Links the Rust core for files, clipboard, camera, and microphone
+├── nexus-ios/           SwiftUI app. Xcode project. Links the Rust core
+│   ├── Nexus.xcodeproj
+│   ├── nexus-app/       Window, session, NexusFFI, device list
+│   ├── features/        One folder per feature
+│   │   ├── file-transfer/
+│   │   ├── clipboard-sync/
+│   │   ├── remote-camera/
+│   │   ├── remote-audio/
+│   │   ├── battery/
+│   │   ├── device-context/
+│   │   ├── find-device/
+│   │   └── secure-approval/
+│   └── NexusDeviceTests/
 ├── nexus-linux/         C++ / Qt 6 window stub. Core is not linked
 ├── nexus-android/       Kotlin app. Android Studio project. Links the Rust core for files, clipboard, camera, and microphone
 │   ├── nexus-app/       Window and session
@@ -81,6 +93,8 @@ Out of scope unless a request says otherwise: more than the main display for rem
 Change only what the request needs. Leave the Mac and Windows windows in place. Do not rename production namespaces or rename `features/file-transfer`. Do not add CPU architectures.
 
 Match the surrounding file. UI strings are English. Do not add a second file protocol.
+
+A feature that is added to `nexus-core/docs/features.md` gets its own folder, the same way the features already there do. On Mac that is `nexus-macos/features/<name>`. On Windows it is `nexus-windows/src/Nexus.<Name>`. On iPhone it is `nexus-ios/features/<name>`. On Android it is `nexus-android/features/<name>`. The window project only calls into that folder. The same change adds a test for the feature: `features/<name>/Tests` on Mac, `nexus-windows/tests/Nexus.<Name>.Tests` on Windows, `NexusDeviceTests` on iPhone, and `features/<name>/src/test` on Android.
 
 `cargo test` does not build the static library. From the repository root:
 

@@ -4,6 +4,8 @@ public sealed class DesktopController : IDisposable
 {
     readonly DesktopBrowser browser = new();
     readonly DesktopAdvertiser advertiser = new();
+    List<DesktopPeer> discovered = new();
+    List<DesktopComputer> computers = new();
     readonly object gate = new();
     readonly Timer viewingWatch;
     DesktopHost? host;
@@ -28,25 +30,90 @@ public sealed class DesktopController : IDisposable
         viewingWatch = new Timer(_ => WatchViewing(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         browser.PeersChanged += found =>
         {
-            Peers = found;
-            host?.SetPeers(found);
-            lock (gate)
+            discovered = found.ToList();
+            PublishPeers();
+        };
+    }
+
+    public void SetComputers(IReadOnlyList<DesktopComputer> found)
+    {
+        computers = found.ToList();
+        PublishPeers();
+    }
+
+    void PublishPeers()
+    {
+        var merged = new List<DesktopPeer>(discovered);
+        foreach (var computer in computers)
+        {
+            if (computer.Phone)
             {
-                if (viewingId is Guid current && found.All(peer => peer.Id != current))
-                {
-                    if (viewingMissingSince == 0)
-                    {
-                        viewingMissingSince = Environment.TickCount64;
-                    }
-                }
-                else
-                {
-                    viewingMissingSince = 0;
-                }
+                merged.RemoveAll(peer => peer.Id == computer.Id);
+                continue;
             }
 
-            Changed?.Invoke();
-        };
+            var mdns = discovered.FirstOrDefault(peer => peer.Id == computer.Id);
+            var hostAddress = DesktopTarget.Choose(computer.Host, mdns?.Host ?? "", computer.Online, true);
+            if (hostAddress is null)
+            {
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(computer.Name) ? mdns?.Name ?? computer.Name : computer.Name;
+            var peer = new DesktopPeer { Id = computer.Id, Name = name, Host = hostAddress, Port = DesktopTarget.Port };
+            var index = merged.FindIndex(item => item.Id == computer.Id);
+            if (index >= 0)
+            {
+                merged[index] = peer;
+            }
+            else
+            {
+                merged.Add(peer);
+            }
+        }
+
+        merged.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        if (SamePeers(Peers, merged))
+        {
+            return;
+        }
+
+        Peers = merged;
+        host?.SetPeers(merged);
+        lock (gate)
+        {
+            if (viewingId is Guid current && merged.All(peer => peer.Id != current))
+            {
+                if (viewingMissingSince == 0)
+                {
+                    viewingMissingSince = Environment.TickCount64;
+                }
+            }
+            else
+            {
+                viewingMissingSince = 0;
+            }
+        }
+
+        Changed?.Invoke();
+    }
+
+    static bool SamePeers(IReadOnlyList<DesktopPeer> left, IReadOnlyList<DesktopPeer> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < left.Count; index++)
+        {
+            if (left[index].Id != right[index].Id || left[index].Name != right[index].Name || left[index].Host != right[index].Host || left[index].Port != right[index].Port)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public void SetIdentity(byte[]? publicKey, Func<Guid, byte[], byte[]?>? agreeWith)

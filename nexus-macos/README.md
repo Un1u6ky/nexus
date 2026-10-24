@@ -10,7 +10,7 @@ macOS client inside [Nexus](../README.md). This is not AirDrop and not an Apple 
 
 Nexus ищет компьютеры и телефон рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую. Аккаунт, облако и сервер для этой передачи не нужны.
 
-В одной локальной сети файл идёт напрямую: домашний Wi‑Fi или один роутер. Между разными сетями файл идёт по mesh-адресу, например Tailscale. Bluetooth только замечает, что устройство близко. Сами байты идут по TCP с TLS 1.3.
+В одной локальной сети файл идёт напрямую: домашний Wi‑Fi или один роутер. Между разными сетями файл идёт по mesh-адресу, например Tailscale. Удалённый стол идёт на тот же адрес, включая Tailscale. Bluetooth только замечает, что устройство близко. Сами байты идут по TCP с TLS 1.3.
 
 ### Что есть в этом клиенте
 
@@ -63,7 +63,7 @@ swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file
 
 Nexus finds computers and a phone nearby and on the local network, remembers them by key rather than by name, and transfers files directly. No account, cloud, or server is required for that transfer.
 
-On one LAN the file goes directly: a home Wi‑Fi or the same router. Across different networks the file uses a mesh address, such as Tailscale. Bluetooth only notices that a device is close. The bytes travel over TCP with TLS 1.3.
+On one LAN the file goes directly: a home Wi‑Fi or the same router. Across different networks the file uses a mesh address, such as Tailscale. Remote desktop uses that same address, including Tailscale. Bluetooth only notices that a device is close. The bytes travel over TCP with TLS 1.3.
 
 ### What this client does
 

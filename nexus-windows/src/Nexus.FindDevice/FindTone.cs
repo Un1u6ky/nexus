@@ -12,7 +12,7 @@ public static class FindTone
     public static void Play()
     {
         Stop();
-        var wav = Samples();
+        var wav = Wave();
         var stream = new InMemoryRandomAccessStream();
         using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
         {
@@ -40,14 +40,12 @@ public static class FindTone
         player = null;
     }
 
-    static byte[] Samples()
+    internal static short[] Pcm()
     {
         const int rate = 48_000;
         const int seconds = 20;
-        var count = rate * seconds;
-        var pcm = new byte[44 + count * 2];
-        WriteHeader(pcm, count);
-        for (var index = 0; index < count; index++)
+        var pcm = new short[rate * seconds];
+        for (var index = 0; index < pcm.Length; index++)
         {
             var time = index / (double)rate;
             var cycle = time % 0.6;
@@ -59,12 +57,25 @@ public static class FindTone
                 sample = (float)(low * 0.62 + high * 0.33);
             }
 
-            var value = (short)Math.Clamp((int)(sample * short.MaxValue), short.MinValue, short.MaxValue);
-            pcm[44 + index * 2] = (byte)value;
-            pcm[45 + index * 2] = (byte)(value >> 8);
+            pcm[index] = (short)Math.Clamp((int)(sample * short.MaxValue), short.MinValue, short.MaxValue);
         }
 
         return pcm;
+    }
+
+    internal static byte[] Wave()
+    {
+        var pcm = Pcm();
+        var wav = new byte[44 + pcm.Length * 2];
+        WriteHeader(wav, pcm.Length);
+        for (var index = 0; index < pcm.Length; index++)
+        {
+            var value = pcm[index];
+            wav[44 + index * 2] = (byte)value;
+            wav[45 + index * 2] = (byte)(value >> 8);
+        }
+
+        return wav;
     }
 
     static void WriteHeader(byte[] wav, int frames)

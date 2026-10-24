@@ -9,4 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Nexus.SharedPointer.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Nexus.RemoteDesktop\Nexus.RemoteDesktop.csproj" />
+  </ItemGroup>
 </Project>

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using Nexus.RemoteDesktop;
 
 namespace Nexus.SharedPointer;
 
@@ -26,6 +27,10 @@ public sealed class PointerEngine : IDisposable
     Guid identity;
     Guid? target;
     bool enabled;
+    bool keyboard;
+    bool dragging;
+    bool dragSent;
+    bool languageArmed;
     volatile bool away;
     bool exitedLeft;
     volatile bool receiving;
@@ -43,14 +48,18 @@ public sealed class PointerEngine : IDisposable
     uint inputThreadId;
     IntPtr window;
     IntPtr hook;
+    IntPtr keyHook;
     GCHandle self;
     static PointerEngine? activeEngine;
     static readonly WndProc ClassProc = DispatchWindow;
     static readonly HookProc ClassHook = DispatchHook;
+    static readonly HookProc ClassKeyHook = DispatchKeyHook;
 
     public event Action<IReadOnlyList<PointerNeighbor>>? NeighborsChanged;
     public event Action<IReadOnlyList<Guid>>? AnnouncedChanged;
     public event Action<bool>? AwayChanged;
+    public Func<string[]>? DraggedFiles { get; set; }
+    public Action<Guid, string[]>? SendFiles { get; set; }
 
     public PointerEngine()
     {
@@ -113,6 +122,7 @@ public sealed class PointerEngine : IDisposable
             return;
         }
 
+        SetKeyboard(false);
         advertiser.Stop();
         browser.Stop();
         lock (inputGate)
@@ -125,6 +135,14 @@ public sealed class PointerEngine : IDisposable
             neighbors.Clear();
             heard.Clear();
             Publish();
+        }
+    }
+
+    public void SetKeyboard(bool on)
+    {
+        lock (gate)
+        {
+            keyboard = on && enabled;
         }
     }
 
@@ -252,6 +270,9 @@ public sealed class PointerEngine : IDisposable
 
     void Receive(PointerPacket packet, string host)
     {
+        ushort? keyCode = null;
+        var keyDown = false;
+        byte keyModifiers = 0;
         lock (gate)
         {
             if (!enabled || packet.Id == identity || !trusted.Contains(packet.Id))
@@ -301,6 +322,12 @@ public sealed class PointerEngine : IDisposable
                     receiving = true;
                     InjectScroll(packet.Scroll);
                     break;
+                case PointerKind.Key:
+                    receiving = true;
+                    keyCode = (ushort)packet.X;
+                    keyDown = packet.Down;
+                    keyModifiers = packet.Button;
+                    break;
                 case PointerKind.Leave:
                     RevealCursor();
                     receiving = false;
@@ -308,6 +335,54 @@ public sealed class PointerEngine : IDisposable
                     break;
             }
         }
+
+        if (keyCode is ushort code)
+        {
+            InjectKey(code, keyDown, keyModifiers);
+        }
+    }
+
+    void OfferFiles(Guid neighbor)
+    {
+        if (!dragging || dragSent || DraggedFiles is null || SendFiles is null)
+        {
+            return;
+        }
+
+        dragSent = true;
+        var read = DraggedFiles;
+        var send = SendFiles;
+        Task.Run(() =>
+        {
+            var paths = read();
+            if (!PointerDrag.Offer(true, true, paths, neighbor, out var id))
+            {
+                return;
+            }
+
+            send(id, paths);
+        });
+    }
+
+    void InjectKey(ushort mac, bool down, byte modifiers)
+    {
+        if (mac == MacKeys.Language)
+        {
+            if (down)
+            {
+                DesktopInput.NextLanguage();
+            }
+
+            return;
+        }
+
+        var swapped = MacKeys.SwapCommandAndControl((int)mac);
+        if (!MacKeys.TryMacToVirtualKey(swapped, out var virtualKey))
+        {
+            return;
+        }
+
+        DesktopInput.Key(virtualKey, down, MacKeys.SwapCommandAndControl(modifiers));
     }
 
     void OnRaw(int dx, int dy, ushort buttonFlags, short wheel)
@@ -405,6 +480,7 @@ public sealed class PointerEngine : IDisposable
                 away = true;
                 AwayChanged?.Invoke(true);
                 Send(new PointerPacket(PointerKind.Enter, identity, entered.Spot.X, entered.Spot.Y, 0, 0, 0, false, 0), chosen);
+                OfferFiles(chosen);
                 Park(screen);
                 break;
             case PointerCross.Remote remote:
@@ -412,6 +488,7 @@ public sealed class PointerEngine : IDisposable
                 Send(new PointerPacket(PointerKind.Move, identity, remote.Spot.X, remote.Spot.Y, 0, 0, 0, false, 0), chosen);
                 break;
             case PointerCross.Returned returned:
+                dragSent = false;
                 spot = returned.Spot;
                 Send(new PointerPacket(PointerKind.Leave, identity, 0, 0, 0, 0, 0, false, 0), chosen);
                 away = false;
@@ -424,6 +501,15 @@ public sealed class PointerEngine : IDisposable
 
     void NoteButton(byte button, bool down)
     {
+        if (button == 0)
+        {
+            dragging = down;
+            if (!down)
+            {
+                dragSent = false;
+            }
+        }
+
         if (!away)
         {
             return;
@@ -943,6 +1029,8 @@ public sealed class PointerEngine : IDisposable
             };
             RegisterRawInputDevices(new[] { device }, 1, Marshal.SizeOf<RawInputDevice>());
             hook = SetWindowsHookEx(14, ClassHook, instance, 0);
+            keyHook = SetWindowsHookEx(13, ClassKeyHook, instance, 0);
+            OleInitialize(IntPtr.Zero);
             ready.Set();
             while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0 && running)
             {
@@ -959,6 +1047,12 @@ public sealed class PointerEngine : IDisposable
             {
                 UnhookWindowsHookEx(hook);
                 hook = IntPtr.Zero;
+            }
+
+            if (keyHook != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(keyHook);
+                keyHook = IntPtr.Zero;
             }
 
             if (window != IntPtr.Zero)
@@ -1022,6 +1116,123 @@ public sealed class PointerEngine : IDisposable
         }
 
         return CallNextHookEx(hook, code, wParam, lParam);
+    }
+
+    static IntPtr DispatchKeyHook(int code, IntPtr wParam, IntPtr lParam)
+    {
+        var engine = Volatile.Read(ref activeEngine);
+        if (engine is null)
+        {
+            return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+        }
+
+        try
+        {
+            return engine.LowLevelKey(code, wParam, lParam);
+        }
+        catch (Exception)
+        {
+            return CallNextHookEx(engine.keyHook, code, wParam, lParam);
+        }
+    }
+
+    IntPtr LowLevelKey(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code < 0)
+        {
+            return CallNextHookEx(keyHook, code, wParam, lParam);
+        }
+
+        var message = wParam.ToInt32();
+        var down = message is 0x0100 or 0x0104;
+        var up = message is 0x0101 or 0x0105;
+        if (!down && !up)
+        {
+            return CallNextHookEx(keyHook, code, wParam, lParam);
+        }
+
+        var info = Marshal.PtrToStructure<KeyHook>(lParam);
+        if ((info.Flags & 0x10) != 0)
+        {
+            return CallNextHookEx(keyHook, code, wParam, lParam);
+        }
+
+        Guid? chosen;
+        Guid mine;
+        lock (gate)
+        {
+            if (!keyboard || !away || applying != 0 || receiving)
+            {
+                chosen = null;
+                mine = Guid.Empty;
+            }
+            else
+            {
+                chosen = target;
+                mine = identity;
+            }
+        }
+
+        if (chosen is null && mine == Guid.Empty)
+        {
+            return CallNextHookEx(keyHook, code, wParam, lParam);
+        }
+
+        var virtualKey = (ushort)info.VirtualKey;
+        var modifiers = ModifierBits();
+        if (MacKeys.IsLanguageSwitch(virtualKey, modifiers))
+        {
+            if (down && !languageArmed)
+            {
+                languageArmed = true;
+                Send(new PointerPacket(PointerKind.Key, mine, MacKeys.Language, 0, 0, 0, 0, true, 0), chosen);
+                Send(new PointerPacket(PointerKind.Key, mine, MacKeys.Language, 0, 0, 0, 0, false, 0), chosen);
+            }
+
+            if (up)
+            {
+                languageArmed = false;
+            }
+
+            return new IntPtr(1);
+        }
+
+        languageArmed = false;
+        if (!MacKeys.TryVirtualKeyToMac(virtualKey, out var mac))
+        {
+            return new IntPtr(1);
+        }
+
+        var wire = MacKeys.SwapCommandAndControl(mac);
+        var wireModifiers = MacKeys.SwapCommandAndControl(modifiers);
+        Send(new PointerPacket(PointerKind.Key, mine, wire, 0, 0, 0, wireModifiers, down, 0), chosen);
+        return new IntPtr(1);
+    }
+
+    static byte ModifierBits()
+    {
+        byte modifiers = 0;
+        if (GetAsyncKeyState(0x10) < 0 || GetAsyncKeyState(0xA0) < 0 || GetAsyncKeyState(0xA1) < 0)
+        {
+            modifiers |= MacKeys.Shift;
+        }
+
+        if (GetAsyncKeyState(0x11) < 0 || GetAsyncKeyState(0xA2) < 0 || GetAsyncKeyState(0xA3) < 0)
+        {
+            modifiers |= MacKeys.Control;
+        }
+
+        if (GetAsyncKeyState(0x12) < 0 || GetAsyncKeyState(0xA4) < 0 || GetAsyncKeyState(0xA5) < 0)
+        {
+            modifiers |= MacKeys.Option;
+        }
+
+        if (GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0)
+        {
+            modifiers |= MacKeys.Command;
+        }
+
+        return modifiers;
     }
 
     IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -1273,4 +1484,20 @@ public sealed class PointerEngine : IDisposable
 
     [DllImport("user32.dll")]
     static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int key);
+
+    [DllImport("ole32.dll")]
+    static extern int OleInitialize(IntPtr reserved);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KeyHook
+    {
+        public uint VirtualKey;
+        public uint Scan;
+        public uint Flags;
+        public uint Time;
+        public IntPtr Extra;
+    }
 }

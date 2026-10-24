@@ -19,9 +19,9 @@ public sealed class DesktopSocket : IDisposable
         socket.SendTimeout = 5;
     }
 
-    public ushort Bind()
+    public ushort Bind(ushort port = 0)
     {
-        socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+        socket.Bind(new IPEndPoint(IPAddress.Any, port));
         return (ushort)((IPEndPoint)socket.LocalEndPoint!).Port;
     }
 

@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Nexus.RemoteDesktop;
 
-static class DesktopInput
+public static class DesktopInput
 {
     public static bool Interactive()
     {

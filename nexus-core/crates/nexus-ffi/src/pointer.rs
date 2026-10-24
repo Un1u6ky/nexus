@@ -123,7 +123,7 @@ pub fn decode(bytes: &[u8]) -> Option<Packet> {
     if bytes.len() < PACKET || bytes[0] != b'N' || bytes[1] != b'X' || bytes[2] != b'S' || bytes[3] != b'P' || bytes[4] != 1 {
         return None;
     }
-    if !(1..=6).contains(&bytes[5]) {
+    if !(1..=7).contains(&bytes[5]) {
         return None;
     }
     let mut id = [0u8; 16];
@@ -367,5 +367,10 @@ mod tests {
         let mut foreign = bytes;
         foreign[0] = b'X';
         assert_eq!(decode(&foreign), None);
+        let key = Packet { kind: 7, id, x: 0x3F, y: 0, width: 0, height: 0, button: 0, down: true, scroll: 0 };
+        assert_eq!(decode(&encode(&key)), Some(key));
+        let mut unknown = encode(&key);
+        unknown[5] = 8;
+        assert_eq!(decode(&unknown), None);
     }
 }

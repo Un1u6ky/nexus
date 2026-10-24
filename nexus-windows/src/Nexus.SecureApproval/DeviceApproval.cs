@@ -14,10 +14,20 @@ public static class DeviceApproval
         var availability = await UserConsentVerifier.CheckAvailabilityAsync();
         if (availability == UserConsentVerifierAvailability.NotConfiguredForUser)
         {
-            return new ApprovalDecision(false, PasscodeMessage);
+            return Decide(availability, null);
         }
 
         var verified = await UserConsentVerifier.RequestVerificationAsync(reason);
+        return Decide(availability, verified);
+    }
+
+    public static ApprovalDecision Decide(UserConsentVerifierAvailability availability, UserConsentVerificationResult? verified)
+    {
+        if (availability == UserConsentVerifierAvailability.NotConfiguredForUser)
+        {
+            return new ApprovalDecision(false, PasscodeMessage);
+        }
+
         if (verified == UserConsentVerificationResult.Verified)
         {
             return new ApprovalDecision(true, null);

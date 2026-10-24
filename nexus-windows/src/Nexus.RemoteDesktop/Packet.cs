@@ -21,7 +21,7 @@ public sealed class DesktopPacket
 {
     public const int HeaderSize = 28;
     public const int SealOverhead = 28;
-    public const int MaxDatagram = 1400;
+    public const int MaxDatagram = 1200;
     public const int MaxPayload = MaxDatagram - HeaderSize - SealOverhead;
     public const int ShardSize = MaxPayload - 2;
     public const int FecGroup = 8;

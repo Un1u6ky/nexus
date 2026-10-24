@@ -272,6 +272,30 @@ public sealed class SessionModel : IDisposable
         return Task.CompletedTask;
     }
 
+    public Task SendToAsync(Guid id, IReadOnlyList<string> files)
+    {
+        var device = Devices.FirstOrDefault(item => item.DeviceId == id);
+        if (client is null || device is null || !device.CanSendFiles)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (device.Platform is DevicePlatform.Ios or DevicePlatform.Android)
+        {
+            return Task.CompletedTask;
+        }
+
+        TransferChime.Sending();
+        var core = client;
+        foreach (var file in files)
+        {
+            var path = file;
+            _ = Task.Run(() => SendOne(core, device, path));
+        }
+
+        return Task.CompletedTask;
+    }
+
     public void SendClipboard(Guid deviceId, string text)
     {
         if (client is null)

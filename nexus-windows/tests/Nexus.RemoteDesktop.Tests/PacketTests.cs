@@ -308,4 +308,33 @@ public class PacketTests
         Assert.True(table.Upsert("Other._nexusrd._udp.local", other, 5_000, 5_000));
         Assert.Equal(2, table.Snapshot().Length);
     }
+
+    [Fact]
+    public void AFrameStaysInsideTheTailscalePath()
+    {
+        Assert.Equal(1200, DesktopPacket.MaxDatagram);
+        var bulky = new byte[DesktopPacket.ShardSize * 2 + 40];
+        var packets = DesktopPacket.ProtectedVideoPackets(1, 9, 1, 16, 16, true, bulky);
+        Assert.NotEmpty(packets);
+        Assert.All(packets, packet => Assert.True(packet.Encode().Length + DesktopPacket.SealOverhead <= DesktopPacket.MaxDatagram));
+        var assembler = new FrameAssembler();
+        AssembledFrame? frame = null;
+        foreach (var packet in packets)
+        {
+            frame = assembler.Ingest(packet) ?? frame;
+        }
+
+        Assert.Equal(bulky, frame?.Payload);
+    }
+
+    [Fact]
+    public void TheSessionAddressOpensTheDesktop()
+    {
+        Assert.Equal("100.64.1.8", DesktopTarget.Choose("100.64.1.8", "", true, true));
+        Assert.Equal("192.168.1.10", DesktopTarget.Choose("192.168.1.10,100.64.1.8", "100.64.9.9", true, true));
+        Assert.Equal("192.168.1.20", DesktopTarget.Choose("", "192.168.1.20", true, true));
+        Assert.Null(DesktopTarget.Choose("100.64.1.8", "192.168.1.20", false, true));
+        Assert.Null(DesktopTarget.Choose("100.64.1.8", "", true, false));
+        Assert.Equal(47623, DesktopTarget.Port);
+    }
 }

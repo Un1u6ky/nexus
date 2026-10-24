@@ -117,4 +117,25 @@ public class PointerTests
         bytes[0] = (byte)'X';
         Assert.False(PointerPacket.TryDecode(bytes, out _));
     }
+
+    [Fact]
+    public void ACrossingWithAFileSendsOnce()
+    {
+        var neighbor = Guid.NewGuid();
+        Assert.True(PointerDrag.Offer(true, true, new[] { @"C:\note.txt" }, neighbor, out var id));
+        Assert.Equal(neighbor, id);
+        Assert.False(PointerDrag.Offer(true, true, Array.Empty<string>(), neighbor, out _));
+        Assert.False(PointerDrag.Offer(false, true, new[] { @"C:\note.txt" }, neighbor, out _));
+    }
+
+    [Fact]
+    public void AKeyPacketKeepsTheMacCode()
+    {
+        var packet = new PointerPacket(PointerKind.Key, Guid.NewGuid(), 0x3F, 0, 0, 0, 0, true, 0);
+        Assert.True(PointerPacket.TryDecode(packet.Encode(), out var opened));
+        Assert.Equal(packet, opened);
+        var unknown = packet.Encode();
+        unknown[5] = 8;
+        Assert.False(PointerPacket.TryDecode(unknown, out _));
+    }
 }

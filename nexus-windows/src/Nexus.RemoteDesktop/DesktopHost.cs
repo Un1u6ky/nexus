@@ -31,7 +31,7 @@ public sealed class DesktopHost : IDisposable
     public ushort Start(int framesPerSecond = 60)
     {
         capture = new DesktopCapture(framesPerSecond);
-        var port = socket.Bind();
+        var port = socket.Bind(DesktopTarget.Port);
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
         running = true;
         receiveThread = new Thread(ReceiveLoop) { IsBackground = true, Name = "nexus-desktop-host" };
