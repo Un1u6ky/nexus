@@ -184,28 +184,30 @@ struct DeviceScreen: View {
     var caption: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Model, system, and battery of this iPhone and of trusted devices nearby.")
-                .foregroundStyle(.secondary)
-            DeviceCard(name: localName, caption: caption, details: local)
-            if peers.isEmpty {
-                Text("No trusted device is nearby.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Model, system, and battery of this iPhone and of trusted devices nearby.")
                     .foregroundStyle(.secondary)
-            } else {
-                ForEach(peers) { peer in
-                    if peer.shares, let details = peer.details {
-                        DeviceCard(name: peer.name, caption: nil, details: details)
-                    } else if peer.shares {
-                        waitingCard(peer.name, "Waiting for details.")
-                    } else {
-                        waitingCard(peer.name, "This device does not share its details.")
+                DeviceCard(name: localName, caption: caption, details: local)
+                if peers.isEmpty {
+                    Text("No trusted device is nearby.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(peers) { peer in
+                        if peer.shares, let details = peer.details {
+                            DeviceCard(name: peer.name, caption: nil, details: details)
+                        } else if peer.shares {
+                            waitingCard(peer.name, "Waiting for details.")
+                        } else {
+                            waitingCard(peer.name, "This device does not share its details.")
+                        }
                     }
                 }
             }
-            Spacer()
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func waitingCard(_ name: String, _ message: String) -> some View {
