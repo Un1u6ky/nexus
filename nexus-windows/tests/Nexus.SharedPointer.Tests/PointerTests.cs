@@ -1,3 +1,4 @@
+using Nexus.RemoteDesktop;
 using Nexus.SharedPointer;
 using Xunit;
 
@@ -126,6 +127,28 @@ public class PointerTests
         Assert.Equal(neighbor, id);
         Assert.False(PointerDrag.Offer(true, true, Array.Empty<string>(), neighbor, out _));
         Assert.False(PointerDrag.Offer(false, true, new[] { @"C:\note.txt" }, neighbor, out _));
+    }
+
+    [Fact]
+    public void HeldModifiersReachTheOtherComputer()
+    {
+        var shift = PointerModifiers.Apply(0, 0xA0, true);
+        Assert.Equal(1, shift);
+        var chord = PointerModifiers.Apply(shift, 0x12, true);
+        Assert.Equal(5, chord);
+        Assert.True(MacKeys.IsLanguageSwitch(0x12, chord));
+        var control = PointerModifiers.Apply(0, 0xA2, true);
+        Assert.Equal(2, control);
+        Assert.Equal(8, MacKeys.SwapCommandAndControl(control));
+        Assert.Equal(1, PointerModifiers.Apply(chord, 0x12, false));
+    }
+
+    [Fact]
+    public void AMacListFollowsTheWindowsWheel()
+    {
+        Assert.Equal(-120, PointerWheel.ForMac(120));
+        Assert.Equal(120, PointerWheel.ForMac(-120));
+        Assert.Equal(short.MinValue, PointerWheel.ForMac(short.MinValue));
     }
 
     [Fact]

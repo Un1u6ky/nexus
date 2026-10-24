@@ -341,7 +341,7 @@ public sealed partial class MainWindow : Window
         RenderPhone();
         if (device is not null && showDevice)
         {
-            if (DeviceList.SelectedItem != device)
+            if ((DeviceList.SelectedItem as NearbyDevice)?.DeviceId != device.DeviceId)
             {
                 DeviceList.SelectedItem = device;
             }
@@ -1350,6 +1350,9 @@ public sealed partial class MainWindow : Window
         PointerList.SelectedItem = pointerPeers.FirstOrDefault(peer => peer.Id == selectedPointer);
         syncingPointer = false;
         pointer.SetTrusted(peers.Select(peer => peer.Id));
+        pointer.SetNaturalScroll(model.Devices
+            .Where(device => device.Trust == TrustState.Trusted && device.Platform == DevicePlatform.Macos)
+            .Select(device => device.DeviceId));
         var deviceKey = model.DevicePublicKey();
         if (deviceKey is { Length: 65 })
         {

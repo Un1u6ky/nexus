@@ -15,6 +15,7 @@ public sealed class PointerEngine : IDisposable
     readonly Dictionary<Guid, long> heard = new();
     readonly Dictionary<Guid, string> hosts = new();
     readonly HashSet<Guid> trusted = new();
+    readonly HashSet<Guid> naturalScroll = new();
     readonly object cipherGate = new();
     readonly Dictionary<Guid, byte[]> secrets = new();
     byte[]? localPublic;
@@ -31,6 +32,8 @@ public sealed class PointerEngine : IDisposable
     bool dragging;
     bool dragSent;
     bool languageArmed;
+    byte heldModifiers;
+    readonly HashSet<ushort> swallowUp = new();
     volatile bool away;
     bool exitedLeft;
     volatile bool receiving;
@@ -204,6 +207,18 @@ public sealed class PointerEngine : IDisposable
         AnnouncedChanged?.Invoke(announced);
     }
 
+    public void SetNaturalScroll(IEnumerable<Guid> ids)
+    {
+        lock (gate)
+        {
+            naturalScroll.Clear();
+            foreach (var id in ids)
+            {
+                naturalScroll.Add(id);
+            }
+        }
+    }
+
     public void SetTarget(Guid? id)
     {
         lock (gate)
@@ -354,6 +369,7 @@ public sealed class PointerEngine : IDisposable
         var send = SendFiles;
         Task.Run(() =>
         {
+            OleInitialize(IntPtr.Zero);
             var paths = read();
             if (!PointerDrag.Offer(true, true, paths, neighbor, out var id))
             {
@@ -402,7 +418,8 @@ public sealed class PointerEngine : IDisposable
 
             if (wheel != 0 && away)
             {
-                Send(new PointerPacket(PointerKind.Scroll, identity, spot.X, spot.Y, 0, 0, 0, false, wheel), target);
+                var delta = target is Guid id && naturalScroll.Contains(id) ? PointerWheel.ForMac(wheel) : wheel;
+                Send(new PointerPacket(PointerKind.Scroll, identity, spot.X, spot.Y, 0, 0, 0, false, delta), target);
             }
 
             if (dx == 0 && dy == 0)
@@ -480,6 +497,11 @@ public sealed class PointerEngine : IDisposable
                 away = true;
                 AwayChanged?.Invoke(true);
                 Send(new PointerPacket(PointerKind.Enter, identity, entered.Spot.X, entered.Spot.Y, 0, 0, 0, false, 0), chosen);
+                if (dragging && !buttons.Contains(0))
+                {
+                    NoteButton(0, true);
+                }
+
                 OfferFiles(chosen);
                 Park(screen);
                 break;
@@ -1030,7 +1052,6 @@ public sealed class PointerEngine : IDisposable
             RegisterRawInputDevices(new[] { device }, 1, Marshal.SizeOf<RawInputDevice>());
             hook = SetWindowsHookEx(14, ClassHook, instance, 0);
             keyHook = SetWindowsHookEx(13, ClassKeyHook, instance, 0);
-            OleInitialize(IntPtr.Zero);
             ready.Set();
             while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0 && running)
             {
@@ -1179,60 +1200,99 @@ public sealed class PointerEngine : IDisposable
         }
 
         var virtualKey = (ushort)info.VirtualKey;
-        var modifiers = ModifierBits();
-        if (MacKeys.IsLanguageSwitch(virtualKey, modifiers))
+        if (down)
         {
-            if (down && !languageArmed)
+            var modifiers = PointerModifiers.Apply(heldModifiers, virtualKey, true);
+            if (MacKeys.IsLanguageSwitch(virtualKey, modifiers))
             {
-                languageArmed = true;
-                Send(new PointerPacket(PointerKind.Key, mine, MacKeys.Language, 0, 0, 0, 0, true, 0), chosen);
-                Send(new PointerPacket(PointerKind.Key, mine, MacKeys.Language, 0, 0, 0, 0, false, 0), chosen);
-            }
+                if (!languageArmed)
+                {
+                    languageArmed = true;
+                    ReleaseChord(mine, chosen, modifiers);
+                    heldModifiers = (byte)(heldModifiers & ~(modifiers & 0x0F));
+                    RememberChord(modifiers, virtualKey);
+                    Send(new PointerPacket(PointerKind.Key, mine, MacKeys.Language, 0, 0, 0, 0, true, 0), chosen);
+                    Send(new PointerPacket(PointerKind.Key, mine, MacKeys.Language, 0, 0, 0, 0, false, 0), chosen);
+                }
 
-            if (up)
-            {
-                languageArmed = false;
+                return new IntPtr(1);
             }
-
+        }
+        else if (swallowUp.Remove(virtualKey))
+        {
+            heldModifiers = PointerModifiers.Apply(heldModifiers, virtualKey, false);
+            languageArmed = false;
             return new IntPtr(1);
         }
+        else
+        {
+            languageArmed = false;
+        }
 
-        languageArmed = false;
+        heldModifiers = PointerModifiers.Apply(heldModifiers, virtualKey, down);
         if (!MacKeys.TryVirtualKeyToMac(virtualKey, out var mac))
         {
             return new IntPtr(1);
         }
 
         var wire = MacKeys.SwapCommandAndControl(mac);
-        var wireModifiers = MacKeys.SwapCommandAndControl(modifiers);
+        var wireModifiers = MacKeys.SwapCommandAndControl(heldModifiers);
         Send(new PointerPacket(PointerKind.Key, mine, wire, 0, 0, 0, wireModifiers, down, 0), chosen);
         return new IntPtr(1);
     }
 
-    static byte ModifierBits()
+    void ReleaseChord(Guid mine, Guid? chosen, byte modifiers)
     {
-        byte modifiers = 0;
-        if (GetAsyncKeyState(0x10) < 0 || GetAsyncKeyState(0xA0) < 0 || GetAsyncKeyState(0xA1) < 0)
+        if ((modifiers & MacKeys.Shift) != 0)
         {
-            modifiers |= MacKeys.Shift;
+            Send(new PointerPacket(PointerKind.Key, mine, 0x38, 0, 0, 0, 0, false, 0), chosen);
         }
 
-        if (GetAsyncKeyState(0x11) < 0 || GetAsyncKeyState(0xA2) < 0 || GetAsyncKeyState(0xA3) < 0)
+        if ((modifiers & MacKeys.Option) != 0)
         {
-            modifiers |= MacKeys.Control;
+            Send(new PointerPacket(PointerKind.Key, mine, 0x3A, 0, 0, 0, 0, false, 0), chosen);
         }
 
-        if (GetAsyncKeyState(0x12) < 0 || GetAsyncKeyState(0xA4) < 0 || GetAsyncKeyState(0xA5) < 0)
+        if ((modifiers & MacKeys.Control) != 0)
         {
-            modifiers |= MacKeys.Option;
+            Send(new PointerPacket(PointerKind.Key, mine, MacKeys.SwapCommandAndControl(0x3B), 0, 0, 0, 0, false, 0), chosen);
         }
 
-        if (GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0)
+        if ((modifiers & MacKeys.Command) != 0)
         {
-            modifiers |= MacKeys.Command;
+            Send(new PointerPacket(PointerKind.Key, mine, MacKeys.SwapCommandAndControl(0x37), 0, 0, 0, 0, false, 0), chosen);
+        }
+    }
+
+    void RememberChord(byte modifiers, ushort virtualKey)
+    {
+        swallowUp.Add(virtualKey);
+        if ((modifiers & MacKeys.Shift) != 0)
+        {
+            swallowUp.Add(0x10);
+            swallowUp.Add(0xA0);
+            swallowUp.Add(0xA1);
         }
 
-        return modifiers;
+        if ((modifiers & MacKeys.Option) != 0)
+        {
+            swallowUp.Add(0x12);
+            swallowUp.Add(0xA4);
+            swallowUp.Add(0xA5);
+        }
+
+        if ((modifiers & MacKeys.Command) != 0)
+        {
+            swallowUp.Add(0x5B);
+            swallowUp.Add(0x5C);
+        }
+
+        if ((modifiers & MacKeys.Control) != 0)
+        {
+            swallowUp.Add(0x11);
+            swallowUp.Add(0xA2);
+            swallowUp.Add(0xA3);
+        }
     }
 
     IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -1484,9 +1544,6 @@ public sealed class PointerEngine : IDisposable
 
     [DllImport("user32.dll")]
     static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    static extern short GetAsyncKeyState(int key);
 
     [DllImport("ole32.dll")]
     static extern int OleInitialize(IntPtr reserved);

@@ -18,6 +18,7 @@ public sealed class SessionModel : IDisposable
     readonly object gate = new();
     readonly Queue<string> pendingNames = new();
     readonly Dictionary<Guid, string> fileNames = new();
+    readonly Dictionary<Guid, (NearbyDevice Device, DateTimeOffset Seen)> keptDevices = new();
     readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> peerNames = new();
     NexusClient? client;
     BluetoothNearby? radio;
@@ -712,44 +713,57 @@ public sealed class SessionModel : IDisposable
             var selectedId = selected?.DeviceId;
             var live = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
             var trusted = client.Trusted().OrderBy(record => record.Id).ToArray();
-            var found = WithOffline(live, trusted);
-            Track(live);
+            var found = DeviceRows.Keep(WithOffline(live, trusted), keptDevices, DateTimeOffset.UtcNow);
+            Track(found);
             RequestDeviceDetails(found);
-            if (SameDevices(found) && SameTrusted(trusted) && SameFind(found))
+            var devicesSame = SameDevices(found);
+            var trustedSame = SameTrusted(trusted);
+            var findSame = SameFind(found);
+            if (devicesSame && trustedSame && findSame)
             {
                 return;
             }
 
             updating = true;
-            Devices.Clear();
-            foreach (var device in found)
+            if (!devicesSame)
             {
-                Devices.Add(device);
-                peerNames[device.DeviceId] = device.DeviceName;
+                DeviceRows.Apply(Devices, found);
+                foreach (var device in Devices)
+                {
+                    peerNames[device.DeviceId] = device.DeviceName;
+                }
+
+                selected = Devices.FirstOrDefault(device => device.DeviceId == selectedId);
             }
 
-            selected = found.FirstOrDefault(device => device.DeviceId == selectedId);
-            SyncFind(found);
-            Trusted.Clear();
-            foreach (var record in trusted)
+            if (!findSame)
             {
-                var match = found.FirstOrDefault(device => device.DeviceId == record.Id);
-                Trusted.Add(new TrustedDeviceRecord
+                SyncFind(found);
+            }
+
+            if (!trustedSame)
+            {
+                Trusted.Clear();
+                foreach (var record in trusted)
                 {
-                    DeviceId = record.Id,
-                    DeviceName = record.Name,
-                    Platform = DevicePlatforms.TryFromWire(record.Platform, out var stored)
-                        ? stored
-                        : match?.Platform ?? DevicePlatform.Windows,
-                    PublicKeyFingerprint = DecodeHex(record.Fingerprint),
-                    CertificateFingerprint = Array.Empty<byte>(),
-                    State = record.Trust switch
+                    var match = found.FirstOrDefault(device => device.DeviceId == record.Id);
+                    Trusted.Add(new TrustedDeviceRecord
                     {
-                        NexusTrust.Trusted => TrustState.Trusted,
-                        NexusTrust.Blocked => TrustState.Blocked,
-                        _ => TrustState.Unknown,
-                    },
-                });
+                        DeviceId = record.Id,
+                        DeviceName = record.Name,
+                        Platform = DevicePlatforms.TryFromWire(record.Platform, out var stored)
+                            ? stored
+                            : match?.Platform ?? DevicePlatform.Windows,
+                        PublicKeyFingerprint = DecodeHex(record.Fingerprint),
+                        CertificateFingerprint = Array.Empty<byte>(),
+                        State = record.Trust switch
+                        {
+                            NexusTrust.Trusted => TrustState.Trusted,
+                            NexusTrust.Blocked => TrustState.Blocked,
+                            _ => TrustState.Unknown,
+                        },
+                    });
+                }
             }
         }
         catch (NexusException exception)

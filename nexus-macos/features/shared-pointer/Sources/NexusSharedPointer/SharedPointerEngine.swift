@@ -405,7 +405,19 @@ public final class SharedPointerEngine {
         let point = CGPoint(x: screen.minX + CGFloat(x), y: screen.minY + CGFloat(y))
         let source = CGEventSource(stateID: .hidSystemState)
         source?.localEventsSuppressionInterval = 0
-        guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
+        let type: CGEventType
+        let button: CGMouseButton
+        if pressed.contains(0) {
+            type = .leftMouseDragged
+            button = .left
+        } else if pressed.contains(1) {
+            type = .rightMouseDragged
+            button = .right
+        } else {
+            type = .mouseMoved
+            button = .left
+        }
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
             warp(point)
             return
         }
