@@ -324,6 +324,18 @@ struct ContentView: View {
     private func closeMenu() {
         withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = false }
     }
+
+    private var desktopComputers: [DesktopComputer] {
+        model.devices.filter { $0.trust == .trusted }.map { device in
+            DesktopComputer(
+                id: device.deviceId,
+                name: device.deviceName,
+                host: device.lanService?.host ?? "",
+                online: device.online,
+                phone: device.platform == .ios || device.platform == .android
+            )
+        }
+    }
 }
 
 private struct PlannedFeatureView: View {
@@ -382,18 +394,6 @@ private struct SettingsView: View {
             .frame(maxWidth: 560, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var desktopComputers: [DesktopComputer] {
-        model.devices.filter { $0.trust == .trusted }.map { device in
-            DesktopComputer(
-                id: device.deviceId,
-                name: device.deviceName,
-                host: device.lanService?.host ?? "",
-                online: device.online,
-                phone: device.platform == .ios || device.platform == .android
-            )
-        }
     }
 }
 

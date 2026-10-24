@@ -3,15 +3,15 @@ import Carbon
 import CoreGraphics
 import Foundation
 
-enum KeyModifiers {
+public enum KeyModifiers {
     static let shift: UInt8 = 1
     static let control: UInt8 = 2
     static let option: UInt8 = 4
     static let command: UInt8 = 8
     static let caps: UInt8 = 16
-    static let language: UInt16 = 0x3F
+    public static let language: UInt16 = 0x3F
 
-    static func eventFlags(_ mask: UInt8) -> CGEventFlags {
+    public static func eventFlags(_ mask: UInt8) -> CGEventFlags {
         var flags = CGEventFlags()
         if mask & shift != 0 { flags.insert(.maskShift) }
         if mask & control != 0 { flags.insert(.maskControl) }
@@ -53,7 +53,7 @@ private enum InputSources {
     }
 }
 
-enum DesktopControl {
+public enum DesktopControl {
     private static let source: CGEventSource? = {
         let source = CGEventSource(stateID: .hidSystemState)
         source?.localEventsSuppressionInterval = 0
@@ -120,14 +120,14 @@ enum DesktopControl {
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
-    static func key(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
+    public static func key(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
         guard isTrusted else { return }
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
         event.flags = flags
         event.post(tap: .cghidEventTap)
     }
 
-    static func selectNextLanguage() {
+    public static func selectNextLanguage() {
         // TISCreateInputSourceList asserts the main queue. The desktop host
         // reads input on a background thread, so a language switch from
         // Windows would trap there.
