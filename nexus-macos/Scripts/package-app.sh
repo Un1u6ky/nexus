@@ -43,13 +43,19 @@ swiftc -parse-as-library -module-name NexusCamera -O -swift-version 5 \
 cp features/remote-camera/camera-extension/Info.plist "$CAM/Info.plist"
 codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements "$APP/Contents/PlugIns/NexusCamera.appex"
 
-MIC="$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents"
-mkdir -p "$MIC/MacOS"
-clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
-    -o "$MIC/MacOS/NexusMicrophone" \
-    features/remote-audio/microphone-driver/NexusMicrophone.c
-cp features/remote-audio/microphone-driver/Info.plist "$MIC/Info.plist"
-codesign --force --sign "$SIGN" "$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
+MIC_SYSTEM="/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
+MIC_HOME="$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
+if [ -d "$MIC_SYSTEM" ] || [ -d "$MIC_HOME" ]; then
+    echo "Nexus Microphone driver is already installed; leaving it in place."
+else
+    MIC="$MIC_HOME/Contents"
+    mkdir -p "$MIC/MacOS"
+    clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
+        -o "$MIC/MacOS/NexusMicrophone" \
+        features/remote-audio/microphone-driver/NexusMicrophone.c
+    cp features/remote-audio/microphone-driver/Info.plist "$MIC/Info.plist"
+    codesign --force --sign "$SIGN" "$MIC_HOME"
+fi
 
 DAL="App/NexusCamera.plugin/Contents"
 mkdir -p "$DAL/MacOS"
