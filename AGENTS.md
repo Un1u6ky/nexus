@@ -54,7 +54,10 @@ nexus/
 │   │   ├── find-device/
 │   │   └── secure-approval/
 │   └── NexusDeviceTests/
-├── nexus-linux/         C++ / Qt 6 window stub. Core is not linked
+├── nexus-linux/         C++ / Qt 6. Links the Rust core for file transfer
+│   ├── nexus-app/       Window, session, Nexus FFI
+│   ├── features/        One folder per feature. File transfer works; the other screens are placeholders
+│   └── app/Nexus        Built binary. Gitignored
 ├── nexus-android/       Kotlin app. Android Studio project. Links the Rust core for files, clipboard, camera, and microphone
 │   ├── nexus-app/       Window and session
 │   ├── core/            JNI
@@ -67,7 +70,7 @@ On Mac, `nexus-macos/nexus-app/Sources/NexusCore` is the window models for the d
 
 ## What belongs where
 
-Rust owns identity, trust, pairing, the NXS1 session, LAN discovery for files, TLS, and file bytes. Mac, Windows, iPhone, and Android call it through the C ABI in `include/nexus.h`.
+Rust owns identity, trust, pairing, the NXS1 session, LAN discovery for files, TLS, and file bytes. Mac, Windows, iPhone, Android, and Linux call it through the C ABI in `include/nexus.h`.
 
 Screen capture, windows, Metal, DXGI, VideoToolbox, and Media Foundation stay in Swift and C#. Do not move pixels, textures, or input events into Rust. A Rust type that owns the frame bytes would copy them across the FFI.
 
@@ -86,7 +89,7 @@ The Windows host sends the shared screen as hardware HEVC. Capture writes one NV
 
 Phone media is a second NXS1 TLS connection. It uses the same handshake and trust as files and does not replace the file channel. The Mac opens it. The iPhone and the Android phone send H.264 camera bytes and 48 kHz mono PCM. Rust splits those bytes into frames. Decode, the level meter, and the Nexus Microphone driver stay in Swift. Remote audio stays in the Mac menu: the Mac shows a level meter, writes the Nexus Microphone input, and does not play the microphone through the speakers. The input is listed only while the Nexus process is alive. The camera and the microphone share that one session. Starting or stopping one side leaves the other running. Capture runs only while the phone app is on screen, and the screen stays awake while either capture is live. The Mac menu hides Remote camera. The camera extension is not registered: a system camera for other apps needs a paid Apple Developer Program membership. The camera code stays in the tree.
 
-Out of scope unless a request says otherwise: more than the main display for remote desktop, Linux clients that call the core, AWDL, STUN, TURN, and a cloud account.
+Out of scope unless a request says otherwise: more than the main display for remote desktop, AWDL, STUN, TURN, and a cloud account.
 
 ## Working on the code
 
@@ -94,7 +97,7 @@ Change only what the request needs. Leave the Mac and Windows windows in place. 
 
 Match the surrounding file. UI strings are English. Do not add a second file protocol.
 
-A feature that is added to `nexus-core/docs/features.md` gets its own folder, the same way the features already there do. On Mac that is `nexus-macos/features/<name>`. On Windows it is `nexus-windows/src/Nexus.<Name>`. On iPhone it is `nexus-ios/features/<name>`. On Android it is `nexus-android/features/<name>`. The window project only calls into that folder. The same change adds a test for the feature: `features/<name>/Tests` on Mac, `nexus-windows/tests/Nexus.<Name>.Tests` on Windows, `NexusDeviceTests` on iPhone, and `features/<name>/src/test` on Android.
+A feature that is added to `nexus-core/docs/features.md` gets its own folder, the same way the features already there do. On Mac that is `nexus-macos/features/<name>`. On Windows it is `nexus-windows/src/Nexus.<Name>`. On iPhone it is `nexus-ios/features/<name>`. On Android it is `nexus-android/features/<name>`. On Linux that is `nexus-linux/features/<name>`. The window project only calls into that folder. The same change adds a test for the feature: `features/<name>/Tests` on Mac and Linux, `nexus-windows/tests/Nexus.<Name>.Tests` on Windows, `NexusDeviceTests` on iPhone, and `features/<name>/src/test` on Android.
 
 `cargo test` does not build the static library. From the repository root:
 
@@ -107,7 +110,7 @@ The Mac app links `target/release/libnexus_ffi.a`. Package it from `nexus-macos`
 
 This Mac checkout has no .NET SDK and no Windows toolchain. Change Windows sources here, then say that `nexus-windows/Nexus.sln` has to be rebuilt on Windows. Do not claim the Windows app was run here.
 
-iOS builds only in Xcode (`nexus-ios/Nexus.xcodeproj`) and links `libnexus_ffi.a`. Android builds in Android Studio (`nexus-android`) and links `libnexus_ffi.so`. The Linux stub builds with CMake and does not link Rust.
+iOS builds only in Xcode (`nexus-ios/Nexus.xcodeproj`) and links `libnexus_ffi.a`. Android builds in Android Studio (`nexus-android`) and links `libnexus_ffi.so`. The Linux app builds with CMake and links `target/release/libnexus_ffi.a`. The binary is `nexus-linux/app/Nexus`. File transfer works. The other screens are placeholders. Do not claim the Linux window was run unless it was built on Linux.
 
 Remote-desktop input on a Mac host needs Accessibility permission. Screen capture needs Screen Recording. A build that posts clicks or keys must keep prompting for Accessibility instead of silently dropping the events.
 

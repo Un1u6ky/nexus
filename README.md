@@ -10,25 +10,25 @@ nexus/
 ├── nexus-windows   # C#/WinUI
 ├── nexus-ios       # SwiftUI
 ├── nexus-android   # Kotlin
-└── nexus-linux     # C++/Qt placeholder
+└── nexus-linux     # C++/Qt, file transfer
 ```
 
 ## Русский
 
 Один проект для передачи файлов между своими устройствами, экрана между компьютерами и микрофона с камерой с iPhone и телефона на Android на Mac и Windows. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
 
-`nexus-macos`, `nexus-windows`, `nexus-ios` и `nexus-android` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Файл идёт по Wi-Fi, Ethernet или mesh-сети вроде Tailscale. На Linux пока только экран-заглушка, без ядра.
+`nexus-macos`, `nexus-windows`, `nexus-ios`, `nexus-android` и `nexus-linux` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Файл идёт по Wi-Fi, Ethernet или mesh-сети вроде Tailscale. На Linux работает передача файлов. Остальные экраны есть, но ещё не подключены.
 
 
-| Каталог         | Что внутри                                                                                                        |
-| --------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `nexus-core`    | Протокол `NXS1`, identity, mDNS, TCP+TLS, файлы, буфер, камера и микрофон, C-заголовок `include/nexus.h`          |
-| `nexus-cli`     | Команда `nexus` без окна                                                                                          |
-| `nexus-macos`   | Существующее окно SwiftUI                                                                                         |
-| `nexus-windows` | Существующее окно WinUI 3                                                                                         |
-| `nexus-ios`     | Существующее окно SwiftUI. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md)                    |
-| `nexus-linux`   | Окно-заглушка на C++ и Qt. К ядру не подключено                                                                   |
-| `nexus-android` | Окно на Kotlin. Ядро подключено. Как поставить на телефон: [nexus-android/README.md](nexus-android/README.md) |
+| Каталог         | Что внутри                                                                                                 |
+| --------------- | ---------------------------------------------------------------------------------------------------------- |
+| `nexus-core`    | Протокол `NXS1`, identity, mDNS, TCP+TLS, файлы, буфер, камера и микрофон, C-заголовок `include/nexus.h`   |
+| `nexus-cli`     | Команда `nexus` без окна                                                                                   |
+| `nexus-macos`   | Существующее окно SwiftUI                                                                                  |
+| `nexus-windows` | Существующее окно WinUI 3                                                                                  |
+| `nexus-ios`     | Существующее окно SwiftUI. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md)             |
+| `nexus-linux`   | Окно на C++ и Qt. Ядро подключено: передача файлов. Сборка: [nexus-linux/README.md](nexus-linux/README.md) |
+| `nexus-android` | Существующее окно на Kotlin. Как поставить на Android: [nexus-android/README.md](nexus-android/README.md)  |
 
 
 Подробности ядра: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
@@ -115,16 +115,15 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 ### Linux
 
-Окно-заглушка на C++ и Qt 6. Оно не вызывает ядро. Сборка: [nexus-linux/README.md](nexus-linux/README.md).
+Окно на C++ и Qt 6. Ядро подключено: передача файлов. Нужны Rust, CMake и Qt 6 Widgets. Сборка: [nexus-linux/README.md](nexus-linux/README.md).
 
 ```bash
+cargo build -p nexus-ffi --release
 cd nexus-linux
 cmake -S . -B build
 cmake --build build
-./build/Nexus
+./app/Nexus
 ```
-
-
 
 ### Android
 
@@ -143,18 +142,18 @@ gradle :nexus-app:assembleDebug
 
 One project for sending files between your own devices, a screen between computers, and an iPhone or Android phone microphone and camera to a Mac or Windows. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
 
-`nexus-macos`, `nexus-windows`, `nexus-ios`, and `nexus-android` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. A file travels over Wi-Fi, Ethernet, or a mesh network such as Tailscale. Linux is a screen stub and does not call the core yet.
+`nexus-macos`, `nexus-windows`, `nexus-ios`, `nexus-android`, and `nexus-linux` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. A file travels over Wi-Fi, Ethernet, or a mesh network such as Tailscale. On Linux, file transfer works. The other screens are present and are not connected yet.
 
 
-| Directory       | What it holds                                                                                                |
-| --------------- | ------------------------------------------------------------------------------------------------------------ |
-| `nexus-core`    | The `NXS1` protocol, identity, mDNS, TCP+TLS, files, clipboard, camera and microphone, and `include/nexus.h` |
-| `nexus-cli`     | The `nexus` command, with no window                                                                          |
-| `nexus-macos`   | The existing SwiftUI window                                                                                  |
-| `nexus-windows` | The existing WinUI 3 window                                                                                  |
-| `nexus-ios`     | The existing SwiftUI window. Install notes: [nexus-ios/README.md](nexus-ios/README.md)                       |
-| `nexus-linux`   | A C++ and Qt placeholder window. It does not call the core                                                   |
-| `nexus-android` | The Kotlin window. The core is linked. Install notes: [nexus-android/README.md](nexus-android/README.md)    |
+| Directory       | What it holds                                                                                                    |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `nexus-core`    | The `NXS1` protocol, identity, mDNS, TCP+TLS, files, clipboard, camera and microphone, and `include/nexus.h`     |
+| `nexus-cli`     | The `nexus` command, with no window                                                                              |
+| `nexus-macos`   | The existing SwiftUI window                                                                                      |
+| `nexus-windows` | The existing WinUI 3 window                                                                                      |
+| `nexus-ios`     | The existing SwiftUI window. Install notes: [nexus-ios/README.md](nexus-ios/README.md)                           |
+| `nexus-linux`   | A C++ and Qt window. The core is linked for file transfer. Build: [nexus-linux/README.md](nexus-linux/README.md) |
+| `nexus-android` | The existing Kotlin window. Install notes: [nexus-android/README.md](nexus-android/README.md)                    |
 
 
 Core notes: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
@@ -241,16 +240,15 @@ The app is in `nexus-ios` and opens in Xcode. Run installs it on a phone; a sepa
 
 ### Linux
 
-A C++ and Qt 6 placeholder window. It does not call the core. Build notes: [nexus-linux/README.md](nexus-linux/README.md).
+A C++ and Qt 6 window. The core is linked for file transfer. Rust, CMake, and Qt 6 Widgets are required. Build notes: [nexus-linux/README.md](nexus-linux/README.md).
 
 ```bash
+cargo build -p nexus-ffi --release
 cd nexus-linux
 cmake -S . -B build
 cmake --build build
-./build/Nexus
+./app/Nexus
 ```
-
-
 
 ### Android
 
@@ -264,3 +262,4 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 gradle :nexus-app:assembleDebug
 ```
+
