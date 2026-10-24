@@ -21,3 +21,4 @@ captures/
 .idea/
 core/src/main/jniLibs/
 app/
+.kotlin/

@@ -128,7 +128,16 @@ cmake --build build
 
 ### Android
 
-Приложение лежит в `nexus-android` и открывается в Android Studio. Ядро подключено: передача файлов, буфер обмена, камера, микрофон, поиск устройства, карточка Device и подтверждение сопряжения. Готовый APK — `nexus-android/app/Nexus.apk`. Шаги: [nexus-android/README.md](nexus-android/README.md).
+Приложение лежит в `nexus-android` и открывается в Android Studio. Ядро подключено: передача файлов, буфер обмена, камера, микрофон, поиск устройства, карточка Device и подтверждение сопряжения. Готовый APK — `nexus-android/app/Nexus.apk`.
+
+Собрать его на Windows можно без кнопки Run. Нужны JDK 17 или новее, Android SDK Platform 37, NDK, Rust и Gradle 9.3.1. В `nexus-android/local.properties` одна строка `sdk.dir` с путём к SDK. Подробности: [nexus-android/README.md](nexus-android/README.md).
+
+```powershell
+cd nexus-android
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+gradle :nexus-app:assembleDebug
+```
 
 ## English
 
@@ -245,4 +254,13 @@ cmake --build build
 
 ### Android
 
-The app is in `nexus-android` and opens in Android Studio. The core is linked for file transfer, clipboard sync, the camera, the microphone, Find device, the Device card, and pairing confirmation. The built APK is `nexus-android/app/Nexus.apk`. Steps: [nexus-android/README.md](nexus-android/README.md).
+The app is in `nexus-android` and opens in Android Studio. The core is linked for file transfer, clipboard sync, the camera, the microphone, Find device, the Device card, and pairing confirmation. The built APK is `nexus-android/app/Nexus.apk`.
+
+On Windows you can build it without pressing Run. JDK 17 or newer, Android SDK Platform 37, the NDK, Rust, and Gradle 9.3.1 are required. `nexus-android/local.properties` is one `sdk.dir` line with the SDK path. Details: [nexus-android/README.md](nexus-android/README.md).
+
+```powershell
+cd nexus-android
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+gradle :nexus-app:assembleDebug
+```
