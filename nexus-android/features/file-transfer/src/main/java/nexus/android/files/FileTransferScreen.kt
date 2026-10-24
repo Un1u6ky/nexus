@@ -40,7 +40,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -200,16 +204,7 @@ private fun NearbyList(
                 .clickable { onSelect(device.id) },
         ) {
             Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    platformIcon(device.platform),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                        .padding(10.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                DeviceGlyph(device.platform)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(device.name, style = MaterialTheme.typography.titleMedium)
                     if (device.host.isNotEmpty()) {
@@ -267,13 +262,176 @@ fun platformLabel(platform: String): String = when (platform.lowercase()) {
     else -> if (platform.isBlank()) "Nexus" else platform.replaceFirstChar { it.titlecase() }
 }
 
+@Composable
+private fun DeviceGlyph(platform: String) {
+    val modifier = Modifier
+        .size(44.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+        .padding(10.dp)
+    val tint = MaterialTheme.colorScheme.primary
+    Icon(platformIcon(platform), contentDescription = null, modifier = modifier, tint = tint)
+}
+
 fun platformIcon(platform: String): ImageVector = when (platform.lowercase()) {
     "ios" -> Icons.Filled.PhoneIphone
     "macos" -> Icons.Filled.Laptop
     "windows" -> Icons.Filled.DesktopWindows
     "android" -> Icons.Filled.Smartphone
+    "linux" -> LinuxComputer
     else -> Icons.Filled.Devices
 }
+
+private val LinuxComputer: ImageVector = ImageVector.Builder(
+    name = "LinuxComputer",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+        moveTo(19.62f, 1.93f)
+        lineTo(20.46f, 1.93f)
+        lineTo(21.23f, 2.21f)
+        lineTo(21.89f, 2.85f)
+        lineTo(22.28f, 3.77f)
+        lineTo(22.28f, 16.79f)
+        lineTo(22.02f, 17.49f)
+        lineTo(21.54f, 18.11f)
+        lineTo(21.12f, 18.41f)
+        lineTo(20.62f, 18.60f)
+        lineTo(14.73f, 18.63f)
+        lineTo(14.73f, 20.10f)
+        lineTo(15.00f, 20.13f)
+        lineTo(15.31f, 20.35f)
+        lineTo(15.58f, 20.93f)
+        lineTo(15.45f, 21.64f)
+        lineTo(15.21f, 21.91f)
+        lineTo(14.86f, 22.07f)
+        lineTo(8.98f, 22.04f)
+        lineTo(8.53f, 21.64f)
+        lineTo(8.40f, 20.93f)
+        lineTo(8.69f, 20.32f)
+        lineTo(9.24f, 20.10f)
+        lineTo(9.24f, 18.63f)
+        lineTo(3.51f, 18.63f)
+        lineTo(2.69f, 18.32f)
+        lineTo(2.09f, 17.71f)
+        lineTo(1.74f, 17.00f)
+        lineTo(1.64f, 16.42f)
+        lineTo(1.64f, 4.14f)
+        lineTo(1.72f, 3.68f)
+        lineTo(2.06f, 2.88f)
+        lineTo(2.43f, 2.46f)
+        lineTo(2.90f, 2.12f)
+        lineTo(3.51f, 1.93f)
+        lineTo(19.59f, 1.93f)
+        close()
+        moveTo(14.36f, 7.67f)
+        lineTo(14.63f, 8.65f)
+        lineTo(14.68f, 10.77f)
+        lineTo(14.89f, 12.64f)
+        lineTo(15.10f, 13.44f)
+        lineTo(15.52f, 14.18f)
+        lineTo(13.76f, 14.18f)
+        lineTo(13.25f, 12.74f)
+        lineTo(13.52f, 12.18f)
+        lineTo(13.60f, 11.69f)
+        lineTo(13.41f, 11.14f)
+        lineTo(13.10f, 10.86f)
+        lineTo(13.23f, 10.28f)
+        lineTo(13.20f, 9.70f)
+        lineTo(13.04f, 9.27f)
+        lineTo(12.51f, 8.84f)
+        lineTo(12.09f, 8.84f)
+        lineTo(11.78f, 8.99f)
+        lineTo(11.46f, 9.48f)
+        lineTo(11.38f, 10.04f)
+        lineTo(10.64f, 10.04f)
+        lineTo(10.46f, 9.30f)
+        lineTo(9.98f, 8.93f)
+        lineTo(9.61f, 8.96f)
+        lineTo(9.29f, 9.24f)
+        lineTo(9.14f, 9.97f)
+        lineTo(9.24f, 10.50f)
+        lineTo(9.50f, 11.02f)
+        lineTo(9.19f, 11.48f)
+        lineTo(9.14f, 12.06f)
+        lineTo(9.50f, 12.80f)
+        lineTo(9.50f, 13.57f)
+        lineTo(9.29f, 14.18f)
+        lineTo(8.45f, 14.18f)
+        lineTo(8.77f, 13.78f)
+        lineTo(8.92f, 13.14f)
+        lineTo(8.92f, 12.09f)
+        lineTo(8.69f, 9.85f)
+        lineTo(8.77f, 8.56f)
+        lineTo(9.16f, 7.27f)
+        lineTo(9.72f, 6.51f)
+        lineTo(10.30f, 6.11f)
+        lineTo(10.98f, 5.89f)
+        lineTo(11.88f, 5.86f)
+        lineTo(12.59f, 5.98f)
+        lineTo(13.15f, 6.20f)
+        lineTo(13.70f, 6.60f)
+        lineTo(14.13f, 7.12f)
+        lineTo(14.36f, 7.64f)
+        close()
+        moveTo(10.67f, 12.71f)
+        lineTo(10.98f, 12.80f)
+        lineTo(11.41f, 12.74f)
+        lineTo(11.91f, 12.46f)
+        lineTo(12.65f, 11.79f)
+        lineTo(11.85f, 12.21f)
+        lineTo(11.17f, 12.43f)
+        lineTo(10.64f, 12.37f)
+        lineTo(9.90f, 12.00f)
+        lineTo(10.22f, 12.40f)
+        lineTo(10.67f, 12.68f)
+        close()
+        moveTo(3.33f, 13.01f)
+        lineTo(3.33f, 16.30f)
+        lineTo(3.64f, 16.66f)
+        lineTo(20.33f, 16.66f)
+        lineTo(20.65f, 16.30f)
+        lineTo(20.65f, 4.27f)
+        lineTo(20.33f, 3.90f)
+        lineTo(3.56f, 3.93f)
+        lineTo(3.33f, 4.27f)
+        lineTo(3.33f, 12.98f)
+        close()
+        moveTo(11.78f, 10.31f)
+        lineTo(11.85f, 9.94f)
+        lineTo(12.09f, 9.76f)
+        lineTo(12.38f, 9.82f)
+        lineTo(12.57f, 10.10f)
+        lineTo(12.54f, 10.71f)
+        lineTo(12.28f, 11.05f)
+        lineTo(12.78f, 11.23f)
+        lineTo(13.04f, 11.66f)
+        lineTo(12.96f, 11.97f)
+        lineTo(12.62f, 12.34f)
+        lineTo(11.56f, 13.14f)
+        lineTo(10.96f, 13.29f)
+        lineTo(10.43f, 12.98f)
+        lineTo(9.77f, 12.25f)
+        lineTo(9.66f, 12.00f)
+        lineTo(9.72f, 11.54f)
+        lineTo(10.19f, 11.08f)
+        lineTo(9.74f, 10.47f)
+        lineTo(9.74f, 10.10f)
+        lineTo(9.93f, 9.79f)
+        lineTo(10.17f, 9.76f)
+        lineTo(10.40f, 9.91f)
+        lineTo(10.51f, 10.77f)
+        lineTo(10.88f, 10.59f)
+        lineTo(11.25f, 10.59f)
+        lineTo(11.85f, 10.83f)
+        lineTo(11.78f, 10.34f)
+        close()
+    }
+}.build()
+
 
 fun formatBytes(value: Long): String {
     if (value < 1024) return "$value B"

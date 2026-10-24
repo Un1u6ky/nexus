@@ -35,12 +35,13 @@ public enum DevicePlatform: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    public var symbol: String {
+    public var symbol: String? {
         switch self {
-        case .macos, .linux: return "laptopcomputer"
+        case .macos: return "laptopcomputer"
         case .windows: return "pc"
         case .ios: return "iphone"
         case .android: return "smartphone"
+        case .linux: return nil
         }
     }
 }
