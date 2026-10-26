@@ -115,12 +115,15 @@ impl IdentityStore {
     pub fn load_or_create(data_dir: &Path, device_name: &str) -> Result<Identity, NexusError> {
         fs::create_dir_all(data_dir).map_err(|e| NexusError::Io(e.to_string()))?;
         let path = data_dir.join("identity.json");
-        if path.exists() {
-            return Self::load(&path);
+        match path.try_exists() {
+            Ok(true) => Self::load(&path),
+            Ok(false) => {
+                let identity = Self::generate(device_name)?;
+                Self::save(&path, &identity)?;
+                Ok(identity)
+            }
+            Err(error) => Err(NexusError::Io(error.to_string())),
         }
-        let identity = Self::generate(device_name)?;
-        Self::save(&path, &identity)?;
-        Ok(identity)
     }
 
     fn generate(device_name: &str) -> Result<Identity, NexusError> {
@@ -242,6 +245,19 @@ fn b64_decode(text: &str) -> Result<Vec<u8>, NexusError> {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), NexusError> {
+    let tmp = path.with_extension("json.tmp");
+    if let Err(error) = write_new(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if let Err(error) = replace_file(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), NexusError> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -250,7 +266,39 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), NexusError> {
         options.mode(0o600);
     }
     let mut file = options.open(path).map_err(|e| NexusError::Io(e.to_string()))?;
-    file.write_all(bytes).map_err(|e| NexusError::Io(e.to_string()))
+    file.write_all(bytes).map_err(|e| NexusError::Io(e.to_string()))?;
+    file.sync_all().map_err(|e| NexusError::Io(e.to_string()))
+}
+
+fn replace_file(from: &Path, to: &Path) -> Result<(), NexusError> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let from_wide: Vec<u16> = from.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let to_wide: Vec<u16> = to.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let ok = unsafe { MoveFileExW(from_wide.as_ptr(), to_wide.as_ptr(), 0x1 | 0x8) };
+        if ok == 0 {
+            return Err(NexusError::Io(format!("identity could not be saved ({})", last_error())));
+        }
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(from, to).map_err(|e| NexusError::Io(e.to_string()))
+    }
+}
+
+#[cfg(windows)]
+fn last_error() -> u32 {
+    unsafe { GetLastErrorRaw() }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    #[link_name = "GetLastError"]
+    fn GetLastErrorRaw() -> u32;
 }
 
 #[cfg(test)]
@@ -316,5 +364,31 @@ mod tests {
         let back = right.agree(&left.public_key).unwrap();
         assert_eq!(forward, back);
         assert_ne!(forward, [0; 32]);
+    }
+
+    #[test]
+    fn saving_again_keeps_the_same_device_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("nexus-id-{}", Uuid::new_v4()));
+        let first = IdentityStore::load_or_create(&dir, "Desk").unwrap();
+        IdentityStore::update_device_name(&dir, "Desk 2").unwrap();
+        let second = IdentityStore::load_or_create(&dir, "Other").unwrap();
+        assert_eq!(first.device_id, second.device_id);
+        assert_eq!(first.public_key, second.public_key);
+        assert_eq!(second.device_name, "Desk 2");
+        assert!(!dir.join("identity.json.tmp").exists());
+        assert!(dir.join("identity.json").is_file());
+        secret::discard(&first.device_id.to_string());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_identity_is_not_replaced() {
+        let dir = std::env::temp_dir().join(format!("nexus-id-{}", Uuid::new_v4()));
+        fs::create_dir_all(dir.join("identity.json")).unwrap();
+        let error = IdentityStore::load_or_create(&dir, "Desk");
+        assert!(error.is_err());
+        assert!(dir.join("identity.json").is_dir());
+        assert!(!dir.join("identity.json.tmp").exists());
+        let _ = fs::remove_dir_all(dir);
     }
 }

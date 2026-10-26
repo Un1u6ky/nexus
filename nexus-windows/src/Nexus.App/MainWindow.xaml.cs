@@ -723,6 +723,15 @@ public sealed partial class MainWindow : Window
 
     private async Task<IncomingDecision> ShowIncomingAsync(IncomingOffer offer)
     {
+        mode = "files";
+        settingsOpen = false;
+        Show("nearby");
+        if (!AppWindow.IsVisible)
+        {
+            AppWindow.Show();
+        }
+
+        BringForward();
         var lines = string.Join("\n", offer.Files.Select(file => $"{file.Filename}\n{ByteFormat.Format(file.Size)}"));
         var dialog = new ContentDialog
         {
@@ -739,6 +748,23 @@ public sealed partial class MainWindow : Window
             Accepted = result == ContentDialogResult.Primary,
             Directory = model.SaveDirectory,
         };
+    }
+
+    void BringForward()
+    {
+        var hwnd = WindowNative.GetWindowHandle(this);
+        var foreground = GetForegroundWindow();
+        var foregroundThread = GetWindowThreadProcessId(foreground, out _);
+        var targetThread = GetWindowThreadProcessId(hwnd, out _);
+        var attached = foregroundThread != 0 && targetThread != 0 && foregroundThread != targetThread && AttachThreadInput(foregroundThread, targetThread, true);
+        ShowWindow(hwnd, 5);
+        SetForegroundWindow(hwnd);
+        if (attached)
+        {
+            AttachThreadInput(foregroundThread, targetThread, false);
+        }
+
+        Activate();
     }
 
     private static string Subtitle(NearbyDevice device)
@@ -2167,6 +2193,21 @@ public sealed partial class MainWindow : Window
 
     [DllImport("ole32.dll")]
     static extern void ReleaseStgMedium(ref STGMEDIUM medium);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern bool AttachThreadInput(uint from, uint to, bool attach);
 
     [DllImport("user32.dll")]
     static extern bool OpenClipboard(IntPtr owner);
