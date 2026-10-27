@@ -328,6 +328,65 @@ public class PacketTests
     }
 
     [Fact]
+    public void ALaterKeyframeDropsFramesThatCameBeforeIt()
+    {
+        var ready = new List<AssembledFrame>
+        {
+            Picture(1, keyframe: false),
+            Picture(2, keyframe: true),
+            Picture(3, keyframe: false),
+        };
+        DesktopViewer.DropSupersededFrames(ready);
+        Assert.Equal(new uint[] { 2, 3 }, ready.Select(frame => frame.Id));
+    }
+
+    [Fact]
+    public void DeltaFramesStayUntilAKeyframeArrives()
+    {
+        var ready = new List<AssembledFrame> { Picture(1, keyframe: false), Picture(2, keyframe: false) };
+        DesktopViewer.DropSupersededFrames(ready);
+        Assert.Equal(2, ready.Count);
+    }
+
+    [Fact]
+    public void AStillPictureDropsTheVideoBeforeIt()
+    {
+        var ready = new List<AssembledFrame>
+        {
+            Picture(1, keyframe: false),
+            Picture(2, keyframe: false, picture: true),
+        };
+        DesktopViewer.DropSupersededFrames(ready);
+        Assert.Equal(2u, Assert.Single(ready).Id);
+    }
+
+    static AssembledFrame Picture(uint id, bool keyframe, bool picture = false) => new()
+    {
+        Id = id,
+        IsKeyframe = keyframe,
+        IsPicture = picture,
+        Width = 8,
+        Height = 8,
+        Timestamp = id,
+        Payload = new byte[] { 1 },
+    };
+
+    [Fact]
+    public void SixtyFramesInOneSecondAreSixtyFps()
+    {
+        var meter = new FrameRateMeter();
+        Assert.Null(meter.Advance(0));
+        for (var step = 1; step < 59; step++)
+        {
+            Assert.Null(meter.Advance(0));
+        }
+
+        Assert.Equal(60, meter.Advance(1000));
+        Assert.Null(meter.Advance(1500));
+        Assert.Equal(2, meter.Advance(2000));
+    }
+
+    [Fact]
     public void TheSessionAddressOpensTheDesktop()
     {
         Assert.Equal("100.64.1.8", DesktopTarget.Choose("100.64.1.8", "", true, true));
@@ -336,5 +395,33 @@ public class PacketTests
         Assert.Null(DesktopTarget.Choose("100.64.1.8", "192.168.1.20", false, true));
         Assert.Null(DesktopTarget.Choose("100.64.1.8", "", true, false));
         Assert.Equal(47623, DesktopTarget.Port);
+    }
+
+    [Fact]
+    public void AComputerAppearsOnlyWhileItShares()
+    {
+        var paired = new DesktopComputer { Id = Guid.NewGuid(), Name = "Office", Host = "192.168.1.10", Online = true };
+        Assert.Empty(DesktopTarget.Visible(Array.Empty<DesktopPeer>(), new[] { paired }));
+
+        var discovered = new DesktopPeer { Id = paired.Id, Name = "mdns", Host = "100.64.1.8", Port = 47623 };
+        var listed = DesktopTarget.Visible(new[] { discovered }, new[] { paired });
+        var shown = Assert.Single(listed);
+        Assert.Equal("Office", shown.Name);
+        Assert.Equal("192.168.1.10", shown.Host);
+
+        var phone = new DesktopComputer { Id = Guid.NewGuid(), Name = "Phone", Host = "192.168.1.11", Online = true, Phone = true };
+        var phonePeer = new DesktopPeer { Id = phone.Id, Name = "Phone", Host = "192.168.1.11", Port = 47623 };
+        Assert.Empty(DesktopTarget.Visible(new[] { phonePeer }, new[] { phone }));
+    }
+
+    [Fact]
+    public void TheChosenMonitorIsTheOneThatIsShared()
+    {
+        var main = new DesktopDisplay(0, 0, 1920, 1080, true, "Display 1 · main");
+        var side = new DesktopDisplay(1920, 0, 2560, 1440, false, "Display 2");
+        DesktopDisplay[] displays = [main, side];
+        Assert.Equal(side, DesktopDisplay.Choose(displays, 1));
+        Assert.Equal(main, DesktopDisplay.Choose(displays, 9));
+        Assert.Equal(main, DesktopDisplay.Choose(displays, -1));
     }
 }

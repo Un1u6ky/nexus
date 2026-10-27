@@ -95,6 +95,20 @@ public struct RemoteDesktopView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            if !desktop.displays.isEmpty {
+                Text("Monitor")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Monitor", selection: Binding(
+                    get: { desktop.displayID },
+                    set: { desktop.setDisplay($0) }
+                )) {
+                    ForEach(desktop.displays) { display in
+                        Text(display.name).tag(display.id)
+                    }
+                }
+                .labelsHidden()
+            }
             if desktop.sharing {
                 Button("Stop sharing") { desktop.stopSharing() }
             } else {
@@ -109,6 +123,7 @@ public struct RemoteDesktopView: View {
             }
         }
         .padding(12)
+        .onAppear { desktop.refreshDisplays() }
     }
 
     private var detail: some View {
@@ -135,10 +150,19 @@ public struct RemoteDesktopView: View {
     }
 }
 
+private struct DesktopPlayback: View {
+    @ObservedObject var controller: DesktopController
+
+    var body: some View {
+        DesktopScreen(controller: controller)
+    }
+}
+
 public final class DesktopWindow: NSObject, NSWindowDelegate {
     public static let shared = DesktopWindow()
     public static var showMain: () -> Void = {}
     private var window: NSWindow?
+    private var baseTitle = "Remote desktop"
     private weak var controller: DesktopController?
 
     public static var screenWindowID: UInt32? {
@@ -150,14 +174,20 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         shared.open(controller, title: title)
     }
 
+    public static func showFrameRate(_ fps: Int) {
+        guard let window = shared.window else { return }
+        window.title = "\(shared.baseTitle) · \(fps) fps"
+    }
+
     private func open(_ controller: DesktopController, title: String) {
         self.controller = controller
+        baseTitle = title
         if let existing = window {
             existing.delegate = nil
             window = nil
             existing.close()
         }
-        let host = NSHostingView(rootView: DesktopScreen(controller: controller))
+        let host = NSHostingView(rootView: DesktopPlayback(controller: controller))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],

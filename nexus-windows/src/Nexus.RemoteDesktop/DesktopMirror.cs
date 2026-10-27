@@ -29,16 +29,23 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
     bool haveFrame;
     bool running;
     readonly DesktopCursor cursor = new();
+    FrameRateMeter frameRate;
 
     public IntPtr Window { get; private set; }
+    public event Action<int>? FrameRate;
 
     public void Start() => Open();
 
     public void Stop() => Dispose();
 
-    public void Open()
+    public void Open(DesktopDisplay? display = null)
     {
-        if (!TryPrimary(out var monitor))
+        DesktopCapture.Rect monitor;
+        if (display is { Width: > 0, Height: > 0 } chosen)
+        {
+            monitor = new DesktopCapture.Rect { Left = chosen.X, Top = chosen.Y, Right = chosen.X + chosen.Width, Bottom = chosen.Y + chosen.Height };
+        }
+        else if (!TryPrimary(out monitor))
         {
             throw new DesktopException("This PC has no main display to share.");
         }
@@ -212,10 +219,20 @@ public sealed class ScreenMirror : IScreenCapturer, IFrameRenderer
 
             Com.Flush(context);
             Com.Present(swapChain);
+            NotePresented();
         }
         finally
         {
             Com.Release(target);
+        }
+    }
+
+    void NotePresented()
+    {
+        var fps = frameRate.Advance(Environment.TickCount64);
+        if (fps is int rate)
+        {
+            FrameRate?.Invoke(rate);
         }
     }
 

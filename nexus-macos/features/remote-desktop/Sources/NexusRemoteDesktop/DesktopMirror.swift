@@ -4,7 +4,7 @@ import Foundation
 import ScreenCaptureKit
 
 protocol ScreenCapturing: AnyObject {
-    func start(excluding windowID: UInt32?) async throws
+    func start(excluding windowID: UInt32?, displayID: UInt32) async throws
     func stop()
 }
 
@@ -13,15 +13,18 @@ final class DesktopMirror: NSObject, ScreenCapturing, SCStreamOutput, SCStreamDe
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "nexus-screen")
 
-    func start(excluding windowID: UInt32?) async throws {
+    func start(excluding windowID: UInt32?, displayID: UInt32) async throws {
         stop()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let mainID = CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
+        let requested = displayID == 0 ? CGMainDisplayID() : displayID
+        guard let display = content.displays.first(where: { $0.displayID == requested })
+            ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+            ?? content.displays.first else {
             throw DesktopError.noDisplay
         }
-        var width = Int(CGDisplayPixelsWide(mainID)) & ~1
-        var height = Int(CGDisplayPixelsHigh(mainID)) & ~1
+        let shown = display.displayID
+        var width = Int(CGDisplayPixelsWide(shown)) & ~1
+        var height = Int(CGDisplayPixelsHigh(shown)) & ~1
         width = max(width, 2)
         height = max(height, 2)
         let configuration = SCStreamConfiguration()

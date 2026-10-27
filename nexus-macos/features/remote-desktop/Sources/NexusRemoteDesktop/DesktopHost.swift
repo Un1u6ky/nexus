@@ -26,11 +26,15 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var receiveThread: Thread?
     private var captureWidth = 0
     private var captureHeight = 0
+    var displayID: UInt32 = 0
     private var latestImage: CVPixelBuffer?
     private var pendingEncode = false
     private var frameClock: Int64 = 0
-    private var sendingPicture = false
+    private var inFlight = 0
+    private var seenFrame: UInt64 = 0
+    private var queuedFrame: UInt64 = 0
     private var lastPicture: TimeInterval = 0
+    private var paceArmed = false
     private var lastMouse: UInt32 = 0
     private var appliedInput: Set<UInt32> = []
     private var knownPeers: [DesktopPeer] = []
@@ -40,8 +44,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var keyFlags = CGEventFlags()
     private var framesPerSecond: Int32 = 60
     private var capturePaused = false
-    private var frameWaiting = false
     private let encodeQueue = DispatchQueue(label: "nexus-desktop-encode")
+    private let sendQueue = DispatchQueue(label: "nexus-desktop-send")
 
     init(socket: DesktopSocket) {
         self.socket = socket
@@ -102,6 +106,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         pending = nil
         pendingID = nil
         prompted = nil
+        paceArmed = false
         lock.unlock()
         if let ending {
             socket.send(DesktopPacket(kind: .reject, session: session), to: ending)
@@ -118,6 +123,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         transfer = nil
         pixelPool = nil
         usleep(50_000)
+        sendQueue.sync {}
         socket.close()
     }
 
@@ -181,7 +187,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 pendingEncode = true
             }
             latestImage = image
-            if sendingPicture { frameWaiting = true }
+            seenFrame &+= 1
             lock.unlock()
             scheduleEncode(becauseNewFrame: true)
         } else {
@@ -192,25 +198,46 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private func encodeLatest(becauseNewFrame: Bool) {
         lock.lock()
         let pending = pendingEncode
-        guard becauseNewFrame || pending else {
+        let newer = seenFrame != queuedFrame
+        guard becauseNewFrame || pending || newer else {
             lock.unlock()
             return
         }
         let image = latestImage
+        let generation = seenFrame
         let hasViewer = destination != nil
         let now = Date().timeIntervalSince1970
         let rate = max(framesPerSecond, 1)
-        let due = pending || now - lastPicture >= 1.0 / Double(rate)
+        let interval = 1.0 / Double(rate)
+        let elapsed = lastPicture == 0 ? interval : now - lastPicture
+        // A new capture is not due by itself. Cursor motion can arrive faster than the
+        // selected rate, and those frames are cheap enough to encode all of them.
+        let due = pending || elapsed + 0.0005 >= interval
         let session = compression
+        let room = inFlight < 2
         var force = false
-        let ready = image != nil && hasViewer && session != nil && !sendingPicture && due
+        let ready = image != nil && hasViewer && session != nil && room && due && (newer || pending)
         if ready {
-            sendingPicture = true
+            inFlight += 1
             pendingEncode = false
+            queuedFrame = generation
             lastPicture = now
+            paceArmed = false
             force = forceKeyframe
             forceKeyframe = false
             frameClock += 1
+        } else if image != nil && hasViewer && session != nil && room && !due && (newer || pending) && !paceArmed {
+            paceArmed = true
+            let wait = max(0, interval - elapsed)
+            lock.unlock()
+            encodeQueue.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.paceArmed = false
+                self.lock.unlock()
+                self.encodeLatest(becauseNewFrame: false)
+            }
+            return
         }
         let clock = frameClock - 1
         lock.unlock()
@@ -235,8 +262,14 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         ) { [weak self] status, _, sample in
             guard let self else { return }
             if status == noErr, let sample {
-                self.send(sample)
-                self.finishEncode(success: true, restoreKeyframe: false)
+                if let carried = self.carry(sample) {
+                    self.finishEncode(success: true, restoreKeyframe: false)
+                    self.sendQueue.async { [weak self] in
+                        self?.deliver(carried)
+                    }
+                } else {
+                    self.finishEncode(success: true, restoreKeyframe: false)
+                }
             } else {
                 self.finishEncode(success: false, restoreKeyframe: force)
             }
@@ -254,17 +287,14 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func finishEncode(success: Bool, restoreKeyframe: Bool) {
         lock.lock()
-        sendingPicture = false
+        if inFlight > 0 { inFlight -= 1 }
         var followUp = false
         if success {
-            if frameWaiting {
-                frameWaiting = false
-                pendingEncode = true
-                followUp = true
-            }
+            followUp = seenFrame != queuedFrame || pendingEncode
         } else {
             pendingEncode = true
             if restoreKeyframe { forceKeyframe = true }
+            followUp = true
         }
         lock.unlock()
         if followUp {
@@ -315,14 +345,17 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func startCapture() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let mainID = CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
+        let requested = displayID == 0 ? CGMainDisplayID() : displayID
+        guard let display = content.displays.first(where: { $0.displayID == requested })
+            ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+            ?? content.displays.first else {
             throw DesktopError.noDisplay
         }
-        let modes = (CGDisplayCopyAllDisplayModes(mainID, nil) as? [CGDisplayMode]) ?? []
+        displayID = display.displayID
+        let modes = (CGDisplayCopyAllDisplayModes(displayID, nil) as? [CGDisplayMode]) ?? []
         let native = modes.max { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }
-        let pixelWidth = CGFloat(native?.pixelWidth ?? CGDisplayPixelsWide(mainID))
-        let pixelHeight = CGFloat(native?.pixelHeight ?? CGDisplayPixelsHigh(mainID))
+        let pixelWidth = CGFloat(native?.pixelWidth ?? CGDisplayPixelsWide(displayID))
+        let pixelHeight = CGFloat(native?.pixelHeight ?? CGDisplayPixelsHigh(displayID))
         let scale = min(1, 3840 / max(pixelWidth, 1), 2160 / max(pixelHeight, 1))
         var width = Int((pixelWidth * scale).rounded()) & ~1
         var height = Int((pixelHeight * scale).rounded()) & ~1
@@ -443,19 +476,30 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
     }
 
-    private func send(_ sample: CMSampleBuffer) {
-        guard let block = CMSampleBufferGetDataBuffer(sample) else { return }
+    private struct OutboundFrame {
+        var sample: Data
+        var sets: [Data]
+        var lengthSize: Int
+        var keyframe: Bool
+    }
+
+    private func carry(_ sample: CMSampleBuffer) -> OutboundFrame? {
+        guard let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
         let total = CMBlockBufferGetDataLength(block)
-        guard total > 0 else { return }
+        guard total > 0 else { return nil }
         var bytes = Data(count: total)
         let copied = bytes.withUnsafeMutableBytes { raw -> OSStatus in
             guard let base = raw.baseAddress else { return -1 }
             return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: total, destination: base)
         }
-        guard copied == kCMBlockBufferNoErr else { return }
-        let keyframe = sample.isSync
-        let sets = keyframe ? parameterSets(sample) : []
-        let payload = annexBitstream(sets: sets, sample: bytes, lengthSize: nalLength(sample))
+        guard copied == kCMBlockBufferNoErr else { return nil }
+        let sync = sample.isSync
+        let sets = sync ? parameterSets(sample) : []
+        return OutboundFrame(sample: bytes, sets: sets, lengthSize: nalLength(sample), keyframe: sync && !sets.isEmpty)
+    }
+
+    private func deliver(_ frame: OutboundFrame) {
+        let payload = annexBitstream(sets: frame.sets, sample: frame.sample, lengthSize: frame.lengthSize)
         guard !payload.isEmpty else { return }
         lock.lock()
         let address = destination
@@ -466,9 +510,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let height = UInt16(clamping: captureHeight)
         let key = sessionKey
         lock.unlock()
-        let marked = keyframe && !sets.isEmpty
         guard let address, let key, key.count == 32 else { return }
-        let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: marked, payload: payload)
+        let packets = DesktopPacket.protectedVideoPackets(session: session, frameID: id, timestamp: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970 * 1000)), width: width, height: height, keyframe: frame.keyframe, payload: payload)
         for packet in packets {
             socket.send(DesktopGuard.protect(packet, key: key), to: address)
         }
@@ -650,7 +693,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func pointer(of packet: DesktopPacket) -> CGPoint {
-        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let bounds = CGDisplayBounds(displayID == 0 ? CGMainDisplayID() : displayID)
         return DesktopPointer.displayPosition(frameX: packet.width, frameY: packet.height, frameWidth: captureWidth, frameHeight: captureHeight, display: bounds)
     }
 

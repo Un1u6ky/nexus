@@ -38,6 +38,7 @@ final class FrameStore: @unchecked Sendable {
 final class DesktopViewer {
     let frames = FrameStore()
     var onPicture: (() -> Void)?
+    var onFps: ((Int) -> Void)?
     var onStatus: ((String) -> Void)?
     var onStopped: (() -> Void)?
     var localID: UUID?
@@ -47,6 +48,8 @@ final class DesktopViewer {
     private var agree: ((UUID, Data) -> Data?)?
     private var accepted = false
     private var socket: DesktopSocket?
+    private let decodeQueue = DispatchQueue(label: "nexus-desktop-decode")
+    private let decodeSlots = DispatchSemaphore(value: 2)
     private var host: sockaddr_in?
     private var running = false
     private var assembler = FrameAssembler()
@@ -62,6 +65,7 @@ final class DesktopViewer {
     private var keyframeRequestedAt: ContinuousClock.Instant?
     private var needsKeyframe = false
     private var irapFrames: Set<UInt32> = []
+    private var rate = FrameRateMeter()
     private let lock = NSLock()
 
     func setIdentity(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {
@@ -110,6 +114,7 @@ final class DesktopViewer {
         keyframeRequestedAt = nil
         needsKeyframe = false
         irapFrames.removeAll()
+        rate = FrameRateMeter()
         lock.unlock()
         accepted = false
         format = nil
@@ -215,7 +220,11 @@ final class DesktopViewer {
                         requestKeyframe()
                     }
                 }
-                decode(frame)
+                decodeQueue.async { [weak self] in
+                    guard let self else { return }
+                    self.decodeSlots.wait()
+                    self.decode(frame)
+                }
             }
         default:
             break
@@ -287,6 +296,7 @@ final class DesktopViewer {
 
     private func decode(_ frame: AssembledFrame) {
         func fail() {
+            decodeSlots.signal()
             requestKeyframe()
         }
         guard let unpacked = HevcAccessUnit.accessUnit(frame.payload) else {
@@ -331,9 +341,14 @@ final class DesktopViewer {
             irapFrames.insert(frame.id)
             lock.unlock()
         }
+        let pass = DecodePass(id: frame.id) { [weak self] in
+            self?.decodeSlots.signal()
+        }
+        let retained = Unmanaged.passRetained(pass)
         var flags = VTDecodeInfoFlags()
-        let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: [], frameRefcon: UnsafeMutableRawPointer(bitPattern: UInt(frame.id) &+ 1), infoFlagsOut: &flags)
+        let status = VTDecompressionSessionDecodeFrame(decompression, sampleBuffer: buffer, flags: ._EnableAsynchronousDecompression, frameRefcon: retained.toOpaque(), infoFlagsOut: &flags)
         if status != noErr {
+            retained.release()
             fail()
         }
     }
@@ -372,16 +387,19 @@ final class DesktopViewer {
             kCVPixelBufferMetalCompatibilityKey: true,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ]
+        let specification = [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: kCFBooleanTrue] as CFDictionary
         var callback = VTDecompressionOutputCallbackRecord(
             decompressionOutputCallback: { refcon, source, status, _, image, _, _ in
-                guard let refcon else { return }
+                guard let refcon, let source else { return }
                 let context = Unmanaged<DecodeContext>.fromOpaque(refcon).takeUnretainedValue()
-                context.viewer?.finishDecode(source: source, status: status, image: image, session: context.token)
+                let pass = Unmanaged<DecodePass>.fromOpaque(source).takeRetainedValue()
+                pass.complete()
+                context.viewer?.finishDecode(id: pass.id, status: status, image: image, session: context.token)
             },
             decompressionOutputRefCon: retained.toOpaque()
         )
         var session: VTDecompressionSession?
-        let createdSession = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: created, decoderSpecification: nil, imageBufferAttributes: attributes as CFDictionary, outputCallback: &callback, decompressionSessionOut: &session)
+        let createdSession = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: created, decoderSpecification: specification, imageBufferAttributes: attributes as CFDictionary, outputCallback: &callback, decompressionSessionOut: &session)
         guard createdSession == noErr, let session else {
             releaseDecoder()
             return false
@@ -391,11 +409,10 @@ final class DesktopViewer {
         return true
     }
 
-    private func finishDecode(source: UnsafeMutableRawPointer?, status: OSStatus, image: CVImageBuffer?, session: UInt64) {
-        let id = source.map { UInt32(truncatingIfNeeded: UInt(bitPattern: $0) &- 1) }
+    private func finishDecode(id: UInt32, status: OSStatus, image: CVImageBuffer?, session: UInt64) {
         lock.lock()
         let current = running && generation == session
-        let recovered = current && (id.map { irapFrames.remove($0) != nil } ?? false)
+        let recovered = current && irapFrames.remove(id) != nil
         lock.unlock()
         guard current else { return }
         guard status == noErr, let image else {
@@ -452,7 +469,12 @@ final class DesktopViewer {
             return
         }
         lastVideo = .now
+        let fps = rate.advance(Int64(Date().timeIntervalSince1970 * 1000))
         lock.unlock()
+        guard let fps else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.onFps?(fps)
+        }
     }
 
     private func releaseDecoder() {
@@ -461,6 +483,28 @@ final class DesktopViewer {
         decoder = nil
         lock.unlock()
         held?.release()
+    }
+}
+
+private final class DecodePass {
+    let id: UInt32
+    private let finish: () -> Void
+    private let lock = NSLock()
+    private var done = false
+
+    init(id: UInt32, finish: @escaping () -> Void) {
+        self.id = id
+        self.finish = finish
+    }
+
+    func complete() {
+        lock.lock()
+        let first = !done
+        done = true
+        lock.unlock()
+        if first {
+            finish()
+        }
     }
 }
 

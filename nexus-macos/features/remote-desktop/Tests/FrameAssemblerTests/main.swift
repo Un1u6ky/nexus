@@ -116,4 +116,30 @@ check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "192.168.1.20", 
 check(DesktopTarget.choose(sessionHost: "100.64.1.8", mdnsHost: "", online: true, computer: false) == nil, "a phone is not a desktop target")
 check(DesktopTarget.port == 47623, "the desktop listens on the fixed port")
 
+let office = UUID()
+let paired = DesktopComputer(id: office, name: "Office", host: "192.168.1.10", online: true, phone: false)
+check(DesktopTarget.visible(discovered: [], computers: [paired]).isEmpty, "a paired computer stays hidden until it shares")
+let discovered = DesktopPeer(id: office, name: "mdns", host: "100.64.1.8", port: 47623)
+let listed = DesktopTarget.visible(discovered: [discovered], computers: [paired])
+check(listed.count == 1 && listed[0].name == "Office" && listed[0].host == "192.168.1.10", "a sharing computer keeps its paired name and local address")
+let phoneID = UUID()
+let phone = DesktopComputer(id: phoneID, name: "Phone", host: "192.168.1.11", online: true, phone: true)
+let phonePeer = DesktopPeer(id: phoneID, name: "Phone", host: "192.168.1.11", port: 47623)
+check(DesktopTarget.visible(discovered: [phonePeer], computers: [phone]).isEmpty, "a phone is not listed even when it advertises")
+
+let mainDisplay = DesktopDisplay(id: 1, name: "Display 1 · main", width: 1920, height: 1080, primary: true)
+let sideDisplay = DesktopDisplay(id: 2, name: "Display 2", width: 2560, height: 1440, primary: false)
+check(DesktopDisplays.choose([mainDisplay, sideDisplay], id: 2)?.id == 2, "the selected monitor is the one that is shared")
+check(DesktopDisplays.choose([mainDisplay, sideDisplay], id: 9)?.id == 1, "an unknown monitor falls back to the main display")
+check(DesktopDisplays.choose([], id: 1) == nil, "no monitor is chosen when none are attached")
+
+var meter = FrameRateMeter()
+check(meter.advance(0) == nil, "the first frame opens the window")
+for _ in 1..<59 {
+    check(meter.advance(0) == nil, "frames inside the second stay quiet")
+}
+check(meter.advance(1000) == 60, "60 frames in 1000 ms are 60 fps")
+check(meter.advance(1500) == nil, "a frame inside the next second stays quiet")
+check(meter.advance(2000) == 2, "the next second counts only its own frames")
+
 print("remote desktop packet tests passed")

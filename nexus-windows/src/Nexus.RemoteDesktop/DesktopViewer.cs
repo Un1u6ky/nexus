@@ -21,6 +21,7 @@ public sealed class DesktopViewer : IDisposable
     long lastVideo;
     long keyframeRequestedAt;
     bool keyframeWaiting;
+    FrameRateMeter frameRate;
     Guid? localId;
     Guid? peerId;
     byte[]? localPublic;
@@ -29,6 +30,7 @@ public sealed class DesktopViewer : IDisposable
 
     public event Action<string>? Status;
     public event Action? Picture;
+    public event Action<int>? FrameRate;
     public bool Interrupted => interrupted;
     public bool Accepted => accepted;
     public bool Running => running;
@@ -111,6 +113,7 @@ public sealed class DesktopViewer : IDisposable
             RequestKeyframe();
         }
 
+        DropSupersededFrames(ready);
         for (var index = 0; index < ready.Count; index++)
         {
             releaseInput?.Invoke();
@@ -130,6 +133,7 @@ public sealed class DesktopViewer : IDisposable
             {
                 if (last && picture.ShowJpeg(frame.Payload))
                 {
+                    NotePresented();
                     Picture?.Invoke();
                 }
 
@@ -153,8 +157,9 @@ public sealed class DesktopViewer : IDisposable
                 keyframeWaiting = false;
             }
 
-            if (last)
+            if (last && picture.Presented)
             {
+                NotePresented();
                 Picture?.Invoke();
             }
         }
@@ -323,7 +328,33 @@ public sealed class DesktopViewer : IDisposable
         }
     }
 
+    internal static void DropSupersededFrames(List<AssembledFrame> ready)
+    {
+        var start = 0;
+        for (var index = 0; index < ready.Count; index++)
+        {
+            if (ready[index].IsKeyframe || ready[index].IsPicture)
+            {
+                start = index;
+            }
+        }
+
+        if (start > 0)
+        {
+            ready.RemoveRange(0, start);
+        }
+    }
+
     public void RemoteStopped() => Interrupt();
+
+    void NotePresented()
+    {
+        var fps = frameRate.Advance(Environment.TickCount64);
+        if (fps is int rate)
+        {
+            FrameRate?.Invoke(rate);
+        }
+    }
 
     void Interrupt()
     {

@@ -87,4 +87,61 @@ public static class DesktopTarget
 
         return second is >= 64 and <= 127;
     }
+
+    public static List<DesktopPeer> Visible(IReadOnlyList<DesktopPeer> discovered, IReadOnlyList<DesktopComputer> computers)
+    {
+        var listed = new List<DesktopPeer>();
+        foreach (var peer in discovered)
+        {
+            var computer = computers.FirstOrDefault(item => item.Id == peer.Id);
+            if (computer is { Phone: true })
+            {
+                continue;
+            }
+
+            var name = computer is null || string.IsNullOrWhiteSpace(computer.Name) ? peer.Name : computer.Name;
+            var host = peer.Host;
+            if (computer is { Online: true })
+            {
+                host = Choose(computer.Host, peer.Host, true, true) ?? peer.Host;
+            }
+
+            listed.Add(new DesktopPeer
+            {
+                Id = peer.Id,
+                Name = name,
+                Host = host,
+                Port = peer.Port == 0 ? Port : peer.Port,
+            });
+        }
+
+        listed.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        return listed;
+    }
+}
+
+public readonly record struct DesktopDisplay(int X, int Y, int Width, int Height, bool Primary, string Name)
+{
+    public static DesktopDisplay Choose(IReadOnlyList<DesktopDisplay> displays, int index)
+    {
+        if (displays.Count == 0)
+        {
+            return new DesktopDisplay(0, 0, 0, 0, true, "Display 1");
+        }
+
+        if ((uint)index < (uint)displays.Count)
+        {
+            return displays[index];
+        }
+
+        foreach (var display in displays)
+        {
+            if (display.Primary)
+            {
+                return display;
+            }
+        }
+
+        return displays[0];
+    }
 }

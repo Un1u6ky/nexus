@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Nexus.RemoteDesktop;
@@ -94,6 +95,7 @@ public static class DesktopWindow
             SetForegroundWindow(hwnd);
             SetFocus(hwnd);
             ApplyTitle(hwnd, title);
+            viewer.FrameRate += fps => ShowFrameRate(hwnd, title, fps);
             viewer.AskKeyframe();
             var closing = false;
             while (viewer.Running)
@@ -217,6 +219,7 @@ public static class DesktopWindow
 
         ShowWindow(hwnd, 5);
         ApplyTitle(hwnd, title);
+        session.FrameRate += fps => ShowFrameRate(hwnd, title, fps);
         ready.Set();
         while (true)
         {
@@ -313,6 +316,12 @@ public static class DesktopWindow
         {
             Marshal.FreeHGlobal(windowName);
         }
+    }
+
+    static void ShowFrameRate(IntPtr hwnd, string title, int fps)
+    {
+        var label = string.IsNullOrWhiteSpace(title) ? "Remote Desktop" : title;
+        ApplyTitle(hwnd, label + " · " + fps.ToString(CultureInfo.InvariantCulture) + " fps");
     }
 
     static IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)

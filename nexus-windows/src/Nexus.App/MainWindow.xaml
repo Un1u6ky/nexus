@@ -111,6 +111,8 @@
                     <ComboBoxItem Content="60 fps" />
                     <ComboBoxItem Content="120 fps" />
                 </ComboBox>
+                <TextBlock Text="Monitor" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="MonitorBox" HorizontalAlignment="Stretch" SelectionChanged="MonitorChanged" />
                 <Button x:Name="ShareButton" Content="Share screen" Click="ShareScreen" />
                 <Button x:Name="StopShareButton" Content="Stop sharing" Click="StopSharing" Visibility="Collapsed" />
                 <Button Content="Show this screen" Click="ShowThisScreen" />

@@ -47,6 +47,8 @@ public sealed partial class MainWindow : Window
     private readonly SessionModel model;
     private readonly PhoneMedia phone;
     private readonly DesktopController desktop = new();
+    bool fillingMonitors;
+    bool monitorsFilled;
     private readonly ClipboardBoard clipboard = new();
     private readonly PointerEngine pointer = new();
     private readonly ObservableCollection<PointerPeer> pointerPeers = new();
@@ -319,6 +321,15 @@ public sealed partial class MainWindow : Window
         ClipboardList.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         PointerList.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
         DesktopLocal.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
+        if (desktopMode && !monitorsFilled)
+        {
+            monitorsFilled = true;
+            FillMonitors();
+        }
+        else if (!desktopMode)
+        {
+            monitorsFilled = false;
+        }
         DesktopDetail.Visibility = !settingsOpen && desktopMode ? Visibility.Visible : Visibility.Collapsed;
         ClipboardDetail.Visibility = !settingsOpen && clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         PointerDetail.Visibility = !settingsOpen && pointerMode ? Visibility.Visible : Visibility.Collapsed;
@@ -1929,6 +1940,30 @@ public sealed partial class MainWindow : Window
         }
 
         desktop.SetFrameRate(FrameRateBox.SelectedIndex == 1 ? 120 : 60);
+    }
+
+    private void FillMonitors()
+    {
+        desktop.RefreshMonitors();
+        fillingMonitors = true;
+        MonitorBox.Items.Clear();
+        foreach (var display in desktop.Monitors)
+        {
+            MonitorBox.Items.Add(display.Name);
+        }
+
+        MonitorBox.SelectedIndex = desktop.Monitors.Count == 0 ? -1 : desktop.MonitorIndex;
+        fillingMonitors = false;
+    }
+
+    private void MonitorChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (fillingMonitors || MonitorBox.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        desktop.SetMonitor(MonitorBox.SelectedIndex);
     }
 
     private void ShareScreen(object sender, RoutedEventArgs e)

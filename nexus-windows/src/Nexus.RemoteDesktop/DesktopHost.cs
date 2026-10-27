@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 
@@ -18,9 +19,11 @@ public sealed class DesktopHost : IDisposable
     uint frameId;
     uint lastMouse;
     bool running;
+    readonly BlockingCollection<OutgoingFrame> outgoing = new();
     Thread? receiveThread;
     Thread? captureThread;
     Thread? encodeThread;
+    Thread? sendThread;
     List<DesktopPeer> peers = new();
     byte[]? localPublic;
     byte[]? sessionKey;
@@ -28,18 +31,20 @@ public sealed class DesktopHost : IDisposable
 
     public event Action<string>? Hello;
 
-    public ushort Start(int framesPerSecond = 60)
+    public ushort Start(int framesPerSecond = 60, DesktopDisplay? display = null)
     {
-        capture = new DesktopCapture(framesPerSecond);
+        capture = new DesktopCapture(framesPerSecond, display);
         var port = socket.Bind(DesktopTarget.Port);
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
         running = true;
         receiveThread = new Thread(ReceiveLoop) { IsBackground = true, Name = "nexus-desktop-host" };
         captureThread = new Thread(CaptureLoop) { IsBackground = true, Name = "nexus-desktop-capture" };
         encodeThread = new Thread(EncodeLoop) { IsBackground = true, Name = "nexus-desktop-encode" };
+        sendThread = new Thread(SendLoop) { IsBackground = true, Name = "nexus-desktop-send" };
         receiveThread.Start();
         captureThread.Start();
         encodeThread.Start();
+        sendThread.Start();
         return port;
     }
 
@@ -136,8 +141,10 @@ public sealed class DesktopHost : IDisposable
 
         var captureDone = captureThread?.Join(TimeSpan.FromSeconds(5)) ?? true;
         var encodeDone = encodeThread?.Join(TimeSpan.FromSeconds(5)) ?? true;
+        outgoing.CompleteAdding();
+        var sendDone = sendThread?.Join(TimeSpan.FromSeconds(2)) ?? true;
         var receiveDone = receiveThread?.Join(TimeSpan.FromSeconds(2)) ?? true;
-        if (receiveDone)
+        if (receiveDone && sendDone)
         {
             try
             {
@@ -223,13 +230,26 @@ public sealed class DesktopHost : IDisposable
 
             try
             {
-                var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var packets = encoded.Picture
-                    ? DesktopPacket.VideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload, encoded.Picture)
-                    : DesktopPacket.ProtectedVideoPackets(bufferSession, id, timestamp, encoded.Width, encoded.Height, encoded.Keyframe, encoded.Payload);
-                for (var index = 0; index < packets.Length && running; index++)
+                outgoing.Add(new OutgoingFrame(encoded, address, bufferSession, id, (uint)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), key));
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+    }
+
+    void SendLoop()
+    {
+        foreach (var item in outgoing.GetConsumingEnumerable())
+        {
+            try
+            {
+                var packets = item.Frame.Picture
+                    ? DesktopPacket.VideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload, item.Frame.Picture)
+                    : DesktopPacket.ProtectedVideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload);
+                for (var index = 0; index < packets.Length; index++)
                 {
-                    socket.Send(DesktopGuard.Protect(packets[index], key), address);
+                    socket.Send(DesktopGuard.Protect(packets[index], item.Key), item.Address);
                 }
             }
             catch (Exception)
@@ -502,4 +522,24 @@ public sealed class DesktopHost : IDisposable
                 break;
         }
     }
+}
+
+sealed class OutgoingFrame
+{
+    public OutgoingFrame(EncodedFrame frame, IPEndPoint address, uint session, uint id, uint timestamp, byte[] key)
+    {
+        Frame = frame;
+        Address = address;
+        Session = session;
+        Id = id;
+        Timestamp = timestamp;
+        Key = key;
+    }
+
+    public EncodedFrame Frame { get; }
+    public IPEndPoint Address { get; }
+    public uint Session { get; }
+    public uint Id { get; }
+    public uint Timestamp { get; }
+    public byte[] Key { get; }
 }

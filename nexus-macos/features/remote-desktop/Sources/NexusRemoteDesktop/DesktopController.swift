@@ -10,6 +10,9 @@ public final class DesktopController: ObservableObject {
     @Published public var viewing = false
     @Published public var selectedPeer: UUID?
     @Published public private(set) var framesPerSecond = 60
+    @Published public private(set) var displayedFps: Int?
+    @Published public private(set) var displays: [DesktopDisplay] = []
+    @Published public private(set) var displayID: UInt32 = 0
 
     private let browser = DesktopBrowser()
     private let advertiser = DesktopAdvertiser()
@@ -22,8 +25,10 @@ public final class DesktopController: ObservableObject {
     private var agree: ((UUID, Data) -> Data?)?
     private let mirror = DesktopMirror()
     private let mirrorFrames = FrameStore()
+    private let previewRate = FpsCounter()
     private var mirroring = false
     private var selfID: UUID?
+    private var shareName = ""
     private var viewingPeer: UUID?
     public var onHostStopped: (() -> Void)?
     public var onViewerDismissed: (() -> Void)?
@@ -40,6 +45,10 @@ public final class DesktopController: ObservableObject {
         }
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()
+        }
+        viewer.onFps = { [weak self] fps in
+            guard let self, self.viewing else { return }
+            self.showFps(fps)
         }
         viewer.onStatus = { [weak self] text in
             self?.status = text
@@ -71,21 +80,7 @@ public final class DesktopController: ObservableObject {
     }
 
     private func publishPeers() {
-        var merged = discovered
-        for computer in computers where computer.phone {
-            merged.removeAll { $0.id == computer.id }
-        }
-        for computer in computers where !computer.phone {
-            let mdns = discovered.first { $0.id == computer.id }
-            guard let host = DesktopTarget.choose(sessionHost: computer.host, mdnsHost: mdns?.host ?? "", online: computer.online, computer: true) else { continue }
-            let peer = DesktopPeer(id: computer.id, name: computer.name.isEmpty ? (mdns?.name ?? computer.name) : computer.name, host: host, port: DesktopTarget.port)
-            if let index = merged.firstIndex(where: { $0.id == computer.id }) {
-                merged[index] = peer
-            } else {
-                merged.append(peer)
-            }
-        }
-        merged.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let merged = DesktopTarget.visible(discovered: discovered, computers: computers)
         peers = merged
         host?.setPeers(merged)
         guard let id = viewingPeer, viewing else { return }
@@ -107,6 +102,24 @@ public final class DesktopController: ObservableObject {
         self.selfID = selfID
         browser.selfID = selfID
         browser.start()
+        refreshDisplays()
+    }
+
+    public func refreshDisplays() {
+        displays = DesktopDisplays.current()
+        if displays.contains(where: { $0.id == displayID }) {
+            return
+        }
+        displayID = DesktopDisplays.choose(displays, id: displayID)?.id ?? CGMainDisplayID()
+    }
+
+    public func setDisplay(_ id: UInt32) {
+        guard id != displayID else { return }
+        displayID = id
+        guard sharing, let selfID else { return }
+        let name = shareName
+        stopSharing()
+        share(id: selfID, name: name)
     }
 
     public func share(id: UUID, name: String) {
@@ -114,7 +127,15 @@ public final class DesktopController: ObservableObject {
         sharing = true
         status = "Starting the screen…"
         selfID = id
+        shareName = name
         browser.selfID = id
+        if displays.isEmpty {
+            refreshDisplays()
+        }
+        let chosen = DesktopDisplays.choose(displays, id: displayID)
+        displayID = chosen?.id ?? CGMainDisplayID()
+        let label = chosen?.name ?? "the main screen"
+        let shown = displayID
         Task { [self] in
             let socket: DesktopSocket
             do {
@@ -127,6 +148,7 @@ public final class DesktopController: ObservableObject {
             let session = DesktopHost(socket: socket)
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
+            session.displayID = shown
             session.setPeers(peers)
             session.onHello = { [weak self] name in
                 guard let self, self.incoming == nil else { return }
@@ -138,10 +160,10 @@ public final class DesktopController: ObservableObject {
                 let port = try await session.start()
                 advertiser.publish(name: name, id: id, port: Int(port))
                 if DesktopControl.isTrusted {
-                    status = "Sharing the main screen."
+                    status = "Sharing \(label)."
                 } else {
                     DesktopControl.prompt()
-                    status = "Sharing the main screen. Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard."
+                    status = "Sharing \(label). Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard."
                 }
             } catch {
                 status = error.localizedDescription
@@ -185,6 +207,7 @@ public final class DesktopController: ObservableObject {
         mirror.stop()
         mirroring = false
         viewer.close()
+        displayedFps = nil
         viewingMissingSince = nil
         viewing = true
         viewingPeer = peer.id
@@ -204,15 +227,23 @@ public final class DesktopController: ObservableObject {
 
     public func preview(excluding windowID: UInt32?) {
         viewing = false
+        displayedFps = nil
         mirroring = true
         status = "Showing this screen."
         let frames = mirrorFrames
-        mirror.onFrame = { image in
+        let rate = previewRate
+        mirror.onFrame = { [weak self] image in
             frames.store(image, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            guard let fps = rate.tick(now) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.mirroring else { return }
+                self.showFps(fps)
+            }
         }
         Task { [self] in
             do {
-                try await mirror.start(excluding: windowID)
+                try await mirror.start(excluding: windowID, displayID: displayID)
             } catch {
                 status = error.localizedDescription
                 mirroring = false
@@ -227,6 +258,7 @@ public final class DesktopController: ObservableObject {
         mirror.stop()
         mirroring = false
         viewer.close()
+        displayedFps = nil
         viewing = false
         if wasMirroring, !sharing {
             status = "Screen sharing is off."
@@ -249,8 +281,15 @@ public final class DesktopController: ObservableObject {
         viewingPeer = nil
         viewingMissingSince = nil
         status = "The other computer stopped sharing."
+        displayedFps = nil
         viewer.close()
         onHostStopped?()
+    }
+
+    private func showFps(_ fps: Int) {
+        guard viewing || mirroring else { return }
+        displayedFps = fps
+        DesktopWindow.showFrameRate(fps)
     }
 
     public func latestFrame() -> (CVPixelBuffer, Int, Int)? {

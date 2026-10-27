@@ -15,6 +15,7 @@ public enum DesktopPacketKind : byte
     Scroll = 9,
     Parity = 10,
     Parity2 = 11,
+    Trace = 12,
 }
 
 public sealed class DesktopPacket

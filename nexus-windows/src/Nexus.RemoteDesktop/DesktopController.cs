@@ -20,6 +20,10 @@ public sealed class DesktopController : IDisposable
 
     public bool Sharing { get; private set; }
     public int FramesPerSecond { get; private set; } = 60;
+    public int MonitorIndex { get; private set; }
+    public IReadOnlyList<DesktopDisplay> Monitors { get; private set; } = Array.Empty<DesktopDisplay>();
+    Guid sharedId;
+    string sharedName = "";
     public string Status { get; private set; } = "Screen sharing is off.";
     public IReadOnlyList<DesktopPeer> Peers { get; private set; } = Array.Empty<DesktopPeer>();
     public event Action? Changed;
@@ -43,36 +47,7 @@ public sealed class DesktopController : IDisposable
 
     void PublishPeers()
     {
-        var merged = new List<DesktopPeer>(discovered);
-        foreach (var computer in computers)
-        {
-            if (computer.Phone)
-            {
-                merged.RemoveAll(peer => peer.Id == computer.Id);
-                continue;
-            }
-
-            var mdns = discovered.FirstOrDefault(peer => peer.Id == computer.Id);
-            var hostAddress = DesktopTarget.Choose(computer.Host, mdns?.Host ?? "", computer.Online, true);
-            if (hostAddress is null)
-            {
-                continue;
-            }
-
-            var name = string.IsNullOrWhiteSpace(computer.Name) ? mdns?.Name ?? computer.Name : computer.Name;
-            var peer = new DesktopPeer { Id = computer.Id, Name = name, Host = hostAddress, Port = DesktopTarget.Port };
-            var index = merged.FindIndex(item => item.Id == computer.Id);
-            if (index >= 0)
-            {
-                merged[index] = peer;
-            }
-            else
-            {
-                merged.Add(peer);
-            }
-        }
-
-        merged.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
+        var merged = DesktopTarget.Visible(discovered, computers);
         if (SamePeers(Peers, merged))
         {
             return;
@@ -152,17 +127,25 @@ public sealed class DesktopController : IDisposable
         Status = "Starting the screen…";
         Changed?.Invoke();
         selfId = id;
+        sharedId = id;
+        sharedName = name;
         browser.SelfId = id;
         ThreadPool.QueueUserWorkItem(_ =>
         {
             DesktopHost? session = null;
             try
             {
+                if (Monitors.Count == 0)
+                {
+                    Monitors = DesktopCapture.Monitors();
+                }
+
+                var display = DesktopDisplay.Choose(Monitors, MonitorIndex);
                 session = new DesktopHost();
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Peers);
                 session.Hello += peerName => Hello?.Invoke(peerName);
-                var port = session.Start(FramesPerSecond);
+                var port = session.Start(FramesPerSecond, display);
                 lock (gate)
                 {
                     host = session;
@@ -171,7 +154,7 @@ public sealed class DesktopController : IDisposable
                 session.SetFrameRate(FramesPerSecond);
 
                 advertiser.Publish(name, id, port);
-                Status = "Sharing the main screen.";
+                Status = "Sharing " + display.Name + ".";
             }
             catch (Exception exception)
             {
@@ -228,6 +211,53 @@ public sealed class DesktopController : IDisposable
         host?.SetFrameRate(FramesPerSecond);
     }
 
+    public void RefreshMonitors()
+    {
+        Monitors = DesktopCapture.Monitors();
+        if (Monitors.Count == 0)
+        {
+            return;
+        }
+
+        if ((uint)MonitorIndex >= (uint)Monitors.Count)
+        {
+            MonitorIndex = 0;
+            for (var index = 0; index < Monitors.Count; index++)
+            {
+                if (Monitors[index].Primary)
+                {
+                    MonitorIndex = index;
+                    break;
+                }
+            }
+        }
+    }
+
+    public void SetMonitor(int index)
+    {
+        if (Monitors.Count == 0)
+        {
+            RefreshMonitors();
+        }
+
+        if ((uint)index >= (uint)Monitors.Count || index == MonitorIndex)
+        {
+            return;
+        }
+
+        MonitorIndex = index;
+        Changed?.Invoke();
+        if (!Sharing || sharedId == Guid.Empty)
+        {
+            return;
+        }
+
+        var id = sharedId;
+        var name = sharedName;
+        StopSharing();
+        Share(id, name);
+    }
+
     public void Allow()
     {
         host?.Allow();
@@ -246,7 +276,12 @@ public sealed class DesktopController : IDisposable
         try
         {
             var session = new ScreenMirror();
-            session.Open();
+            if (Monitors.Count == 0)
+            {
+                Monitors = DesktopCapture.Monitors();
+            }
+
+            session.Open(DesktopDisplay.Choose(Monitors, MonitorIndex));
             DesktopWindow.ShowLocal(session, "This screen");
             Status = "Showing this screen.";
         }
