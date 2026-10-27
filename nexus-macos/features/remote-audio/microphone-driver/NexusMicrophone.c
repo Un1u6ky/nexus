@@ -18,7 +18,7 @@ enum {
 };
 
 static const UInt32 kRate = 48000;
-static const UInt32 kPeriod = 48000;
+static const UInt32 kPeriod = 512;
 static const UInt32 kCapacity = 48000;
 static const UInt32 kMagic = 0x4E584D49;
 static const char* kUID = "Nexus Microphone";
@@ -346,7 +346,8 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyDeviceCanBeDefaultDevice) {
-        UInt32 value = address->mScope != kAudioObjectPropertyScopeOutput;
+        // Never take the system input. Becoming the default input makes Discord drop a Bluetooth device list down to the computer name.
+        UInt32 value = 0;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyClockAlgorithm) {
@@ -426,7 +427,7 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&format, sizeof(format), size, data);
     }
     if (object == kStream && address->mSelector == kAudioStreamPropertyIsActive) {
-        UInt32 value = 1;
+        UInt32 value = gIOClients > 0;
         return writeBlock(&value, sizeof(value), size, data);
     }
     return kAudioHardwareUnknownPropertyError;
@@ -504,8 +505,7 @@ static Boolean NexusHasProperty(AudioServerPlugInDriverRef driver, AudioObjectID
 static OSStatus NexusIsPropertySettable(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t client, const AudioObjectPropertyAddress* address, Boolean* settable) {
     (void)driver; (void)client;
     if (!hasProperty(object, address)) return kAudioHardwareUnknownPropertyError;
-    *settable = (object == kDevice && address->mSelector == kAudioDevicePropertyNominalSampleRate)
-        || (object == kBox && (address->mSelector == kAudioObjectPropertyName || address->mSelector == kAudioObjectPropertyIdentify || address->mSelector == kAudioBoxPropertyAcquired));
+    *settable = object == kBox && (address->mSelector == kAudioObjectPropertyName || address->mSelector == kAudioObjectPropertyIdentify || address->mSelector == kAudioBoxPropertyAcquired);
     return kAudioHardwareNoError;
 }
 

@@ -424,6 +424,7 @@ final class AppModel: ObservableObject {
         audioWanted = true
         mediaHost = host
         mediaPort = port
+        SystemMicrophone.claim()
         reconcileMedia()
     }
 
@@ -434,6 +435,7 @@ final class AppModel: ObservableObject {
         audioConnection = "Not connected"
         microphoneState = "Off"
         microphoneLevel = 0
+        SystemMicrophone.release()
         reconcileMedia()
     }
 
@@ -474,6 +476,7 @@ final class AppModel: ObservableObject {
             if audioConnection == "Connecting" {
                 audioWanted = false
                 audioConnection = "Not connected"
+                SystemMicrophone.release()
             }
             statusMessage = (error as? NexusError)?.userMessage ?? "The iPhone media could not start."
         }
@@ -500,6 +503,7 @@ final class AppModel: ObservableObject {
                 audioConnection = "Not connected"
                 microphoneState = "Off"
                 microphoneLevel = 0
+                SystemMicrophone.release()
             }
             if cameraConnection != "Connecting", audioConnection != "Connecting" {
                 mediaAttempt += 1
@@ -515,6 +519,7 @@ final class AppModel: ObservableObject {
             mediaHost = nil
             cameraPlayback.reset()
             audioPlayback.reset()
+            SystemMicrophone.release()
             cameraConnection = "Not connected"
             audioConnection = "Not connected"
             cameraState = "Off"

@@ -75,7 +75,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         registerFinderExtension()
         MicrophoneDriverCleanup.install()
-        SystemMicrophone.claim()
+        SystemMicrophone.release()
         if Self.openedAtLogin() {
             MainActor.assumeIsolated {
                 MainWindow.quietLaunch = true
