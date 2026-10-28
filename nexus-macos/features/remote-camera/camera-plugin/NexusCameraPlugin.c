@@ -8,8 +8,8 @@
 #include <unistd.h>
 
 enum {
-    kWidth = 1280,
-    kHeight = 720,
+    kWidth = 1920,
+    kHeight = 1080,
     kMagic = 0x4E58434D,
     kHeader = 32
 };
@@ -142,7 +142,7 @@ static OSStatus readProperty(CMIOObjectID object, const CMIOObjectPropertyAddres
         return writeBytes(&gFormat, sizeof(gFormat), capacity, used, data);
     }
     if (object == gStream && address->mSelector == kCMIOStreamPropertyFrameRate) {
-        Float64 value = 30;
+        Float64 value = 60;
         return writeBytes(&value, sizeof(value), capacity, used, data);
     }
     if (object == gStream && address->mSelector == kCMIOStreamPropertyClock) {
@@ -180,7 +180,7 @@ static CMSampleBufferRef makeFrame(void) {
         }
     }
     CVPixelBufferUnlockBaseAddress(pixels, 0);
-    CMSampleTimingInfo timing = { CMTimeMake(1, 30), CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid };
+    CMSampleTimingInfo timing = { CMTimeMake(1, 60), CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid };
     CMSampleBufferRef sample = NULL;
     CMSampleBufferCreateForImageBuffer(NULL, pixels, true, NULL, NULL, gFormat, &timing, &sample);
     CFRelease(pixels);
@@ -204,7 +204,7 @@ static void* pump(void* unused) {
                 CFRelease(sample);
             }
         }
-        usleep(33333);
+        usleep(16667);
     }
     return NULL;
 }

@@ -81,7 +81,7 @@ public struct RemoteCameraView: View {
                 }
                 Text("Connection: \(connection)")
                 Text("Camera: \(camera)")
-                Text("System camera: Nexus Camera")
+                Text("OBS source: Nexus Camera, 1920×1080, 60 fps")
                     .foregroundStyle(.secondary)
                 Spacer()
             }
@@ -168,9 +168,11 @@ private final class CameraMTKView: MTKView, MTKViewDelegate {
     func draw(in view: MTKView) {
         guard let drawable = currentDrawable, let commandBuffer = commandQueue?.makeCommandBuffer() else { return }
         var kept: [AnyObject] = []
-        if let playback, let buffer = playback.latestFrame(), let pass = currentRenderPassDescriptor, let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
-            fit(buffer)
-            draw(buffer, encoder: encoder, kept: &kept)
+        if let pass = currentRenderPassDescriptor, let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
+            if let playback, let buffer = playback.latestFrame() {
+                fit(buffer)
+                draw(buffer, encoder: encoder, kept: &kept)
+            }
             encoder.endEncoding()
         }
         commandBuffer.addCompletedHandler { _ in

@@ -265,7 +265,7 @@ struct ContentView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 20)
                     .padding(.bottom, 12)
-                ForEach(AppArea.allCases.filter { $0 != .remoteCamera }) { area in
+                ForEach(AppArea.allCases) { area in
                     featureButton(title: area.rawValue, symbol: areaIcon(area), selected: model.plannedFeature == nil && model.area == area) {
                         model.selectArea(area)
                     }

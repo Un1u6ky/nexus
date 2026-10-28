@@ -4,8 +4,8 @@ import CoreVideo
 import Darwin
 import Foundation
 
-private let cameraWidth = 1280
-private let cameraHeight = 720
+private let cameraWidth = 1920
+private let cameraHeight = 1080
 private let cameraMagic: UInt32 = 0x4E58434D
 private let cameraHeader = 32
 private let cameraPath = "/tmp/nexus-camera"
@@ -57,6 +57,7 @@ private final class CameraStreamSource: NSObject, CMIOExtensionStreamSource {
     private let queue = DispatchQueue(label: "nexus.camera.extension")
     private var timer: DispatchSourceTimer?
     private var seen: UInt32 = 0
+    private var lastPixels = Data(count: cameraWidth * cameraHeight * 4)
     private let formatsValue: [CMIOExtensionStreamFormat]
 
     override init() {
@@ -91,7 +92,7 @@ private final class CameraStreamSource: NSObject, CMIOExtensionStreamSource {
 
     func startStream() throws {
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(33))
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(16_666_667))
         timer.setEventHandler { [weak self] in
             self?.sendFrame()
         }
@@ -105,9 +106,12 @@ private final class CameraStreamSource: NSObject, CMIOExtensionStreamSource {
     }
 
     private func sendFrame() {
-        guard let stream, let bytes = Self.readFrame(after: seen) else { return }
-        seen = bytes.sequence
-        guard let sample = Self.sample(bytes.pixels) else { return }
+        guard let stream else { return }
+        if let bytes = Self.readFrame(after: seen) {
+            seen = bytes.sequence
+            lastPixels = bytes.pixels
+        }
+        guard let sample = Self.sample(lastPixels) else { return }
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         let host = mach_absolute_time() * UInt64(timebase.numer) / UInt64(timebase.denom)
@@ -152,7 +156,7 @@ private final class CameraStreamSource: NSObject, CMIOExtensionStreamSource {
         var format: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &format) == noErr,
               let format else { return nil }
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 60), presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateForImageBuffer(
             allocator: kCFAllocatorDefault,

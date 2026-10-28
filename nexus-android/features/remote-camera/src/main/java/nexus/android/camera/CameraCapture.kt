@@ -209,7 +209,7 @@ class CameraCapture(
                 val payload = if (key && header.isNotEmpty() && !annex.startsWithNal(header)) header + annex else annex
                 if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                     header = toAnnexB(bytes)
-                } else {
+                } else if (running) {
                     send(if (key) 1 else 0, info.presentationTimeUs, payload)
                 }
             }

@@ -21,7 +21,7 @@ Nexus ищет компьютеры и телефон рядом и в лока�
 - Буфер обмена с доверенным компьютером, с iPhone и с телефоном на Android: текст и фото.
 - Удалённый стол и общий курсор с компьютером Windows. Телефоны в общий курсор не входят.
 - Remote audio с доверенного iPhone или телефона на Android: шкала уровня и системный вход Nexus Microphone. Вход виден, только пока Nexus запущен. Звук в колонки не выводится. Удаление приложения снимает этот драйвер.
-- Remote camera в меню нет. Код приёма кадров остаётся, расширение камеры не регистрируется: системная камера для других программ требует платный Apple Developer Program.
+- Remote camera с доверенного iPhone или телефона на Android. В OBS картинка идёт источником Nexus Camera, 1920×1080, 60 кадров в секунду. Системной камеры для остальных программ нет: для неё нужен платный Apple Developer Program. Как поставить плагин: [README.md](../README.md#macos).
 - Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`.
 - CLI для проверки с Windows без окна.
 
@@ -74,7 +74,7 @@ On one LAN the file goes directly: a home Wi‑Fi or the same router. Across dif
 - Clipboard sync with a trusted computer, an iPhone, and an Android phone: text and a photo.
 - Remote desktop and the shared pointer with a Windows computer. Phones are not in the pointer list.
 - Remote audio from a trusted iPhone or Android phone: a level meter and the Nexus Microphone input. The input is listed only while Nexus is running. The sound is not played through the speakers. Deleting the app removes that driver.
-- Remote camera is not in the menu. The receive path stays in the tree, and the camera extension is not registered: a system camera for other apps needs a paid Apple Developer Program membership.
+- Remote camera from a trusted iPhone or Android phone. OBS receives it as the Nexus Camera source, 1920×1080 at 60 fps. There is no system camera for other apps: that needs a paid Apple Developer Program membership. Plugin install: [README.md](../README.md#macos).
 - Size and SHA-256 checks, cancel, and rejection of names such as `../../file`.
 - A CLI for checking a Windows peer without the window.
 

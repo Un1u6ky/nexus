@@ -46,7 +46,11 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         seen.removeAll()
         guard let central, central.state == .poweredOn else { return }
         central.stopScan()
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        scan(central)
+    }
+
+    private func scan(_ central: CBCentralManager) {
+        central.scanForPeripherals(withServices: [Self.service], options: nil)
     }
 
     func start(id: UUID, name: String, listenPort: UInt16) {
@@ -64,7 +68,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central.state == .poweredOn else { return }
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        scan(central)
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {

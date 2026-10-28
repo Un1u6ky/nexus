@@ -32,7 +32,7 @@ swiftc -parse-as-library -module-name NexusFinderSync -O -swift-version 5 \
 cp features/file-transfer/finder-sync/Info.plist "$SYNC/Info.plist"
 codesign --force --sign "$SIGN" --entitlements App/FinderSync.entitlements "$APP/Contents/PlugIns/NexusFinderSync.appex"
 
-CAM="$APP/Contents/PlugIns/NexusCamera.appex/Contents"
+CAM="$APP/Contents/Library/SystemExtensions/NexusCamera.appex/Contents"
 mkdir -p "$CAM/MacOS"
 swiftc -parse-as-library -module-name NexusCamera -O -swift-version 5 \
     -sdk "$SDK" -target arm64-apple-macosx14.0 \
@@ -41,7 +41,7 @@ swiftc -parse-as-library -module-name NexusCamera -O -swift-version 5 \
     -o "$CAM/MacOS/NexusCamera" \
     features/remote-camera/camera-extension/CameraExtension.swift
 cp features/remote-camera/camera-extension/Info.plist "$CAM/Info.plist"
-codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements "$APP/Contents/PlugIns/NexusCamera.appex"
+codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements "$APP/Contents/Library/SystemExtensions/NexusCamera.appex"
 
 MIC_SYSTEM="/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
 MIC_HOME="$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
@@ -68,3 +68,4 @@ codesign --force --sign "$SIGN" "App/NexusCamera.plugin"
 codesign --force --sign "$SIGN" --entitlements App/Nexus.entitlements "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R "$APP" || true
 echo "Built $APP"
+./Scripts/install-obs-plugin.sh || echo "OBS plugin was not installed. Install OBS, then run ./Scripts/install-obs-plugin.sh"

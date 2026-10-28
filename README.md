@@ -90,6 +90,31 @@ open ./App/Nexus.app
 
 При первом запуске разрешите локальную сеть. Файлы по умолчанию сохраняются в «Загрузки». Подробности: [nexus-macos/README.md](nexus-macos/README.md).
 
+Камера телефона в OBS, 1920×1080 и 60 кадров в секунду. Это источник OBS, не системная камера: другие программы её не видят.
+
+Поставьте [OBS](https://obsproject.com) в `/Applications`. Сборка Mac ставит плагин сама, если OBS уже есть:
+
+```bash
+cd nexus-macos
+./Scripts/package-app.sh
+```
+
+Если OBS поставили позже, плагин ставится отдельно:
+
+```bash
+cd nexus-macos
+./Scripts/install-obs-plugin.sh
+```
+
+Дальше:
+
+1. Полностью закройте OBS и откройте снова. Пункт **Nexus Camera** появляется только после этого.
+2. Запустите `App/Nexus.app`. В меню выберите **Remote camera**, доверенный iPhone или Android и **Start**.
+3. В OBS откройте **Настройки → Видео**. Базовое разрешение `1920×1080`, частота кадров `60`.
+4. В сцене нажмите **Источники → + → Nexus Camera**.
+
+Плагин лежит в `~/Library/Application Support/obs-studio/plugins/nexus-camera.plugin`. Пока телефон не передаёт картинку, источник чёрный.
+
 ### Windows
 
 Нужны Windows 11 x64, .NET SDK 8 и `nexus_ffi.dll` рядом с программой. На самой Windows:
@@ -214,6 +239,31 @@ open ./App/Nexus.app
 ```
 
 Allow Local Network on first launch. Files go to Downloads unless you pick another folder. Details: [nexus-macos/README.md](nexus-macos/README.md).
+
+Phone camera in OBS, 1920×1080 at 60 fps. This is an OBS source, not a system camera, so other apps do not see it.
+
+Install [OBS](https://obsproject.com) into `/Applications`. The Mac build installs the plugin when OBS is already there:
+
+```bash
+cd nexus-macos
+./Scripts/package-app.sh
+```
+
+If OBS is installed later, install the plugin on its own:
+
+```bash
+cd nexus-macos
+./Scripts/install-obs-plugin.sh
+```
+
+Then:
+
+1. Quit OBS completely and open it again. **Nexus Camera** is listed only after that restart.
+2. Open `App/Nexus.app`. Choose **Remote camera**, a trusted iPhone or Android phone, and **Start**.
+3. In OBS open **Settings → Video**. Set the base resolution to `1920×1080` and the frame rate to `60`.
+4. In the scene choose **Sources → + → Nexus Camera**.
+
+The plugin is `~/Library/Application Support/obs-studio/plugins/nexus-camera.plugin`. The source stays black until the phone is sending video.
 
 ### Windows
 
