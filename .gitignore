@@ -4,3 +4,4 @@
 .DS_Store
 nexus-macos/.build/
 nexus-windows/app/
+nexus-windows/dist/

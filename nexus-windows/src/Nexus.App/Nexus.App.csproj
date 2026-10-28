@@ -19,6 +19,24 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <AppendPlatformToOutputPath>false</AppendPlatformToOutputPath>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(NexusPortable)'=='true'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSdkBootstrapInitialize>false</WindowsAppSdkBootstrapInitialize>
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>true</WindowsAppSdkUndockedRegFreeWinRTInitialize>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <OutputPath>..\..\dist\build\</OutputPath>
+    <PublishDir>..\..\dist\</PublishDir>
+  </PropertyGroup>
   <ItemGroup>
     <Content Include="Assets\Nexus.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -56,5 +74,26 @@
   </ItemGroup>
   <Target Name="CopyNexusCamera" AfterTargets="Build">
     <Copy SourceFiles="$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll')" />
+  </Target>
+  <Target Name="BundleNexusCamera" BeforeTargets="_ComputeFilesToBundle" Condition="Exists('$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll')">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll">
+        <RelativePath>NexusCamera.dll</RelativePath>
+        <ExcludeFromSingleFile>false</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <Target Name="BundleContextMenu" BeforeTargets="_ComputeFilesToBundle" Condition="'$(NexusPortable)'=='true'">
+    <PropertyGroup>
+      <_NexusMenuDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\dist\context-menu'))</_NexusMenuDir>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_NexusMenuDir)\Nexus.Shell.comhost.dll') or !Exists('$(_NexusMenuDir)\Nexus.Menu.exe') or !Exists('$(_NexusMenuDir)\hostfxr.dll')" Text="Portable publish needs the self-contained context menu in dist\context-menu. Run Scripts\package-portable.ps1." />
+    <ItemGroup>
+      <_NexusMenuFile Include="$(_NexusMenuDir)\**\*.*" Exclude="$(_NexusMenuDir)\nexus_ffi.dll;$(_NexusMenuDir)\**\*.pdb" />
+      <ResolvedFileToPublish Include="@(_NexusMenuFile)">
+        <RelativePath>context-menu\$([System.IO.Path]::GetRelativePath('$(_NexusMenuDir)', '%(Identity)'))</RelativePath>
+        <ExcludeFromSingleFile>false</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
   </Target>
 </Project>
