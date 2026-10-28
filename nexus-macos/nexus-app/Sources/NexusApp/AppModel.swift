@@ -85,6 +85,8 @@ final class AppModel: ObservableObject {
     @Published var cameraConnection = "Not connected"
     @Published var audioConnection = "Not connected"
     private var mediaAttempt = 0
+    private var lastVideo = Date.distantPast
+    private var cameraSilence: DispatchWorkItem?
     @Published var cameraState = "Off"
     @Published var microphoneState = "Off"
     @Published var microphoneLevel = 0.0
@@ -324,7 +326,7 @@ final class AppModel: ObservableObject {
     }
 
     var trustedPhones: [NearbyDevice] {
-        reachableMedia([.ios])
+        reachableMedia([.ios, .android])
     }
 
     var cameraPhones: [CameraPhone] {
@@ -380,6 +382,21 @@ final class AppModel: ObservableObject {
         return trustedPhones.count == 1 ? trustedPhones[0] : nil
     }
 
+    private func watchCameraSilence() {
+        cameraSilence?.cancel()
+        let attempt = mediaAttempt
+        let wait = DispatchWorkItem { [weak self] in
+            guard let self, self.mediaAttempt == attempt, self.cameraWanted else { return }
+            if Date().timeIntervalSince(self.lastVideo) >= 0.5 {
+                self.stopRemoteCamera()
+            } else {
+                self.watchCameraSilence()
+            }
+        }
+        cameraSilence = wait
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: wait)
+    }
+
     private func beginMediaWait() {
         mediaAttempt += 1
         let attempt = mediaAttempt
@@ -405,11 +422,14 @@ final class AppModel: ObservableObject {
         cameraWanted = true
         mediaHost = host
         mediaPort = port
+        cameraPlayback.arm()
         reconcileMedia()
     }
 
     func stopRemoteCamera() {
         mediaAttempt += 1
+        cameraSilence?.cancel()
+        cameraSilence = nil
         cameraWanted = false
         cameraPlayback.reset()
         cameraConnection = "Not connected"
@@ -478,7 +498,7 @@ final class AppModel: ObservableObject {
                 audioConnection = "Not connected"
                 SystemMicrophone.release()
             }
-            statusMessage = (error as? NexusError)?.userMessage ?? "The iPhone media could not start."
+            statusMessage = (error as? NexusError)?.userMessage ?? "The phone media could not start."
         }
     }
 
@@ -488,6 +508,9 @@ final class AppModel: ObservableObject {
             if width > 0, height > 0 {
                 cameraConnection = "Connected"
                 cameraState = "On · \(width)×\(height) · \(fps) fps"
+                lastVideo = Date()
+                cameraPlayback.arm()
+                watchCameraSilence()
             } else if cameraWanted {
                 cameraWanted = false
                 cameraPlayback.reset()
@@ -509,11 +532,15 @@ final class AppModel: ObservableObject {
                 mediaAttempt += 1
             }
         case .video(let timestampUs, let keyframe, let bytes):
+            guard cameraWanted else { return }
+            lastVideo = Date()
             cameraPlayback.decode(bytes: bytes, timestampUs: timestampUs, keyframe: keyframe)
         case .audio(_, let bytes):
             audioPlayback.push(bytes)
         case .stopped:
             mediaAttempt += 1
+            cameraSilence?.cancel()
+            cameraSilence = nil
             cameraWanted = false
             audioWanted = false
             mediaHost = nil

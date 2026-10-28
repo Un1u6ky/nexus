@@ -4,9 +4,9 @@ import Darwin
 import Foundation
 
 /// BGRA frames other Mac apps read as the "Nexus Camera" device.
-enum SystemCamera {
-    static let width = 1280
-    static let height = 720
+public enum SystemCamera {
+    static let width = 1920
+    static let height = 1080
     static let magic: UInt32 = 0x4E58434D
     private static let header = 32
     private static let path = "/tmp/nexus-camera"
@@ -14,6 +14,10 @@ enum SystemCamera {
     private static let context = CIContext()
     private static var map: UnsafeMutableRawPointer?
     private static var sequence: UInt32 = 0
+
+    public static func prepare() {
+        clear()
+    }
 
     static func publish(_ buffer: CVPixelBuffer) {
         lock.lock()

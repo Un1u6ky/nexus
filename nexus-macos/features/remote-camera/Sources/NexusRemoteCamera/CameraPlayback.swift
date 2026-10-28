@@ -21,6 +21,10 @@ public final class RemoteCameraPlayback: @unchecked Sendable {
         decoder.reset()
     }
 
+    public func arm() {
+        decoder.arm()
+    }
+
     public func latestFrame() -> CVPixelBuffer? {
         frames.load()
     }
@@ -64,6 +68,7 @@ private final class H264Decoder: @unchecked Sendable {
     private let queue = DispatchQueue(label: "nexus.camera.decode")
     private let state = NSLock()
     private var generation: UInt64 = 0
+    private var accepting = true
     private var format: CMVideoFormatDescription?
     private var session: VTDecompressionSession?
     private var context: Unmanaged<CameraDecodeContext>?
@@ -73,20 +78,41 @@ private final class H264Decoder: @unchecked Sendable {
     }
 
     func decode(_ annexB: Data, timestampUs: UInt64, keyframe: Bool) {
+        state.lock()
+        let open = accepting
+        state.unlock()
+        guard open else { return }
         let bytes = annexB
         queue.async { [weak self] in
             self?.decodeNow(bytes, timestampUs: timestampUs, keyframe: keyframe)
         }
     }
 
+    /// Drop every frame already queued and the picture other apps are still showing.
     func reset() {
+        state.lock()
+        generation &+= 1
+        accepting = false
+        state.unlock()
+        frames.clear()
+        SystemCamera.clear()
         queue.async { [weak self] in
             self?.resetNow()
         }
-        frames.clear()
+    }
+
+    func arm() {
+        state.lock()
+        accepting = true
+        state.unlock()
     }
 
     private func decodeNow(_ annexB: Data, timestampUs: UInt64, keyframe: Bool) {
+        state.lock()
+        let open = accepting
+        let token = generation
+        state.unlock()
+        guard open else { return }
         let nals = AnnexB.units(annexB)
         guard !nals.isEmpty else { return }
         let sets = nals.filter { let kind = AnnexB.kind($0); return kind == 7 || kind == 8 }
@@ -99,7 +125,10 @@ private final class H264Decoder: @unchecked Sendable {
         let session = self.session
         state.unlock()
         guard let format, let session, !slices.isEmpty else { return }
-        guard let sample = Self.sample(slices, format: format, timestampUs: timestampUs) else { return }
+        state.lock()
+        let still = accepting && generation == token
+        state.unlock()
+        guard still, let sample = Self.sample(slices, format: format, timestampUs: timestampUs) else { return }
         var flags = VTDecodeInfoFlags()
         VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], frameRefcon: nil, infoFlagsOut: &flags)
     }
@@ -196,7 +225,7 @@ private final class H264Decoder: @unchecked Sendable {
 
     private func finish(status: OSStatus, image: CVImageBuffer?, token: UInt64) {
         state.lock()
-        let current = generation == token
+        let current = accepting && generation == token
         state.unlock()
         guard current, status == noErr, let image else { return }
         frames.store(image)

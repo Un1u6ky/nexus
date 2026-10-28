@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import UIKit
 import VideoToolbox
 
 /// Front camera encoded as H.264 without B-frames.
@@ -22,6 +23,7 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
     private var videoFps: Int32 = 30
     private var frameIndex = 0
     private var camera: AVCaptureDevice?
+    private var orientationWatch = 0
 
     private enum Tier {
         case high
@@ -108,9 +110,61 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 connection.isVideoMirrored = true
             }
         }
+        watchOrientation()
+    }
+
+    /// Portrait keeps the original upright picture. Landscape turns that picture with the phone.
+    private func applyOrientation(to connection: AVCaptureConnection) {
+        guard let angle = Self.rotationAngle(UIDevice.current.orientation) else { return }
+        guard connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle else { return }
+        connection.videoRotationAngle = angle
+    }
+
+    private static func rotationAngle(_ orientation: UIDeviceOrientation) -> CGFloat? {
+        switch orientation {
+        case .portrait, .portraitUpsideDown:
+            return 90
+        case .landscapeLeft:
+            return 180
+        case .landscapeRight:
+            return 0
+        default:
+            return nil
+        }
+    }
+
+    private func watchOrientation() {
+        orientationWatch += 1
+        let token = orientationWatch
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.orientationWatch == token else { return }
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            NotificationCenter.default.addObserver(self, selector: #selector(self.turnWithPhone), name: UIDevice.orientationDidChangeNotification, object: nil)
+            self.control.async {
+                guard self.orientationWatch == token, let connection = self.session.outputs.first?.connection(with: .video) else { return }
+                self.applyOrientation(to: connection)
+            }
+        }
+    }
+
+    private func ignoreOrientation() {
+        orientationWatch += 1
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        }
+    }
+
+    @objc private func turnWithPhone() {
+        control.async { [weak self] in
+            guard let self, let connection = self.session.outputs.first?.connection(with: .video) else { return }
+            self.applyOrientation(to: connection)
+        }
     }
 
     private func tearDownLocked() {
+        ignoreOrientation()
         if session.isRunning {
             session.stopRunning()
         }
@@ -140,6 +194,7 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         let token = generation
         var encoder = compression
         state.unlock()
+        var fresh = false
         if encoder == nil || videoSize.width != Int32(width) || videoSize.height != Int32(height) {
             videoSize = CMVideoDimensions(width: Int32(width), height: Int32(height))
             guard let created = Self.makeEncoder(width: width, height: height, fps: videoFps) else {
@@ -157,11 +212,12 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
             compression = created
             encoder = created
             state.unlock()
+            fresh = true
             emitReady()
         }
         guard let encoder else { return }
         frameIndex += 1
-        let force = frameIndex == 1 || frameIndex % max(Int(videoFps) * 2, 1) == 0
+        let force = fresh || frameIndex == 1 || frameIndex % max(Int(videoFps) * 2, 1) == 0
         let props = force ? [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary : nil
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         var flags = VTEncodeInfoFlags()
@@ -284,7 +340,8 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(fps * 2, 1)))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: width >= 1920 ? 8_000_000 : 3_000_000))
+        let fullHD = max(width, height) >= 1920
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: fullHD ? 8_000_000 : 3_000_000))
         VTCompressionSessionPrepareToEncodeFrames(session)
         return session
     }

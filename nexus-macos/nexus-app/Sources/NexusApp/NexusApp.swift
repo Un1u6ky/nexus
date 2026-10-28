@@ -2,8 +2,10 @@ import AppKit
 import CoreServices
 import NexusFileTransfer
 import NexusRemoteAudio
+import NexusRemoteCamera
 import NexusRemoteDesktop
 import SwiftUI
+import SystemExtensions
 
 @main
 struct NexusMain: App {
@@ -76,6 +78,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         registerFinderExtension()
         MicrophoneDriverCleanup.install()
         SystemMicrophone.release()
+        SystemCamera.prepare()
+        CameraExtensionCenter.shared.activate()
         if Self.openedAtLogin() {
             MainActor.assumeIsolated {
                 MainWindow.quietLaunch = true
@@ -326,4 +330,30 @@ private struct MenuBarMenu: View {
             .keyboardShortcut("q")
     }
 
+}
+
+private final class CameraExtensionCenter: NSObject, OSSystemExtensionRequestDelegate {
+    static let shared = CameraExtensionCenter()
+
+    func activate() {
+        let request = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: "local.nexus.macos.camera", queue: .main)
+        request.delegate = self
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties, withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+        .replace
+    }
+
+    func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+        NSLog("Nexus Camera is waiting for approval in System Settings.")
+    }
+
+    func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        NSLog("Nexus Camera extension installed.")
+    }
+
+    func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        NSLog("Nexus Camera extension failed: \(error.localizedDescription)")
+    }
 }
