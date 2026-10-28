@@ -78,8 +78,8 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         services.removeAll { $0 === service }
-        guard !refreshing else { return }
         peers[service.name] = nil
+        guard !refreshing else { return }
         publish()
     }
 
@@ -113,21 +113,64 @@ private func ipv4(_ data: Data) -> (host: String, port: UInt16)? {
 
 final class DesktopAdvertiser: NSObject, NetServiceDelegate {
     private var service: NetService?
+    private var pending: (name: String, id: UUID, port: Int)?
+    private var token = 0
+    private var attempts = 0
+    private var retry: DispatchWorkItem?
 
     func publish(name: String, id: UUID, port: Int) {
-        let service = NetService(domain: "local.", type: "_nexusrd._udp.", name: name, port: Int32(port))
+        token += 1
+        attempts = 0
+        pending = (name, id, port)
+        retry?.cancel()
+        let current = token
+        if service != nil {
+            service?.stop()
+            return
+        }
+        begin(current)
+    }
+
+    func stop() {
+        token += 1
+        pending = nil
+        attempts = 0
+        retry?.cancel()
+        service?.stop()
+    }
+
+    private func begin(_ current: Int) {
+        guard current == token, let pending else { return }
+        let service = NetService(domain: "local.", type: "_nexusrd._udp.", name: pending.name, port: Int32(pending.port))
         let record: [String: Data] = [
-            "id": Data(id.uuidString.utf8),
-            "name": Data(name.utf8),
+            "id": Data(pending.id.uuidString.utf8),
+            "name": Data(pending.name.utf8),
         ]
         service.setTXTRecord(NetService.data(fromTXTRecord: record))
         service.delegate = self
+        service.schedule(in: .main, forMode: .common)
         service.publish()
         self.service = service
     }
 
-    func stop() {
-        service?.stop()
+    func netServiceDidPublish(_ sender: NetService) {
+        attempts = 0
+    }
+
+    func netServiceDidStop(_ sender: NetService) {
+        guard service === sender else { return }
         service = nil
+        begin(token)
+    }
+
+    func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+        guard service === sender else { return }
+        service = nil
+        attempts += 1
+        guard attempts < 4, pending != nil else { return }
+        let current = token
+        let work = DispatchWorkItem { [weak self] in self?.begin(current) }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 }

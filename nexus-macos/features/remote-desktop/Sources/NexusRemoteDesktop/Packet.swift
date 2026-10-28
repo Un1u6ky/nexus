@@ -13,6 +13,7 @@ public enum DesktopPacketKind: UInt8 {
     case parity = 10
     case parity2 = 11
     case trace = 12
+    case cursor = 13
 }
 
 public struct DesktopPacket {

@@ -14,46 +14,26 @@ public sealed class DesktopAdvertiser : IDisposable
         {
             Release(active);
             active = null;
-            var label = Sanitize(name);
-            var serviceName = $"{label}._nexusrd._udp.local";
-            var host = $"{label}.local";
-            var keys = new[] { "id", "name" };
-            var values = new[] { id.ToString(), name };
-            var keyPointers = AllocStrings(keys);
-            var valuePointers = AllocStrings(values);
-            var registration = new Registration();
-            try
+            DesktopException? failure = null;
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                registration.Instance = DnsServiceConstructInstance(serviceName, host, IntPtr.Zero, IntPtr.Zero, port, 0, 0, 2, keyPointers, valuePointers);
-            }
-            finally
-            {
-                FreeStrings(keyPointers);
-                FreeStrings(valuePointers);
+                if (attempt > 0)
+                {
+                    Thread.Sleep(400);
+                }
+
+                try
+                {
+                    active = Register(name, id, port);
+                    return;
+                }
+                catch (DesktopException exception)
+                {
+                    failure = exception;
+                }
             }
 
-            if (registration.Instance == IntPtr.Zero)
-            {
-                throw new DesktopException("The screen could not be announced on the local network.");
-            }
-
-            registration.Callback = CompleteCallback;
-            registration.Self = GCHandle.Alloc(registration);
-            registration.Request = Marshal.AllocHGlobal(48);
-            Marshal.WriteInt32(registration.Request, 0, 1);
-            Marshal.WriteInt32(registration.Request, 4, 0);
-            Marshal.WriteIntPtr(registration.Request, 8, registration.Instance);
-            Marshal.WriteIntPtr(registration.Request, 16, Marshal.GetFunctionPointerForDelegate(registration.Callback));
-            Marshal.WriteIntPtr(registration.Request, 24, GCHandle.ToIntPtr(registration.Self));
-            Marshal.WriteIntPtr(registration.Request, 32, IntPtr.Zero);
-            Marshal.WriteInt32(registration.Request, 40, 0);
-            var status = DnsServiceRegister(registration.Request, ref registration.Cancel);
-            if (status != 0 && status != 9506)
-            {
-                throw new DesktopException("The screen could not be announced on the local network.");
-            }
-
-            active = registration;
+            throw failure ?? new DesktopException("The screen could not be announced on the local network.");
         }
     }
 
@@ -68,14 +48,88 @@ public sealed class DesktopAdvertiser : IDisposable
 
     public void Dispose() => Stop();
 
+    static Registration Register(string name, Guid id, ushort port)
+    {
+        var label = Sanitize(name);
+        var serviceName = $"{label}._nexusrd._udp.local";
+        var host = $"{label}.local";
+        var keys = new[] { "id", "name" };
+        var values = new[] { id.ToString(), name };
+        var keyPointers = AllocStrings(keys);
+        var valuePointers = AllocStrings(values);
+        var registration = new Registration();
+        try
+        {
+            registration.Instance = DnsServiceConstructInstance(serviceName, host, IntPtr.Zero, IntPtr.Zero, port, 0, 0, 2, keyPointers, valuePointers);
+        }
+        finally
+        {
+            FreeStrings(keyPointers);
+            FreeStrings(valuePointers);
+        }
+
+        if (registration.Instance == IntPtr.Zero)
+        {
+            throw new DesktopException("The screen could not be announced on the local network.");
+        }
+
+        registration.Callback = CompleteCallback;
+        registration.Self = GCHandle.Alloc(registration);
+        registration.Request = Marshal.AllocHGlobal(48);
+        Marshal.WriteInt32(registration.Request, 0, 1);
+        Marshal.WriteInt32(registration.Request, 4, 0);
+        Marshal.WriteIntPtr(registration.Request, 8, registration.Instance);
+        Marshal.WriteIntPtr(registration.Request, 16, Marshal.GetFunctionPointerForDelegate(registration.Callback));
+        Marshal.WriteIntPtr(registration.Request, 24, GCHandle.ToIntPtr(registration.Self));
+        Marshal.WriteIntPtr(registration.Request, 32, IntPtr.Zero);
+        Marshal.WriteInt32(registration.Request, 40, 0);
+        var status = DnsServiceRegister(registration.Request, ref registration.Cancel);
+        if (status != 0 && status != 9506)
+        {
+            Free(registration);
+            throw new DesktopException("The screen could not be announced on the local network.");
+        }
+
+        return registration;
+    }
+
     static void Release(Registration? registration)
     {
-        if (registration is null || registration.Request == IntPtr.Zero)
+        if (registration is null || registration.Request == IntPtr.Zero || registration.Released)
         {
             return;
         }
 
-        DnsServiceDeRegister(registration.Request, ref registration.Cancel);
+        registration.Released = true;
+        registration.Done.Reset();
+        registration.Cancel = default;
+        var status = DnsServiceDeRegister(registration.Request, ref registration.Cancel);
+        if (status == 0 || status == 9506)
+        {
+            registration.Done.Wait(TimeSpan.FromSeconds(2));
+        }
+
+        Free(registration);
+    }
+
+    static void Free(Registration registration)
+    {
+        if (registration.Self.IsAllocated)
+        {
+            registration.Self.Free();
+        }
+
+        if (registration.Request != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(registration.Request);
+            registration.Request = IntPtr.Zero;
+        }
+
+        if (registration.Instance != IntPtr.Zero)
+        {
+            DnsServiceFreeInstance(registration.Instance);
+            registration.Instance = IntPtr.Zero;
+        }
     }
 
     static void OnComplete(int status, IntPtr context, IntPtr instance)
@@ -100,6 +154,7 @@ public sealed class DesktopAdvertiser : IDisposable
         public IntPtr Instance;
         public IntPtr Request;
         public DnsCancel Cancel;
+        public bool Released;
         public readonly ManualResetEventSlim Done = new(false);
     }
 
@@ -159,4 +214,7 @@ public sealed class DesktopAdvertiser : IDisposable
 
     [DllImport("dnsapi.dll")]
     static extern int DnsServiceDeRegister(IntPtr request, ref DnsCancel cancel);
+
+    [DllImport("dnsapi.dll")]
+    static extern void DnsServiceFreeInstance(IntPtr instance);
 }

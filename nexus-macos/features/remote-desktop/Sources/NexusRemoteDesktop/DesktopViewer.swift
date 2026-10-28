@@ -49,7 +49,8 @@ final class DesktopViewer {
     private var accepted = false
     private var socket: DesktopSocket?
     private let decodeQueue = DispatchQueue(label: "nexus-desktop-decode")
-    private let decodeSlots = DispatchSemaphore(value: 2)
+    private var decodeSlots = DispatchSemaphore(value: 2)
+    private var lastRecover: ContinuousClock.Instant?
     private var host: sockaddr_in?
     private var running = false
     private var assembler = FrameAssembler()
@@ -66,6 +67,8 @@ final class DesktopViewer {
     private var needsKeyframe = false
     private var irapFrames: Set<UInt32> = []
     private var rate = FrameRateMeter()
+    private var cursor = DesktopCursorFrame()
+    private var cursorParts: [UInt32: [Data?]] = [:]
     private let lock = NSLock()
 
     func setIdentity(publicKey: Data?, agree: ((UUID, Data) -> Data?)?) {
@@ -128,6 +131,10 @@ final class DesktopViewer {
         socket?.close()
         socket = nil
         frames.clear()
+        lock.lock()
+        cursor = DesktopCursorFrame()
+        cursorParts.removeAll()
+        lock.unlock()
     }
 
     func hasRecentVideo(within milliseconds: Int) -> Bool {
@@ -222,10 +229,16 @@ final class DesktopViewer {
                 }
                 decodeQueue.async { [weak self] in
                     guard let self else { return }
-                    self.decodeSlots.wait()
-                    self.decode(frame)
+                    let slots = self.decodeSlots
+                    if slots.wait(timeout: .now() + .milliseconds(300)) == .timedOut {
+                        self.recoverDecoder()
+                        return
+                    }
+                    self.decode(frame, slots: slots)
                 }
             }
+        case .cursor:
+            ingestCursor(packet)
         default:
             break
         }
@@ -294,9 +307,28 @@ final class DesktopViewer {
         DispatchQueue.main.async { [weak self] in self?.onPicture?() }
     }
 
-    private func decode(_ frame: AssembledFrame) {
+    private func recoverDecoder() {
+        let now = ContinuousClock.now
+        lock.lock()
+        if let lastRecover, milliseconds(since: lastRecover) < 1000 {
+            lock.unlock()
+            return
+        }
+        lastRecover = now
+        let session = decompression
+        decompression = nil
+        needsKeyframe = true
+        lock.unlock()
+        decodeSlots = DispatchSemaphore(value: 2)
+        if let session {
+            VTDecompressionSessionInvalidate(session)
+        }
+        requestKeyframe()
+    }
+
+    private func decode(_ frame: AssembledFrame, slots: DispatchSemaphore) {
         func fail() {
-            decodeSlots.signal()
+            slots.signal()
             requestKeyframe()
         }
         guard let unpacked = HevcAccessUnit.accessUnit(frame.payload) else {
@@ -341,8 +373,8 @@ final class DesktopViewer {
             irapFrames.insert(frame.id)
             lock.unlock()
         }
-        let pass = DecodePass(id: frame.id) { [weak self] in
-            self?.decodeSlots.signal()
+        let pass = DecodePass(id: frame.id) {
+            slots.signal()
         }
         let retained = Unmanaged.passRetained(pass)
         var flags = VTDecodeInfoFlags()
@@ -407,6 +439,69 @@ final class DesktopViewer {
         VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         decompression = session
         return true
+    }
+
+    func cursorFrame() -> DesktopCursorFrame? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard cursor.active else { return nil }
+        return cursor
+    }
+
+    private func ingestCursor(_ packet: DesktopPacket) {
+        if packet.flags & 2 != 0 {
+            ingestCursorShape(packet)
+            return
+        }
+        guard packet.flags & 1 != 0, packet.payload.count >= 8 else { return }
+        let x = Int(packet.payload.withUnsafeBytes { $0.load(fromByteOffset: 0, as: Int32.self).bigEndian })
+        let y = Int(packet.payload.withUnsafeBytes { $0.load(fromByteOffset: 4, as: Int32.self).bigEndian })
+        let visible = packet.flags & 4 != 0
+        lock.lock()
+        cursor.x = x
+        cursor.y = y
+        cursor.visible = visible
+        if cursor.generation > 0 {
+            cursor.active = true
+        }
+        lock.unlock()
+    }
+
+    private func ingestCursorShape(_ packet: DesktopPacket) {
+        let count = Int(packet.fragmentCount)
+        guard count > 0, Int(packet.fragmentIndex) < count else { return }
+        lock.lock()
+        var parts = cursorParts[packet.frameID] ?? [Data?](repeating: nil, count: count)
+        if parts.count != count {
+            parts = [Data?](repeating: nil, count: count)
+        }
+        parts[Int(packet.fragmentIndex)] = packet.payload
+        if parts.contains(where: { $0 == nil }) {
+            cursorParts[packet.frameID] = parts
+            lock.unlock()
+            return
+        }
+        cursorParts.removeAll()
+        var bytes = Data()
+        for part in parts {
+            if let part { bytes.append(part) }
+        }
+        let width = Int(packet.width)
+        let height = Int(packet.height)
+        let hotX = Int(Int16(bitPattern: UInt16((packet.timestamp >> 16) & 0xFFFF)))
+        let hotY = Int(Int16(bitPattern: UInt16(packet.timestamp & 0xFFFF)))
+        guard width > 0, height > 0, bytes.count == width * height * 4 else {
+            lock.unlock()
+            return
+        }
+        cursor.pixels = bytes
+        cursor.width = width
+        cursor.height = height
+        cursor.hotX = hotX
+        cursor.hotY = hotY
+        cursor.generation += 1
+        cursor.active = true
+        lock.unlock()
     }
 
     private func finishDecode(id: UInt32, status: OSStatus, image: CVImageBuffer?, session: UInt64) {
@@ -517,3 +612,17 @@ private final class DecodeContext {
         self.token = token
     }
 }
+
+struct DesktopCursorFrame {
+    var active = false
+    var visible = true
+    var x = 0
+    var y = 0
+    var hotX = 0
+    var hotY = 0
+    var width = 0
+    var height = 0
+    var pixels = Data()
+    var generation = 0
+}
+

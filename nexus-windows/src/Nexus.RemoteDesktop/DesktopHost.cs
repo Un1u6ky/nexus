@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 
@@ -31,9 +32,9 @@ public sealed class DesktopHost : IDisposable
 
     public event Action<string>? Hello;
 
-    public ushort Start(int framesPerSecond = 60, DesktopDisplay? display = null)
+    public ushort Start(int framesPerSecond = 60, DesktopDisplay? display = null, int outputWidth = 0, int outputHeight = 0)
     {
-        capture = new DesktopCapture(framesPerSecond, display);
+        capture = new DesktopCapture(framesPerSecond, display, outputWidth, outputHeight);
         var port = socket.Bind(DesktopTarget.Port);
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
         running = true;
@@ -179,6 +180,7 @@ public sealed class DesktopHost : IDisposable
                 sending = destination is not null;
             }
 
+            var grabStarted = Stopwatch.GetTimestamp();
             try
             {
                 capture?.Grab(sending);
@@ -186,7 +188,33 @@ public sealed class DesktopHost : IDisposable
             catch (Exception)
             {
             }
+
+            var grabMs = ElapsedMs(grabStarted);
+            var cursorStarted = Stopwatch.GetTimestamp();
+            try
+            {
+                PublishCursor();
+            }
+            catch (Exception)
+            {
+            }
+
+            capture?.NoteLoop(grabMs, ElapsedMs(cursorStarted));
         }
+
+        try
+        {
+            capture?.ReleaseComposeAnchor();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    static long ElapsedMs(long started)
+    {
+        var ticks = Stopwatch.GetTimestamp() - started;
+        return ticks <= 0 ? 0 : ticks * 1000 / Stopwatch.Frequency;
     }
 
     void EncodeLoop()
@@ -244,6 +272,7 @@ public sealed class DesktopHost : IDisposable
         {
             try
             {
+                var started = Stopwatch.GetTimestamp();
                 var packets = item.Frame.Picture
                     ? DesktopPacket.VideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload, item.Frame.Picture)
                     : DesktopPacket.ProtectedVideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload);
@@ -251,6 +280,10 @@ public sealed class DesktopHost : IDisposable
                 {
                     socket.Send(DesktopGuard.Protect(packets[index], item.Key), item.Address);
                 }
+
+                var elapsed = Stopwatch.GetTimestamp() - started;
+                var milliseconds = elapsed <= 0 ? 0 : elapsed * 1000 / Stopwatch.Frequency;
+                capture?.NoteSend(milliseconds, item.Frame.Payload.Length, packets.Length);
             }
             catch (Exception)
             {
@@ -455,8 +488,35 @@ public sealed class DesktopHost : IDisposable
         var point = DesktopPointer.DisplayPosition(packet.Width, packet.Height, capture.Width, capture.Height, capture.Monitor);
         var x = (int)Math.Round(point.X);
         var y = (int)Math.Round(point.Y);
+        capture.NoteMove();
         capture.PlacePointer(x, y);
         DesktopInput.Move(x, y);
+        PublishCursor();
+    }
+
+    void PublishCursor()
+    {
+        if (capture is null || !TrySession(out var session, out var address, out var key))
+        {
+            return;
+        }
+
+        var packets = capture.TakeCursor(session);
+        for (var index = 0; index < packets.Length; index++)
+        {
+            socket.Send(DesktopGuard.Protect(packets[index], key), address);
+        }
+    }
+
+    bool TrySession(out uint session, out IPEndPoint address, out byte[] key)
+    {
+        lock (gate)
+        {
+            session = sessionId;
+            address = destination ?? new IPEndPoint(IPAddress.None, 0);
+            key = sessionKey ?? Array.Empty<byte>();
+            return destination is not null && sessionKey is { Length: 32 };
+        }
     }
 
     void Apply(DesktopPacket packet)

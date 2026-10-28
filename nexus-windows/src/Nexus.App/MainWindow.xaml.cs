@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
     private readonly PhoneMedia phone;
     private readonly DesktopController desktop = new();
     bool fillingMonitors;
+    bool fillingResolutions;
     bool monitorsFilled;
     private readonly ClipboardBoard clipboard = new();
     private readonly PointerEngine pointer = new();
@@ -1954,6 +1955,30 @@ public sealed partial class MainWindow : Window
 
         MonitorBox.SelectedIndex = desktop.Monitors.Count == 0 ? -1 : desktop.MonitorIndex;
         fillingMonitors = false;
+        FillResolutions();
+    }
+
+    private void FillResolutions()
+    {
+        fillingResolutions = true;
+        ResolutionBox.Items.Clear();
+        var sizes = desktop.Resolutions;
+        foreach (var size in sizes)
+        {
+            ResolutionBox.Items.Add(size.Label);
+        }
+
+        var selected = -1;
+        for (var index = 0; index < sizes.Count; index++)
+        {
+            if (sizes[index].Width == desktop.ResolutionWidth && sizes[index].Height == desktop.ResolutionHeight)
+            {
+                selected = index;
+            }
+        }
+
+        ResolutionBox.SelectedIndex = sizes.Count == 0 ? -1 : selected >= 0 ? selected : sizes.Count - 1;
+        fillingResolutions = false;
     }
 
     private void MonitorChanged(object sender, SelectionChangedEventArgs e)
@@ -1964,6 +1989,24 @@ public sealed partial class MainWindow : Window
         }
 
         desktop.SetMonitor(MonitorBox.SelectedIndex);
+        FillResolutions();
+    }
+
+    private void ResolutionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (fillingResolutions || ResolutionBox.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        var sizes = desktop.Resolutions;
+        if ((uint)ResolutionBox.SelectedIndex >= (uint)sizes.Count)
+        {
+            return;
+        }
+
+        var size = sizes[ResolutionBox.SelectedIndex];
+        desktop.SetResolution(size.Width, size.Height);
     }
 
     private void ShareScreen(object sender, RoutedEventArgs e)

@@ -32,6 +32,9 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
     public weak var controller: DesktopController?
     private var bgraPipeline: MTLRenderPipelineState?
     private var yuvPipeline: MTLRenderPipelineState?
+    private var cursorPipeline: MTLRenderPipelineState?
+    private var cursorTexture: MTLTexture?
+    private var cursorGeneration = -1
     private var cache: CVMetalTextureCache?
     private var vertices: MTLBuffer?
     private var commandQueue: MTLCommandQueue?
@@ -89,6 +92,16 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
         bgraPipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
         descriptor.fragmentFunction = library.makeFunction(name: "desktopFragmentYUV")
         yuvPipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
+        let cursorDescriptor = MTLRenderPipelineDescriptor()
+        cursorDescriptor.vertexFunction = library.makeFunction(name: "desktopVertex")
+        cursorDescriptor.fragmentFunction = library.makeFunction(name: "desktopFragment")
+        cursorDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        cursorDescriptor.colorAttachments[0].isBlendingEnabled = true
+        cursorDescriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        cursorDescriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        cursorDescriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
+        cursorDescriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        cursorPipeline = try? device.makeRenderPipelineState(descriptor: cursorDescriptor)
         var data: [Float] = [
             -1, -1, 0, 1,
             1, -1, 1, 1,
@@ -101,10 +114,12 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
     public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     public func draw(in view: MTKView) {
+        let cursor = controller?.cursorFrame()
         guard let drawable = currentDrawable, let commandBuffer = commandQueue?.makeCommandBuffer() else { return }
         var kept: [AnyObject] = []
-        if let controller, let (buffer, _, _) = controller.latestFrame(), let pass = currentRenderPassDescriptor, let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
+        if let controller, let (buffer, frameWidth, frameHeight) = controller.latestFrame(), let pass = currentRenderPassDescriptor, let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
             draw(buffer, encoder: encoder, kept: &kept)
+            drawCursor(cursor, frameWidth: frameWidth, frameHeight: frameHeight, encoder: encoder)
             encoder.endEncoding()
         }
         commandBuffer.addCompletedHandler { _ in
@@ -219,6 +234,49 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
     public override func resignFirstResponder() -> Bool {
         releaseHeldModifiers()
         return super.resignFirstResponder()
+    }
+
+    private func drawCursor(_ frame: DesktopCursorFrame?, frameWidth: Int, frameHeight: Int, encoder: MTLRenderCommandEncoder) {
+        guard let frame, frame.active, frame.visible, frame.width > 1, frame.height > 1, frame.pixels.count == frame.width * frame.height * 4,
+              let cursorPipeline, let texture = cursorTexture(frame) else { return }
+        let viewWidth = bounds.width
+        let viewHeight = bounds.height
+        guard viewWidth > 0, viewHeight > 0, frameWidth > 0, frameHeight > 0 else { return }
+        let scaleX = viewWidth / CGFloat(frameWidth)
+        let scaleY = viewHeight / CGFloat(frameHeight)
+        let left = (CGFloat(frame.x) - CGFloat(frame.hotX)) * scaleX
+        let top = (CGFloat(frame.y) - CGFloat(frame.hotY)) * scaleY
+        let width = CGFloat(frame.width) * scaleX
+        let height = CGFloat(frame.height) * scaleY
+        func ndcX(_ pixel: CGFloat) -> Float { Float(pixel / viewWidth * 2 - 1) }
+        func ndcY(_ pixelFromTop: CGFloat) -> Float { Float(1 - pixelFromTop / viewHeight * 2) }
+        var verts: [Float] = [
+            ndcX(left), ndcY(top + height), 0, 1,
+            ndcX(left + width), ndcY(top + height), 1, 1,
+            ndcX(left), ndcY(top), 0, 0,
+            ndcX(left + width), ndcY(top), 1, 0,
+        ]
+        encoder.setRenderPipelineState(cursorPipeline)
+        encoder.setVertexBytes(&verts, length: verts.count * MemoryLayout<Float>.stride, index: 0)
+        encoder.setFragmentTexture(texture, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+
+    private func cursorTexture(_ frame: DesktopCursorFrame) -> MTLTexture? {
+        if cursorGeneration == frame.generation, let cursorTexture {
+            return cursorTexture
+        }
+        guard let device else { return nil }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: frame.width, height: frame.height, mipmapped: false)
+        descriptor.usage = [.shaderRead]
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        frame.pixels.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0, withBytes: base, bytesPerRow: frame.width * 4)
+        }
+        cursorTexture = texture
+        cursorGeneration = frame.generation
+        return texture
     }
 
     private func type(_ event: NSEvent, down: Bool) {

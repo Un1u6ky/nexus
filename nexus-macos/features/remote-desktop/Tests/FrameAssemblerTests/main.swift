@@ -133,6 +133,35 @@ check(DesktopDisplays.choose([mainDisplay, sideDisplay], id: 2)?.id == 2, "the s
 check(DesktopDisplays.choose([mainDisplay, sideDisplay], id: 9)?.id == 1, "an unknown monitor falls back to the main display")
 check(DesktopDisplays.choose([], id: 1) == nil, "no monitor is chosen when none are attached")
 
+let fullHD = DesktopResolutions.choices(width: 1920, height: 1080)
+check(fullHD.first?.width == 1280 && fullHD.first?.height == 720, "720p is the smallest size on a full HD screen")
+check(fullHD.last?.width == 1920 && fullHD.last?.height == 1080, "a full HD screen cannot offer more than itself")
+check(!fullHD.contains { $0.width == 2560 }, "a full HD screen does not offer 2K")
+
+let quadHD = DesktopResolutions.choices(width: 2560, height: 1440)
+check(quadHD.last?.width == 2560 && quadHD.last?.height == 1440, "a 2K screen tops out at 2K")
+check(quadHD.contains { $0.width == 1920 && $0.height == 1080 }, "a 2K screen can drop to 1080p")
+check(!quadHD.contains { $0.width == 3840 }, "a 2K screen does not offer 4K")
+
+let wideMac = DesktopResolutions.choices(width: 1920, height: 1200)
+check(wideMac.contains { $0.width == 1280 && $0.height == 800 }, "a 16:10 Mac keeps 720p at 1280×800")
+check(wideMac.last?.width == 1920 && wideMac.last?.height == 1200, "a 16:10 Mac tops out at the panel")
+check(!wideMac.contains { $0.height == 1080 }, "a 16:10 Mac is not cropped to 16:9")
+
+let retina = DesktopResolutions.choices(width: 3024, height: 1964)
+check(retina.contains { $0.width == 1280 && $0.height == 800 }, "a Mac panel uses the 16:10 720p size")
+check(retina.contains { $0.width == 1920 && $0.height == 1200 }, "a Mac panel uses the 16:10 1080p size")
+check(retina.contains { $0.width == 2560 && $0.height == 1600 }, "a Mac panel uses the 16:10 2K size")
+check(retina.last?.width == 3024 && retina.last?.height == 1964, "a taller Mac panel stays its own maximum")
+check(!retina.contains { $0.height == 1080 || $0.height == 1246 }, "a Mac panel is not given a stretched or 16:9 frame")
+
+let fourK = DesktopResolutions.choices(width: 3840, height: 2160)
+check(fourK.contains { $0.width == 3840 && $0.height == 2160 }, "a 4K screen can stay at 4K")
+check(fourK.first?.height == 720, "4K still offers 720p")
+check(DesktopResolutions.choices(width: 800, height: 600).count == 1, "a screen below 720p offers only itself")
+check(DesktopResolutions.choose(fullHD, width: 1280, height: 720)?.height == 720, "the selected size is kept when it fits")
+check(DesktopResolutions.choose(fullHD, width: 2560, height: 1440)?.width == 1920, "a size larger than the screen falls back to the screen")
+
 var meter = FrameRateMeter()
 check(meter.advance(0) == nil, "the first frame opens the window")
 for _ in 1..<59 {

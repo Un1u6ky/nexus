@@ -1,6 +1,22 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Nexus.RemoteDesktop;
+
+readonly struct CursorUpdate
+{
+    public bool PositionChanged { get; init; }
+    public bool ShapeChanged { get; init; }
+    public bool Visible { get; init; }
+    public int X { get; init; }
+    public int Y { get; init; }
+    public short HotX { get; init; }
+    public short HotY { get; init; }
+    public ushort Width { get; init; }
+    public ushort Height { get; init; }
+    public byte[]? Pixels { get; init; }
+    public uint ShapeId { get; init; }
+}
 
 sealed class DesktopCursor : IDisposable
 {
@@ -58,70 +74,6 @@ sealed class DesktopCursor : IDisposable
         }
         """;
 
-    const string Nv12Shader = """
-        cbuffer Cursor : register(b0)
-        {
-            float2 origin;
-            float2 size;
-            float2 desktop;
-            uint kind;
-            uint plane;
-            float2 source;
-        };
-        Texture2D desktopTex : register(t0);
-        Texture2D cursorTex : register(t1);
-        SamplerState pointSamp : register(s0);
-        struct V
-        {
-            float4 pos : SV_POSITION;
-            float2 uv : TEXCOORD0;
-        };
-        V vs(uint id : SV_VertexID)
-        {
-            float2 corner[4] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1) };
-            float2 c = corner[id];
-            float2 pixel = origin + c * size;
-            V o;
-            o.pos = float4(pixel.x / desktop.x * 2 - 1, 1 - pixel.y / desktop.y * 2, 0, 1);
-            o.uv = c;
-            return o;
-        }
-        float3 composite(float3 src, float4 cur)
-        {
-            if (kind == 1)
-            {
-                bool andMask = cur.r > 0.5;
-                bool xorMask = cur.g > 0.5;
-                if (!andMask && !xorMask) return float3(0, 0, 0);
-                if (!andMask && xorMask) return float3(1, 1, 1);
-                if (andMask && !xorMask) return src;
-                return 1 - src;
-            }
-            if (kind == 4)
-            {
-                if (cur.a > 0.5)
-                {
-                    uint3 screen = (uint3)round(src * 255);
-                    uint3 mask = (uint3)round(cur.rgb * 255);
-                    return (screen ^ mask) / 255.0;
-                }
-                return cur.rgb;
-            }
-            return lerp(src, cur.rgb, cur.a);
-        }
-        float4 ps(V i) : SV_TARGET
-        {
-            float2 srcPos = i.pos.xy * source / desktop;
-            float3 src = desktopTex.Load(int3(int2(srcPos), 0)).rgb;
-            float3 rgb = composite(src, cursorTex.Sample(pointSamp, i.uv));
-            float y = 16.0 / 255.0 + 219.0 / 255.0 * dot(rgb, float3(0.2126, 0.7152, 0.0722));
-            float cb = 128.0 / 255.0 + 224.0 / 255.0 * dot(rgb, float3(-0.114572, -0.385428, 0.5));
-            float cr = 128.0 / 255.0 + 224.0 / 255.0 * dot(rgb, float3(0.5, -0.454153, -0.045847));
-            if (plane == 1) return float4(cb, cr, 0, 1);
-            return float4(y, 0, 0, 1);
-        }
-        """;
-
     IntPtr vertexShader;
     IntPtr pixelShader;
     IntPtr constants;
@@ -132,12 +84,6 @@ sealed class DesktopCursor : IDisposable
     IntPtr desktopTexture;
     IntPtr cursorTexture;
     IntPtr cursorView;
-    IntPtr nv12VertexShader;
-    IntPtr nv12PixelShader;
-    IntPtr nv12Constants;
-    IntPtr nv12Picture;
-    IntPtr yTarget;
-    IntPtr uvTarget;
     byte[]? pixels;
     int cursorWidth;
     int cursorHeight;
@@ -147,25 +93,290 @@ sealed class DesktopCursor : IDisposable
     bool visible;
     int pointerX;
     int pointerY;
+    int drawnX = int.MinValue;
+    int drawnY = int.MinValue;
+    long placedAt;
     long lastMouseUpdate;
+    long nextShape;
+    IntPtr lastCursor;
     bool failed;
+    readonly object state = new();
+    bool positionDirty;
+    bool shapeDirty;
+    uint shapeSerial;
+
+    public bool Pending => visible && pixels is not null && (pointerX != drawnX || pointerY != drawnY);
 
     public void Place(int x, int y)
     {
-        pointerX = x;
-        pointerY = y;
-        visible = true;
+        lock (state)
+        {
+            if (pointerX != x || pointerY != y || !visible)
+            {
+                positionDirty = true;
+            }
+
+            pointerX = x;
+            pointerY = y;
+            visible = true;
+            placedAt = Stopwatch.GetTimestamp();
+        }
+    }
+
+    public void Poll(int originX, int originY, int width, int height)
+    {
+        var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
+        if (!GetCursorInfo(ref info))
+        {
+            return;
+        }
+
+        byte[]? shape = null;
+        var hotSpotX = 0;
+        var hotSpotY = 0;
+        var shapeWidth = 0;
+        var shapeHeight = 0;
+        var sample = false;
+        lock (state)
+        {
+            sample = info.Cursor != lastCursor || pixels is null || Stopwatch.GetTimestamp() >= nextShape;
+        }
+
+        if (sample && info.Cursor != IntPtr.Zero)
+        {
+            shape = Raster(info.Cursor, out hotSpotX, out hotSpotY, out shapeWidth, out shapeHeight);
+        }
+
+        lock (state)
+        {
+            if (shape is not null)
+            {
+                lastCursor = info.Cursor;
+                nextShape = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
+                var same = pixels is not null && pixels.AsSpan().SequenceEqual(shape);
+                if (!same || hotX != hotSpotX || hotY != hotSpotY || cursorWidth != shapeWidth || cursorHeight != shapeHeight)
+                {
+                    shapeDirty = true;
+                    positionDirty = true;
+                    shapeSerial++;
+                }
+
+                hotX = hotSpotX;
+                hotY = hotSpotY;
+                kind = 2;
+                if (!same)
+                {
+                    pixels = shape;
+                }
+
+                if (cursorWidth != shapeWidth || cursorHeight != shapeHeight)
+                {
+                    Com.Release(ref cursorView);
+                    Com.Release(ref cursorTexture);
+                }
+
+                cursorWidth = shapeWidth;
+                cursorHeight = shapeHeight;
+            }
+
+            if (placedAt != 0 && Stopwatch.GetTimestamp() - placedAt < Stopwatch.Frequency / 5)
+            {
+                return;
+            }
+
+            var x = info.X - originX;
+            var y = info.Y - originY;
+            var shown = (info.Flags & 1) != 0 && x >= 0 && y >= 0 && x < width && y < height;
+            if (visible != shown || pointerX != x || pointerY != y)
+            {
+                positionDirty = true;
+            }
+
+            visible = shown;
+            pointerX = x;
+            pointerY = y;
+        }
+    }
+
+    static byte[]? Raster(IntPtr cursor, out int hotSpotX, out int hotSpotY, out int width, out int height)
+    {
+        hotSpotX = 0;
+        hotSpotY = 0;
+        width = 0;
+        height = 0;
+        if (!GetIconInfo(cursor, out var icon))
+        {
+            return null;
+        }
+
+        try
+        {
+            hotSpotX = icon.HotX;
+            hotSpotY = icon.HotY;
+            var bitmap = icon.Color != IntPtr.Zero ? icon.Color : icon.Mask;
+            if (bitmap == IntPtr.Zero || GetObject(bitmap, Marshal.SizeOf<Bitmap>(), out var info) == 0 || info.Width < 1 || info.Height < 1)
+            {
+                return null;
+            }
+
+            width = info.Width;
+            height = icon.Color != IntPtr.Zero ? info.Height : Math.Max(1, info.Height / 2);
+            if (width > 256 || height > 256)
+            {
+                return null;
+            }
+
+            var header = new BitmapInfo
+            {
+                Size = Marshal.SizeOf<BitmapInfo>(),
+                Width = width,
+                Height = -height,
+                Planes = 1,
+                BitCount = 32,
+            };
+            var dc = CreateCompatibleDC(IntPtr.Zero);
+            if (dc == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var bits = IntPtr.Zero;
+            var dib = CreateDIBSection(dc, ref header, 0, out bits, IntPtr.Zero, 0);
+            if (dib == IntPtr.Zero || bits == IntPtr.Zero)
+            {
+                DeleteDC(dc);
+                if (dib != IntPtr.Zero)
+                {
+                    DeleteObject(dib);
+                }
+
+                return null;
+            }
+
+            var previous = SelectObject(dc, dib);
+            try
+            {
+                if (!DrawIconEx(dc, 0, 0, cursor, width, height, 0, IntPtr.Zero, 3))
+                {
+                    return null;
+                }
+
+                var pixels = new byte[width * height * 4];
+                Marshal.Copy(bits, pixels, 0, pixels.Length);
+                var straight = false;
+                var visiblePixel = false;
+                for (var index = 0; index < pixels.Length; index += 4)
+                {
+                    var alpha = pixels[index + 3];
+                    if (alpha == 0)
+                    {
+                        continue;
+                    }
+
+                    visiblePixel = true;
+                    if (pixels[index] > alpha || pixels[index + 1] > alpha || pixels[index + 2] > alpha)
+                    {
+                        straight = true;
+                        break;
+                    }
+                }
+
+                if (!visiblePixel)
+                {
+                    return null;
+                }
+
+                if (!straight)
+                {
+                    for (var index = 0; index < pixels.Length; index += 4)
+                    {
+                        var alpha = pixels[index + 3];
+                        if (alpha == 0 || alpha == 255)
+                        {
+                            continue;
+                        }
+
+                        pixels[index] = (byte)Math.Min(255, pixels[index] * 255 / alpha);
+                        pixels[index + 1] = (byte)Math.Min(255, pixels[index + 1] * 255 / alpha);
+                        pixels[index + 2] = (byte)Math.Min(255, pixels[index + 2] * 255 / alpha);
+                    }
+                }
+
+                return pixels;
+            }
+            finally
+            {
+                SelectObject(dc, previous);
+                DeleteObject(dib);
+                DeleteDC(dc);
+            }
+        }
+        finally
+        {
+            if (icon.Mask != IntPtr.Zero)
+            {
+                DeleteObject(icon.Mask);
+            }
+
+            if (icon.Color != IntPtr.Zero)
+            {
+                DeleteObject(icon.Color);
+            }
+        }
+    }
+
+    public CursorUpdate? Take(int frameWidth, int frameHeight, DesktopRect monitor)
+    {
+        lock (state)
+        {
+            if (!positionDirty && !shapeDirty)
+            {
+                return null;
+            }
+
+            var includeShape = shapeDirty && pixels is { Length: > 0 } && cursorWidth > 0 && cursorHeight > 0;
+            var update = new CursorUpdate
+            {
+                PositionChanged = true,
+                ShapeChanged = includeShape,
+                Visible = visible,
+                X = Scale(pointerX, monitor.X, monitor.Width, frameWidth),
+                Y = Scale(pointerY, monitor.Y, monitor.Height, frameHeight),
+                HotX = (short)Math.Clamp(hotX, (int)short.MinValue, (int)short.MaxValue),
+                HotY = (short)Math.Clamp(hotY, (int)short.MinValue, (int)short.MaxValue),
+                Width = (ushort)Math.Clamp(cursorWidth, 0, ushort.MaxValue),
+                Height = (ushort)Math.Clamp(cursorHeight, 0, ushort.MaxValue),
+                Pixels = includeShape ? DisplayPixels() : null,
+                ShapeId = shapeSerial,
+            };
+            positionDirty = false;
+            shapeDirty = false;
+            return update;
+        }
     }
 
     public void Read(IntPtr duplication, IntPtr info)
     {
+        lock (state)
+        {
         var updated = Marshal.ReadInt64(info, 8);
         if (updated != 0 && updated != lastMouseUpdate)
         {
             lastMouseUpdate = updated;
-            visible = Marshal.ReadInt32(info, 36) != 0;
-            pointerX = Marshal.ReadInt32(info, 28);
-            pointerY = Marshal.ReadInt32(info, 32);
+            var shown = Marshal.ReadInt32(info, 36) != 0;
+            var nextX = Marshal.ReadInt32(info, 28);
+            var nextY = Marshal.ReadInt32(info, 32);
+            if (placedAt == 0 || updated >= placedAt)
+            {
+                if (visible != shown || pointerX != nextX || pointerY != nextY)
+                {
+                    positionDirty = true;
+                }
+
+                visible = shown;
+                pointerX = nextX;
+                pointerY = nextY;
+            }
         }
 
         var bytes = Marshal.ReadInt32(info, 44);
@@ -187,30 +398,116 @@ sealed class DesktopCursor : IDisposable
             var width = Marshal.ReadInt32(shape, 4);
             var height = Marshal.ReadInt32(shape, 8);
             var pitch = Marshal.ReadInt32(shape, 12);
-            hotX = Marshal.ReadInt32(shape, 16);
-            hotY = Marshal.ReadInt32(shape, 20);
+            var nextHotX = Marshal.ReadInt32(shape, 16);
+            var nextHotY = Marshal.ReadInt32(shape, 20);
             var packed = Pack(buffer, bytes, type, width, height, pitch);
             if (packed is null)
             {
                 return;
             }
 
-            pixels = packed;
+            var nextHeight = type == 1 ? height / 2 : height;
+            var same = pixels is not null && pixels.AsSpan().SequenceEqual(packed);
+            if (!same || hotX != nextHotX || hotY != nextHotY || cursorWidth != width || cursorHeight != nextHeight)
+            {
+                shapeDirty = true;
+                positionDirty = true;
+                shapeSerial++;
+            }
+
+            hotX = nextHotX;
+            hotY = nextHotY;
+            if (!same)
+            {
+                pixels = packed;
+            }
+
             kind = type == 1 ? 1u : type == 4 ? 4u : 2u;
-            if (cursorWidth != width || cursorHeight != (type == 1 ? height / 2 : height))
+            if (cursorWidth != width || cursorHeight != nextHeight)
             {
                 Com.Release(ref cursorView);
                 Com.Release(ref cursorTexture);
             }
 
             cursorWidth = width;
-            cursorHeight = type == 1 ? height / 2 : height;
+            cursorHeight = nextHeight;
         }
         finally
         {
             Marshal.FreeHGlobal(buffer);
             Marshal.FreeHGlobal(shape);
         }
+        }
+    }
+
+    byte[]? DisplayPixels()
+    {
+        if (pixels is null)
+        {
+            return null;
+        }
+
+        if (kind == 1)
+        {
+            var output = new byte[pixels.Length];
+            for (var index = 0; index < pixels.Length; index += 4)
+            {
+                var xor = pixels[index + 1] != 0;
+                var mask = pixels[index + 2] != 0;
+                if (!mask && !xor)
+                {
+                    output[index + 3] = 255;
+                }
+                else if (!mask && xor)
+                {
+                    output[index] = 255;
+                    output[index + 1] = 255;
+                    output[index + 2] = 255;
+                    output[index + 3] = 255;
+                }
+                else if (mask && xor)
+                {
+                    output[index] = 255;
+                    output[index + 1] = 255;
+                    output[index + 2] = 255;
+                    output[index + 3] = 255;
+                }
+            }
+
+            return output;
+        }
+
+        if (kind != 4)
+        {
+            return pixels;
+        }
+
+        var masked = (byte[])pixels.Clone();
+        for (var index = 0; index < masked.Length; index += 4)
+        {
+            if (masked[index + 3] == 0)
+            {
+                masked[index + 3] = 255;
+                continue;
+            }
+
+            masked[index] ^= 255;
+            masked[index + 1] ^= 255;
+            masked[index + 2] ^= 255;
+            masked[index + 3] = 255;
+        }
+
+        return masked;
+    }
+
+    static int Scale(int desktop, double origin, double span, int frame)
+    {
+        if (span < 1 || frame < 1)
+        {
+            return 0;
+        }
+
+        return (int)Math.Round((desktop - origin) * frame / span);
     }
 
     public void Draw(IntPtr device, IntPtr context, IntPtr desktop, IntPtr target, int width, int height)
@@ -309,42 +606,8 @@ sealed class DesktopCursor : IDisposable
         }
     }
 
-    public void DrawNv12(IntPtr device, IntPtr context, IntPtr desktop, IntPtr nv12, int outWidth, int outHeight, int srcWidth, int srcHeight)
-    {
-        if (failed || !visible || pixels is null || cursorWidth < 1 || cursorHeight < 1 || desktop == IntPtr.Zero || nv12 == IntPtr.Zero || outWidth < 2 || outHeight < 2 || srcWidth < 2 || srcHeight < 2)
-        {
-            return;
-        }
-
-        try
-        {
-            EnsurePipeline(device);
-            EnsureNv12(device);
-            EnsureDesktop(device, desktop);
-            EnsureCursor(device, context);
-            EnsurePlanes(device, nv12);
-            var scaleX = (float)outWidth / srcWidth;
-            var scaleY = (float)outHeight / srcHeight;
-            var originX = (pointerX - hotX) * scaleX;
-            var originY = (pointerY - hotY) * scaleY;
-            var sizeX = cursorWidth * scaleX;
-            var sizeY = cursorHeight * scaleY;
-            DrawPlane(context, 0, outWidth, outHeight, originX, originY, sizeX, sizeY, srcWidth, srcHeight);
-            DrawPlane(context, 1, Math.Max(1, outWidth / 2), Math.Max(1, outHeight / 2), originX / 2f, originY / 2f, sizeX / 2f, sizeY / 2f, srcWidth, srcHeight);
-        }
-        catch (DesktopException)
-        {
-            failed = true;
-        }
-    }
-
     public void Dispose()
     {
-        Com.Release(ref yTarget);
-        Com.Release(ref uvTarget);
-        Com.Release(ref nv12Constants);
-        Com.Release(ref nv12PixelShader);
-        Com.Release(ref nv12VertexShader);
         Com.Release(ref cursorView);
         Com.Release(ref cursorTexture);
         Com.Release(ref desktopView);
@@ -356,129 +619,6 @@ sealed class DesktopCursor : IDisposable
         Com.Release(ref vertexShader);
         desktopTexture = IntPtr.Zero;
         pixels = null;
-    }
-
-    void EnsureNv12(IntPtr device)
-    {
-        if (nv12PixelShader != IntPtr.Zero)
-        {
-            return;
-        }
-
-        nv12VertexShader = Compile(device, Nv12Shader, "vs", "vs_4_0", 12);
-        nv12PixelShader = Compile(device, Nv12Shader, "ps", "ps_4_0", 15);
-        nv12Constants = CreateBuffer(device, 48);
-    }
-
-    void EnsurePlanes(IntPtr device, IntPtr nv12)
-    {
-        if (yTarget != IntPtr.Zero && uvTarget != IntPtr.Zero && nv12Picture == nv12)
-        {
-            return;
-        }
-
-        Com.Release(ref yTarget);
-        Com.Release(ref uvTarget);
-        nv12Picture = nv12;
-        yTarget = CreatePlane(device, nv12, 61);
-        uvTarget = CreatePlane(device, nv12, 49);
-    }
-
-    void DrawPlane(IntPtr context, uint plane, int viewWidth, int viewHeight, float originX, float originY, float sizeX, float sizeY, int srcWidth, int srcHeight)
-    {
-        if (sizeX < 1 || sizeY < 1)
-        {
-            return;
-        }
-
-        var data = new Nv12Params
-        {
-            OriginX = originX,
-            OriginY = originY,
-            SizeX = sizeX,
-            SizeY = sizeY,
-            DesktopX = viewWidth,
-            DesktopY = viewHeight,
-            Kind = kind,
-            Plane = plane,
-            SourceX = srcWidth,
-            SourceY = srcHeight,
-        };
-        var constantsData = Marshal.AllocHGlobal(48);
-        var viewport = Marshal.AllocHGlobal(24);
-        var views = Marshal.AllocHGlobal(IntPtr.Size * 2);
-        var targets = Marshal.AllocHGlobal(IntPtr.Size);
-        var buffers = Marshal.AllocHGlobal(IntPtr.Size);
-        var samplers = Marshal.AllocHGlobal(IntPtr.Size);
-        try
-        {
-            Marshal.StructureToPtr(data, constantsData, false);
-            Fn<UpdateFn>(context, 48)(context, nv12Constants, 0, IntPtr.Zero, constantsData, 48, 0);
-            Marshal.WriteInt32(viewport, 0, 0);
-            Marshal.WriteInt32(viewport, 4, 0);
-            Marshal.StructureToPtr((float)viewWidth, viewport + 8, false);
-            Marshal.StructureToPtr((float)viewHeight, viewport + 12, false);
-            Marshal.StructureToPtr(0f, viewport + 16, false);
-            Marshal.StructureToPtr(1f, viewport + 20, false);
-            Marshal.WriteIntPtr(views, 0, desktopView);
-            Marshal.WriteIntPtr(views, IntPtr.Size, cursorView);
-            Marshal.WriteIntPtr(targets, 0, plane == 0 ? yTarget : uvTarget);
-            Marshal.WriteIntPtr(buffers, 0, nv12Constants);
-            Marshal.WriteIntPtr(samplers, 0, sampler);
-            Fn<SetOne>(context, 43)(context, rasterizer);
-            Fn<DepthFn>(context, 36)(context, depth, 0);
-            Fn<Viewports>(context, 44)(context, 1, viewport);
-            Fn<Targets>(context, 33)(context, 1, targets, IntPtr.Zero);
-            Fn<BlendFn>(context, 35)(context, IntPtr.Zero, IntPtr.Zero, uint.MaxValue);
-            Fn<SetOne>(context, 17)(context, IntPtr.Zero);
-            Fn<Topo>(context, 24)(context, 5);
-            Fn<ShaderFn>(context, 11)(context, nv12VertexShader, IntPtr.Zero, 0);
-            Fn<ShaderFn>(context, 9)(context, nv12PixelShader, IntPtr.Zero, 0);
-            Fn<Slots>(context, 7)(context, 0, 1, buffers);
-            Fn<Slots>(context, 16)(context, 0, 1, buffers);
-            Fn<Slots>(context, 8)(context, 0, 2, views);
-            Fn<Slots>(context, 10)(context, 0, 1, samplers);
-            Fn<DrawFn>(context, 13)(context, 4, 0);
-        }
-        finally
-        {
-            Marshal.WriteIntPtr(views, 0, IntPtr.Zero);
-            Marshal.WriteIntPtr(views, IntPtr.Size, IntPtr.Zero);
-            Marshal.WriteIntPtr(targets, 0, IntPtr.Zero);
-            Fn<Slots>(context, 8)(context, 0, 2, views);
-            Fn<Targets>(context, 33)(context, 0, IntPtr.Zero, IntPtr.Zero);
-            Marshal.FreeHGlobal(constantsData);
-            Marshal.FreeHGlobal(viewport);
-            Marshal.FreeHGlobal(views);
-            Marshal.FreeHGlobal(targets);
-            Marshal.FreeHGlobal(buffers);
-            Marshal.FreeHGlobal(samplers);
-        }
-    }
-
-    static IntPtr CreatePlane(IntPtr device, IntPtr texture, int format)
-    {
-        var desc = Marshal.AllocHGlobal(32);
-        try
-        {
-            for (var index = 0; index < 32; index++)
-            {
-                Marshal.WriteByte(desc, index, 0);
-            }
-
-            Marshal.WriteInt32(desc, 0, format);
-            Marshal.WriteInt32(desc, 4, 4);
-            if (Fn<CreateResource>(device, 9)(device, texture, desc, out var view) < 0)
-            {
-                throw new DesktopException("The pointer could not be shown.");
-            }
-
-            return view;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(desc);
-        }
     }
 
     void EnsurePipeline(IntPtr device)
@@ -772,23 +912,6 @@ sealed class DesktopCursor : IDisposable
         public uint Pad;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct Nv12Params
-    {
-        public float OriginX;
-        public float OriginY;
-        public float SizeX;
-        public float SizeY;
-        public float DesktopX;
-        public float DesktopY;
-        public uint Kind;
-        public uint Plane;
-        public float SourceX;
-        public float SourceY;
-        public float Pad0;
-        public float Pad1;
-    }
-
     delegate int ShapeFn(IntPtr self, uint size, IntPtr buffer, out uint required, IntPtr info);
     delegate int CreateShader(IntPtr self, IntPtr bytecode, IntPtr length, IntPtr linkage, out IntPtr shader);
     delegate int CreateBuf(IntPtr self, IntPtr desc, IntPtr initial, out IntPtr buffer);
@@ -806,6 +929,81 @@ sealed class DesktopCursor : IDisposable
     delegate void Slots(IntPtr self, uint start, uint count, IntPtr items);
     delegate void DrawFn(IntPtr self, uint count, uint start);
     delegate IntPtr GetPtr(IntPtr self);
+
+    [DllImport("user32.dll")]
+    static extern bool GetCursorInfo(ref CursorInfo info);
+
+    [DllImport("user32.dll")]
+    static extern bool GetIconInfo(IntPtr icon, out IconInfo info);
+
+    [DllImport("user32.dll")]
+    static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int width, int height, uint step, IntPtr brush, uint flags);
+
+    [DllImport("gdi32.dll")]
+    static extern IntPtr CreateCompatibleDC(IntPtr dc);
+
+    [DllImport("gdi32.dll")]
+    static extern bool DeleteDC(IntPtr dc);
+
+    [DllImport("gdi32.dll")]
+    static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+
+    [DllImport("gdi32.dll")]
+    static extern bool DeleteObject(IntPtr obj);
+
+    [DllImport("gdi32.dll")]
+    static extern int GetObject(IntPtr obj, int size, out Bitmap bitmap);
+
+    [DllImport("gdi32.dll")]
+    static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfo info, uint usage, out IntPtr bits, IntPtr section, uint offset);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct CursorInfo
+    {
+        public int Size;
+        public int Flags;
+        public IntPtr Cursor;
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct IconInfo
+    {
+        public int Icon;
+        public int HotX;
+        public int HotY;
+        public IntPtr Mask;
+        public IntPtr Color;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Bitmap
+    {
+        public int Type;
+        public int Width;
+        public int Height;
+        public int WidthBytes;
+        public short Planes;
+        public short BitCount;
+        public IntPtr Bits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BitmapInfo
+    {
+        public int Size;
+        public int Width;
+        public int Height;
+        public short Planes;
+        public short BitCount;
+        public int Compression;
+        public int ImageSize;
+        public int XPels;
+        public int YPels;
+        public int Colors;
+        public int Important;
+    }
 
     [DllImport("d3dcompiler_47.dll", CharSet = CharSet.Ansi)]
     static extern int D3DCompile(byte[] source, IntPtr sourceSize, IntPtr name, IntPtr defines, IntPtr include, string entry, string profile, uint flags1, uint flags2, out IntPtr code, out IntPtr errors);

@@ -19,6 +19,8 @@ public sealed class DesktopCapture : IDisposable
     readonly object draw = new();
     readonly AutoResetEvent encodeReady = new(false);
     readonly DesktopCursor cursor = new();
+    readonly DesktopWgc composed = new();
+    bool composedFresh;
     IntPtr device;
     IntPtr context;
     IntPtr duplication;
@@ -68,6 +70,7 @@ public sealed class DesktopCapture : IDisposable
     int encodeMisses;
     bool rateChanged;
     int framesPerSecond = 60;
+    int refreshHz;
     int traceAcquired;
     int traceStored;
     int traceSkipped;
@@ -76,6 +79,91 @@ public sealed class DesktopCapture : IDisposable
     long traceEncodeMs;
     long traceEncodeMax;
     long traceWindowStart;
+    int tracePointer;
+    int traceTimeout;
+    long traceTimeoutMs;
+    long traceAcquireMs;
+    int traceStoreFail;
+    int traceNoBuffer;
+    long traceBlitMs;
+    long traceBlitMax;
+    int traceBlitCount;
+    long traceQueueMs;
+    long traceQueueMax;
+    int traceQueueCount;
+    long traceFlushMs;
+    long traceFlushMax;
+    int traceFlushCount;
+    long traceWaitInMs;
+    long traceWaitInMax;
+    int traceWaitInCount;
+    long traceWaitOutMs;
+    long traceWaitOutMax;
+    int traceWaitOutCount;
+    long traceOutMs;
+    long traceOutMax;
+    int traceOutCount;
+    long traceSendMs;
+    long traceSendMax;
+    int traceSendCount;
+    int traceSendPackets;
+    long traceSendBytes;
+    uint traceFormat;
+    int traceSkipNewer;
+    int traceSkipDue;
+    int traceSkipQueue;
+    long traceHoldMs;
+    long traceHoldMax;
+    int traceHoldCount;
+    long traceReadMs;
+    long traceReadMax;
+    int traceReadCount;
+    long traceAccSum;
+    int traceAccCount;
+    int traceAccMax;
+    long tracePrepMs;
+    long tracePrepMax;
+    int tracePrepCount;
+    long traceInputMs;
+    long traceInputMax;
+    int traceInputCount;
+    long traceLockMs;
+    long traceLockMax;
+    int traceLockCount;
+    long traceBlockMs;
+    long traceBlockMax;
+    int traceBlockCount;
+    int traceWakeFeed;
+    long traceGapMs;
+    long traceGapMax;
+    int traceGapCount;
+    long traceGrabMs;
+    long traceGrabMax;
+    int traceGrabCount;
+    long traceCurMs;
+    long traceCurMax;
+    int traceCurCount;
+    int traceUrgent;
+    int traceFeedTry;
+    int traceFeedOk;
+    int traceFeedFail;
+    int traceNeed601;
+    int traceHave602;
+    int traceSubmitted;
+    int traceInputFail;
+    int traceLastHr;
+    int traceDepth2;
+    int traceRejectSame;
+    int traceRejectDepth;
+    int traceMoves;
+    long traceNewerMs;
+    long traceNewerMax;
+    int traceNewerCount;
+    long newerTicks;
+    string? pendingTrace;
+    string? pendingTrace2;
+    long lastPublishTicks;
+    long lastFlushMs;
     bool timerRaised;
     byte[]? parameterSets;
     long lastTicks;
@@ -84,7 +172,7 @@ public sealed class DesktopCapture : IDisposable
     public int Height { get; }
     public DesktopRect Monitor { get; }
 
-    public DesktopCapture(int framesPerSecond = 60, DesktopDisplay? display = null)
+    public DesktopCapture(int framesPerSecond = 60, DesktopDisplay? display = null, int outputWidth = 0, int outputHeight = 0)
     {
         this.framesPerSecond = framesPerSecond >= 120 ? 120 : 60;
         Mf.Startup();
@@ -99,12 +187,23 @@ public sealed class DesktopCapture : IDisposable
         }
 
         Monitor = new DesktopRect(monitor.Left, monitor.Top, monitor.Right - monitor.Left, monitor.Bottom - monitor.Top);
-        (Width, Height) = Scale((int)Monitor.Width, (int)Monitor.Height);
+        if (outputWidth >= 2 && outputHeight >= 2)
+        {
+            Width = Math.Max(2, outputWidth & ~1);
+            Height = Math.Max(2, outputHeight & ~1);
+        }
+        else
+        {
+            (Width, Height) = Scale((int)Monitor.Width, (int)Monitor.Height);
+        }
         device = CreateDevice(monitor);
         context = Com.ImmediateContext(device);
         Com.Protect(device);
         duplication = Duplicate(monitor);
+        refreshHz = DisplayHz();
+        composed.TryStart(device, MonitorHandle(monitor), this.framesPerSecond);
         OpenEncoder();
+        NvBoost.Release();
         // Default timer ticks are 15.6 ms, so an 8 ms frame at 120 cannot be scheduled.
         timerRaised = TimeBeginPeriod(1) == 0;
     }
@@ -146,10 +245,19 @@ public sealed class DesktopCapture : IDisposable
             framesPerSecond = next;
             rateChanged = true;
         }
+
+        composed.SetInterval(next);
     }
 
     public EncodedFrame? Grab(bool sending)
     {
+        if (composed.Active)
+        {
+            cursor.Poll((int)Monitor.X, (int)Monitor.Y, Math.Max(1, (int)Monitor.Width), Math.Max(1, (int)Monitor.Height));
+            GrabComposed(sending);
+            return null;
+        }
+
         if (!running || duplication == IntPtr.Zero)
         {
             return null;
@@ -158,18 +266,29 @@ public sealed class DesktopCapture : IDisposable
         var info = Marshal.AllocHGlobal(128);
         var acquired = false;
         var encode = false;
+        var pointerOnly = false;
         var now = Stopwatch.GetTimestamp();
+        long holdStarted = 0;
         IntPtr resource = IntPtr.Zero;
         try
         {
+            var acquireStarted = Stopwatch.GetTimestamp();
             var hr = Com.Acquire(duplication, (uint)Math.Max(1, 1000 / Rate()), info, out resource);
+            var acquireMs = ElapsedMs(acquireStarted);
             if (hr == unchecked((int)0x887A0027))
             {
+                NoteTimeout(acquireMs);
                 if (!PictureQueued())
                 {
                     Publish(sending, Stopwatch.GetTimestamp());
                 }
 
+                return null;
+            }
+
+            if (hr == unchecked((int)0x887A0001))
+            {
+                Com.ReleaseFrame(duplication);
                 return null;
             }
 
@@ -180,33 +299,49 @@ public sealed class DesktopCapture : IDisposable
                 return null;
             }
 
-            if (hr < 0 || resource == IntPtr.Zero)
+            if (hr < 0)
             {
                 return null;
             }
 
             acquired = true;
-            var texture = Com.Query(resource, Mf.Texture2D);
-            if (texture != IntPtr.Zero)
+            now = Stopwatch.GetTimestamp();
+            holdStarted = now;
+            var texture = resource == IntPtr.Zero ? IntPtr.Zero : Com.Query(resource, Mf.Texture2D);
+            try
             {
-                try
+                var readStarted = Stopwatch.GetTimestamp();
+                cursor.Read(duplication, info);
+                AddTime(ref traceReadMs, ref traceReadMax, ref traceReadCount, ElapsedMs(readStarted));
+                if (texture == IntPtr.Zero)
                 {
-                    cursor.Read(duplication, info);
-                    now = Stopwatch.GetTimestamp();
-                    // The desktop can update much faster than the selected rate. Converting
-                    // every update fights the encoder, so only the frame that will be sent is copied.
-                    NoteAcquired();
+                    pointerOnly = true;
+                    NotePointer();
+                }
+                else
+                {
+                    NoteAcquired(acquireMs);
+                    var accumulated = Marshal.ReadInt32(info, 16);
+                    NoteAccumulated(accumulated < 0 ? 0 : accumulated);
                     if (ShouldStore(now))
                     {
                         NoteStored();
-                        haveFrame = Store(texture);
-                        if (PictureQueued())
+                        if (Store(texture))
                         {
-                            NoteNewer();
-                        }
-                        else
-                        {
-                            encode = sending && haveFrame && (Urgent(now) || Due(now));
+                            haveFrame = true;
+                            if (PictureQueued())
+                            {
+                                NoteNewer();
+                            }
+                            else
+                            {
+                                var urgent = Urgent(now);
+                                encode = sending && (urgent || Due(now));
+                                if (urgent)
+                                {
+                                    NoteUrgent();
+                                }
+                            }
                         }
                     }
                     else
@@ -214,7 +349,10 @@ public sealed class DesktopCapture : IDisposable
                         NoteSkipped();
                     }
                 }
-                finally
+            }
+            finally
+            {
+                if (texture != IntPtr.Zero)
                 {
                     Com.Release(texture);
                 }
@@ -229,10 +367,16 @@ public sealed class DesktopCapture : IDisposable
 
             if (acquired)
             {
+                AddTime(ref traceHoldMs, ref traceHoldMax, ref traceHoldCount, ElapsedMs(holdStarted));
                 Com.ReleaseFrame(duplication);
             }
 
             Marshal.FreeHGlobal(info);
+        }
+
+        if (pointerOnly)
+        {
+            Thread.Sleep(1);
         }
 
         if (encode)
@@ -241,6 +385,165 @@ public sealed class DesktopCapture : IDisposable
         }
 
         return null;
+    }
+
+    void GrabComposed(bool sending)
+    {
+        if (!running)
+        {
+            return;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        var got = composed.Consume(texture =>
+        {
+            var now = Stopwatch.GetTimestamp();
+            NoteAcquired(ElapsedMs(started));
+            if (!KeepComposed(texture))
+            {
+                return;
+            }
+
+            haveFrame = true;
+            composedFresh = true;
+            PublishReady(sending, now);
+        });
+        if (!got)
+        {
+            NoteTimeout(ElapsedMs(started));
+            if (composedFresh)
+            {
+                PublishReady(sending, Stopwatch.GetTimestamp());
+            }
+        }
+
+        if (composedFresh && sending && !Due(Stopwatch.GetTimestamp()))
+        {
+            var start = Stopwatch.GetTimestamp();
+            var limit = Stopwatch.Frequency / 50;
+            while (running && !Due(Stopwatch.GetTimestamp()) && Stopwatch.GetTimestamp() - start < limit)
+            {
+                Thread.SpinWait(50);
+            }
+
+            PublishReady(sending, Stopwatch.GetTimestamp());
+        }
+        else if (!got)
+        {
+            Thread.Sleep(1);
+        }
+    }
+
+    bool KeepComposed(IntPtr texture)
+    {
+        if (!haveFrame)
+        {
+            if (!Store(texture))
+            {
+                return false;
+            }
+
+            NoteStored();
+            return true;
+        }
+
+        var skipNewer = false;
+        var queued = false;
+        lock (gate)
+        {
+            if (newer)
+            {
+                skipNewer = true;
+            }
+            else
+            {
+                queued = published != taken;
+            }
+        }
+
+        if (skipNewer)
+        {
+            NoteSkipNewer();
+            return false;
+        }
+
+        if (queued && !EncoderBusy())
+        {
+            NoteSkipQueue();
+            return false;
+        }
+
+        if (!Store(texture))
+        {
+            return false;
+        }
+
+        NoteStored();
+        return true;
+    }
+
+    void PublishReady(bool sending, long now)
+    {
+        if (!composedFresh || !sending)
+        {
+            return;
+        }
+
+        if (!Due(now))
+        {
+            return;
+        }
+
+        if (PictureQueued())
+        {
+            NoteNewer();
+            composedFresh = false;
+            return;
+        }
+
+        composedFresh = false;
+        Publish(sending, now);
+    }
+
+    public void ReleaseComposeAnchor()
+    {
+        composed.CloseAnchor();
+    }
+
+    void PumpCursor()
+    {
+        if (duplication == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var info = Marshal.AllocHGlobal(128);
+        try
+        {
+            var hr = Com.Acquire(duplication, 0, info, out var resource);
+            if (hr < 0)
+            {
+                return;
+            }
+
+            try
+            {
+                cursor.Read(duplication, info);
+            }
+            finally
+            {
+                if (resource != IntPtr.Zero)
+                {
+                    Com.Release(resource);
+                }
+
+                Com.ReleaseFrame(duplication);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(info);
+        }
     }
 
     public void PlacePointer(int x, int y) => cursor.Place(x, y);
@@ -293,7 +596,7 @@ public sealed class DesktopCapture : IDisposable
 
         if (again)
         {
-            Publish(true, Stopwatch.GetTimestamp());
+            Publish(true, Stopwatch.GetTimestamp(), immediate: true);
         }
 
         return frame;
@@ -314,24 +617,40 @@ public sealed class DesktopCapture : IDisposable
             return true;
         }
 
-        bool queued;
+        var queued = false;
+        var skipNewer = false;
         lock (gate)
         {
             if (newer)
             {
-                return false;
+                skipNewer = true;
             }
+            else
+            {
+                queued = published != taken;
+            }
+        }
 
-            queued = published != taken;
+        if (skipNewer)
+        {
+            NoteSkipNewer();
+            return false;
         }
 
         if (!Due(now))
         {
+            NoteSkipDue();
             return false;
         }
 
         // The queued picture has not entered the encoder yet. Copying another one only replaces it.
-        return !queued || EncoderBusy();
+        if (queued && !EncoderBusy())
+        {
+            NoteSkipQueue();
+            return false;
+        }
+
+        return true;
     }
 
     bool EncoderBusy()
@@ -355,6 +674,11 @@ public sealed class DesktopCapture : IDisposable
         lock (gate)
         {
             newer = true;
+            lastPublishTicks = Stopwatch.GetTimestamp();
+            if (newerTicks == 0)
+            {
+                newerTicks = lastPublishTicks;
+            }
         }
 
         feedReady.Set();
@@ -370,6 +694,10 @@ public sealed class DesktopCapture : IDisposable
         lock (gate)
         {
             published++;
+            if (!immediate)
+            {
+                lastPublishTicks = Stopwatch.GetTimestamp();
+            }
         }
 
         encodeReady.Set();
@@ -377,16 +705,16 @@ public sealed class DesktopCapture : IDisposable
 
     bool Due(long now)
     {
-        bool key;
         int rate;
+        long stamp;
         lock (gate)
         {
-            key = forceKeyframe;
             rate = framesPerSecond;
+            stamp = lastPublishTicks;
         }
 
         var interval = Stopwatch.Frequency / Math.Max(rate, 1);
-        return key || lastTicks == 0 || now - lastTicks >= interval;
+        return stamp == 0 || now - stamp >= interval;
     }
 
     int Rate()
@@ -434,10 +762,25 @@ public sealed class DesktopCapture : IDisposable
         }
     }
 
+    public DesktopPacket[] TakeCursor(uint session)
+    {
+        var update = cursor.Take(Width, Height, Monitor);
+        return update is null ? Array.Empty<DesktopPacket>() : DesktopPacket.CursorPackets(session, update.Value);
+    }
+
     public string? TakeTrace(long nowMs)
     {
+        var depth = encoderDepth;
         lock (gate)
         {
+            if (pendingTrace is not null)
+            {
+                var extra = pendingTrace;
+                pendingTrace = pendingTrace2;
+                pendingTrace2 = null;
+                return extra;
+            }
+
             if (traceWindowStart == 0)
             {
                 traceWindowStart = nowMs;
@@ -449,33 +792,313 @@ public sealed class DesktopCapture : IDisposable
                 return null;
             }
 
-            var average = traceEncoded == 0 ? 0 : traceEncodeMs / traceEncoded;
-            var line = "mode=" + framesPerSecond
+            var line = "win " + Width + "x" + Height
+                + " mode=" + framesPerSecond
+                + " cap=" + composed.Label
+                + " hz=" + refreshHz
+                + " src=BGRA(" + traceFormat + ")->NV12"
                 + " acquired=" + traceAcquired
+                + " acquireAvgMs=" + Avg(traceAcquireMs, traceAcquired)
+                + " pointer=" + tracePointer
+                + " timeout=" + traceTimeout
+                + " timeoutAvgMs=" + Avg(traceTimeoutMs, traceTimeout)
                 + " stored=" + traceStored
                 + " skipped=" + traceSkipped
+                + " storeFail=" + traceStoreFail
+                + " noBuffer=" + traceNoBuffer
+                + " blitAvgMs=" + Avg(traceBlitMs, traceBlitCount)
+                + " blitMaxMs=" + traceBlitMax
                 + " encoded=" + traceEncoded
                 + " fail=" + traceFail
-                + " encodeAvgMs=" + average
-                + " encodeMaxMs=" + traceEncodeMax;
-            traceAcquired = 0;
+                + " encodeAvgMs=" + Avg(traceEncodeMs, traceEncoded)
+                + " encodeMaxMs=" + traceEncodeMax
+                + " queueAvgMs=" + Avg(traceQueueMs, traceQueueCount)
+                + " queueMaxMs=" + traceQueueMax
+                + " flushAvgMs=" + Avg(traceFlushMs, traceFlushCount)
+                + " flushMaxMs=" + traceFlushMax
+                + " waitInAvgMs=" + Avg(traceWaitInMs, traceWaitInCount)
+                + " waitInMaxMs=" + traceWaitInMax
+                + " waitOutAvgMs=" + Avg(traceWaitOutMs, traceWaitOutCount)
+                + " waitOutMaxMs=" + traceWaitOutMax
+                + " outAvgMs=" + Avg(traceOutMs, traceOutCount)
+                + " sendAvgMs=" + Avg(traceSendMs, traceSendCount)
+                + " sendMaxMs=" + traceSendMax
+                + " sendPkts=" + traceSendPackets
+                + " sendBytes=" + traceSendBytes
+                + " depth=" + depth;
+            var detail = "win2"
+                + " holdAvg=" + Avg(traceHoldMs, traceHoldCount)
+                + " holdMax=" + traceHoldMax
+                + " readAvg=" + Avg(traceReadMs, traceReadCount)
+                + " readMax=" + traceReadMax
+                + " accAvg=" + Avg(traceAccSum, traceAccCount)
+                + " accMax=" + traceAccMax
+                + " skipNew=" + traceSkipNewer
+                + " skipDue=" + traceSkipDue
+                + " skipQ=" + traceSkipQueue
+                + " prepAvg=" + Avg(tracePrepMs, tracePrepCount)
+                + " prepMax=" + tracePrepMax
+                + " inAvg=" + Avg(traceInputMs, traceInputCount)
+                + " inMax=" + traceInputMax
+                + " lockAvg=" + Avg(traceLockMs, traceLockCount)
+                + " lockMax=" + traceLockMax
+                + " blockAvg=" + Avg(traceBlockMs, traceBlockCount)
+                + " blockMax=" + traceBlockMax
+                + " wake=" + traceWakeFeed
+                + " gapAvg=" + Avg(traceGapMs, traceGapCount)
+                + " gapMax=" + traceGapMax
+                + " grabAvg=" + Avg(traceGrabMs, traceGrabCount)
+                + " grabMax=" + traceGrabMax
+                + " curAvg=" + Avg(traceCurMs, traceCurCount)
+                + " curMax=" + traceCurMax
+                + " urgent=" + traceUrgent;
+            var third = "win3"
+                + " feedTry=" + traceFeedTry
+                + " feedOk=" + traceFeedOk
+                + " feedFail=" + traceFeedFail
+                + " same=" + traceRejectSame
+                + " depthBlocked=" + traceRejectDepth
+                + " need=" + traceNeed601
+                + " have=" + traceHave602
+                + " submitted=" + traceSubmitted
+                + " inFail=" + traceInputFail
+                + " hr=" + traceLastHr.ToString("X8")
+                + " depth2=" + traceDepth2
+                + " moves=" + traceMoves
+                + " newerAvg=" + Avg(traceNewerMs, traceNewerCount)
+                + " newerMax=" + traceNewerMax;
             traceStored = 0;
             traceSkipped = 0;
             traceEncoded = 0;
             traceFail = 0;
             traceEncodeMs = 0;
             traceEncodeMax = 0;
+            tracePointer = 0;
+            traceTimeout = 0;
+            traceTimeoutMs = 0;
+            traceAcquired = 0;
+            traceAcquireMs = 0;
+            traceStoreFail = 0;
+            traceNoBuffer = 0;
+            traceBlitMs = 0;
+            traceBlitMax = 0;
+            traceBlitCount = 0;
+            traceQueueMs = 0;
+            traceQueueMax = 0;
+            traceQueueCount = 0;
+            traceFlushMs = 0;
+            traceFlushMax = 0;
+            traceFlushCount = 0;
+            traceWaitInMs = 0;
+            traceWaitInMax = 0;
+            traceWaitInCount = 0;
+            traceWaitOutMs = 0;
+            traceWaitOutMax = 0;
+            traceWaitOutCount = 0;
+            traceOutMs = 0;
+            traceOutMax = 0;
+            traceOutCount = 0;
+            traceSendMs = 0;
+            traceSendMax = 0;
+            traceSendCount = 0;
+            traceSendPackets = 0;
+            traceSendBytes = 0;
+            traceSkipNewer = 0;
+            traceSkipDue = 0;
+            traceSkipQueue = 0;
+            traceHoldMs = 0;
+            traceHoldMax = 0;
+            traceHoldCount = 0;
+            traceReadMs = 0;
+            traceReadMax = 0;
+            traceReadCount = 0;
+            traceAccSum = 0;
+            traceAccCount = 0;
+            traceAccMax = 0;
+            tracePrepMs = 0;
+            tracePrepMax = 0;
+            tracePrepCount = 0;
+            traceInputMs = 0;
+            traceInputMax = 0;
+            traceInputCount = 0;
+            traceLockMs = 0;
+            traceLockMax = 0;
+            traceLockCount = 0;
+            traceBlockMs = 0;
+            traceBlockMax = 0;
+            traceBlockCount = 0;
+            traceWakeFeed = 0;
+            traceGapMs = 0;
+            traceGapMax = 0;
+            traceGapCount = 0;
+            traceGrabMs = 0;
+            traceGrabMax = 0;
+            traceGrabCount = 0;
+            traceCurMs = 0;
+            traceCurMax = 0;
+            traceCurCount = 0;
+            traceUrgent = 0;
+            traceFeedTry = 0;
+            traceFeedOk = 0;
+            traceFeedFail = 0;
+            traceNeed601 = 0;
+            traceHave602 = 0;
+            traceSubmitted = 0;
+            traceInputFail = 0;
+            traceLastHr = 0;
+            traceDepth2 = 0;
+            traceRejectSame = 0;
+            traceRejectDepth = 0;
+            traceMoves = 0;
+            traceNewerMs = 0;
+            traceNewerMax = 0;
+            traceNewerCount = 0;
             traceWindowStart = nowMs;
+            pendingTrace = detail;
+            pendingTrace2 = third;
             return line;
         }
     }
 
-    void NoteAcquired()
+    public void NoteMove()
+    {
+        lock (gate)
+        {
+            traceMoves++;
+        }
+    }
+
+    public void NoteLoop(long grabMilliseconds, long cursorMilliseconds)
+    {
+        AddTime(ref traceGrabMs, ref traceGrabMax, ref traceGrabCount, grabMilliseconds);
+        AddTime(ref traceCurMs, ref traceCurMax, ref traceCurCount, cursorMilliseconds);
+    }
+
+    public void NoteSend(long milliseconds, int bytes, int packets)
+    {
+        AddTime(ref traceSendMs, ref traceSendMax, ref traceSendCount, milliseconds);
+        lock (gate)
+        {
+            traceSendBytes += bytes;
+            traceSendPackets += packets;
+        }
+    }
+
+    void NoteSkipNewer()
+    {
+        lock (gate)
+        {
+            traceSkipNewer++;
+        }
+    }
+
+    void NoteSkipDue()
+    {
+        lock (gate)
+        {
+            traceSkipDue++;
+        }
+    }
+
+    void NoteSkipQueue()
+    {
+        lock (gate)
+        {
+            traceSkipQueue++;
+        }
+    }
+
+    void NoteAccumulated(int frames)
+    {
+        lock (gate)
+        {
+            traceAccSum += frames;
+            traceAccCount++;
+            if (frames > traceAccMax)
+            {
+                traceAccMax = frames;
+            }
+        }
+    }
+
+    void NoteUrgent()
+    {
+        lock (gate)
+        {
+            traceUrgent++;
+        }
+    }
+
+    void NoteAcquired(long milliseconds)
     {
         lock (gate)
         {
             traceAcquired++;
+            traceAcquireMs += milliseconds;
         }
+    }
+
+    void NotePointer()
+    {
+        lock (gate)
+        {
+            tracePointer++;
+        }
+    }
+
+    void NoteTimeout(long milliseconds)
+    {
+        lock (gate)
+        {
+            traceTimeout++;
+            traceTimeoutMs += milliseconds;
+        }
+    }
+
+    void NoteFormat(uint format)
+    {
+        lock (gate)
+        {
+            traceFormat = format;
+        }
+    }
+
+    void NoteStoreFail()
+    {
+        lock (gate)
+        {
+            traceStoreFail++;
+        }
+    }
+
+    void NoteNoBuffer()
+    {
+        lock (gate)
+        {
+            traceNoBuffer++;
+        }
+    }
+
+    void AddTime(ref long sum, ref long max, ref int count, long milliseconds)
+    {
+        lock (gate)
+        {
+            sum += milliseconds;
+            if (milliseconds > max)
+            {
+                max = milliseconds;
+            }
+
+            count++;
+        }
+    }
+
+    static long Avg(long sum, int count) => count <= 0 ? 0 : sum / count;
+
+    static long ElapsedMs(long started)
+    {
+        var ticks = Stopwatch.GetTimestamp() - started;
+        return ticks <= 0 ? 0 : ticks * 1000 / Stopwatch.Frequency;
     }
 
     void NoteStored()
@@ -517,6 +1140,17 @@ public sealed class DesktopCapture : IDisposable
     {
         bool key;
         var started = Stopwatch.GetTimestamp();
+        long queuedAt;
+        lock (gate)
+        {
+            queuedAt = lastPublishTicks;
+        }
+
+        if (queuedAt != 0)
+        {
+            AddTime(ref traceQueueMs, ref traceQueueMax, ref traceQueueCount, ElapsedMs(queuedAt));
+        }
+
         var packed = EncodeNv12(out key);
         var elapsed = Math.Max(0, (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency);
         NoteEncode(packed is not null, elapsed);
@@ -528,6 +1162,12 @@ public sealed class DesktopCapture : IDisposable
             }
 
             return null;
+        }
+
+        if (lastTicks != 0)
+        {
+            var gap = (now - lastTicks) * 1000 / Stopwatch.Frequency;
+            AddTime(ref traceGapMs, ref traceGapMax, ref traceGapCount, gap < 0 ? 0 : gap);
         }
 
         lastTicks = now;
@@ -544,6 +1184,8 @@ public sealed class DesktopCapture : IDisposable
     public void Dispose()
     {
         running = false;
+        composed.Dispose();
+        NvBoost.Release();
         if (timerRaised)
         {
             TimeEndPeriod(1);
@@ -568,6 +1210,44 @@ public sealed class DesktopCapture : IDisposable
         Com.Release(ref device);
     }
 
+    static int DisplayHz()
+    {
+        var mode = new DevMode { Size = (short)Marshal.SizeOf<DevMode>() };
+        return EnumDisplaySettings(null, -1, ref mode) && mode.Frequency > 0 ? mode.Frequency : 0;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "EnumDisplaySettingsW")]
+    static extern bool EnumDisplaySettings(string? device, int modeNum, ref DevMode devMode);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DevMode
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+        public short SpecVersion;
+        public short DriverVersion;
+        public short Size;
+        public short DriverExtra;
+        public int Fields;
+        public int PositionX;
+        public int PositionY;
+        public int Orientation;
+        public int FixedOutput;
+        public short Color;
+        public short Duplex;
+        public short YResolution;
+        public short TTOption;
+        public short Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string FormName;
+        public short LogPixels;
+        public int BitsPerPel;
+        public int PelsWidth;
+        public int PelsHeight;
+        public int DisplayFlags;
+        public int Frequency;
+    }
+
     [DllImport("winmm", EntryPoint = "timeBeginPeriod")]
     static extern uint TimeBeginPeriod(uint period);
 
@@ -586,19 +1266,25 @@ public sealed class DesktopCapture : IDisposable
             videoContext = Com.Query(context, Mf.VideoContext);
         }
 
+        var encoderBind = 0x428u;
         if (nv12 == IntPtr.Zero)
         {
-            nv12 = Com.CreateColorTexture(device, Width, Height, 103);
+            nv12 = Com.CreateColorTexture(device, Width, Height, 103, encoderBind);
+            if (nv12 == IntPtr.Zero)
+            {
+                encoderBind = 0x28;
+                nv12 = Com.CreateColorTexture(device, Width, Height, 103, encoderBind);
+            }
         }
 
         if (nv12Spare == IntPtr.Zero)
         {
-            nv12Spare = Com.CreateColorTexture(device, Width, Height, 103);
+            nv12Spare = Com.CreateColorTexture(device, Width, Height, 103, encoderBind);
         }
 
         if (nv12Third == IntPtr.Zero)
         {
-            nv12Third = Com.CreateColorTexture(device, Width, Height, 103);
+            nv12Third = Com.CreateColorTexture(device, Width, Height, 103, encoderBind);
         }
 
         encoder = Mf.OpenHevcEncoder();
@@ -617,7 +1303,7 @@ public sealed class DesktopCapture : IDisposable
             }
 
             Com.SetUint32(attributes, Mf.LowLatency, 1);
-            Com.SetUint32(attributes, Mf.BindFlags, 0x28);
+            Com.SetUint32(attributes, Mf.BindFlags, encoderBind);
             Com.Release(attributes);
         }
 
@@ -675,30 +1361,63 @@ public sealed class DesktopCapture : IDisposable
         uint format = 0;
         if (nv12 == IntPtr.Zero || !Com.TextureSize(texture, out width, out height, out format) || format != 87 || width < 2 || height < 2)
         {
+            NoteFormat(format);
+            NoteStoreFail();
             return false;
         }
 
+        NoteFormat(format);
+        var started = Stopwatch.GetTimestamp();
+        var lockStarted = Stopwatch.GetTimestamp();
+        var stored = false;
+        var noBuffer = false;
+        long lockMs = -1;
         try
         {
             lock (draw)
             {
+                lockMs = ElapsedMs(lockStarted);
                 var target = WritableNv12();
                 if (target == IntPtr.Zero)
                 {
-                    return false;
+                    noBuffer = true;
                 }
-
-                Blit(texture, target, width, height);
-                cursor.DrawNv12(device, context, texture, target, Width, Height, width, height);
-                shown = target;
+                else
+                {
+                    Blit(texture, target, width, height);
+                    Com.Flush(context);
+                    shown = target;
+                    stored = true;
+                }
             }
-
-            return true;
         }
         catch (DesktopException)
         {
+            NoteStoreFail();
             return false;
         }
+        finally
+        {
+            if (lockMs >= 0)
+            {
+                AddTime(ref traceLockMs, ref traceLockMax, ref traceLockCount, lockMs);
+            }
+        }
+
+        if (noBuffer)
+        {
+            NoteNoBuffer();
+            return false;
+        }
+
+        if (!stored)
+        {
+            NoteStoreFail();
+            return false;
+        }
+
+        AddTime(ref traceBlitMs, ref traceBlitMax, ref traceBlitCount, ElapsedMs(started));
+        return true;
     }
 
     void Blit(IntPtr texture, IntPtr target, int width, int height)
@@ -846,7 +1565,9 @@ public sealed class DesktopCapture : IDisposable
         if (asyncEncoder && pendingOutput)
         {
             pendingOutput = false;
+            var drainedStarted = Stopwatch.GetTimestamp();
             var drained = TakeOutput(out keyframe);
+            AddTime(ref traceOutMs, ref traceOutMax, ref traceOutCount, ElapsedMs(drainedStarted));
             ReleaseOldestInput();
             if (drained is not null)
             {
@@ -856,43 +1577,58 @@ public sealed class DesktopCapture : IDisposable
 
         if (!ShownIsQueued())
         {
-            if (asyncEncoder && !WaitEncoder(601))
+            if (asyncEncoder)
             {
-                if (!pendingOutput)
+                var waitStarted = Stopwatch.GetTimestamp();
+                var ready = WaitEncoder(601);
+                AddTime(ref traceWaitInMs, ref traceWaitInMax, ref traceWaitInCount, ElapsedMs(waitStarted));
+                if (!ready)
                 {
-                    return null;
-                }
+                    if (!pendingOutput)
+                    {
+                        return null;
+                    }
 
-                pendingOutput = false;
-                var drained = TakeOutput(out keyframe);
-                ReleaseOldestInput();
-                return drained;
+                    pendingOutput = false;
+                    var drainedStarted = Stopwatch.GetTimestamp();
+                    var drained = TakeOutput(out keyframe);
+                    AddTime(ref traceOutMs, ref traceOutMax, ref traceOutCount, ElapsedMs(drainedStarted));
+                    ReleaseOldestInput();
+                    return drained;
+                }
             }
 
             if (!SubmitShown(force))
             {
                 return null;
             }
+
+            AddTime(ref traceFlushMs, ref traceFlushMax, ref traceFlushCount, lastFlushMs);
         }
         else if (pendingInput)
         {
             pendingInput = false;
-            SubmitShown(false);
-        }
-
-        if (asyncEncoder && !WaitEncoder(602))
-        {
-            lock (draw)
+            if (SubmitShown(false))
             {
-                held = IntPtr.Zero;
-                queuedHeld = IntPtr.Zero;
-                encoderDepth = 0;
+                AddTime(ref traceFlushMs, ref traceFlushMax, ref traceFlushCount, lastFlushMs);
             }
-
-            return null;
         }
 
+        if (asyncEncoder)
+        {
+            var waitStarted = Stopwatch.GetTimestamp();
+            var ready = WaitEncoder(602);
+            AddTime(ref traceWaitOutMs, ref traceWaitOutMax, ref traceWaitOutCount, ElapsedMs(waitStarted));
+            if (!ready)
+            {
+                RestartEncoder();
+                return null;
+            }
+        }
+
+        var outputStarted = Stopwatch.GetTimestamp();
         var packed = TakeOutput(out keyframe);
+        AddTime(ref traceOutMs, ref traceOutMax, ref traceOutCount, ElapsedMs(outputStarted));
         ReleaseOldestInput();
         return packed;
     }
@@ -932,46 +1668,121 @@ public sealed class DesktopCapture : IDisposable
 
     bool SubmitShown(bool force)
     {
+        var lockStarted = Stopwatch.GetTimestamp();
+        long lockMs;
+        long prepMs = 0;
+        long inputMs = 0;
+        var attempted = false;
+        var ok = false;
+        var same = false;
+        var depthBlocked = false;
+        var hr = 0;
+        var reachedTwo = false;
         lock (draw)
         {
+            lockMs = ElapsedMs(lockStarted);
             if (encoder == IntPtr.Zero || shown == IntPtr.Zero || shown == held || shown == queuedHeld || encoderDepth >= 2)
             {
-                return false;
-            }
-
-            Com.Flush(context);
-            var texture = shown;
-            var buffer = Mf.CreateDxgiBuffer(texture);
-            var sample = Mf.CreateSample(buffer);
-            Com.Release(buffer);
-            var duration = 10_000_000L / Math.Max(Rate(), 1);
-            Com.SetSampleTime(sample, mediaTime);
-            Com.SetSampleDuration(sample, duration);
-            if (force)
-            {
-                Com.SetUint32(sample, Mf.CleanPoint, 1);
-                Com.ForceKey(encoder);
-            }
-
-            if (Com.ProcessInput(encoder, sample) < 0)
-            {
-                Com.Release(sample);
-                return false;
-            }
-
-            Com.Release(sample);
-            mediaTime += duration;
-            if (held == IntPtr.Zero)
-            {
-                held = texture;
+                same = shown != IntPtr.Zero && (shown == held || shown == queuedHeld);
+                depthBlocked = encoderDepth >= 2;
+                ok = false;
             }
             else
             {
-                queuedHeld = texture;
+                var flushStarted = Stopwatch.GetTimestamp();
+                Com.Flush(context);
+                lastFlushMs = ElapsedMs(flushStarted);
+                var texture = shown;
+                var prepStarted = Stopwatch.GetTimestamp();
+                var buffer = Mf.CreateDxgiBuffer(texture);
+                var sample = Mf.CreateSample(buffer);
+                Com.Release(buffer);
+                var duration = 10_000_000L / Math.Max(Rate(), 1);
+                Com.SetSampleTime(sample, mediaTime);
+                Com.SetSampleDuration(sample, duration);
+                if (force)
+                {
+                    Com.SetUint32(sample, Mf.CleanPoint, 1);
+                    Com.ForceKey(encoder);
+                }
+
+                prepMs = ElapsedMs(prepStarted);
+                var inputStarted = Stopwatch.GetTimestamp();
+                hr = Com.ProcessInput(encoder, sample);
+                inputMs = ElapsedMs(inputStarted);
+                attempted = true;
+                if (hr < 0)
+                {
+                    Com.Release(sample);
+                    ok = false;
+                }
+                else
+                {
+                    Com.Release(sample);
+                    mediaTime += duration;
+                    if (held == IntPtr.Zero)
+                    {
+                        held = texture;
+                    }
+                    else
+                    {
+                        queuedHeld = texture;
+                    }
+
+                    encoderDepth++;
+                    reachedTwo = encoderDepth >= 2;
+                    ok = true;
+                }
+            }
+        }
+
+        NoteSubmit(ok, attempted, hr, same, depthBlocked, reachedTwo);
+        AddTime(ref traceLockMs, ref traceLockMax, ref traceLockCount, lockMs);
+        if (attempted)
+        {
+            AddTime(ref tracePrepMs, ref tracePrepMax, ref tracePrepCount, prepMs);
+            AddTime(ref traceInputMs, ref traceInputMax, ref traceInputCount, inputMs);
+        }
+
+        return ok;
+    }
+
+    void NoteSubmit(bool ok, bool attempted, int hr, bool same, bool depthBlocked, bool reachedTwo)
+    {
+        long stamp = 0;
+        lock (gate)
+        {
+            if (same)
+            {
+                traceRejectSame++;
             }
 
-            encoderDepth++;
-            return true;
+            if (depthBlocked)
+            {
+                traceRejectDepth++;
+            }
+
+            if (ok)
+            {
+                traceSubmitted++;
+                if (reachedTwo)
+                {
+                    traceDepth2++;
+                }
+
+                stamp = newerTicks;
+                newerTicks = 0;
+            }
+            else if (attempted)
+            {
+                traceInputFail++;
+                traceLastHr = hr;
+            }
+        }
+
+        if (stamp != 0)
+        {
+            AddTime(ref traceNewerMs, ref traceNewerMax, ref traceNewerCount, ElapsedMs(stamp));
         }
     }
 
@@ -1072,45 +1883,75 @@ public sealed class DesktopCapture : IDisposable
 
     bool WaitEncoder(uint expected)
     {
-        if (expected == 601 && pendingInput)
+        long blocked = 0;
+        var feeds = 0;
+        try
         {
-            pendingInput = false;
-            return true;
-        }
-
-        if (expected == 602 && pendingOutput)
-        {
-            pendingOutput = false;
-            return true;
-        }
-
-        var until = Environment.TickCount64 + 250;
-        while (Environment.TickCount64 < until)
-        {
-            if (!NextEncoderEvent(out var mediaEvent))
+            if (expected == 601 && pendingInput)
             {
-                var left = (int)Math.Max(0, until - Environment.TickCount64);
-                if (left == 0)
-                {
-                    return false;
-                }
+                pendingInput = false;
+                return true;
+            }
 
-                var woke = WaitHandle.WaitAny(new[] { eventDone.WaitHandle, feedReady }, left);
-                if (woke == WaitHandle.WaitTimeout)
-                {
-                    return false;
-                }
+            if (expected == 602 && pendingOutput)
+            {
+                pendingOutput = false;
+                return true;
+            }
 
-                if (woke == 1 || !NextEncoderEvent(out mediaEvent))
+            var until = Environment.TickCount64 + 250;
+            while (Environment.TickCount64 < until)
+            {
+                if (!NextEncoderEvent(out var mediaEvent))
                 {
-                    if (expected == 602 && pendingInput)
+                    var left = (int)Math.Max(0, until - Environment.TickCount64);
+                    if (left == 0)
                     {
-                        pendingInput = !SubmitShown(false);
+                        return false;
                     }
 
-                    continue;
+                    var blockStarted = Stopwatch.GetTimestamp();
+                    var woke = WaitHandle.WaitAny(new[] { eventDone.WaitHandle, feedReady }, left);
+                    blocked += ElapsedMs(blockStarted);
+                    if (woke == WaitHandle.WaitTimeout)
+                    {
+                        return false;
+                    }
+
+                    if (woke == 1)
+                    {
+                        feeds++;
+                    }
+
+                    if (woke == 1 || !NextEncoderEvent(out mediaEvent))
+                    {
+                        if (expected == 602 && pendingInput && !ShownIsQueued())
+                        {
+                            pendingInput = false;
+                            lock (gate)
+                            {
+                                traceFeedTry++;
+                            }
+
+                            if (SubmitShown(false))
+                            {
+                                lock (gate)
+                                {
+                                    traceFeedOk++;
+                                }
+                            }
+                            else
+                            {
+                                lock (gate)
+                                {
+                                    traceFeedFail++;
+                                }
+                            }
+                        }
+
+                        continue;
+                    }
                 }
-            }
 
             var feed = false;
             try
@@ -1118,6 +1959,14 @@ public sealed class DesktopCapture : IDisposable
                 var type = Com.EventType(mediaEvent);
                 if (type == 601)
                 {
+                    if (expected == 602)
+                    {
+                        lock (gate)
+                        {
+                            traceNeed601++;
+                        }
+                    }
+
                     if (expected == 601)
                     {
                         return true;
@@ -1129,6 +1978,11 @@ public sealed class DesktopCapture : IDisposable
                 {
                     if (expected == 602)
                     {
+                        lock (gate)
+                        {
+                            traceHave602++;
+                        }
+
                         return true;
                     }
 
@@ -1141,13 +1995,37 @@ public sealed class DesktopCapture : IDisposable
                 Com.Release(mediaEvent);
             }
 
-            if (feed)
+                if (feed)
+                {
+                    if (ShownIsQueued())
+                    {
+                        pendingInput = true;
+                    }
+                    else
+                    {
+                        pendingInput = false;
+                        SubmitShown(false);
+                    }
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            if (blocked > 0)
             {
-                pendingInput = !SubmitShown(false);
+                AddTime(ref traceBlockMs, ref traceBlockMax, ref traceBlockCount, blocked);
+            }
+
+            if (feeds > 0)
+            {
+                lock (gate)
+                {
+                    traceWakeFeed += feeds;
+                }
             }
         }
-
-        return false;
     }
 
     bool NextEncoderEvent(out IntPtr mediaEvent)
@@ -1580,6 +2458,22 @@ public sealed class DesktopCapture : IDisposable
         };
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, proc, IntPtr.Zero);
         return found.ToArray();
+    }
+
+    static IntPtr MonitorHandle(Rect monitor)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (handle, _, _, _) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(handle, ref info) && info.Monitor.Left == monitor.Left && info.Monitor.Top == monitor.Top && info.Monitor.Right == monitor.Right && info.Monitor.Bottom == monitor.Bottom)
+            {
+                found = handle;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+        return found;
     }
 
     public static (int Width, int Height) Scale(int width, int height)
@@ -3065,7 +3959,7 @@ static class Com
 
     public static void Unmap(IntPtr context, IntPtr texture) => Fn<UnmapFn>(context, 15)(context, texture, 0);
 
-    public static IntPtr CreateColorTexture(IntPtr device, int width, int height, uint format)
+    public static IntPtr CreateColorTexture(IntPtr device, int width, int height, uint format, uint bindFlags = 0x28)
     {
         var desc = new TextureDesc
         {
@@ -3075,7 +3969,7 @@ static class Com
             ArraySize = 1,
             Format = format,
             SampleCount = 1,
-            BindFlags = 0x28,
+            BindFlags = bindFlags,
         };
         var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<TextureDesc>());
         Marshal.StructureToPtr(desc, pointer, false);
@@ -3372,8 +4266,10 @@ static class Com
         try
         {
             // 50 Mbit/s is the ceiling for one frame. A still picture stays smaller.
+            // CBR emits each frame on its own. Peak VBR held a frame until the next one arrived,
+            // so a still video stayed slow and only cursor updates pushed the next frame in.
             // An hour between keyframes: one at the start, then only when the viewer asks.
-            SetVariant(codec, Mf.RateMode, 19, 1);
+            SetVariant(codec, Mf.RateMode, 19, 0);
             SetVariant(codec, Mf.MeanBitrate, 19, 50_000_000);
             SetVariant(codec, Mf.MaxBitrate, 19, 50_000_000);
             // 0 is the fast end of this setting. 100 is the slowest quality and kept every frame near 16 ms.
@@ -3704,4 +4600,103 @@ static class Com
         public uint Alpha;
         public uint Flags;
     }
+}
+
+static class NvBoost
+{
+    static bool held;
+
+    public static int Limit { get; private set; }
+
+    public static int Raise() => Apply(0);
+
+    public static int Maintain() => Apply(0);
+
+    public static void Release()
+    {
+        Apply(16);
+        held = false;
+    }
+
+    static int Apply(uint pstate)
+    {
+        try
+        {
+            var query = QueryInterface(0x0150E828);
+            if (query == IntPtr.Zero)
+            {
+                return unchecked((int)0xFFFFFFFE);
+            }
+
+            var initialize = Marshal.GetDelegateForFunctionPointer<InitFn>(query);
+            var status = initialize();
+            if (status != 0)
+            {
+                return status;
+            }
+
+            var enumeratePointer = QueryInterface(0xE5AC921F);
+            var setPointer = QueryInterface(0x025BFB10);
+            if (enumeratePointer == IntPtr.Zero || setPointer == IntPtr.Zero)
+            {
+                return unchecked((int)0xFFFFFFFD);
+            }
+
+            var enumerate = Marshal.GetDelegateForFunctionPointer<EnumFn>(enumeratePointer);
+            var set = Marshal.GetDelegateForFunctionPointer<SetFn>(setPointer);
+            var handles = new IntPtr[64];
+            status = enumerate(handles, out var count);
+            if (status != 0 || count == 0)
+            {
+                return status == 0 ? unchecked((int)0xFFFFFFFC) : status;
+            }
+
+            var limitsPointer = QueryInterface(0xFDFC7D49);
+            LimitFn? limits = limitsPointer == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<LimitFn>(limitsPointer);
+            for (var index = 0; index < count; index++)
+            {
+                status = set(handles[index], pstate, 0);
+                if (status != 0)
+                {
+                    status = set(handles[index], pstate, 2);
+                }
+
+                if (status != 0)
+                {
+                    return status;
+                }
+
+                if (limits is not null)
+                {
+                    Limit = limits(handles[index], 1, pstate);
+                }
+            }
+
+            held = pstate == 0;
+            return 0;
+        }
+        catch (DllNotFoundException)
+        {
+            return unchecked((int)0xFFFFFFFB);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return unchecked((int)0xFFFFFFFA);
+        }
+    }
+
+    [DllImport("nvapi64", EntryPoint = "nvapi_QueryInterface")]
+    static extern IntPtr QueryInterface(uint id);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int InitFn();
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int EnumFn([Out] IntPtr[] handles, out uint count);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int SetFn(IntPtr gpu, uint pstate, uint setType);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int LimitFn(IntPtr gpu, uint limitId, uint pstate);
 }

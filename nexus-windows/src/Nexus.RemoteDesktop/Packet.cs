@@ -16,6 +16,7 @@ public enum DesktopPacketKind : byte
     Parity = 10,
     Parity2 = 11,
     Trace = 12,
+    Cursor = 13,
 }
 
 public sealed class DesktopPacket
@@ -29,6 +30,9 @@ public sealed class DesktopPacket
     public const ushort KeyframeFlag = 1;
     public const ushort PictureFlag = 2;
     public const ushort NaturalScrollFlag = 4;
+    public const ushort CursorPositionFlag = 1;
+    public const ushort CursorShapeFlag = 2;
+    public const ushort CursorVisibleFlag = 4;
     public static ReadOnlySpan<byte> Magic => "NXRD"u8;
 
     public DesktopPacketKind Kind { get; init; }
@@ -123,6 +127,53 @@ public sealed class DesktopPacket
         }
 
         return packets;
+    }
+
+    internal static DesktopPacket[] CursorPackets(uint session, CursorUpdate update)
+    {
+        var packets = new List<DesktopPacket>();
+        if (update.ShapeChanged && update.Pixels is { Length: > 0 })
+        {
+            var chunks = Math.Max(1, (update.Pixels.Length + MaxPayload - 1) / MaxPayload);
+            var count = (ushort)Math.Min(chunks, ushort.MaxValue);
+            var hot = ((uint)(ushort)update.HotX << 16) | (ushort)update.HotY;
+            var offset = 0;
+            for (var index = 0; index < count; index++)
+            {
+                var end = Math.Min(offset + MaxPayload, update.Pixels.Length);
+                packets.Add(new DesktopPacket
+                {
+                    Kind = DesktopPacketKind.Cursor,
+                    Flags = CursorShapeFlag,
+                    Session = session,
+                    FrameId = update.ShapeId,
+                    FragmentIndex = (ushort)index,
+                    FragmentCount = count,
+                    Timestamp = hot,
+                    Width = update.Width,
+                    Height = update.Height,
+                    Payload = update.Pixels[offset..end],
+                });
+                offset = end;
+            }
+        }
+
+        if (update.PositionChanged)
+        {
+            var payload = new byte[8];
+            BinaryPrimitives.WriteInt32BigEndian(payload, update.X);
+            BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(4), update.Y);
+            packets.Add(new DesktopPacket
+            {
+                Kind = DesktopPacketKind.Cursor,
+                Flags = (ushort)(CursorPositionFlag | (update.Visible ? CursorVisibleFlag : 0)),
+                Session = session,
+                FragmentCount = 1,
+                Payload = payload,
+            });
+        }
+
+        return packets.ToArray();
     }
 
     public static DesktopPacket[] ProtectedVideoPackets(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload)

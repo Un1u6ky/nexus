@@ -153,12 +153,20 @@ internal sealed class DesktopPeerTable
     {
         lock (gate)
         {
-            if (peers.TryGetValue(serviceName, out var tracked))
+            if (!peers.TryGetValue(serviceName, out var tracked))
             {
-                tracked.SeenAt = now;
-                tracked.Failures = 0;
-                tracked.Wave = Wave;
+                var label = InstanceLabel(serviceName);
+                tracked = peers.FirstOrDefault(entry => string.Equals(InstanceLabel(entry.Key), label, StringComparison.OrdinalIgnoreCase) || string.Equals(entry.Value.Peer.Name, label, StringComparison.OrdinalIgnoreCase)).Value;
             }
+
+            if (tracked is null)
+            {
+                return;
+            }
+
+            tracked.SeenAt = now;
+            tracked.Failures = 0;
+            tracked.Wave = Wave;
         }
     }
 
@@ -384,6 +392,7 @@ public sealed class DesktopBrowser : IDisposable
     IntPtr request;
     IntPtr queryName;
     DnsCancel cancel;
+    Timer? refreshTimer;
     int alive;
     int generation;
     int closedGeneration;
@@ -458,11 +467,54 @@ public sealed class DesktopBrowser : IDisposable
         }
 
         started = true;
+        refreshTimer = new Timer(_ => RefreshBrowse(), null, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(4));
     }
 
     public void Stop()
     {
         Interlocked.Exchange(ref alive, 0);
+        refreshTimer?.Dispose();
+        refreshTimer = null;
+    }
+
+    void RefreshBrowse()
+    {
+        if (Volatile.Read(ref alive) == 0 || request == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            DnsServiceBrowseCancel(ref cancel);
+        }
+        catch (Exception)
+        {
+        }
+
+        table.Advance();
+        var next = Interlocked.Increment(ref generation);
+        Marshal.WriteIntPtr(request, 24, new IntPtr(next));
+        cancel = default;
+        var status = DnsServiceBrowse(request, ref cancel);
+        if (status != 0 && status != 9506)
+        {
+            return;
+        }
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Thread.Sleep(2000);
+            if (Volatile.Read(ref alive) == 0)
+            {
+                return;
+            }
+
+            if (table.Dismiss(Environment.TickCount64))
+            {
+                Publish();
+            }
+        });
     }
 
     public void Dispose() => Stop();
@@ -518,6 +570,7 @@ public sealed class DesktopBrowser : IDisposable
                 {
                     table.RemoveLoose(owner, now);
                 }
+
             }
             else if (accept)
             {
@@ -607,12 +660,28 @@ public sealed class DesktopBrowser : IDisposable
             var peer = ReadInstance(instance);
             if (Volatile.Read(ref alive) == 0 || peer is null || (SelfId is Guid self && peer.Id == self))
             {
+                if (state is not null)
+                {
+                    lock (retireGate)
+                    {
+                        resolving.Remove(state.InstanceName);
+                    }
+                }
+
                 return;
             }
 
             if (state?.Watch == true && !string.IsNullOrWhiteSpace(state.InstanceName))
             {
                 ServiceFound?.Invoke(state.InstanceName, state.Started);
+            }
+
+            if (state is not null)
+            {
+                lock (retireGate)
+                {
+                    resolving.Remove(state.InstanceName);
+                }
             }
 
             if (table.Upsert(state?.InstanceName ?? "", peer, state?.Started ?? 0, Environment.TickCount64, state?.Wave ?? 0))
@@ -698,6 +767,9 @@ public sealed class DesktopBrowser : IDisposable
 
     [DllImport("dnsapi.dll", CharSet = CharSet.Unicode)]
     static extern int DnsServiceBrowse(IntPtr request, ref DnsCancel cancel);
+
+    [DllImport("dnsapi.dll")]
+    static extern int DnsServiceBrowseCancel(ref DnsCancel cancel);
 
     [DllImport("dnsapi.dll")]
     static extern int DnsServiceResolve(IntPtr request, ref DnsCancel cancel);

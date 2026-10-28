@@ -13,6 +13,8 @@ public final class DesktopController: ObservableObject {
     @Published public private(set) var displayedFps: Int?
     @Published public private(set) var displays: [DesktopDisplay] = []
     @Published public private(set) var displayID: UInt32 = 0
+    @Published public private(set) var resolutions: [DesktopResolution] = []
+    @Published public private(set) var resolutionID = ""
 
     private let browser = DesktopBrowser()
     private let advertiser = DesktopAdvertiser()
@@ -29,6 +31,7 @@ public final class DesktopController: ObservableObject {
     private var mirroring = false
     private var selfID: UUID?
     private var shareName = ""
+    private var shareToken = 0
     private var viewingPeer: UUID?
     public var onHostStopped: (() -> Void)?
     public var onViewerDismissed: (() -> Void)?
@@ -107,15 +110,35 @@ public final class DesktopController: ObservableObject {
 
     public func refreshDisplays() {
         displays = DesktopDisplays.current()
-        if displays.contains(where: { $0.id == displayID }) {
-            return
+        if !displays.contains(where: { $0.id == displayID }) {
+            displayID = DesktopDisplays.choose(displays, id: displayID)?.id ?? CGMainDisplayID()
         }
-        displayID = DesktopDisplays.choose(displays, id: displayID)?.id ?? CGMainDisplayID()
+        refreshResolutions()
     }
 
     public func setDisplay(_ id: UInt32) {
         guard id != displayID else { return }
         displayID = id
+        refreshResolutions()
+        restartSharing()
+    }
+
+    public func setResolution(_ id: String) {
+        guard id != resolutionID, resolutions.contains(where: { $0.id == id }) else { return }
+        resolutionID = id
+        restartSharing()
+    }
+
+    private func refreshResolutions() {
+        let display = DesktopDisplays.choose(displays, id: displayID)
+        resolutions = DesktopResolutions.choices(width: display?.width ?? 0, height: display?.height ?? 0)
+        if resolutions.contains(where: { $0.id == resolutionID }) {
+            return
+        }
+        resolutionID = resolutions.last?.id ?? ""
+    }
+
+    private func restartSharing() {
         guard sharing, let selfID else { return }
         let name = shareName
         stopSharing()
@@ -125,6 +148,8 @@ public final class DesktopController: ObservableObject {
     public func share(id: UUID, name: String) {
         guard !sharing else { return }
         sharing = true
+        shareToken += 1
+        let token = shareToken
         status = "Starting the screen…"
         selfID = id
         shareName = name
@@ -149,6 +174,10 @@ public final class DesktopController: ObservableObject {
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.displayID = shown
+            if let size = resolutions.first(where: { $0.id == resolutionID }) ?? resolutions.last {
+                session.outputWidth = size.width
+                session.outputHeight = size.height
+            }
             session.setPeers(peers)
             session.onHello = { [weak self] name in
                 guard let self, self.incoming == nil else { return }
@@ -158,6 +187,10 @@ public final class DesktopController: ObservableObject {
             hostSocket = socket
             do {
                 let port = try await session.start()
+                guard token == shareToken else {
+                    session.stop()
+                    return
+                }
                 advertiser.publish(name: name, id: id, port: Int(port))
                 if DesktopControl.isTrusted {
                     status = "Sharing \(label)."
@@ -179,6 +212,7 @@ public final class DesktopController: ObservableObject {
     }
 
     public func stopSharing() {
+        shareToken += 1
         advertiser.stop()
         host?.stop()
         host = nil
@@ -290,6 +324,10 @@ public final class DesktopController: ObservableObject {
         guard viewing || mirroring else { return }
         displayedFps = fps
         DesktopWindow.showFrameRate(fps)
+    }
+
+    func cursorFrame() -> DesktopCursorFrame? {
+        viewer.cursorFrame()
     }
 
     public func latestFrame() -> (CVPixelBuffer, Int, Int)? {

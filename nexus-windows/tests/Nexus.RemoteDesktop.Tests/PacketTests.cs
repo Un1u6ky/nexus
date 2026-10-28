@@ -424,4 +424,40 @@ public class PacketTests
         Assert.Equal(main, DesktopDisplay.Choose(displays, 9));
         Assert.Equal(main, DesktopDisplay.Choose(displays, -1));
     }
+
+    [Fact]
+    public void ResolutionFollowsTheSelectedScreen()
+    {
+        var fullHD = DesktopResolution.Choices(1920, 1080);
+        Assert.Equal(new DesktopResolution(1280, 720, "720p · 1280×720"), fullHD[0]);
+        Assert.Equal(1920, fullHD[^1].Width);
+        Assert.Equal(1080, fullHD[^1].Height);
+        Assert.DoesNotContain(fullHD, size => size.Width == 2560);
+
+        var quadHD = DesktopResolution.Choices(2560, 1440);
+        Assert.Equal(2560, quadHD[^1].Width);
+        Assert.Equal(1440, quadHD[^1].Height);
+        Assert.Contains(quadHD, size => size.Width == 1920 && size.Height == 1080);
+        Assert.DoesNotContain(quadHD, size => size.Width == 3840);
+
+        var wide = DesktopResolution.Choices(1920, 1200);
+        Assert.Contains(wide, size => size.Width == 1280 && size.Height == 800);
+        Assert.Equal(1200, wide[^1].Height);
+        Assert.DoesNotContain(wide, size => size.Height == 1080);
+
+        var retina = DesktopResolution.Choices(3024, 1964);
+        Assert.Contains(retina, size => size.Width == 1280 && size.Height == 800);
+        Assert.Contains(retina, size => size.Width == 1920 && size.Height == 1200);
+        Assert.Contains(retina, size => size.Width == 2560 && size.Height == 1600);
+        Assert.Equal(3024, retina[^1].Width);
+        Assert.Equal(1964, retina[^1].Height);
+        Assert.DoesNotContain(retina, size => size.Height == 1080 || size.Height == 1246);
+
+        var fourK = DesktopResolution.Choices(3840, 2160);
+        Assert.Contains(fourK, size => size.Width == 3840 && size.Height == 2160);
+        Assert.Equal(720, fourK[0].Height);
+        Assert.Single(DesktopResolution.Choices(800, 600));
+        Assert.Equal(720, DesktopResolution.Choose(fullHD, 1280, 720).Height);
+        Assert.Equal(1920, DesktopResolution.Choose(fullHD, 2560, 1440).Width);
+    }
 }

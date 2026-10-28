@@ -21,9 +21,12 @@ public sealed class DesktopController : IDisposable
     public bool Sharing { get; private set; }
     public int FramesPerSecond { get; private set; } = 60;
     public int MonitorIndex { get; private set; }
+    public int ResolutionWidth { get; private set; }
+    public int ResolutionHeight { get; private set; }
     public IReadOnlyList<DesktopDisplay> Monitors { get; private set; } = Array.Empty<DesktopDisplay>();
     Guid sharedId;
     string sharedName = "";
+    int shareToken;
     public string Status { get; private set; } = "Screen sharing is off.";
     public IReadOnlyList<DesktopPeer> Peers { get; private set; } = Array.Empty<DesktopPeer>();
     public event Action? Changed;
@@ -114,6 +117,7 @@ public sealed class DesktopController : IDisposable
 
     public void Share(Guid id, string name)
     {
+        int token;
         lock (gate)
         {
             if (Sharing)
@@ -122,6 +126,7 @@ public sealed class DesktopController : IDisposable
             }
 
             Sharing = true;
+            token = ++shareToken;
         }
 
         Status = "Starting the screen…";
@@ -141,19 +146,39 @@ public sealed class DesktopController : IDisposable
                 }
 
                 var display = DesktopDisplay.Choose(Monitors, MonitorIndex);
+                var size = DesktopResolution.Choose(DesktopResolution.Choices(display.Width, display.Height), ResolutionWidth, ResolutionHeight);
                 session = new DesktopHost();
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Peers);
                 session.Hello += peerName => Hello?.Invoke(peerName);
-                var port = session.Start(FramesPerSecond, display);
+                var port = session.Start(FramesPerSecond, display, size.Width, size.Height);
+                var current = false;
                 lock (gate)
                 {
-                    host = session;
+                    current = token == shareToken;
+                    if (current)
+                    {
+                        host = session;
+                    }
+                }
+
+                if (!current)
+                {
+                    session.Dispose();
+                    return;
                 }
 
                 session.SetFrameRate(FramesPerSecond);
-
                 advertiser.Publish(name, id, port);
+                lock (gate)
+                {
+                    if (token != shareToken)
+                    {
+                        advertiser.Stop();
+                        return;
+                    }
+                }
+
                 Status = "Sharing " + display.Name + ".";
             }
             catch (Exception exception)
@@ -162,6 +187,11 @@ public sealed class DesktopController : IDisposable
                 Status = exception is DesktopException desktop ? desktop.Message : "The hardware encoder could not start.";
                 lock (gate)
                 {
+                    if (token != shareToken)
+                    {
+                        return;
+                    }
+
                     if (ReferenceEquals(host, session))
                     {
                         host = null;
@@ -177,20 +207,21 @@ public sealed class DesktopController : IDisposable
 
     public void StopSharing()
     {
+        DesktopHost? session;
+        lock (gate)
+        {
+            shareToken++;
+            session = host;
+            host = null;
+            Sharing = false;
+        }
+
         try
         {
             advertiser.Stop();
         }
         catch (Exception)
         {
-        }
-
-        DesktopHost? session;
-        lock (gate)
-        {
-            session = host;
-            host = null;
-            Sharing = false;
         }
 
         try
@@ -231,6 +262,8 @@ public sealed class DesktopController : IDisposable
                 }
             }
         }
+
+        ClampResolution();
     }
 
     public void SetMonitor(int index)
@@ -246,7 +279,52 @@ public sealed class DesktopController : IDisposable
         }
 
         MonitorIndex = index;
+        ClampResolution();
         Changed?.Invoke();
+        RestartSharing();
+    }
+
+    public void SetResolution(int width, int height)
+    {
+        var choices = Resolutions;
+        var size = DesktopResolution.Choose(choices, width, height);
+        if (size.Width < 2 || (size.Width == ResolutionWidth && size.Height == ResolutionHeight))
+        {
+            return;
+        }
+
+        ResolutionWidth = size.Width;
+        ResolutionHeight = size.Height;
+        Changed?.Invoke();
+        RestartSharing();
+    }
+
+    public IReadOnlyList<DesktopResolution> Resolutions
+    {
+        get
+        {
+            var display = DesktopDisplay.Choose(Monitors, MonitorIndex);
+            return DesktopResolution.Choices(display.Width, display.Height);
+        }
+    }
+
+    void ClampResolution()
+    {
+        if (ResolutionWidth < 2 || ResolutionHeight < 2)
+        {
+            return;
+        }
+
+        var size = DesktopResolution.Choose(Resolutions, ResolutionWidth, ResolutionHeight);
+        if (size.Width != ResolutionWidth || size.Height != ResolutionHeight)
+        {
+            ResolutionWidth = 0;
+            ResolutionHeight = 0;
+        }
+    }
+
+    void RestartSharing()
+    {
         if (!Sharing || sharedId == Guid.Empty)
         {
             return;

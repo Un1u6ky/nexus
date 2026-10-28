@@ -109,6 +109,20 @@ public struct RemoteDesktopView: View {
                 }
                 .labelsHidden()
             }
+            if !desktop.resolutions.isEmpty {
+                Text("Resolution")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Resolution", selection: Binding(
+                    get: { desktop.resolutionID },
+                    set: { desktop.setResolution($0) }
+                )) {
+                    ForEach(desktop.resolutions) { size in
+                        Text(size.label).tag(size.id)
+                    }
+                }
+                .labelsHidden()
+            }
             if desktop.sharing {
                 Button("Stop sharing") { desktop.stopSharing() }
             } else {

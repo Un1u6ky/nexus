@@ -17,6 +17,8 @@ public sealed class DesktopSocket : IDisposable
         socket.SendBufferSize = 8 << 20;
         socket.ReceiveBufferSize = 8 << 20;
         socket.SendTimeout = 5;
+        socket.ExclusiveAddressUse = false;
+        socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
     }
 
     public ushort Bind(ushort port = 0)

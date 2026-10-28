@@ -27,6 +27,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var captureWidth = 0
     private var captureHeight = 0
     var displayID: UInt32 = 0
+    var outputWidth = 0
+    var outputHeight = 0
     private var latestImage: CVPixelBuffer?
     private var pendingEncode = false
     private var frameClock: Int64 = 0
@@ -356,11 +358,16 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let native = modes.max { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }
         let pixelWidth = CGFloat(native?.pixelWidth ?? CGDisplayPixelsWide(displayID))
         let pixelHeight = CGFloat(native?.pixelHeight ?? CGDisplayPixelsHigh(displayID))
-        let scale = min(1, 3840 / max(pixelWidth, 1), 2160 / max(pixelHeight, 1))
-        var width = Int((pixelWidth * scale).rounded()) & ~1
-        var height = Int((pixelHeight * scale).rounded()) & ~1
-        width = max(width, 2)
-        height = max(height, 2)
+        var width: Int
+        var height: Int
+        if outputWidth >= 2, outputHeight >= 2 {
+            width = outputWidth & ~1
+            height = outputHeight & ~1
+        } else {
+            let scale = min(1, 3840 / max(pixelWidth, 1), 2160 / max(pixelHeight, 1))
+            width = max(2, Int((pixelWidth * scale).rounded()) & ~1)
+            height = max(2, Int((pixelHeight * scale).rounded()) & ~1)
+        }
         captureWidth = width
         captureHeight = height
         let rate = framesPerSecond
