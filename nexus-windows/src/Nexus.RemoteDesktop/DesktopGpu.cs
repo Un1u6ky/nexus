@@ -68,6 +68,7 @@ public sealed class DesktopCapture : IDisposable
     bool eventPending;
     bool eventFailed;
     int encodeMisses;
+    long nextEncoderRetry;
     bool rateChanged;
     int framesPerSecond = 60;
     int refreshHz;
@@ -254,7 +255,14 @@ public sealed class DesktopCapture : IDisposable
         if (composed.Active)
         {
             cursor.Poll((int)Monitor.X, (int)Monitor.Y, Math.Max(1, (int)Monitor.Width), Math.Max(1, (int)Monitor.Height));
+            composed.EnsureAnchor((int)Monitor.X, (int)Monitor.Y);
+            composed.Nudge();
             GrabComposed(sending);
+            if (composed.Stale())
+            {
+                composed.Restart();
+            }
+
             return null;
         }
 
@@ -411,9 +419,14 @@ public sealed class DesktopCapture : IDisposable
         if (!got)
         {
             NoteTimeout(ElapsedMs(started));
+            var now = Stopwatch.GetTimestamp();
             if (composedFresh)
             {
-                PublishReady(sending, Stopwatch.GetTimestamp());
+                PublishReady(sending, now);
+            }
+            else if (haveFrame && sending && Due(now) && !PictureQueued())
+            {
+                Publish(sending, now);
             }
         }
 
@@ -737,7 +750,7 @@ public sealed class DesktopCapture : IDisposable
             rateChanged = false;
         }
 
-        if (!encoderStarted)
+        if (!encoderStarted && !RetryEncoder())
         {
             return;
         }
@@ -758,7 +771,7 @@ public sealed class DesktopCapture : IDisposable
         }
         catch (DesktopException)
         {
-            encoderStarted = false;
+            nextEncoderRetry = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
         }
     }
 
@@ -1483,7 +1496,10 @@ public sealed class DesktopCapture : IDisposable
         keyframe = false;
         if (!encoderStarted || encoder == IntPtr.Zero || nv12 == IntPtr.Zero)
         {
-            return null;
+            if (!RetryEncoder())
+            {
+                return null;
+            }
         }
 
         bool force;
@@ -1555,8 +1571,21 @@ public sealed class DesktopCapture : IDisposable
         }
         catch (DesktopException)
         {
-            encoderStarted = false;
+            nextEncoderRetry = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
         }
+    }
+
+    bool RetryEncoder()
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (now < nextEncoderRetry)
+        {
+            return false;
+        }
+
+        nextEncoderRetry = now + Stopwatch.Frequency;
+        RestartEncoder();
+        return encoderStarted;
     }
 
     byte[]? Submit(bool force, out bool keyframe)

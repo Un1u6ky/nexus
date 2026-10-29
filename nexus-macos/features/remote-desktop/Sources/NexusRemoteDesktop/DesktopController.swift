@@ -300,9 +300,9 @@ public final class DesktopController: ObservableObject {
     }
 
     private func watchViewing() {
-        // A missed Bonjour refresh is not the host leaving. Keep the picture while frames still arrive.
+        // A missed Bonjour refresh is not the host leaving. Keep the picture while packets still arrive.
         guard viewing, let missing = viewingMissingSince else { return }
-        if viewer.hasRecentVideo(within: 5000) || missing.duration(to: .now) < .seconds(8) {
+        if viewer.hasRecentTraffic(within: 5000) || missing.duration(to: .now) < .seconds(8) {
             return
         }
         viewingMissingSince = nil

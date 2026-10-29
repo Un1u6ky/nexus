@@ -51,6 +51,7 @@ final class DesktopViewer {
     private let decodeQueue = DispatchQueue(label: "nexus-desktop-decode")
     private var decodeSlots = DispatchSemaphore(value: 2)
     private var lastRecover: ContinuousClock.Instant?
+    private var slotTimeouts = 0
     private var host: sockaddr_in?
     private var running = false
     private var assembler = FrameAssembler()
@@ -60,7 +61,7 @@ final class DesktopViewer {
     private var frameWidth = 0
     private var frameHeight = 0
     private var generation: UInt64 = 0
-    private var lastVideo: ContinuousClock.Instant?
+    private var lastTraffic: ContinuousClock.Instant?
     private var decoder: Unmanaged<DecodeContext>?
     private var waitingForKeyframe = false
     private var keyframeRequestedAt: ContinuousClock.Instant?
@@ -111,7 +112,8 @@ final class DesktopViewer {
     func close() {
         lock.lock()
         generation &+= 1
-        lastVideo = nil
+        lastTraffic = nil
+        slotTimeouts = 0
         running = false
         waitingForKeyframe = false
         keyframeRequestedAt = nil
@@ -137,11 +139,11 @@ final class DesktopViewer {
         lock.unlock()
     }
 
-    func hasRecentVideo(within milliseconds: Int) -> Bool {
+    func hasRecentTraffic(within milliseconds: Int) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let lastVideo else { return false }
-        return lastVideo.duration(to: .now) < .milliseconds(milliseconds)
+        guard let lastTraffic else { return false }
+        return lastTraffic.duration(to: .now) < .milliseconds(milliseconds)
     }
 
     func move(viewX: CGFloat, viewY: CGFloat, viewWidth: CGFloat, viewHeight: CGFloat) {
@@ -214,6 +216,7 @@ final class DesktopViewer {
                 }
             }
         case .video, .parity, .parity2:
+            noteTraffic()
             if let frame = assembler.ingest(packet) {
                 if frame.width != 0 { frameWidth = Int(frame.width) }
                 if frame.height != 0 { frameHeight = Int(frame.height) }
@@ -231,13 +234,15 @@ final class DesktopViewer {
                     guard let self else { return }
                     let slots = self.decodeSlots
                     if slots.wait(timeout: .now() + .milliseconds(300)) == .timedOut {
-                        self.recoverDecoder()
+                        self.noteSlotTimeout()
                         return
                     }
+                    self.clearSlotTimeouts()
                     self.decode(frame, slots: slots)
                 }
             }
         case .cursor:
+            noteTraffic()
             ingestCursor(packet)
         default:
             break
@@ -307,6 +312,22 @@ final class DesktopViewer {
         DispatchQueue.main.async { [weak self] in self?.onPicture?() }
     }
 
+    private func noteSlotTimeout() {
+        lock.lock()
+        slotTimeouts += 1
+        let repeated = slotTimeouts >= 2
+        lock.unlock()
+        if repeated {
+            recoverDecoder()
+        }
+    }
+
+    private func clearSlotTimeouts() {
+        lock.lock()
+        slotTimeouts = 0
+        lock.unlock()
+    }
+
     private func recoverDecoder() {
         let now = ContinuousClock.now
         lock.lock()
@@ -315,12 +336,14 @@ final class DesktopViewer {
             return
         }
         lastRecover = now
+        slotTimeouts = 0
         let session = decompression
         decompression = nil
         needsKeyframe = true
         lock.unlock()
         decodeSlots = DispatchSemaphore(value: 2)
         if let session {
+            VTDecompressionSessionWaitForAsynchronousFrames(session)
             VTDecompressionSessionInvalidate(session)
         }
         requestKeyframe()
@@ -557,13 +580,20 @@ final class DesktopViewer {
         return running && generation == token
     }
 
+    private func noteTraffic() {
+        lock.lock()
+        if running {
+            lastTraffic = .now
+        }
+        lock.unlock()
+    }
+
     private func noteFrame() {
         lock.lock()
         guard running else {
             lock.unlock()
             return
         }
-        lastVideo = .now
         let fps = rate.advance(Int64(Date().timeIntervalSince1970 * 1000))
         lock.unlock()
         guard let fps else { return }

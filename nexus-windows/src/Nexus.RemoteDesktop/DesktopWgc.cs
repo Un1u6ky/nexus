@@ -7,6 +7,7 @@ sealed class DesktopWgc : IDisposable
 {
     readonly object gate = new();
     IntPtr device;
+    IntPtr monitor;
     IntPtr item;
     IntPtr pool;
     IntPtr session;
@@ -22,6 +23,7 @@ sealed class DesktopWgc : IDisposable
     bool anchorTried;
     int captureRate = 60;
     long nextNudge;
+    long lastFrame;
 
     public bool Active
     {
@@ -59,13 +61,15 @@ sealed class DesktopWgc : IDisposable
         lock (gate)
         {
             this.device = device;
+            this.monitor = monitor;
             captureRate = Math.Max(rate, 1);
             RoInitialize(1);
             Status = Start(monitor);
             active = Status >= 0 && session != IntPtr.Zero;
+            lastFrame = active ? Stopwatch.GetTimestamp() : 0;
             if (!active)
             {
-                ReleaseAll();
+                ReleaseSession();
             }
         }
     }
@@ -89,6 +93,8 @@ sealed class DesktopWgc : IDisposable
                 {
                     return false;
                 }
+
+                lastFrame = Stopwatch.GetTimestamp();
 
                 if (Call<GetSizeFn>(frame, 8)(frame, out var content) >= 0 && (content.Width != poolWidth || content.Height != poolHeight) && content.Width >= 2 && content.Height >= 2)
                 {
@@ -245,7 +251,41 @@ sealed class DesktopWgc : IDisposable
         }
     }
 
-    public void EnsureAnchor(int x, int y, int width, int height)
+    public bool Stale()
+    {
+        lock (gate)
+        {
+            if (!active || lastFrame == 0)
+            {
+                return false;
+            }
+
+            return Stopwatch.GetTimestamp() - lastFrame > Stopwatch.Frequency;
+        }
+    }
+
+    public void Restart()
+    {
+        lock (gate)
+        {
+            ReleaseSession();
+            active = false;
+            if (monitor == IntPtr.Zero || device == IntPtr.Zero)
+            {
+                return;
+            }
+
+            Status = Start(monitor);
+            active = Status >= 0 && session != IntPtr.Zero;
+            lastFrame = Stopwatch.GetTimestamp();
+            if (!active)
+            {
+                ReleaseSession();
+            }
+        }
+    }
+
+    public void EnsureAnchor(int x, int y)
     {
         if (anchorTried)
         {
@@ -254,7 +294,7 @@ sealed class DesktopWgc : IDisposable
 
         anchorTried = true;
         anchorThread = Environment.CurrentManagedThreadId;
-        ComposeStatus = OpenAnchor(x, y, width, height);
+        ComposeStatus = OpenAnchor(x, y);
     }
 
     void ApplyInterval(int rate)
@@ -310,10 +350,11 @@ sealed class DesktopWgc : IDisposable
 
         nextNudge = now + Stopwatch.Frequency / 30;
         nudgePhase ^= 1;
-        SetWindowPos(anchor, new IntPtr(-1), anchorX + nudgePhase, anchorY, 1, 1, 0x0011);
+        // Move the pixel without changing z-order. Raising it above the taskbar on every nudge makes the bar jump.
+        SetWindowPos(anchor, IntPtr.Zero, anchorX + nudgePhase, anchorY, 1, 1, 0x0415);
     }
 
-    int OpenAnchor(int x, int y, int width, int height)
+    int OpenAnchor(int x, int y)
     {
         var proc = GetProcAddress(GetModuleHandle("user32.dll"), "DefWindowProcW");
         if (proc == IntPtr.Zero)
@@ -323,6 +364,12 @@ sealed class DesktopWgc : IDisposable
 
         anchorX = x;
         anchorY = y;
+        if (TryWorkOrigin(out var left, out var top))
+        {
+            anchorX = left;
+            anchorY = top;
+        }
+
         var className = Marshal.StringToHGlobalUni("NexusCompose2");
         var klass = new WndClassEx
         {
@@ -340,7 +387,7 @@ sealed class DesktopWgc : IDisposable
             return error == 0 ? unchecked((int)0x80004005) : error;
         }
 
-        anchor = CreateWindowEx(0x080800A8, className, className, 0x80000000, x, y, width, height, IntPtr.Zero, IntPtr.Zero, klass.Instance, IntPtr.Zero);
+        anchor = CreateWindowEx(0x080800A0, className, className, 0x80000000, anchorX, anchorY, 1, 1, IntPtr.Zero, IntPtr.Zero, klass.Instance, IntPtr.Zero);
         Marshal.FreeHGlobal(className);
         if (anchor == IntPtr.Zero)
         {
@@ -350,8 +397,27 @@ sealed class DesktopWgc : IDisposable
 
         SetLayeredWindowAttributes(anchor, 0, 1, 2);
         ShowWindow(anchor, 4);
-        SetWindowPos(anchor, new IntPtr(-1), x, y, width, height, 0x0010);
         return 0;
+    }
+
+    bool TryWorkOrigin(out int x, out int y)
+    {
+        x = 0;
+        y = 0;
+        if (monitor == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref info) || info.Work.Right <= info.Work.Left || info.Work.Bottom <= info.Work.Top)
+        {
+            return false;
+        }
+
+        x = info.Work.Left;
+        y = info.Work.Top;
+        return true;
     }
 
     void ReleaseAll()
@@ -362,6 +428,11 @@ sealed class DesktopWgc : IDisposable
             anchor = IntPtr.Zero;
         }
 
+        ReleaseSession();
+    }
+
+    void ReleaseSession()
+    {
         Close(session);
         Close(pool);
         Com.Release(ref session);
@@ -506,6 +577,27 @@ sealed class DesktopWgc : IDisposable
 
     [DllImport("user32.dll")]
     static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", ExactSpelling = true)]
+    static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo
+    {
+        public int Size;
+        public Rect Monitor;
+        public Rect Work;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr GetModuleHandle(string? name);

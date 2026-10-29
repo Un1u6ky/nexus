@@ -36,7 +36,8 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         timer?.invalidate()
         browser.delegate = self
         browser.searchForServices(ofType: "_nexusrd._udp.", inDomain: "local.")
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        // The next browse starts after resolve is allowed to finish, so this refresh does not cancel that drop.
+        timer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in
             self?.refresh()
         }
     }
@@ -58,7 +59,8 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
             if self.peers.count != count { self.publish() }
         }
         drop = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+        // resolve(withTimeout:) is 5 seconds. Dropping sooner removes a host that is still answering.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
     }
 
     func stop() {
@@ -77,9 +79,11 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
+        let tracked = services.contains { $0 === service }
         services.removeAll { $0 === service }
+        // A restart of the browse reports the previous services as removed. Only a service from the current browse drops a host.
+        if refreshing || !tracked { return }
         peers[service.name] = nil
-        guard !refreshing else { return }
         publish()
     }
 
