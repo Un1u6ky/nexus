@@ -261,6 +261,12 @@ private struct WindowCloseGuard: NSViewRepresentable {
 
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             sender.orderOut(nil)
+            let otherVisible = NSApp.windows.contains { window in
+                window !== sender && window.isVisible && window.level == .normal
+            }
+            if !otherVisible {
+                NSApp.setActivationPolicy(.accessory)
+            }
             return false
         }
 
