@@ -1,8 +1,10 @@
 #include <errno.h>
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CFPlugIn.h>
+#include <libproc.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,12 +46,71 @@ static Float64 gCycleTime = -1.0;
 static Float64 gCyclePos = 0;
 static Boolean gCycleReady = false;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic int gPublished = -1;
 
-/* Always listed. Hiding it until a file appeared made the device vanish: the
-   audio server cannot see that file. It still cannot become the default input,
-   so connecting AirPods does not replace them with this device. */
+/* The marker lives in this bundle. The audio host can read that directory and
+   cannot read /tmp, so a marker there never showed or hid the device. */
+static Boolean appAlive(void) {
+    const char* path = "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources/nexus-microphone-live";
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    char buffer[64];
+    ssize_t count = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    if (count <= 0) return false;
+    buffer[count] = '\0';
+    char* end = NULL;
+    long pid = strtol(buffer, &end, 10);
+    if (pid <= 1 || end == buffer) return false;
+    char executable[PROC_PIDPATHINFO_MAXSIZE];
+    int length = proc_pidpath((pid_t)pid, executable, sizeof(executable));
+    if (length > 0) {
+        const char* slash = strrchr(executable, '/');
+        const char* name = slash ? slash + 1 : executable;
+        return strcmp(name, "Nexus") == 0;
+    }
+    if (kill((pid_t)pid, 0) == 0) return true;
+    return errno == EPERM;
+}
+
+static void publishChange(void) {
+    if (!gHost || !gHost->PropertiesChanged) return;
+    AudioObjectPropertyAddress plugin[] = {
+        { kAudioPlugInPropertyDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        { kAudioPlugInPropertyBoxList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        { kAudioObjectPropertyOwnedObjects, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+    };
+    gHost->PropertiesChanged(gHost, kAudioObjectPlugInObject, 3, plugin);
+    AudioObjectPropertyAddress box[] = {
+        { kAudioBoxPropertyAcquired, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        { kAudioBoxPropertyDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+    };
+    gHost->PropertiesChanged(gHost, kBox, 2, box);
+    AudioObjectPropertyAddress device[] = {
+        { kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        { kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+    };
+    gHost->PropertiesChanged(gHost, kDevice, 2, device);
+}
+
+static void* watchPresence(void* unused) {
+    (void)unused;
+    for (;;) {
+        int now = appAlive() ? 1 : 0;
+        int was = atomic_exchange_explicit(&gPublished, now, memory_order_acq_rel);
+        if (was != now) publishChange();
+        usleep(400000);
+    }
+    return NULL;
+}
+
+static void startWatch(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, watchPresence, NULL) == 0) pthread_detach(thread);
+}
+
 static Boolean visible(void) {
-    return true;
+    return appAlive();
 }
 
 static struct MicShare* mapShare(int fd) {
@@ -453,6 +514,8 @@ static OSStatus NexusInitialize(AudioServerPlugInDriverRef driver, AudioServerPl
     mach_timebase_info_data_t info;
     mach_timebase_info(&info);
     gTicksPerFrame = (1000000000.0 / kRate) * ((Float64)info.denom / (Float64)info.numer);
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, startWatch);
     return kAudioHardwareNoError;
 }
 
