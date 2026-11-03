@@ -77,7 +77,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         registerFinderExtension()
         MicrophoneDriverCleanup.install()
-        SystemMicrophone.release()
+        SystemMicrophone.claim()
         SystemCamera.prepare()
         CameraExtensionCenter.shared.activate()
         if Self.openedAtLogin() {

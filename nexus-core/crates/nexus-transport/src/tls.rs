@@ -592,6 +592,26 @@ impl TlsTransport {
         Ok(port)
     }
 
+    /// Close the listening socket and open the same port again. iOS invalidates
+    /// the descriptor while the app is suspended, and the accept task otherwise
+    /// stays on that dead socket.
+    pub async fn rebind(&mut self, addr: SocketAddr) -> Result<u16, TransportError> {
+        self.listener = None;
+        let mut last = TransportError::Io("not listening".into());
+        for attempt in 0..5 {
+            match self.bind(addr).await {
+                Ok(port) => return Ok(port),
+                Err(err) => {
+                    last = err;
+                    if attempt + 1 < 5 {
+                        tokio::time::sleep(Duration::from_millis(40 * (attempt as u64 + 1))).await;
+                    }
+                }
+            }
+        }
+        Err(last)
+    }
+
     pub async fn accept(&mut self) -> Result<(TlsLink, [u8; 32]), TransportError> {
         let listener = self.listener.as_mut().ok_or_else(|| TransportError::Io("not listening".into()))?;
         let (stream, _) = listener.accept().await.map_err(|e| TransportError::Io(e.to_string()))?;

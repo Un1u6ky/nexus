@@ -45,16 +45,33 @@ codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements 
 
 MIC_SYSTEM="/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
 MIC_HOME="$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
-if [ -d "$MIC_SYSTEM" ] || [ -d "$MIC_HOME" ]; then
-    echo "Nexus Microphone driver is already installed; leaving it in place."
+STAGE="$(mktemp -d /tmp/nexus-mic.XXXXXX)"
+MIC="$STAGE/NexusMicrophone.driver/Contents"
+mkdir -p "$MIC/MacOS" "$MIC/Resources"
+clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
+    -o "$MIC/MacOS/NexusMicrophone" \
+    features/remote-audio/microphone-driver/NexusMicrophone.c
+cp features/remote-audio/microphone-driver/Info.plist "$MIC/Info.plist"
+: > "$MIC/Resources/nexus-microphone"
+: > "$MIC/Resources/nexus-microphone-live"
+chmod 666 "$MIC/Resources/nexus-microphone" "$MIC/Resources/nexus-microphone-live"
+codesign --force --sign "$SIGN" "$STAGE/NexusMicrophone.driver"
+INSTALLED=0
+if [ -d "$MIC_SYSTEM" ] || [ ! -w "/Library/Audio/Plug-Ins/HAL" ]; then
+    if osascript -e "do shell script \"rm -rf '$MIC_SYSTEM' && cp -R '$STAGE/NexusMicrophone.driver' '$MIC_SYSTEM' && chmod 666 '$MIC_SYSTEM/Contents/Resources/nexus-microphone' '$MIC_SYSTEM/Contents/Resources/nexus-microphone-live'; codesign --force --sign '$SIGN' '$MIC_SYSTEM' || true; killall coreaudiod\" with administrator privileges"; then
+        INSTALLED=1
+        rm -rf "$MIC_HOME"
+    fi
 else
-    MIC="$MIC_HOME/Contents"
-    mkdir -p "$MIC/MacOS"
-    clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
-        -o "$MIC/MacOS/NexusMicrophone" \
-        features/remote-audio/microphone-driver/NexusMicrophone.c
-    cp features/remote-audio/microphone-driver/Info.plist "$MIC/Info.plist"
-    codesign --force --sign "$SIGN" "$MIC_HOME"
+    mkdir -p "$HOME/Library/Audio/Plug-Ins/HAL"
+    rm -rf "$MIC_HOME"
+    cp -R "$STAGE/NexusMicrophone.driver" "$MIC_HOME"
+    killall coreaudiod || true
+    INSTALLED=1
+fi
+rm -rf "$STAGE"
+if [ "$INSTALLED" -ne 1 ]; then
+    echo "Nexus Microphone driver was not replaced. macOS will keep hiding it until the driver in /Library/Audio/Plug-Ins/HAL is updated."
 fi
 
 DAL="App/NexusCamera.plugin/Contents"

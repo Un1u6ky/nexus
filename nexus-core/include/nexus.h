@@ -168,6 +168,8 @@ NexusResult nexus_call_feature(NexusCore *core, const char *name);
 NexusResult nexus_remove_trust(NexusCore *core, const NexusUuid *device);
 NexusResult nexus_block(NexusCore *core, const NexusUuid *device);
 NexusResult nexus_discover(NexusCore *core, NexusPeerList *out_list);
+/* Drop sockets that iOS closed while the app was suspended and open them again. */
+NexusResult nexus_refresh_discovery(NexusCore *core);
 void nexus_peer_list_free(NexusPeerList list);
 NexusResult nexus_decide_transfer(NexusCore *core, const NexusUuid *transfer, int accept);
 NexusResult nexus_rename(NexusCore *core, const char *name);

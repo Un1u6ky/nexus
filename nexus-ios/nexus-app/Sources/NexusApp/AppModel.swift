@@ -243,26 +243,53 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Swiping home suspends the process. Leave the radio and the one-second poll
-    /// quiet until the screen is back, or the resume replays them onto the interface.
-    func setActive(_ active: Bool) {
-        guard started, self.active != active else { return }
-        self.active = active
-        if active {
+    /// Swiping home suspends the process and closes its sockets. Leave the radio
+    /// and the one-second poll quiet until the screen is back. The network is
+    /// opened again only after a real background, so a notification shade does
+    /// not tear the session down.
+    private var wasBackground = false
+
+    func sceneChanged(to phase: ScenePhase) {
+        switch phase {
+        case .background:
+            wasBackground = true
+            leaveForeground()
+            browser?.stop()
+            advertiser?.stop()
+            bridge?.suspend()
+        case .inactive:
+            leaveForeground()
+        case .active:
+            guard started else { return }
+            let suspended = wasBackground
+            wasBackground = false
+            guard !active || suspended else { return }
+            active = true
+            if suspended {
+                client?.refreshDiscovery()
+                bridge?.restart()
+                browser?.restart()
+            }
             radio?.resume()
             beginPolling()
             refresh()
             if pendingFind {
                 beginFind()
             }
-        } else {
-            pollTimer?.invalidate()
-            pollTimer = nil
-            radio?.pause()
-            stopPhoneMedia()
-            findAlarm.stop()
-            findPlaying = false
+        @unknown default:
+            leaveForeground()
         }
+    }
+
+    private func leaveForeground() {
+        guard started, active else { return }
+        active = false
+        pollTimer?.invalidate()
+        pollTimer = nil
+        radio?.pause()
+        stopPhoneMedia()
+        findAlarm.stop()
+        findPlaying = false
     }
 
     private func beginPolling() {

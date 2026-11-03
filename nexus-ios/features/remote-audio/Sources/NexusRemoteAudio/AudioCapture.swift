@@ -7,7 +7,7 @@ import Foundation
 final class RemoteAudioCapture {
     typealias Send = (UInt64, Data) -> Void
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private let control = DispatchQueue(label: "nexus.audio.control")
     private let samples = DispatchQueue(label: "nexus.audio.samples")
     private let state = NSLock()
@@ -86,13 +86,15 @@ final class RemoteAudioCapture {
         try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
         try session.setPreferredSampleRate(48_000)
         try session.setActive(true)
+        if tapped {
+            engine.inputNode.removeTap(onBus: 0)
+            tapped = false
+        }
+        engine.stop()
+        engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw AudioCaptureError.unavailable }
-        if tapped {
-            input.removeTap(onBus: 0)
-            tapped = false
-        }
         input.installTap(onBus: 0, bufferSize: 960, format: format) { [weak self] buffer, time in
             guard let self else { return }
             let copy = self.copyBuffer(buffer)

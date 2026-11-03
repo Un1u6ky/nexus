@@ -10,25 +10,67 @@ final class LanBridge {
     private let localPort: UInt16
     private var listener: NWListener?
     private var links: [ObjectIdentifier: LanLink] = [:]
+    private var enabled = true
+    private var lastFailure = Date.distantPast
 
     init(localPort: UInt16) {
         self.localPort = localPort
     }
 
     func start() {
+        enabled = true
+        openListener()
+    }
+
+    /// iOS drops the listening socket while the app is suspended and leaves the
+    /// listener object in place. `start` would then keep the dead socket.
+    func restart() {
+        replaceListener()
+        start()
+    }
+
+    func suspend() {
+        enabled = false
+        replaceListener()
+    }
+
+    private func openListener() {
         guard listener == nil, localPort != 0, let local = NWEndpoint.Port(rawValue: localPort) else { return }
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
         guard let listener = try? NWListener(using: parameters) else { return }
         self.listener = listener
         listener.stateUpdateHandler = { [weak self] state in
-            guard case .ready = state, let port = self?.listener?.port?.rawValue, port != 0 else { return }
-            self?.onReady?(port)
+            guard let self else { return }
+            switch state {
+            case .ready:
+                guard let port = self.listener?.port?.rawValue, port != 0 else { return }
+                self.onReady?(port)
+            case .failed:
+                guard self.enabled, Date().timeIntervalSince(self.lastFailure) > 2 else { return }
+                self.lastFailure = Date()
+                self.listener = nil
+                self.openListener()
+            default:
+                break
+            }
         }
         listener.newConnectionHandler = { [weak self] incoming in
             self?.take(incoming, local: local)
         }
         listener.start(queue: .main)
+    }
+
+    private func replaceListener() {
+        let old = listener
+        listener = nil
+        old?.stateUpdateHandler = nil
+        old?.newConnectionHandler = nil
+        old?.cancel()
+        for link in links.values {
+            link.stop()
+        }
+        links.removeAll()
     }
 
     private func take(_ incoming: NWConnection, local: NWEndpoint.Port) {
@@ -103,6 +145,10 @@ private final class LanLink {
         }
     }
 
+    func stop() {
+        close()
+    }
+
     private func close() {
         guard !closed else { return }
         closed = true
@@ -124,7 +170,9 @@ final class LanBrowser {
     private var browseSource: DispatchSourceRead?
     private var names: [String: BonjourName] = [:]
     private var queries: [String: PeerResolve] = [:]
+    private var resolved: [String: (UUID, String, String, String, String, UInt16)] = [:]
     private var timer: DispatchSourceTimer?
+    private var ticks = 0
 
     init(selfId: UUID) {
         self.selfId = selfId
@@ -134,6 +182,42 @@ final class LanBrowser {
         bonjourQueue.async { [weak self] in
             self?.startOnQueue()
         }
+    }
+
+    /// The browse socket dies across suspend. A later `start` used to return
+    /// while `browseService` still pointed at that socket.
+    func restart() {
+        bonjourQueue.async { [weak self] in
+            self?.stopOnQueue()
+            self?.startOnQueue()
+        }
+    }
+
+    func stop() {
+        bonjourQueue.async { [weak self] in
+            self?.stopOnQueue()
+        }
+    }
+
+    private func stopOnQueue() {
+        timer?.setEventHandler {}
+        timer?.cancel()
+        timer = nil
+        ticks = 0
+        browseSource?.setEventHandler {}
+        browseSource?.cancel()
+        browseSource = nil
+        if let browseService {
+            DNSServiceRefDeallocate(browseService)
+        }
+        browseService = nil
+        for query in queries.values {
+            query.onDone = nil
+            query.close()
+        }
+        queries.removeAll()
+        names.removeAll()
+        resolved.removeAll()
     }
 
     private func startOnQueue() {
@@ -156,9 +240,9 @@ final class LanBrowser {
         browseService = service
         browseSource = watch(service)
         let timer = DispatchSource.makeTimerSource(queue: bonjourQueue)
-        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.schedule(deadline: .now() + 2, repeating: 2)
         timer.setEventHandler { [weak self] in
-            self?.refresh()
+            self?.tick()
         }
         timer.resume()
         self.timer = timer
@@ -167,10 +251,27 @@ final class LanBrowser {
     private func note(added: Bool, interfaceIndex: UInt32, name: String, type: String, domain: String) {
         if !added {
             names[name] = nil
+            resolved[name] = nil
             return
         }
         names[name] = BonjourName(name: name, type: type, domain: domain, interfaceIndex: interfaceIndex)
         resolve(name)
+    }
+
+    private func tick() {
+        ticks += 1
+        reemit()
+        if ticks % 8 == 1 {
+            refresh()
+        }
+    }
+
+    /// A Bonjour answer is not repeated. The device list forgets a peer a few
+    /// seconds after the last report, so keep handing the last answer across.
+    private func reemit() {
+        for (name, peer) in resolved where names[name] != nil {
+            onPeer?(peer.0, peer.1, peer.2, peer.3, peer.4, peer.5)
+        }
     }
 
     private func refresh() {
@@ -195,7 +296,9 @@ final class LanBrowser {
             query.close()
         }
         guard query.port != 0, !query.hosts.isEmpty, let id = UUID(uuidString: query.deviceId), id != selfId else { return }
-        onPeer?(id, query.displayName, query.platform, query.fingerprint, query.hosts.joined(separator: ","), query.port)
+        let peer = (id, query.displayName, query.platform, query.fingerprint, query.hosts.joined(separator: ","), query.port)
+        resolved[query.key] = peer
+        onPeer?(peer.0, peer.1, peer.2, peer.3, peer.4, peer.5)
     }
 
     private func watch(_ service: DNSServiceRef) -> DispatchSourceRead? {
@@ -347,6 +450,18 @@ final class LanAdvertiser {
             self.fingerprint = fingerprint
             self.port = port
             self.register()
+        }
+    }
+
+    func stop() {
+        bonjourQueue.async { [weak self] in
+            guard let self else { return }
+            self.source?.cancel()
+            self.source = nil
+            if let service = self.service {
+                DNSServiceRefDeallocate(service)
+            }
+            self.service = nil
         }
     }
 

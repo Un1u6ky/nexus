@@ -520,6 +520,7 @@ final class AppModel: ObservableObject {
             if sampleRate > 0, channels > 0 {
                 audioConnection = "Connected"
                 microphoneState = "On · \(sampleRate) Hz"
+                SystemMicrophone.claim()
             } else if audioWanted {
                 audioWanted = false
                 audioPlayback.reset()

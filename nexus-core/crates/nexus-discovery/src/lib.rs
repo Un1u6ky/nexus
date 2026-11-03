@@ -195,14 +195,23 @@ impl LocalNetworkDiscovery {
 
     fn exchange_probe(&mut self) {
         let mut incoming = Vec::new();
+        let mut dead = self.probe.is_none();
         if let Some(socket) = self.probe.as_ref() {
-            drain_probe(socket, &mut incoming);
+            if drain_probe(socket, &mut incoming) {
+                dead = true;
+            }
         }
+        let mut lan_dead = false;
         for probe in &self.lan_probe {
-            drain_probe(&probe.socket, &mut incoming);
+            if drain_probe(&probe.socket, &mut incoming) {
+                lan_dead = true;
+            }
         }
         for (packet, from) in incoming {
             self.handle_probe(&packet, from);
+        }
+        if dead || lan_dead {
+            self.rebind_udp();
         }
         let due = self.probed_at.map(|at| at.elapsed() >= Duration::from_secs(1)).unwrap_or(true);
         if !due {
@@ -245,6 +254,18 @@ impl LocalNetworkDiscovery {
         if let Some(socket) = &self.probe {
             let _ = socket.send_to(packet, dest);
         }
+    }
+
+    fn rebind_udp(&mut self) {
+        self.probe = None;
+        self.lan_probe.clear();
+        if let Ok(socket) = UdpSocket::bind(("0.0.0.0", OVERLAY_PORT)) {
+            let _ = socket.set_nonblocking(true);
+            let _ = socket.set_read_timeout(Some(Duration::from_millis(0)));
+            let _ = socket.set_broadcast(true);
+            self.probe = Some(socket);
+        }
+        self.refresh_lan_probes();
     }
 
     fn refresh_lan_probes(&mut self) {
@@ -367,6 +388,25 @@ impl LocalNetworkDiscovery {
             busy.store(false, Ordering::Release);
         });
     }
+
+    /// Suspend closes the process sockets and leaves the `UdpSocket` values
+    /// behind. Bind them again, and open a fresh browse so the next poll is
+    /// not reading a dead descriptor.
+    pub fn restart_sockets(&mut self) {
+        self.rebind_udp();
+        if let Some(daemon) = self.daemon.take() {
+            let _ = daemon.shutdown();
+        }
+        self.browse = None;
+        if let Ok(daemon) = mdns_sd::ServiceDaemon::new() {
+            if let Ok(browse) = daemon.browse(SERVICE_TYPE) {
+                self.daemon = Some(daemon);
+                self.browse = Some(browse);
+            }
+        }
+        let _ = self.refresh_advertisement();
+        self.probed_at = None;
+    }
 }
 
 impl Default for LocalNetworkDiscovery {
@@ -406,10 +446,13 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
 
     fn poll(&mut self) -> Result<Vec<DiscoveredPeer>, DiscoveryError> {
         let _ = self.refresh_advertisement();
-        let Some(browse) = &self.browse else {
-            return Ok(Vec::new());
-        };
-        while let Ok(event) = browse.try_recv() {
+        let mut events = Vec::new();
+        if let Some(browse) = &self.browse {
+            while let Ok(event) = browse.try_recv() {
+                events.push(event);
+            }
+        }
+        for event in events {
             match event {
                 mdns_sd::ServiceEvent::ServiceResolved(info) => {
                     if let Some(mut peer) = peer_from_info(&info) {
@@ -910,15 +953,25 @@ fn same_masked(left: Ipv4Addr, right: Ipv4Addr, mask: Ipv4Addr) -> bool {
     mask != 0 && (u32::from(left) & mask) == (u32::from(right) & mask)
 }
 
-fn drain_probe(socket: &UdpSocket, incoming: &mut Vec<(Vec<u8>, SocketAddr)>) {
+/// `true` when the descriptor itself is dead. A refused or unreachable reply
+/// still leaves the socket usable.
+fn drain_probe(socket: &UdpSocket, incoming: &mut Vec<(Vec<u8>, SocketAddr)>) -> bool {
     let mut buf = [0u8; 512];
     for _ in 0..32 {
         match socket.recv_from(&mut buf) {
             Ok((len, from)) => incoming.push((buf[..len].to_vec(), from)),
-            Err(err) if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut => break,
-            Err(_) => break,
+            Err(err) if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut || err.kind() == ErrorKind::Interrupted => {
+                return false
+            }
+            Err(err) if udp_socket_dead(&err) => return true,
+            Err(_) => return false,
         }
     }
+    false
+}
+
+fn udp_socket_dead(err: &std::io::Error) -> bool {
+    matches!(err.raw_os_error(), Some(9 | 19 | 49 | 50 | 57))
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]

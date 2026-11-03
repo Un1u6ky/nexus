@@ -173,6 +173,13 @@ public final class NexusClient: @unchecked Sendable {
         try check(nexus_set_service_port(core, port))
     }
 
+    /// Rebind discovery after the system closed the sockets in the background.
+    public func refreshDiscovery() {
+        guard let core else { return }
+        var result = nexus_refresh_discovery(core)
+        releaseMessage(&result)
+    }
+
     public func stop() {
         guard let core else { return }
         var result = nexus_core_stop(core)

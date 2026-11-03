@@ -121,6 +121,7 @@ struct Inner {
     cancel: Arc<AtomicBool>,
     cancelled: Arc<Mutex<HashSet<Uuid>>>,
     cancel_wake: Arc<tokio::sync::Notify>,
+    accept_wake: Arc<tokio::sync::Notify>,
     later: Arc<Mutex<HashMap<Uuid, VecDeque<Command>>>>,
     presence: Arc<Mutex<HashMap<Uuid, u32>>>,
     break_link: Arc<AtomicBool>,
@@ -224,6 +225,7 @@ impl NexusNode {
                 cancel: Arc::new(AtomicBool::new(false)),
                 cancelled: Arc::new(Mutex::new(HashSet::new())),
                 cancel_wake: Arc::new(tokio::sync::Notify::new()),
+                accept_wake: Arc::new(tokio::sync::Notify::new()),
                 later: Arc::new(Mutex::new(HashMap::new())),
                 presence: Arc::new(Mutex::new(HashMap::new())),
                 break_link: Arc::new(AtomicBool::new(false)),
@@ -253,18 +255,33 @@ impl NexusNode {
             let transport = Arc::new(tokio::sync::Mutex::new(transport));
             let accept_transport = Arc::clone(&transport);
             let accept_inner = Arc::clone(&inner);
+            let wake = Arc::clone(&inner.accept_wake);
+            let again = SocketAddr::new(addr.ip(), port);
             let handle = tokio::spawn(async move {
                 loop {
                     let accepted = {
                         let mut guard = accept_transport.lock().await;
-                        guard.accept().await
+                        tokio::select! {
+                            biased;
+                            _ = wake.notified() => {
+                                let _ = guard.rebind(again).await;
+                                continue;
+                            }
+                            result = guard.accept() => result,
+                        }
                     };
                     match accepted {
                         Ok((link, fp)) => {
                             let shared = accept_inner.shared();
                             tokio::spawn(session::server_session(link, fp, shared));
                         }
-                        Err(_) => break,
+                        Err(_) => {
+                            let mut guard = accept_transport.lock().await;
+                            if guard.rebind(again).await.is_err() {
+                                drop(guard);
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                            }
+                        }
                     }
                 }
             });
@@ -329,6 +346,18 @@ impl NexusNode {
             return Ok(());
         };
         discovery.set_service_port(port).map_err(|e| NexusError::Io(e.to_string()))
+    }
+
+    /// iOS closes UDP sockets on suspend and leaves the objects in place. The next
+    /// poll would keep using them, so a peer learned before the swipe expires and
+    /// nothing new arrives.
+    pub fn refresh_discovery(&self) -> Result<(), NexusError> {
+        let mut discovery = self.inner.discovery.lock().expect("discovery");
+        if let Some(discovery) = discovery.as_mut() {
+            discovery.restart_sockets();
+        }
+        self.inner.accept_wake.notify_one();
+        Ok(())
     }
 
     pub fn connect(&self, host: &str, port: u16) -> Result<Uuid, NexusError> {
@@ -780,11 +809,12 @@ impl NexusNode {
                 max_height,
                 max_fps,
             };
-            match transport.connect(addr).await {
-                Ok((link, fp)) => {
+            let connected = tokio::time::timeout(Duration::from_secs(5), transport.connect(addr)).await;
+            match connected {
+                Ok(Ok((link, fp))) => {
                     session::media_client_session(link, fp, shared, host, port, open, generation).await;
                 }
-                Err(err) => {
+                Ok(Err(err)) => {
                     if inner.media_generation.load(Ordering::SeqCst) != generation {
                         return;
                     }
@@ -792,6 +822,15 @@ impl NexusNode {
                     let hook = inner.media_hook.lock().expect("media hook").clone();
                     if let Some(hook) = hook {
                         hook(MediaNotice::Stopped { reason: "stop".into() });
+                    }
+                }
+                Err(_) => {
+                    if inner.media_generation.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    let hook = inner.media_hook.lock().expect("media hook").clone();
+                    if let Some(hook) = hook {
+                        hook(MediaNotice::Stopped { reason: "The phone did not answer.".into() });
                     }
                 }
             }

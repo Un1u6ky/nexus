@@ -919,6 +919,18 @@ pub unsafe extern "C" fn nexus_block(core: *mut NexusCore, device: *const NexusU
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nexus_refresh_discovery(core: *mut NexusCore) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    match std::panic::catch_unwind(|| (*core).node.refresh_discovery()) {
+        Ok(Ok(())) => ok(),
+        Ok(Err(err)) => fail(err),
+        Err(_) => fail(NexusError::Io("panic".into())),
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut NexusPeerList) -> NexusResult {
     if core.is_null() || out_list.is_null() {
         return fail(NexusError::InvalidArgument("null argument".into()));

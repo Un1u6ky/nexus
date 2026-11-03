@@ -3,11 +3,11 @@
 #include <CoreFoundation/CFPlugIn.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -40,60 +40,50 @@ static UInt32 gIOClients = 0;
 static UInt64 gAnchorHost = 0;
 static Float64 gTicksPerFrame = 0;
 static struct MicShare* gShare = NULL;
+static Float64 gCycleTime = -1.0;
+static Float64 gCyclePos = 0;
+static Boolean gCycleReady = false;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
-static atomic_int gVisible = 0;
 
+/* Always listed. Hiding it until a file appeared made the device vanish: the
+   audio server cannot see that file. It still cannot become the default input,
+   so connecting AirPods does not replace them with this device. */
 static Boolean visible(void) {
-    return atomic_load_explicit(&gVisible, memory_order_acquire) != 0;
+    return true;
 }
 
-static Boolean appAlive(void) {
-    int fd = open("/tmp/nexus-microphone-live", O_RDONLY);
-    if (fd < 0) return false;
-    char buffer[32] = {0};
-    ssize_t count = read(fd, buffer, sizeof(buffer) - 1);
-    close(fd);
-    if (count <= 0) return false;
-    char* end = NULL;
-    long pid = strtol(buffer, &end, 10);
-    if (pid <= 1) return false;
-    if (kill((pid_t)pid, 0) == 0) return true;
-    return errno != ESRCH;
-}
-
-static void publishChange(void) {
-    if (!gHost || !gHost->PropertiesChanged) return;
-    AudioObjectPropertyAddress plugin[] = {
-        { kAudioPlugInPropertyBoxList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
-        { kAudioPlugInPropertyDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain }
-    };
-    gHost->PropertiesChanged(gHost, kAudioObjectPlugInObject, 2, plugin);
-    AudioObjectPropertyAddress box[] = {
-        { kAudioBoxPropertyAcquired, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
-        { kAudioBoxPropertyDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain }
-    };
-    gHost->PropertiesChanged(gHost, kBox, 2, box);
-}
-
-static void* watchApp(void* unused) {
-    (void)unused;
-    for (;;) {
-        int now = appAlive() ? 1 : 0;
-        int was = atomic_exchange_explicit(&gVisible, now, memory_order_acq_rel);
-        if (now != was) publishChange();
-        usleep(400000);
+static struct MicShare* mapShare(int fd) {
+    if (fd < 0) return NULL;
+    struct stat info;
+    if (fstat(fd, &info) != 0 || info.st_size < (off_t)sizeof(struct MicShare)) {
+        close(fd);
+        return NULL;
     }
-    return NULL;
+    void* pointer = mmap(NULL, sizeof(struct MicShare), PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (pointer == MAP_FAILED) return NULL;
+    struct MicShare* share = pointer;
+    if (share->magic != kMagic) {
+        munmap(pointer, sizeof(struct MicShare));
+        return NULL;
+    }
+    return share;
 }
 
 static void openShare(void) {
     if (gShare) return;
-    int fd = open("/tmp/nexus-microphone", O_RDONLY);
-    if (fd < 0) return;
-    void* pointer = mmap(NULL, sizeof(struct MicShare), PROT_READ, MAP_SHARED, fd, 0);
-    close(fd);
-    if (pointer == MAP_FAILED) return;
-    gShare = pointer;
+    const char* files[] = {
+        "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources/nexus-microphone",
+        "/tmp/nexus-microphone"
+    };
+    for (size_t index = 0; index < 2; index++) {
+        struct MicShare* share = mapShare(open(files[index], O_RDONLY));
+        if (!share) continue;
+        gShare = share;
+        return;
+    }
+    struct MicShare* share = mapShare(shm_open("/nexus-microphone", O_RDONLY, 0));
+    if (share) gShare = share;
 }
 
 static AudioStreamBasicDescription streamFormat(void) {
@@ -346,8 +336,9 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyDeviceCanBeDefaultDevice) {
-        // Never take the system input. Becoming the default input makes Discord drop a Bluetooth device list down to the computer name.
-        UInt32 value = 0;
+        // Sound settings only lists an input that can be selected. The device stays
+        // off the system-output role below, so it does not replace AirPods on its own.
+        UInt32 value = 1;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyClockAlgorithm) {
@@ -400,7 +391,7 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&layout, offsetof(AudioChannelLayout, mChannelDescriptions), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyIsHidden) {
-        UInt32 value = 0;
+        UInt32 value = visible() ? 0 : 1;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kStream && address->mSelector == kAudioStreamPropertyDirection) {
@@ -462,8 +453,6 @@ static OSStatus NexusInitialize(AudioServerPlugInDriverRef driver, AudioServerPl
     mach_timebase_info_data_t info;
     mach_timebase_info(&info);
     gTicksPerFrame = (1000000000.0 / kRate) * ((Float64)info.denom / (Float64)info.numer);
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, watchApp, NULL) == 0) pthread_detach(thread);
     return kAudioHardwareNoError;
 }
 
@@ -555,8 +544,6 @@ static OSStatus NexusSetPropertyData(AudioServerPlugInDriverRef driver, AudioObj
     return kAudioHardwareUnknownPropertyError;
 }
 
-static void forgetReader(UInt32 client);
-
 static OSStatus NexusStartIO(AudioServerPlugInDriverRef driver, AudioObjectID device, UInt32 client) {
     (void)driver; (void)device; (void)client;
     pthread_mutex_lock(&gLock);
@@ -571,7 +558,7 @@ static OSStatus NexusStopIO(AudioServerPlugInDriverRef driver, AudioObjectID dev
     (void)driver; (void)device; (void)client;
     pthread_mutex_lock(&gLock);
     if (gIOClients > 0) gIOClients -= 1;
-    forgetReader(client);
+    if (gIOClients == 0) gCycleReady = false;
     pthread_mutex_unlock(&gLock);
     return kAudioHardwareNoError;
 }
@@ -605,61 +592,42 @@ static OSStatus NexusBeginIO(AudioServerPlugInDriverRef driver, AudioObjectID de
     return kAudioHardwareNoError;
 }
 
-struct Reader {
-    _Atomic UInt32 key;
-    UInt32 position;
-    Boolean primed;
-};
-
-static struct Reader gReaders[16];
-
-static struct Reader* readerFor(UInt32 client) {
-    UInt32 key = client + 1;
-    for (int i = 0; i < 16; i++) {
-        if (atomic_load_explicit(&gReaders[i].key, memory_order_acquire) == key) return &gReaders[i];
-    }
-    for (int i = 0; i < 16; i++) {
-        UInt32 empty = 0;
-        if (atomic_compare_exchange_strong_explicit(&gReaders[i].key, &empty, key, memory_order_acq_rel, memory_order_acquire)) {
-            gReaders[i].primed = false;
-            return &gReaders[i];
-        }
-        if (empty == key) return &gReaders[i];
-    }
-    return &gReaders[0];
-}
-
-static void forgetReader(UInt32 client) {
-    UInt32 key = client + 1;
-    for (int i = 0; i < 16; i++) {
-        UInt32 current = key;
-        atomic_compare_exchange_strong_explicit(&gReaders[i].key, &current, 0, memory_order_acq_rel, memory_order_relaxed);
-    }
-}
-
 static OSStatus NexusDoIO(AudioServerPlugInDriverRef driver, AudioObjectID device, AudioObjectID stream, UInt32 client, UInt32 operation, UInt32 frames, const AudioServerPlugInIOCycleInfo* info, void* mainBuffer, void* secondaryBuffer) {
-    (void)driver; (void)device; (void)stream; (void)operation; (void)info; (void)secondaryBuffer;
+    (void)driver; (void)device; (void)stream; (void)operation; (void)client; (void)secondaryBuffer;
     Float32* out = mainBuffer;
     if (!out || frames == 0) return kAudioHardwareNoError;
     memset(out, 0, (size_t)frames * 8);
+    if (!gShare) openShare();
     struct MicShare* share = gShare;
     if (!share || share->magic != kMagic) return kAudioHardwareNoError;
     UInt32 cursor = atomic_load_explicit((_Atomic UInt32*)&share->write, memory_order_acquire);
-    if (cursor == 0) return kAudioHardwareNoError;
-    struct Reader* reader = readerFor(client);
-    if (!reader->primed || cursor < reader->position || cursor - reader->position > kCapacity) {
-        if (cursor < kLatency) return kAudioHardwareNoError;
-        reader->position = cursor - kLatency;
-        reader->primed = true;
-    } else if (cursor - reader->position > kMaxLag) {
-        reader->position = cursor - kLatency;
+    Float64 sampleTime = 0;
+    if (info && (info->mInputTime.mFlags & kAudioTimeStampSampleTimeValid)) {
+        sampleTime = info->mInputTime.mSampleTime;
+    } else if (gAnchorHost != 0 && gTicksPerFrame > 0) {
+        Float64 framesNow = (Float64)(mach_absolute_time() - gAnchorHost) / gTicksPerFrame;
+        sampleTime = (Float64)((UInt64)(framesNow / kPeriod) * kPeriod);
     }
+    if (sampleTime != gCycleTime) {
+        Float64 next = gCyclePos + (gCycleReady ? sampleTime - gCycleTime : 0);
+        Float64 lag = (Float64)cursor - next;
+        if (!gCycleReady || lag > (Float64)kMaxLag || lag < -(Float64)kCapacity) {
+            if (cursor < kLatency) return kAudioHardwareNoError;
+            next = (Float64)cursor - (Float64)kLatency;
+            gCycleReady = true;
+        } else if (next > (Float64)cursor) {
+            next = (Float64)cursor;
+        }
+        gCyclePos = next;
+        gCycleTime = sampleTime;
+    }
+    Float64 ringPos = gCyclePos;
     for (UInt32 frame = 0; frame < frames; frame++) {
-        if (reader->position >= cursor) break;
-        Float32 sample = (Float32)share->samples[reader->position % kCapacity] / 32768.0f;
+        if (ringPos >= (Float64)cursor) break;
+        Float32 sample = (Float32)share->samples[(UInt32)ringPos % kCapacity] / 32768.0f;
         out[frame * 2] = sample;
         out[frame * 2 + 1] = sample;
-        reader->position += 1;
+        ringPos += 1.0;
     }
     return kAudioHardwareNoError;
 }

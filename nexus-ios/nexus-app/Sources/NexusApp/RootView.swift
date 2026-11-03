@@ -58,7 +58,7 @@ struct RootView: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.menuOpen)
         .task { model.start() }
         .onChange(of: scenePhase) { _, phase in
-            model.setActive(phase == .active)
+            model.sceneChanged(to: phase)
         }
         .sheet(isPresented: $model.settingsOpen) {
             SettingsView(model: model)
