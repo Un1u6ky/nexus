@@ -48,11 +48,10 @@ public enum DesktopTarget {
         return (64...127).contains(Int(octets[1]))
     }
 
-    /// A computer is listed only while it is advertising the screen. The paired list supplies the name.
+    /// A computer is listed only while it is advertising the screen and is already trusted. The paired list supplies the name.
     public static func visible(discovered: [DesktopPeer], computers: [DesktopComputer]) -> [DesktopPeer] {
         discovered.compactMap { peer in
-            guard let computer = computers.first(where: { $0.id == peer.id }) else { return peer }
-            if computer.phone { return nil }
+            guard let computer = computers.first(where: { $0.id == peer.id }), !computer.phone else { return nil }
             let name = computer.name.isEmpty ? peer.name : computer.name
             let host = computer.online
                 ? (choose(sessionHost: computer.host, mdnsHost: peer.host, online: true, computer: true) ?? peer.host)

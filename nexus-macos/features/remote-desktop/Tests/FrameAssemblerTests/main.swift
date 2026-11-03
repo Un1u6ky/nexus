@@ -126,6 +126,8 @@ let phoneID = UUID()
 let phone = DesktopComputer(id: phoneID, name: "Phone", host: "192.168.1.11", online: true, phone: true)
 let phonePeer = DesktopPeer(id: phoneID, name: "Phone", host: "192.168.1.11", port: 47623)
 check(DesktopTarget.visible(discovered: [phonePeer], computers: [phone]).isEmpty, "a phone is not listed even when it advertises")
+let stranger = DesktopPeer(id: UUID(), name: "Stranger", host: "192.168.1.40", port: 47623)
+check(DesktopTarget.visible(discovered: [stranger], computers: [paired]).isEmpty, "a computer that is sharing stays hidden until it is trusted")
 
 let mainDisplay = DesktopDisplay(id: 1, name: "Display 1 · main", width: 1920, height: 1080, primary: true)
 let sideDisplay = DesktopDisplay(id: 2, name: "Display 2", width: 2560, height: 1440, primary: false)
