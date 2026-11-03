@@ -59,8 +59,9 @@ class PairingPrompt(val id: UUID, val name: String, val fingerprint: String)
 class IncomingFile(val device: UUID, val transfer: UUID, val peer: String, val name: String, val bytes: Long)
 
 class AppModel(app: Application) : AndroidViewModel(app) {
-    var area by mutableStateOf("File transfer")
-    var section by mutableStateOf("Nearby")
+    var area by mutableStateOf("Confirm devices")
+    var section by mutableStateOf("Send")
+    var trusting by mutableStateOf<UUID?>(null)
     var settingsOpen by mutableStateOf(false)
     var nameDraft by mutableStateOf("")
     var deviceName by mutableStateOf("Nexus")
@@ -278,7 +279,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         val core = client ?: return
         if (!watchBusy.compareAndSet(false, true)) return
-        val details = area == "Device"
+        val details = area == "Device info"
         watch.execute {
             val found = runCatching { core.devices() }.getOrNull()
             val known = runCatching { core.trusted() }.getOrNull()
@@ -293,7 +294,29 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun select(area: String) {
         this.area = area
-        if (area == "Device") requestDetails()
+        if (area == "Device info") requestDetails()
+    }
+
+    fun trust(id: UUID) {
+        if (trusting != null) return
+        val core = client ?: return
+        trusting = id
+        status = "Waiting for the other device to allow this connection."
+        io.execute {
+            try {
+                core.connectDevice(id)
+                main.post {
+                    trusting = null
+                    status = null
+                    refresh()
+                }
+            } catch (error: NexusException) {
+                main.post {
+                    trusting = null
+                    status = error.userMessage()
+                }
+            }
+        }
     }
 
     fun chooseSaveFolder(uri: Uri) {
@@ -1039,7 +1062,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return if (devices.any { it.trust == TRUST_TRUSTED }) {
             "No trusted computer is on this network."
         } else {
-            "Pair a computer in File transfer first."
+            "Confirm a device on the Confirm devices page first."
         }
     }
 

@@ -126,12 +126,12 @@ fun DeviceScreen(localName: String, local: DeviceFacts, peers: List<DeviceCard>)
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            "Model, system, and battery of this phone and of trusted devices nearby.",
+            "Model, system, and battery of this phone and of paired devices nearby.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FactCard(local.model, "This phone", "android", local, System.currentTimeMillis(), localName)
         if (peers.isEmpty()) {
-            Text("No trusted device is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("No paired device is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             peers.forEach { peer ->
                 when {

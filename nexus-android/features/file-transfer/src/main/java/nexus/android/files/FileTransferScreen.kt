@@ -69,7 +69,6 @@ fun FileTransferScreen(
     section: String,
     onSection: (String) -> Unit,
     devices: List<NexusDevice>,
-    trusted: List<TrustedDevice>,
     logs: List<String>,
     selectedId: UUID?,
     onSelect: (UUID) -> Unit,
@@ -79,12 +78,10 @@ fun FileTransferScreen(
     bluetoothNote: String?,
     onSend: () -> Unit,
     onSendPhotos: () -> Unit,
-    onRemoveTrust: (UUID) -> Unit,
-    onBlock: (UUID) -> Unit,
     onCancel: (UUID) -> Unit,
     onDismiss: (UUID) -> Unit,
 ) {
-    val sections = listOf("Nearby", "Trusted", "Log")
+    val sections = listOf("Send", "Log")
     Column(
         Modifier
             .fillMaxSize()
@@ -109,7 +106,6 @@ fun FileTransferScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (section) {
-                "Trusted" -> TrustedList(trusted, onRemoveTrust, onBlock)
                 "Log" -> if (logs.isEmpty()) {
                     Text("Connection messages will show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
@@ -201,10 +197,10 @@ private fun NearbyList(
     if (bluetoothNote != null) {
         Text(bluetoothNote, color = MaterialTheme.colorScheme.error)
     }
-    val nearby = devices.filter { it.trust != TRUST_BLOCKED }
+    val nearby = devices.filter { it.trust == TRUST_TRUSTED }
     if (nearby.isEmpty()) {
         if (bluetoothNote == null) {
-            Text("Computers running Nexus on this network show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Confirm a device on the Confirm devices page. It shows up here when it is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -240,7 +236,7 @@ private fun NearbyList(
 private fun TrustedList(trusted: List<TrustedDevice>, onRemove: (UUID) -> Unit, onBlock: (UUID) -> Unit) {
     val rows = trusted.filter { it.trust == TRUST_TRUSTED }
     if (rows.isEmpty()) {
-        Text("Accept a pairing request to send files.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Confirmed devices can be used from the other pages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     rows.forEach { device ->
@@ -251,6 +247,84 @@ private fun TrustedList(trusted: List<TrustedDevice>, onRemove: (UUID) -> Unit, 
                 Row {
                     TextButton(onClick = { onRemove(device.id) }) { Text("Remove") }
                     TextButton(onClick = { onBlock(device.id) }) { Text("Block") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockedList(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
+    val rows = trusted.filter { it.trust == TRUST_BLOCKED }
+    if (rows.isEmpty()) {
+        Text("Blocked devices stay off the other pages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    rows.forEach { device ->
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(device.name.ifBlank { "Blocked device" }, fontWeight = FontWeight.Medium)
+                Text(platformLabel(device.platform), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { onUnblock(device.id) }) { Text("Unblock") }
+            }
+        }
+    }
+}
+
+@Composable
+fun DevicesScreen(
+    devices: List<NexusDevice>,
+    trusted: List<TrustedDevice>,
+    status: String?,
+    trusting: UUID?,
+    onTrust: (UUID) -> Unit,
+    onRemove: (UUID) -> Unit,
+    onBlock: (UUID) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            "Confirm a device here before using it from the other pages.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (status != null) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Waiting", style = MaterialTheme.typography.titleMedium)
+        TrustNearbyList(devices, trusting, onTrust)
+        Text("Confirmed", style = MaterialTheme.typography.titleMedium)
+        TrustedList(trusted, onRemove, onBlock)
+        Text("Blocked", style = MaterialTheme.typography.titleMedium)
+        BlockedList(trusted, onRemove)
+    }
+}
+
+@Composable
+private fun TrustNearbyList(
+    devices: List<NexusDevice>,
+    trusting: UUID?,
+    onTrust: (UUID) -> Unit,
+) {
+    val nearby = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
+    if (nearby.isEmpty()) {
+        Text("Devices on this network that still need confirmation show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    nearby.forEach { device ->
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                DeviceGlyph(device.platform)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(device.name, style = MaterialTheme.typography.titleMedium)
+                    Text(deviceLine(device), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (device.trust != TRUST_TRUSTED && device.canSendFiles) {
+                    Button(onClick = { onTrust(device.id) }, enabled = trusting != device.id) {
+                        Text(if (trusting == device.id) "Waiting" else "Confirm")
+                    }
                 }
             }
         }

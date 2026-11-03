@@ -4,8 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public enum SidebarSection: String, CaseIterable, Identifiable {
-    case nearby = "Nearby"
-    case trusted = "Trusted"
+    case nearby = "Send"
     case log = "Log"
 
     public var id: String { rawValue }
@@ -46,7 +45,6 @@ public struct FileTransferScreen: View {
     @Binding var section: SidebarSection
     var devices: [NearbyDevice]
     @Binding var selectedID: UUID?
-    var trusted: [TrustedDeviceRecord]
     var logs: [String]
     @Binding var verbose: Bool
     @Binding var nameDraft: String
@@ -57,8 +55,6 @@ public struct FileTransferScreen: View {
     @Binding var dropTargeted: Bool
     var statusMessage: String?
     var refresh: () -> Void
-    var removeTrusted: (UUID) -> Void
-    var blockTrusted: (UUID) -> Void
     var send: () -> Void
     var paste: () -> Void
     var cancel: (UUID) -> Void
@@ -70,7 +66,6 @@ public struct FileTransferScreen: View {
         section: Binding<SidebarSection>,
         devices: [NearbyDevice],
         selectedID: Binding<UUID?>,
-        trusted: [TrustedDeviceRecord],
         logs: [String],
         verbose: Binding<Bool>,
         nameDraft: Binding<String>,
@@ -81,8 +76,6 @@ public struct FileTransferScreen: View {
         dropTargeted: Binding<Bool>,
         statusMessage: String?,
         refresh: @escaping () -> Void,
-        removeTrusted: @escaping (UUID) -> Void,
-        blockTrusted: @escaping (UUID) -> Void,
         send: @escaping () -> Void,
         paste: @escaping () -> Void,
         cancel: @escaping (UUID) -> Void,
@@ -93,7 +86,6 @@ public struct FileTransferScreen: View {
         _section = section
         self.devices = devices
         _selectedID = selectedID
-        self.trusted = trusted
         self.logs = logs
         _verbose = verbose
         _nameDraft = nameDraft
@@ -104,8 +96,6 @@ public struct FileTransferScreen: View {
         _dropTargeted = dropTargeted
         self.statusMessage = statusMessage
         self.refresh = refresh
-        self.removeTrusted = removeTrusted
-        self.blockTrusted = blockTrusted
         self.send = send
         self.paste = paste
         self.cancel = cancel
@@ -149,8 +139,6 @@ public struct FileTransferScreen: View {
                 switch section {
                 case .nearby:
                     deviceList
-                case .trusted:
-                    TrustedDevicesView(records: trusted, remove: removeTrusted, block: blockTrusted)
                 case .log:
                     DebugLogView(verbose: $verbose, logs: logs)
                 }
@@ -164,14 +152,15 @@ public struct FileTransferScreen: View {
 
     private var deviceList: some View {
         List(selection: $selectedID) {
-            if devices.isEmpty {
+            let sendable = devices.filter { $0.trust == .trusted }
+            if sendable.isEmpty {
                 ContentUnavailableView(
-                    "No devices yet",
-                    systemImage: "dot.radiowaves.left.and.right",
-                    description: Text("Computers running Nexus on this network show up here.")
+                    "No confirmed devices",
+                    systemImage: "checkmark.shield",
+                    description: Text("Confirm a device on the Confirm devices page. It shows up here when it is nearby.")
                 )
             } else {
-                ForEach(devices) { device in
+                ForEach(sendable) { device in
                     Button {
                         selectedID = device.deviceId
                     } label: {
@@ -485,30 +474,6 @@ public struct IncomingSheet: View {
         }
         .padding(24)
         .frame(width: 440)
-    }
-}
-
-struct TrustedDevicesView: View {
-    var records: [TrustedDeviceRecord]
-    var remove: (UUID) -> Void
-    var block: (UUID) -> Void
-
-    var body: some View {
-        List(records) { record in
-            VStack(alignment: .leading, spacing: 6) {
-                Text(record.deviceName)
-                Text("\(record.platform.label) · \(record.state.rawValue) · \(record.publicKeyFingerprint.prefix(4).map { String(format: "%02x", $0) }.joined())")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Button("Remove") { remove(record.deviceId) }
-                    Button("Block") { block(record.deviceId) }
-                        .disabled(record.state == .blocked)
-                }
-                .buttonStyle(.borderless)
-            }
-            .padding(.vertical, 4)
-        }
     }
 }
 

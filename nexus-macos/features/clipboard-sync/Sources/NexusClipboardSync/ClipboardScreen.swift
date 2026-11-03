@@ -53,7 +53,7 @@ public struct ClipboardSyncView: View {
                         ContentUnavailableView(
                             "No trusted computers",
                             systemImage: "doc.on.clipboard",
-                            description: Text("Pair a computer in File transfer. It shows up here.")
+                            description: Text("Confirm a device on the Confirm devices page. It shows up here.")
                         )
                     } else {
                         ForEach(peers) { device in

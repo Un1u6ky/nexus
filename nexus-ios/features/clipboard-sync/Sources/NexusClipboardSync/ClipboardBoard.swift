@@ -31,7 +31,7 @@ public enum PasteboardAccess {
             return "Clipboard sync is off. Copies stay on this iPhone."
         }
         if peerNames.isEmpty {
-            return "Pair a computer in File transfer. Paste then sends the current text or photo."
+            return "Confirm a device on the Confirm devices page. Paste then sends the current text or photo."
         }
         if peerNames.count == 1, let name = peerNames.first {
             return "Paste sends the current text or photo to \(name). Nexus does not watch the clipboard while this app is in the background."

@@ -182,7 +182,7 @@ public enum ClipboardCopy {
             return "Clipboard sync is off. Copies stay on this Mac."
         }
         if peerNames.isEmpty {
-            return "Pair a computer in File transfer. A copy on this Mac then goes to its clipboard."
+            return "Confirm a device on the Confirm devices page. A copy on this Mac then goes to its clipboard."
         }
         if peerNames.count == 1, let name = peerNames.first {
             return "Copy text or a photo with Command+C. Paste on \(name) with its usual Paste. Recent copies stay here."

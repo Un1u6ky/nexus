@@ -9,9 +9,6 @@ struct FileTransferView: View {
     @Binding var selectedID: UUID?
     var sendShared: (UUID) -> Void
     var refresh: () -> Void
-    var trusted: [TrustedDeviceRecord]
-    var removeTrusted: (UUID) -> Void
-    var blockTrusted: (UUID) -> Void
     var logs: [String]
     var selectedDevice: NearbyDevice?
     var setImporting: () -> Void
@@ -36,8 +33,6 @@ struct FileTransferView: View {
             switch section {
             case .nearby:
                 deviceList
-            case .trusted:
-                trustedList
             case .log:
                 logList
             }
@@ -54,14 +49,14 @@ struct FileTransferView: View {
             if let error = startupError {
                 Text(error)
                     .foregroundStyle(.red)
-            } else if devices.isEmpty {
+            } else if devices.filter({ $0.trust == .trusted }).isEmpty {
                 ContentUnavailableView(
-                    "No devices yet",
-                    systemImage: "dot.radiowaves.left.and.right",
-                    description: Text("Computers running Nexus on this network show up here.")
+                    "No confirmed devices",
+                    systemImage: "checkmark.shield",
+                    description: Text("Confirm a device on the Confirm devices page. It shows up here when it is nearby.")
                 )
             } else {
-                ForEach(devices) { device in
+                ForEach(devices.filter { $0.trust == .trusted }) { device in
                     Button {
                         selectedID = device.deviceId
                         sendShared(device.deviceId)
@@ -76,29 +71,6 @@ struct FileTransferView: View {
             }
         }
         .refreshable { refresh() }
-    }
-
-    private var trustedList: some View {
-        List {
-            if trusted.isEmpty {
-                ContentUnavailableView("No trusted computers", systemImage: "checkmark.shield", description: Text("Accept a pairing request to send files."))
-            } else {
-                ForEach(trusted) { record in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(record.deviceName)
-                        Text(record.platform.rawValue)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            Button("Remove") { removeTrusted(record.deviceId) }
-                            Button("Block") { blockTrusted(record.deviceId) }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        }
     }
 
     private var logList: some View {

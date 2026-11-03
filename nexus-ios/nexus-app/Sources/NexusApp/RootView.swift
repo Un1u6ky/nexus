@@ -83,7 +83,18 @@ struct RootView: View {
 
     @ViewBuilder
     private var screen: some View {
-        if model.area == .fileTransfer {
+        if model.area == .devices {
+            DevicesPage(
+                devices: model.devices,
+                trusted: model.trusted,
+                statusMessage: model.statusMessage,
+                trusting: model.trusting,
+                trust: model.trustDevice,
+                removeTrusted: model.removeTrusted,
+                blockTrusted: model.blockTrusted,
+                refresh: model.refresh
+            )
+        } else if model.area == .fileTransfer {
             FileTransferView(
                 section: $model.section,
                 startupError: model.startupError,
@@ -91,9 +102,6 @@ struct RootView: View {
                 selectedID: $model.selectedID,
                 sendShared: { model.sendShared(to: $0) },
                 refresh: model.refresh,
-                trusted: model.trusted,
-                removeTrusted: model.removeTrusted,
-                blockTrusted: model.blockTrusted,
                 logs: model.logs,
                 selectedDevice: model.selectedDevice,
                 setImporting: { model.importing = true },
@@ -152,6 +160,161 @@ private struct ShareTargetSheet: View {
     }
 }
 
+private struct DevicesPage: View {
+    var devices: [NearbyDevice]
+    var trusted: [TrustedDeviceRecord]
+    var statusMessage: String?
+    var trusting: UUID?
+    var trust: (UUID) -> Void
+    var removeTrusted: (UUID) -> Void
+    var blockTrusted: (UUID) -> Void
+    var refresh: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Confirm a device here before using it from the other pages.")
+                    .foregroundStyle(.secondary)
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Waiting")
+                    .font(.title3.bold())
+                waiting
+                Text("Confirmed")
+                    .font(.title3.bold())
+                confirmed
+                Text("Blocked")
+                    .font(.title3.bold())
+                blocked
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .refreshable { refresh() }
+    }
+
+    private var waitingDevices: [NearbyDevice] {
+        devices.filter { $0.trust == .unknown }
+    }
+
+    private var confirmedRecords: [TrustedDeviceRecord] {
+        trusted.filter { $0.state == .trusted }
+    }
+
+    private var blockedRecords: [TrustedDeviceRecord] {
+        trusted.filter { $0.state == .blocked }
+    }
+
+    private var waiting: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if waitingDevices.isEmpty {
+                Text("Devices on this network that still need confirmation show up here.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(waitingDevices) { device in
+                    HStack(alignment: .center, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(device.deviceName)
+                                .font(.headline)
+                            Text(presence(device))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        if device.canSendFiles {
+                            Button(trusting == device.deviceId ? "Waiting" : "Confirm") {
+                                trust(device.deviceId)
+                            }
+                            .disabled(trusting != nil)
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+        }
+    }
+
+    private var confirmed: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if confirmedRecords.isEmpty {
+                Text("Confirmed devices can be used from the other pages.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(confirmedRecords) { record in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(record.deviceName)
+                            .font(.headline)
+                        Text(platformName(record.platform))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack {
+                            Button("Remove") { removeTrusted(record.deviceId) }
+                            Button("Block") { blockTrusted(record.deviceId) }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+        }
+    }
+
+    private var blocked: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if blockedRecords.isEmpty {
+                Text("Blocked devices stay off the other pages.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(blockedRecords) { record in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(record.deviceName.isEmpty ? "Blocked device" : record.deviceName)
+                            .font(.headline)
+                        Text(platformName(record.platform))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Unblock") { removeTrusted(record.deviceId) }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+        }
+    }
+
+    private func presence(_ device: NearbyDevice) -> String {
+        let link: String
+        if device.transports.contains(.localNetwork) {
+            link = "On the local network"
+        } else if device.transports.contains(.bluetooth) {
+            link = "Nearby via Bluetooth"
+        } else {
+            link = "Nearby"
+        }
+        let state = device.online ? "Online" : "Offline"
+        return "\(platformName(device.platform)) · \(link) · \(state)"
+    }
+
+    private func platformName(_ platform: DevicePlatform) -> String {
+        switch platform {
+        case .macos: return "Mac"
+        case .windows: return "Windows"
+        case .linux: return "Linux"
+        case .ios: return "iOS"
+        case .android: return "Android"
+        }
+    }
+}
+
 private struct MenuDrawer: View {
     var area: AppArea
     var choose: (AppArea) -> Void
@@ -187,6 +350,8 @@ private struct MenuDrawer: View {
 
     private func menuSymbol(_ item: AppArea) -> String {
         switch item {
+        case .devices:
+            return "checkmark.shield"
         case .fileTransfer:
             return "arrow.left.arrow.right"
         case .clipboardSync:

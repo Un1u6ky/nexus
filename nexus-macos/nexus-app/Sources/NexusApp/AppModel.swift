@@ -16,6 +16,7 @@ import ServiceManagement
 import SwiftUI
 
 enum AppArea: String, CaseIterable, Identifiable {
+    case devices = "Confirm devices"
     case fileTransfer = "File transfer"
     case remoteDesktop = "Remote desktop"
     case clipboardSync = "Clipboard sync"
@@ -23,7 +24,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case remoteCamera = "Remote camera"
     case remoteAudio = "Remote audio"
     case findDevice = "Find device"
-    case device = "Device"
+    case device = "Device info"
 
     var id: String { rawValue }
 }
@@ -46,7 +47,8 @@ final class AppModel: ObservableObject {
     @Published var deviceName = ""
     @Published var nameDraft = ""
     @Published var section: SidebarSection = .nearby
-    @Published var area: AppArea = .fileTransfer
+    @Published var area: AppArea = .devices
+    @Published var trusting: UUID?
     @Published var plannedFeature: PlannedFeature?
     @Published var clipboardText = ""
     @Published var clipboardPreview: Data?
@@ -694,7 +696,7 @@ final class AppModel: ObservableObject {
         if devices.contains(where: { $0.trust == .trusted }) {
             return "No trusted computer is on this network."
         }
-        return "Pair a computer in File transfer first."
+        return "Confirm a device on the Confirm devices page first."
     }
 
     func sendClipboard(_ text: String, announce: Bool = true) {
@@ -977,6 +979,29 @@ final class AppModel: ObservableObject {
         }
         update(transferId, phase: .cancelled, status: "Cancelled")
         record("[TRANSFER] cancelled")
+    }
+
+    func trustDevice(_ id: UUID) {
+        guard trusting == nil else { return }
+        trusting = id
+        statusMessage = "Waiting for the other device to allow this connection."
+        let client = client
+        Task.detached {
+            do {
+                guard let client else { return }
+                _ = try client.connectDevice(id)
+                await MainActor.run {
+                    self.trusting = nil
+                    self.statusMessage = nil
+                    self.refresh()
+                }
+            } catch {
+                await MainActor.run {
+                    self.trusting = nil
+                    self.statusMessage = (error as? NexusError)?.userMessage ?? "The device could not be trusted."
+                }
+            }
+        }
     }
 
     func allowPairing() {

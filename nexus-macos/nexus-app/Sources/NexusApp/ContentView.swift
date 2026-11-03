@@ -25,12 +25,21 @@ struct ContentView: View {
                     SettingsView(model: model)
                 } else if let feature = model.plannedFeature {
                     PlannedFeatureView(feature: feature)
+                } else if model.area == .devices {
+                    DevicesScreen(
+                        devices: model.devices,
+                        trusted: model.trusted,
+                        statusMessage: model.statusMessage,
+                        trusting: model.trusting,
+                        trust: model.trustDevice,
+                        removeTrusted: model.removeTrusted,
+                        blockTrusted: model.blockTrusted
+                    )
                 } else if model.area == .fileTransfer {
                     FileTransferScreen(
                         section: $model.section,
                         devices: model.devices,
                         selectedID: $model.selectedID,
-                        trusted: model.trusted,
                         logs: model.logs,
                         verbose: Binding(get: { model.verboseLogs }, set: { model.setVerbose($0) }),
                         nameDraft: $model.nameDraft,
@@ -41,8 +50,6 @@ struct ContentView: View {
                         dropTargeted: $model.dropTargeted,
                         statusMessage: model.statusMessage,
                         refresh: model.refresh,
-                        removeTrusted: model.removeTrusted,
-                        blockTrusted: model.blockTrusted,
                         send: { model.importing = true },
                         paste: model.pasteCopiedFiles,
                         cancel: model.cancel,
@@ -302,6 +309,8 @@ struct ContentView: View {
 
     private func areaIcon(_ area: AppArea) -> String {
         switch area {
+        case .devices:
+            return "checkmark.shield"
         case .fileTransfer:
             return "arrow.left.arrow.right"
         case .remoteDesktop:

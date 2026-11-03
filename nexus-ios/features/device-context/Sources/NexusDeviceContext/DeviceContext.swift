@@ -192,11 +192,11 @@ struct DeviceScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Model, system, and battery of this iPhone and of trusted devices nearby.")
+                Text("Model, system, and battery of this iPhone and of paired devices nearby.")
                     .foregroundStyle(.secondary)
                 DeviceCard(name: localName, caption: caption, details: local)
                 if peers.isEmpty {
-                    Text("No trusted device is nearby.")
+                    Text("No paired device is nearby.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(peers) { peer in

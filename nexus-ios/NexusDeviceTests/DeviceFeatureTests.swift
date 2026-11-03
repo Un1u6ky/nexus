@@ -93,7 +93,7 @@ final class DeviceFeatureTests: XCTestCase {
     func testClipboardThumbnailRejectsEmptyData() {
         XCTAssertNil(PasteboardAccess.thumbnail(Data()))
         XCTAssertEqual(PasteboardAccess.explanation(enabled: false, peerNames: ["Mac"]), "Clipboard sync is off. Copies stay on this iPhone.")
-        XCTAssertTrue(PasteboardAccess.explanation(enabled: true, peerNames: []).contains("Pair a computer"))
+        XCTAssertTrue(PasteboardAccess.explanation(enabled: true, peerNames: []).contains("Confirm devices"))
         XCTAssertTrue(PasteboardAccess.explanation(enabled: true, peerNames: ["Mac"]).contains("Mac"))
     }
 

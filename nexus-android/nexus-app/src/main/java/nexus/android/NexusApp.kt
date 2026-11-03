@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -56,12 +58,13 @@ import nexus.android.files.FileTransferScreen
 import nexus.android.find.FindScreen
 
 private val areas = listOf(
+    "Confirm devices",
     "File transfer",
     "Clipboard sync",
     "Remote camera",
     "Remote audio",
     "Find device",
-    "Device",
+    "Device info",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,6 +101,15 @@ fun NexusApp(model: AppModel) {
             ) { padding ->
                 Box(Modifier.padding(padding)) {
                     when (model.area) {
+                        "Confirm devices" -> nexus.android.files.DevicesScreen(
+                            devices = model.nearby,
+                            trusted = model.trusted,
+                            status = model.status,
+                            trusting = model.trusting,
+                            onTrust = model::trust,
+                            onRemove = model::removeTrust,
+                            onBlock = model::block,
+                        )
                         "Clipboard sync" -> ClipboardScreen(
                             enabled = model.clipboardEnabled,
                             onEnabled = { model.clipboardEnabled = it },
@@ -111,12 +123,11 @@ fun NexusApp(model: AppModel) {
                         "Remote camera" -> CameraScreen(model.cameraDetail, model.cameraOn, model.cameraConnected, model::stopCamera)
                         "Remote audio" -> AudioScreen(model.audioDetail, model.microphoneOn, model.microphoneConnected, model::stopMicrophone)
                         "Find device" -> FindScreen(model.findPeers, model.findPlaying, model::playFind, model::stopRemoteFind, model::stopLocalFind)
-                        "Device" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
+                        "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
                         else -> FileTransferScreen(
                             section = model.section,
                             onSection = { model.section = it },
                             devices = model.nearby,
-                            trusted = model.trusted,
                             logs = model.logs,
                             selectedId = model.selectedId,
                             onSelect = { model.selectedId = it },
@@ -128,8 +139,6 @@ fun NexusApp(model: AppModel) {
                             onSendPhotos = {
                                 photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
-                            onRemoveTrust = model::removeTrust,
-                            onBlock = model::block,
                             onCancel = model::cancel,
                             onDismiss = model::dismiss,
                         )
@@ -194,7 +203,7 @@ fun NexusApp(model: AppModel) {
                             if (model.devices.any { it.trust == TRUST_TRUSTED }) {
                                 "No trusted computer is on this network."
                             } else {
-                                "Pair a computer in File transfer first."
+                                "Confirm a device on the Confirm devices page first."
                             },
                         )
                     } else {
@@ -249,6 +258,8 @@ private fun FeatureDrawer(open: Boolean, selected: String, onClose: () -> Unit, 
 }
 
 private fun areaIcon(name: String): ImageVector = when (name) {
+    "Confirm devices" -> Icons.Filled.VerifiedUser
+    "Device info" -> Icons.Filled.Info
     "File transfer" -> Icons.Filled.SwapHoriz
     "Clipboard sync" -> Icons.Filled.ContentPaste
     "Remote camera" -> Icons.Filled.PhotoCamera
@@ -266,6 +277,6 @@ private fun clipboardFooter(model: AppModel): String {
     return if (model.devices.any { it.trust == TRUST_TRUSTED }) {
         "No trusted computer is on this network."
     } else {
-        "Pair a computer in File transfer first."
+        "Confirm a device on the Confirm devices page first."
     }
 }

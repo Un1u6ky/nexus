@@ -108,7 +108,7 @@ sync.poll()
 check(images == [photo, photo], "a photo while clipboard sync is off is not sent")
 
 check(ClipboardCopy.explanation(enabled: false, peerNames: ["Mac"]) == "Clipboard sync is off. Copies stay on this Mac.", "clipboard sync off stays on this Mac")
-check(ClipboardCopy.explanation(enabled: true, peerNames: []).contains("Pair a computer"), "clipboard sync waits for a paired computer")
+check(ClipboardCopy.explanation(enabled: true, peerNames: []).contains("Confirm devices"), "clipboard sync waits for a trusted device")
 check(ClipboardCopy.explanation(enabled: true, peerNames: ["iPhone"]).contains("iPhone"), "one computer is named in the clipboard hint")
 check(ClipboardCopy.thumbnail(Data()) == nil, "an empty photo has no thumbnail")
 

@@ -10,19 +10,19 @@ struct ClipboardHistoryItem: Identifiable {
 }
 
 enum AppArea: String, CaseIterable, Identifiable {
+    case devices = "Confirm devices"
     case fileTransfer = "File transfer"
     case clipboardSync = "Clipboard sync"
     case remoteCamera = "Remote camera"
     case remoteAudio = "Remote audio"
     case findDevice = "Find device"
-    case device = "Device"
+    case device = "Device info"
 
     var id: String { rawValue }
 }
 
 enum SidebarSection: String, CaseIterable, Identifiable {
-    case nearby = "Nearby"
-    case trusted = "Trusted"
+    case nearby = "Send"
     case log = "Log"
 
     var id: String { rawValue }
@@ -46,7 +46,8 @@ final class AppModel: ObservableObject {
     @Published var deviceName = ""
     @Published var nameDraft = ""
     @Published var section: SidebarSection = .nearby
-    @Published var area: AppArea = .fileTransfer
+    @Published var area: AppArea = .devices
+    @Published var trusting: UUID?
     @Published var menuOpen = false
     @Published var settingsOpen = false
     @Published var importing = false
@@ -745,6 +746,29 @@ final class AppModel: ObservableObject {
         record("[TRANSFER] cancelled")
     }
 
+    func trustDevice(_ id: UUID) {
+        guard trusting == nil else { return }
+        trusting = id
+        statusMessage = "Waiting for the other device to allow this connection."
+        let client = client
+        Task.detached {
+            do {
+                guard let client else { return }
+                _ = try client.connectDevice(id)
+                await MainActor.run {
+                    self.trusting = nil
+                    self.statusMessage = nil
+                    self.refresh()
+                }
+            } catch {
+                await MainActor.run {
+                    self.trusting = nil
+                    self.statusMessage = (error as? NexusError)?.userMessage ?? "The device could not be trusted."
+                }
+            }
+        }
+    }
+
     func allowPairing() {
         guard let id = pairingPrompt?.deviceId else { return }
         let name = pairingPrompt?.deviceName ?? "this device"
@@ -1014,7 +1038,7 @@ final class AppModel: ObservableObject {
         if devices.contains(where: { $0.trust == .trusted }) {
             return "No trusted computer is on this network."
         }
-        return "Pair a computer in File transfer first."
+        return "Confirm a device on the Confirm devices page first."
     }
 
     nonisolated private static func shouldReconnect(_ error: NexusError) -> Bool {

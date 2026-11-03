@@ -66,7 +66,7 @@ public struct SharedPointerView: View {
                         ContentUnavailableView(
                             "No trusted computers",
                             systemImage: "cursorarrow.motionlines",
-                            description: Text("Pair a computer in File transfer. It shows up here.")
+                            description: Text("Confirm a device on the Confirm devices page. It shows up here.")
                         )
                     } else {
                         ForEach(peers) { device in
@@ -91,7 +91,7 @@ public struct SharedPointerView: View {
                     Text("Shared pointer is off. The pointer stays on this Mac.")
                         .foregroundStyle(.secondary)
                 } else if peers.isEmpty {
-                    Text("Pair a computer in File transfer. The pointer can then leave either side of this screen.")
+                    Text("Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen.")
                         .foregroundStyle(.secondary)
                 } else if let peer = peers.first(where: { $0.id == target }) ?? (peers.count == 1 ? peers.first : nil) {
                     Text(PointerStatus.text(name: peer.name, announced: announced.contains(peer.id), heard: neighborIDs.contains(peer.id)))
