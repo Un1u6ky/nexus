@@ -1,5 +1,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use nexus_protocol::{Frame, FrameReader};
@@ -8,7 +10,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, Serve
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::TransportError;
@@ -446,6 +448,9 @@ impl TlsLink {
             if let Some(frame) = self.reader.next_frame()? {
                 return Ok(Some(frame));
             }
+            if idle.is_zero() {
+                return self.read_if_ready(&mut buf).await;
+            }
             match tokio::time::timeout(idle, self.read(&mut buf)).await {
                 Err(_) => return Ok(None),
                 Ok(Err(err)) => return Err(err),
@@ -453,6 +458,33 @@ impl TlsLink {
                 Ok(Ok(n)) => self.reader.push(&buf[..n]),
             }
         }
+    }
+
+    /// One poll. A zero timer used to return before the runtime looked at the socket,
+    /// and a timed-out read could leave the cancel frame inside the TLS buffer where
+    /// a later peek of the kernel socket would not see it.
+    async fn read_if_ready(&mut self, buf: &mut [u8]) -> Result<Option<Frame>, TransportError> {
+        let n = std::future::poll_fn(|cx| {
+            let mut read_buf = ReadBuf::new(buf);
+            let poll = match &mut self.role {
+                Role::Client(stream) => Pin::new(stream).poll_read(cx, &mut read_buf),
+                Role::Server(stream) => Pin::new(stream).poll_read(cx, &mut read_buf),
+            };
+            match poll {
+                Poll::Pending => Poll::Ready(Ok(None)),
+                Poll::Ready(Err(err)) => Poll::Ready(Err(TransportError::Io(err.to_string()))),
+                Poll::Ready(Ok(())) => Poll::Ready(Ok(Some(read_buf.filled().len()))),
+            }
+        })
+        .await?;
+        let Some(n) = n else {
+            return Ok(None);
+        };
+        if n == 0 {
+            return Err(TransportError::Io("connection closed".into()));
+        }
+        self.reader.push(&buf[..n]);
+        Ok(self.reader.next_frame()?)
     }
 
     async fn write_all(&mut self, bytes: &[u8]) -> Result<(), TransportError> {

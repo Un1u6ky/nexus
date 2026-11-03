@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,8 +64,56 @@ fun phoneFacts(context: Context): DeviceFacts {
             if (percent < 0) "none" else "unplugged"
         else -> "none"
     }
-    val model = Build.MODEL?.ifBlank { "Android" } ?: "Android"
-    return DeviceFacts(model, "Android ${Build.VERSION.RELEASE}", percent, state)
+    return DeviceFacts(marketedModel(context), "Android ${Build.VERSION.RELEASE}", percent, state)
+}
+
+/** A Xiaomi code such as 23030RAC7Y is not the name printed on the box. */
+fun productCode(value: String): Boolean {
+    val text = value.trim()
+    if (text.length < 5 || text.any { it.isWhitespace() }) return false
+    if (!text.any { it.isDigit() }) return false
+    return text.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+}
+
+fun modelHeadline(model: String, name: String): String {
+    if (productCode(model) && name.isNotBlank() && !productCode(name)) return name
+    if (model.isNotBlank()) return model
+    return name.ifBlank { "Android" }
+}
+
+private fun marketedModel(context: Context): String {
+    val code = Build.MODEL?.trim().orEmpty().ifBlank { "Android" }
+    val named = marketNames(context).firstOrNull { it.isNotBlank() && !productCode(it) }.orEmpty()
+    return modelHeadline(code, named)
+}
+
+private fun marketNames(context: Context): List<String> {
+    val names = ArrayList<String>()
+    for (key in arrayOf(
+        "ro.product.marketname",
+        "ro.product.vendor.marketname",
+        "ro.product.odm.marketname",
+        "ro.product.product.marketname",
+        "ro.product.system.marketname",
+        "ro.product.bootimage.marketname",
+    )) {
+        val value = systemProperty(key)
+        if (value.isNotBlank()) names.add(value.trim())
+    }
+    val stored = Settings.Global.getString(context.contentResolver, "device_name")
+        ?: Settings.Secure.getString(context.contentResolver, "bluetooth_name")
+    if (!stored.isNullOrBlank()) names.add(stored.trim())
+    return names
+}
+
+private fun systemProperty(key: String): String {
+    return try {
+        val cls = Class.forName("android.os.SystemProperties")
+        val method = cls.getMethod("get", String::class.java, String::class.java)
+        method.invoke(null, key, "") as? String ?: ""
+    } catch (_: Throwable) {
+        ""
+    }
 }
 
 @Composable
@@ -109,9 +158,16 @@ private fun caption(name: String, model: String): String? = if (name.isNotBlank(
 private fun FactCard(model: String, caption: String?, platform: String, facts: DeviceFacts, updated: Long, fallbackName: String) {
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val headline = modelHeadline(model, fallbackName)
+            val secondary = when {
+                !caption.isNullOrBlank() && caption != headline -> caption
+                fallbackName.isNotBlank() && fallbackName != headline && fallbackName != model -> fallbackName
+                model.isNotBlank() && model != headline && !productCode(model) -> model
+                else -> null
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    glyph(platform, facts.system, model),
+                    glyph(platform, facts.system, headline),
                     contentDescription = null,
                     modifier = Modifier
                         .size(44.dp)
@@ -121,9 +177,9 @@ private fun FactCard(model: String, caption: String?, platform: String, facts: D
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(model.ifBlank { fallbackName }, style = MaterialTheme.typography.titleMedium)
-                    if (!caption.isNullOrBlank()) {
-                        Text(caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(headline, style = MaterialTheme.typography.titleMedium)
+                    if (!secondary.isNullOrBlank()) {
+                        Text(secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(facts.system, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

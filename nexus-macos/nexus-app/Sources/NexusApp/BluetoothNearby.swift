@@ -31,6 +31,8 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var pending: [UUID: Data] = [:]
     private var findParts: [UUID: Data] = [:]
     private var advertisedFallback = false
+    private var infoAt: [UUID: Date] = [:]
+    private var infoFailed: [UUID: Date] = [:]
 
     func ring(device: UUID, packet: Data) {
         pending[device] = packet
@@ -83,7 +85,16 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         let ours = manufacturer.map { Self.nexusManufacturer($0) } ?? false
         if ours, let manufacturer, let sighting = Self.parse(manufacturer, fallbackName: fallback) {
             remember(peripheral, nexus: sighting.id)
-            onNearby?(sighting)
+            if sighting.hosts.isEmpty {
+                if infoDue(sighting.id), seen[peripheral.identifier] == nil {
+                    seen[peripheral.identifier] = peripheral
+                    peripheral.delegate = self
+                    central.connect(peripheral)
+                }
+            } else {
+                infoAt[sighting.id] = Date()
+                onNearby?(sighting)
+            }
             if pending[sighting.id] != nil {
                 peripheral.delegate = self
                 central.connect(peripheral)
@@ -102,6 +113,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if let nexus = nexusOf[peripheral.identifier] {
+            infoFailed[nexus] = Date()
+        }
         seen[peripheral.identifier] = nil
     }
 
@@ -123,6 +137,8 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         guard characteristic.uuid == Self.info else { return }
         if let data = characteristic.value, let sighting = Self.parse(data, fallbackName: peripheral.name) {
             remember(peripheral, nexus: sighting.id)
+            infoAt[sighting.id] = Date()
+            infoFailed[sighting.id] = nil
             onNearby?(sighting)
             if let packet = pending[sighting.id], let find = characteristic.service?.characteristics?.first(where: { $0.uuid == Self.find }) {
                 peripheral.writeValue(packet, for: find, type: .withResponse)
@@ -165,6 +181,12 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
                 findParts[centralID] = packet
             }
         }
+    }
+
+    private func infoDue(_ id: UUID) -> Bool {
+        if let failed = infoFailed[id], Date().timeIntervalSince(failed) < 5 { return false }
+        guard let known = infoAt[id] else { return true }
+        return Date().timeIntervalSince(known) >= 20
     }
 
     private func remember(_ peripheral: CBPeripheral, nexus: UUID) {

@@ -2,6 +2,7 @@ package nexus.android.camera
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -14,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
+import android.view.OrientationEventListener
 import android.view.Surface
 import java.io.ByteArrayOutputStream
 
@@ -23,6 +25,7 @@ class CameraCapture(
     private val ready: (width: Int, height: Int, fps: Int) -> Unit,
     private val failed: (String) -> Unit,
 ) {
+    private val app = context.applicationContext
     private val manager = context.getSystemService(CameraManager::class.java)
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -31,38 +34,68 @@ class CameraCapture(
     private var pump: CameraPump? = null
     private var codec: MediaCodec? = null
     private var encoderSurface: Surface? = null
+    private var orientation: OrientationEventListener? = null
     private var header = ByteArray(0)
     private var frames = 0
     private var interval = 1
+    private var sensorWidth = 0
+    private var sensorHeight = 0
+    private var sensorAngle = 0
+    private var mirror = false
+    private var fps = 30
+    private var ranges = emptyList<Pair<Int, Int>>()
+    private var held = 0
+    private var outW = 0
+    private var outH = 0
+    private var sessionToken = 0
     @Volatile private var running = false
+    @Volatile private var opened = false
 
     fun start(maxWidth: Int, maxHeight: Int, maxFps: Int) {
         if (running) return
         running = true
+        opened = false
         val worker = HandlerThread("nexus-camera")
         worker.start()
         thread = worker
         val loop = Handler(worker.looper)
         handler = loop
+        watchPhone()
         loop.post { open(maxWidth, maxHeight, maxFps) }
     }
 
     fun stop() {
         running = false
+        orientation?.disable()
+        orientation = null
         handler?.post {
+            sessionToken++
             session?.close()
             device?.close()
-            pump?.close()
-            runCatching { codec?.stop() }
-            codec?.release()
+            releaseEncoder()
             session = null
             device = null
-            pump = null
-            encoderSurface = null
-            codec = null
         }
         thread?.quitSafely()
         thread = null
+    }
+
+    private fun watchPhone() {
+        val listener = object : OrientationEventListener(app) {
+            override fun onOrientationChanged(degrees: Int) {
+                val turn = CameraFrame.heldAngle(degrees) ?: return
+                handler?.post { turnPhone(turn) }
+            }
+        }
+        orientation = listener
+        if (listener.canDetectOrientation()) listener.enable()
+    }
+
+    private fun turnPhone(turn: Int) {
+        if (!running || turn == held) return
+        held = turn
+        if (device == null) return
+        mount()
     }
 
     private fun open(maxWidth: Int, maxHeight: Int, maxFps: Int) {
@@ -78,69 +111,51 @@ class CameraCapture(
             }
             val characteristics = cameras.getCameraCharacteristics(id)
             val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
-            val mirror = facing == CameraCharacteristics.LENS_FACING_FRONT
-            val sensor = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            mirror = facing == CameraCharacteristics.LENS_FACING_FRONT
+            sensorAngle = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             val (capW, capH) = CameraFrame.caps(maxWidth, maxHeight)
             val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            val sizes = map?.getOutputSizes(SurfaceTexture::class.java)?.map { it.width to it.height } ?: listOf(1280 to 720)
-            val (width, height) = CameraFrame.choose(sizes, capW, capH)
-            val (outW, outH) = CameraFrame.outputSize(width, height, sensor)
-            val ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            val sizes = map?.getOutputSizes(SurfaceTexture::class.java)?.map { it.width to it.height }.orEmpty()
+            val (width, height) = CameraFrame.choose(sizes, capW, capH) ?: run {
+                fail("This camera did not report a frame size.")
+                return
+            }
+            sensorWidth = width
+            sensorHeight = height
+            ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
                 ?.map { it.lower to it.upper }
                 .orEmpty()
-            val fps = CameraFrame.reportedFps(ranges, maxFps)
+            fps = CameraFrame.reportedFps(ranges, maxFps)
             interval = maxOf(fps * 2, 1)
-            val encoder = startEncoder(outW, outH, fps)
-            val surface = encoder.createInputSurface()
-            encoderSurface = surface
-            encoder.start()
-            codec = encoder
-            val drawer = CameraPump(width, height, outW, outH, sensor, mirror)
-            if (!drawer.open(surface, loop) { onFrame(encoder) }) {
-                drawer.close()
-                surface.release()
-                encoderSurface = null
-                codec = null
-                runCatching { encoder.stop() }
-                encoder.release()
-                failed("The camera could not start.")
-                return
-            }
-            pump = drawer
-            val preview = drawer.input ?: run {
-                failed("The camera could not start.")
-                return
-            }
             cameras.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    if (!running) {
+                        camera.close()
+                        return
+                    }
+                    opened = true
                     device = camera
-                    camera.createCaptureSession(listOf(preview), object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(capture: CameraCaptureSession) {
-                            session = capture
-                            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                            request.addTarget(preview)
-                            CameraFrame.controlRange(ranges, fps)?.let { range ->
-                                request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(range.first, range.second))
-                            }
-                            capture.setRepeatingRequest(request.build(), null, loop)
-                            ready(outW, outH, fps)
-                        }
-
-                        override fun onConfigureFailed(capture: CameraCaptureSession) {
-                            failed("The camera could not start.")
-                        }
-                    }, loop)
+                    mount()
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
+                    if (!opened) fail("The camera could not start.")
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    failed("The camera could not start.")
+                    fail(when (error) {
+                        CameraDevice.StateCallback.ERROR_CAMERA_IN_USE,
+                        CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE -> "The camera is in use."
+                        CameraDevice.StateCallback.ERROR_CAMERA_DISABLED -> "The camera is disabled."
+                        else -> "The camera could not start."
+                    })
                 }
             }, loop)
+            loop.postDelayed({
+                if (running && !opened) fail("The camera did not open.")
+            }, 4_000)
         } catch (error: Exception) {
             pump?.close()
             pump = null
@@ -151,8 +166,104 @@ class CameraCapture(
                 runCatching { encoder.stop() }
                 encoder.release()
             }
-            failed(error.message ?: "The camera could not start.")
+            releaseEncoder()
+            fail(cameraFailure(error))
         }
+    }
+
+    private fun mount() {
+        val camera = device ?: return
+        val loop = handler ?: return
+        if (!running || sensorWidth == 0) return
+        val (width, height) = CameraFrame.outputSize(sensorWidth, sensorHeight, sensorAngle, held)
+        if (width == outW && height == outH && pump != null) {
+            pump?.held = held
+            return
+        }
+        sessionToken++
+        val token = sessionToken
+        session?.close()
+        session = null
+        releaseEncoder()
+        val encoder = startEncoder(width, height, fps)
+        val surface = encoder.createInputSurface()
+        encoderSurface = surface
+        encoder.start()
+        codec = encoder
+        val drawer = CameraPump(sensorWidth, sensorHeight, width, height, sensorAngle, mirror)
+        drawer.held = held
+        if (!drawer.open(surface, loop) { onFrame(encoder) }) {
+            drawer.close()
+            surface.release()
+            encoderSurface = null
+            codec = null
+            runCatching { encoder.stop() }
+            encoder.release()
+            fail("The camera could not start.")
+            return
+        }
+        pump = drawer
+        outW = width
+        outH = height
+        val preview = drawer.input ?: run {
+            fail("The camera could not start.")
+            return
+        }
+        try {
+            camera.createCaptureSession(listOf(preview), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(capture: CameraCaptureSession) {
+                    if (!running || token != sessionToken) {
+                        capture.close()
+                        return
+                    }
+                    session = capture
+                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                    request.addTarget(preview)
+                    CameraFrame.controlRange(ranges, fps)?.let { range ->
+                        request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(range.first, range.second))
+                    }
+                    capture.setRepeatingRequest(request.build(), null, loop)
+                    ready(width, height, fps)
+                }
+
+                override fun onConfigureFailed(capture: CameraCaptureSession) {
+                    if (token == sessionToken) fail("The camera rejected this frame size.")
+                }
+            }, loop)
+        } catch (error: Exception) {
+            fail(cameraFailure(error))
+        }
+    }
+
+    private fun releaseEncoder() {
+        val oldPump = pump
+        val oldCodec = codec
+        pump = null
+        codec = null
+        oldPump?.close()
+        encoderSurface?.release()
+        encoderSurface = null
+        if (oldCodec != null) {
+            runCatching { oldCodec.stop() }
+            oldCodec.release()
+        }
+    }
+
+    private fun fail(message: String) {
+        if (!running) return
+        running = false
+        failed(message)
+    }
+
+    private fun cameraFailure(error: Exception): String = when (error) {
+        is SecurityException -> "Camera permission is missing."
+        is CameraAccessException -> when (error.reason) {
+            CameraAccessException.CAMERA_IN_USE,
+            CameraAccessException.MAX_CAMERAS_IN_USE -> "The camera is in use."
+            CameraAccessException.CAMERA_DISABLED -> "The camera is disabled."
+            else -> "The camera could not start."
+        }
+        else -> "The camera could not start."
     }
 
     private fun cameraId(cameras: CameraManager): String? {

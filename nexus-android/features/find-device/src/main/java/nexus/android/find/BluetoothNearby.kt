@@ -1,6 +1,7 @@
 package nexus.android.find
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -17,11 +18,16 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
@@ -37,6 +43,8 @@ data class NearbyAdvertisement(
 class BluetoothNearby(private val context: Context) {
     var onNearby: ((NearbyAdvertisement) -> Unit)? = null
     var onFind: ((ByteArray) -> Unit)? = null
+    var onStatus: ((String) -> Unit)? = null
+    var onBlocked: ((String?) -> Unit)? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
@@ -47,31 +55,52 @@ class BluetoothNearby(private val context: Context) {
     private var deviceName = "Nexus"
     private var listenPort = 0
     private var fallback = false
+    private var advertising = false
+    private var advertisePending = false
+    private var alternating = false
+    private var advertiseOnly = true
+    private var registered = false
+    private var notedBlock: String? = null
+    private val retry = Runnable { if (scanning) drive() }
+    private val duty = Runnable { flip() }
+    private val adapterState = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_ON -> if (scanning) drive()
+                BluetoothAdapter.STATE_OFF -> blocked("Bluetooth is off")
+            }
+        }
+    }
     private val pending = HashMap<UUID, ByteArray>()
     private val partial = HashMap<String, ByteArray>()
     private val byRadio = HashMap<String, UUID>()
     private val byNexus = HashMap<UUID, BluetoothDevice>()
     private val gattOf = HashMap<String, BluetoothGatt>()
+    private val reading = HashSet<UUID>()
+    private val informedAt = HashMap<UUID, Long>()
+    private val infoFailedAt = HashMap<UUID, Long>()
 
     fun start(id: UUID, name: String, port: Int) {
         deviceId = id
         deviceName = name
         listenPort = port
         scanning = true
-        openServer()
-        scan()
+        listenAdapter()
+        drive()
     }
 
     fun pause() {
         scanning = false
-        adapter?.bluetoothLeScanner?.stopScan(scanCallback)
-        adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
+        main.removeCallbacks(retry)
+        main.removeCallbacks(duty)
+        alternating = false
+        stopRadio()
     }
 
     fun resume() {
         scanning = true
-        publish()
-        scan()
+        drive()
     }
 
     fun rename(name: String) {
@@ -99,19 +128,140 @@ class BluetoothNearby(private val context: Context) {
 
     fun stop() {
         pause()
+        if (registered) {
+            runCatching { context.unregisterReceiver(adapterState) }
+            registered = false
+        }
         gattOf.values.forEach { runCatching { it.close() } }
         gattOf.clear()
         server?.close()
         server = null
     }
 
+    private fun listenAdapter() {
+        if (registered) return
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(adapterState, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(adapterState, filter)
+        }
+        registered = true
+    }
+
+    private fun drive() {
+        main.removeCallbacks(retry)
+        if (!scanning) return
+        if (adapter?.isEnabled != true) {
+            blocked("Bluetooth is off")
+            stopRadio()
+            return
+        }
+        if (!radioPermissions()) {
+            blocked("No Bluetooth permission")
+            stopRadio()
+            return
+        }
+        blocked(null)
+        if (server == null) openServer()
+        if (alternating) {
+            if (advertiseOnly) advertise() else scan()
+        } else {
+            advertise()
+            scan()
+        }
+    }
+
+    private fun radioPermissions(): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return true
+        return granted(android.Manifest.permission.BLUETOOTH_SCAN) &&
+            granted(android.Manifest.permission.BLUETOOTH_CONNECT) &&
+            granted(android.Manifest.permission.BLUETOOTH_ADVERTISE)
+    }
+
+    private fun granted(name: String): Boolean {
+        return context.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun blocked(message: String?) {
+        val changed = notedBlock != message
+        notedBlock = message
+        main.post { onBlocked?.invoke(message) }
+        if (changed && message != null) report(message)
+    }
+
+    private fun report(message: String) {
+        main.post { onStatus?.invoke(message) }
+    }
+
+    private fun scheduleRetry() {
+        if (!scanning) return
+        if (alternating) {
+            scheduleFlip()
+            return
+        }
+        main.removeCallbacks(retry)
+        main.postDelayed(retry, RETRY_MS)
+    }
+
+    private fun beginAlternate() {
+        if (!scanning) return
+        alternating = true
+        advertiseOnly = true
+        stopRadio()
+        main.postDelayed({
+            if (scanning && alternating && advertiseOnly) advertise()
+        }, ADVERT_GAP_MS)
+        scheduleFlip()
+    }
+
+    private fun scheduleFlip() {
+        main.removeCallbacks(duty)
+        main.postDelayed(duty, DUTY_MS)
+    }
+
+    private fun flip() {
+        if (!scanning || !alternating) return
+        advertiseOnly = !advertiseOnly
+        stopRadio()
+        main.postDelayed({
+            if (!scanning || !alternating) return@postDelayed
+            if (advertiseOnly) advertise() else scan()
+        }, ADVERT_GAP_MS)
+        scheduleFlip()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopRadio() {
+        runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
+        advertising = false
+        advertisePending = false
+        runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
+    }
+
     @SuppressLint("MissingPermission")
     private fun scan() {
         if (!scanning) return
-        val scanner = adapter?.bluetoothLeScanner ?: return
+        if (!radioPermissions()) {
+            blocked("No Bluetooth permission")
+            return
+        }
+        val scanner = adapter?.bluetoothLeScanner
+        if (scanner == null) {
+            report("Bluetooth scan did not start")
+            scheduleRetry()
+            return
+        }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
         runCatching { scanner.stopScan(scanCallback) }
-        runCatching { scanner.startScan(null, settings, scanCallback) }
+        try {
+            scanner.startScan(null, settings, scanCallback)
+        } catch (error: SecurityException) {
+            blocked("No Bluetooth permission")
+        } catch (error: Exception) {
+            report("Bluetooth scan failed: ${error.message ?: error.javaClass.simpleName}")
+            scheduleRetry()
+        }
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -122,13 +272,37 @@ class BluetoothNearby(private val context: Context) {
             val sighting = payload?.let { parse(it, result.device.name ?: record.deviceName) }
             if (sighting != null) {
                 remember(result.device, sighting.id)
-                main.post { onNearby?.invoke(sighting) }
+                if (sighting.hosts.isEmpty()) {
+                    if (infoDue(sighting.id)) {
+                        reading.add(sighting.id)
+                        connect(result.device)
+                    }
+                } else {
+                    informedAt[sighting.id] = SystemClock.elapsedRealtime()
+                    main.post { onNearby?.invoke(sighting) }
+                }
                 if (pending.containsKey(sighting.id)) connect(result.device)
                 return
             }
             if (!advertises(record)) return
             if (byRadio.containsKey(result.device.address)) return
             connect(result.device)
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            report("Bluetooth scan failed ($errorCode)")
+            if (errorCode == ScanCallback.SCAN_FAILED_ALREADY_STARTED) return
+            val hardware = errorCode == ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES ||
+                errorCode == ScanCallback.SCAN_FAILED_INTERNAL_ERROR
+            if (!alternating && hardware) {
+                beginAlternate()
+                return
+            }
+            if (alternating) {
+                scheduleFlip()
+                return
+            }
+            scheduleRetry()
         }
     }
 
@@ -149,6 +323,8 @@ class BluetoothNearby(private val context: Context) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 if (!gatt.requestMtu(185)) gatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                val id = byRadio[gatt.device.address]
+                if (id != null && reading.remove(id)) infoFailedAt[id] = SystemClock.elapsedRealtime()
                 gatt.close()
                 gattOf.remove(gatt.device.address)
             }
@@ -192,6 +368,9 @@ class BluetoothNearby(private val context: Context) {
         val bytes = value ?: characteristic.value ?: return
         val sighting = parse(bytes, gatt.device.name) ?: return
         remember(gatt.device, sighting.id)
+        reading.remove(sighting.id)
+        infoFailedAt.remove(sighting.id)
+        informedAt[sighting.id] = SystemClock.elapsedRealtime()
         main.post { onNearby?.invoke(sighting) }
         val packet = pending[sighting.id]
         val find = characteristic.service?.getCharacteristic(FIND)
@@ -218,7 +397,13 @@ class BluetoothNearby(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun openServer() {
-        server = manager?.openGattServer(context, serverCallback)
+        if (server != null || !radioPermissions()) return
+        try {
+            server = manager?.openGattServer(context, serverCallback) ?: return
+        } catch (error: SecurityException) {
+            blocked("No Bluetooth permission")
+            return
+        }
         val service = BluetoothGattService(SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
         service.addCharacteristic(
             BluetoothGattCharacteristic(
@@ -297,8 +482,31 @@ class BluetoothNearby(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun publish() {
-        val advertiser = adapter?.bluetoothLeAdvertiser ?: return
-        advertiser.stopAdvertising(advertiseCallback)
+        if (alternating && !advertiseOnly) return
+        if (advertising || advertisePending) {
+            advertising = false
+            advertisePending = false
+            runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
+            main.postDelayed({ if (scanning) advertise() }, ADVERT_GAP_MS)
+            return
+        }
+        advertise()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun advertise() {
+        if (!scanning) return
+        if (advertising || advertisePending) return
+        if (!radioPermissions()) {
+            blocked("No Bluetooth permission")
+            return
+        }
+        val advertiser = adapter?.bluetoothLeAdvertiser
+        if (advertiser == null) {
+            report("Bluetooth advertise did not start")
+            scheduleRetry()
+            return
+        }
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setConnectable(true)
@@ -313,42 +521,90 @@ class BluetoothNearby(private val context: Context) {
             .addManufacturerData(0x4E58, advertPresence())
             .build()
         fallback = false
-        runCatching { advertiser.startAdvertising(settings, data, response, advertiseCallback) }
+        advertisePending = true
+        try {
+            advertiser.startAdvertising(settings, data, response, advertiseCallback)
+        } catch (error: SecurityException) {
+            advertisePending = false
+            blocked("No Bluetooth permission")
+        } catch (error: Exception) {
+            advertisePending = false
+            report("Bluetooth advertise failed: ${error.message ?: error.javaClass.simpleName}")
+            scheduleRetry()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startCompact() {
+        val advertiser = adapter?.bluetoothLeAdvertiser ?: return
+        fallback = true
+        runCatching { advertiser.stopAdvertising(advertiseCallback) }
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setConnectable(true)
+            .build()
+        val data = AdvertiseData.Builder()
+            .addServiceUuid(ParcelUuid(SERVICE))
+            .setIncludeDeviceName(true)
+            .build()
+        try {
+            advertiser.startAdvertising(settings, data, advertiseCallback)
+        } catch (error: Exception) {
+            report("Bluetooth advertise failed: ${error.message ?: error.javaClass.simpleName}")
+            scheduleRetry()
+        }
     }
 
     private val advertiseCallback = object : AdvertiseCallback() {
-        @SuppressLint("MissingPermission")
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+            advertisePending = false
+            advertising = true
+        }
+
         override fun onStartFailure(errorCode: Int) {
-            if (fallback) return
-            fallback = true
-            val advertiser = adapter?.bluetoothLeAdvertiser ?: return
-            advertiser.stopAdvertising(this)
-            val settings = AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                .setConnectable(true)
-                .build()
-            val data = AdvertiseData.Builder()
-                .addServiceUuid(ParcelUuid(SERVICE))
-                .setIncludeDeviceName(true)
-                .build()
-            advertiser.startAdvertising(settings, data, this)
+            advertisePending = false
+            if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
+                advertising = true
+                return
+            }
+            advertising = false
+            report("Bluetooth advertise failed ($errorCode)")
+            if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_DATA_TOO_LARGE && !fallback) {
+                startCompact()
+                return
+            }
+            val hardware = errorCode == AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS ||
+                errorCode == AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR
+            if (!alternating && hardware) {
+                beginAlternate()
+                return
+            }
+            if (alternating) {
+                scheduleFlip()
+                return
+            }
+            scheduleRetry()
         }
     }
 
     private fun advertPresence(): ByteArray {
         val full = presence()
         if (full.size <= 24) return full
-        val name = deviceName.toByteArray(Charsets.UTF_8)
-        val room = (24 - 21).coerceAtLeast(0)
-        val trimmed = if (name.size > room) name.copyOf(room) else name
-        val out = ByteArray(21 + trimmed.size)
+        val out = ByteArray(21)
         out[0] = 2
         out[1] = 5
         nexus.android.core.uuidBytes(deviceId).copyInto(out, 2)
         out[18] = (listenPort shr 8).toByte()
         out[19] = listenPort.toByte()
-        trimmed.copyInto(out, 21)
         return out
+    }
+
+    private fun infoDue(id: UUID): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val failed = infoFailedAt[id]
+        if (failed != null && now - failed < 5_000) return false
+        val known = informedAt[id]
+        return known == null || now - known >= 20_000
     }
 
     private fun advertises(record: android.bluetooth.le.ScanRecord?): Boolean {
@@ -419,6 +675,9 @@ class BluetoothNearby(private val context: Context) {
     }
 
     companion object {
+        private const val RETRY_MS = 2_000L
+        private const val DUTY_MS = 4_000L
+        private const val ADVERT_GAP_MS = 300L
         val SERVICE: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")
         val INFO: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757302")
         val FIND: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757303")

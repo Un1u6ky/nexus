@@ -14,6 +14,8 @@ check(DeviceFacts.present("iPhone19,2") == "iPhone 18 Pro", "a current iPhone co
 check(DeviceFacts.present("Mac17,2") == "MacBook Pro", "a MacBook Pro code becomes its name")
 check(DeviceFacts.present("Mac17,5") == "MacBook Neo", "a MacBook Neo code becomes its name")
 check(DeviceFacts.present("MacBook Pro · M5") == "MacBook Pro · M5", "a name that is already readable stays as it is")
+check(DeviceFacts.productCode("23030RAC7Y"), "a store code is not a model name")
+check(!DeviceFacts.productCode("Redmi Note 12S"), "a marketed phone name is not a store code")
 
 let facts = DeviceFacts.current()
 check(!facts.model.isEmpty, "this Mac has a model name")

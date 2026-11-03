@@ -5,11 +5,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.ContentUris
+import android.content.ContentValues
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -22,6 +28,8 @@ import java.io.File
 import java.net.URLConnection
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.jvm.Volatile
 import nexus.android.approval.ApprovalDecision
 import nexus.android.audio.AudioCapture
 import nexus.android.camera.CameraCapture
@@ -76,8 +84,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var microphoneOn by mutableStateOf(false)
     var microphoneConnected by mutableStateOf(false)
     var findPlaying by mutableStateOf(false)
+    var bluetoothNote by mutableStateOf<String?>(null)
     var savePath by mutableStateOf("")
     var saveFolderLabel by mutableStateOf("")
+    @Volatile private var sendToken = 0
     var keepAwake: ((Boolean) -> Unit)? = null
 
     var requestApproval: ((String) -> Unit)? = null
@@ -91,6 +101,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var active = false
     private var wantActive = false
     private var pendingFind = false
+    private var radioHeld = false
+    private val radioGraceMs = 5 * 60 * 1000L
+    private val releaseRadioTask = Runnable { releaseHeldRadio() }
     private var expectVideo = false
     private var expectAudio = false
     private var pendingVideo: Triple<Int, Int, Int>? = null
@@ -104,6 +117,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val incomingTransfers = HashSet<UUID>()
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+    private val watch = Executors.newSingleThreadExecutor()
+    private val watchBusy = AtomicBoolean(false)
     private val poll = object : Runnable {
         override fun run() {
             if (!active) return
@@ -180,6 +195,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             nameDraft = identity.name
             val nearby = BluetoothNearby(context)
             nearby.onFind = { receiveFind(it) }
+            nearby.onStatus = { log(it) }
+            nearby.onBlocked = { bluetoothNote = it }
             nearby.onNearby = { sighting ->
                 runCatching {
                     core.noteNearby(
@@ -197,6 +214,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             radio = nearby
             refresh()
             applyActive()
+            publishStaged()
         } catch (error: Throwable) {
             startupError = when (error) {
                 is NexusException -> error.userMessage()
@@ -216,28 +234,60 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (active == next) return
         active = next
         if (next) {
+            main.removeCallbacks(releaseRadioTask)
+            radioHeld = false
             radio?.resume()
             main.removeCallbacks(poll)
             main.post(poll)
             refresh()
             if (pendingFind) beginFind()
+            refreshForeground()
         } else {
             main.removeCallbacks(poll)
-            radio?.pause()
-            stopPhoneMedia()
-            tone.stop()
-            findPlaying = false
+            holdRadio()
+        }
+    }
+
+    private fun holdRadio() {
+        radioHeld = true
+        radio?.resume()
+        NexusForeground.show(getApplication(), camera = camera != null, nearby = true) {}
+        main.removeCallbacks(releaseRadioTask)
+        main.postDelayed(releaseRadioTask, radioGraceMs)
+    }
+
+    private fun releaseHeldRadio() {
+        if (tone.isPlaying()) {
+            main.postDelayed(releaseRadioTask, 25_000)
+            return
+        }
+        radio?.pause()
+        radioHeld = false
+        refreshForeground()
+    }
+
+    private fun refreshForeground() {
+        val context = getApplication<Application>()
+        when {
+            camera != null -> NexusForeground.show(context, camera = true, nearby = radioHeld) {}
+            radioHeld -> NexusForeground.show(context, camera = false, nearby = true) {}
+            else -> NexusForeground.hide(context)
         }
     }
 
     fun refresh() {
         val core = client ?: return
-        try {
-            devices = core.devices()
-            trusted = core.trusted()
-            if (area == "Device") requestDetails()
-        } catch (error: NexusException) {
-            status = error.userMessage()
+        if (!watchBusy.compareAndSet(false, true)) return
+        val details = area == "Device"
+        watch.execute {
+            val found = runCatching { core.devices() }.getOrNull()
+            val known = runCatching { core.trusted() }.getOrNull()
+            main.post {
+                watchBusy.set(false)
+                if (found != null) devices = found
+                if (known != null) trusted = known
+                if (details) requestDetails()
+            }
         }
     }
 
@@ -247,6 +297,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun chooseSaveFolder(uri: Uri) {
+        if (privateAppTree(uri) || plainDownloads(uri)) {
+            treeUri = null
+            getApplication<Application>().getSharedPreferences("nexus", Context.MODE_PRIVATE).edit().remove("saveTree").apply()
+            saveFolderLabel = "Downloads/Nexus"
+            return
+        }
         val context = getApplication<Application>()
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
@@ -333,7 +389,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancel(id: UUID) {
+        sendToken++
         client?.cancelTransfer(id)
+        val row = transfers[id]
+        if (row != null && row.state == "Transferring") {
+            transfers = transfers + (id to row.copy(state = "Cancelled"))
+        }
     }
 
     fun dismiss(id: UUID) {
@@ -417,7 +478,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         wantActive = false
-        if (started) applyActive()
+        active = false
+        main.removeCallbacks(releaseRadioTask)
+        radioHeld = false
+        NexusForeground.hide(getApplication())
         radio?.stop()
         client?.close()
         multicast?.takeIf { it.isHeld }?.release()
@@ -438,8 +502,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             is NexusEvent.TransferProgress -> {
                 val existing = transfers[event.transfer]
                 if (existing != null && existing.state != "Transferring") return
-                val peer = devices.firstOrNull { it.id == event.device }?.name ?: ""
-                transfers = transfers + (event.transfer to TransferRow(event.transfer, peer, event.name, event.done, event.total, event.speed, "Transferring"))
+                val peer = devices.firstOrNull { it.id == event.device }?.name?.takeIf { it.isNotEmpty() } ?: existing?.peer ?: ""
+                val name = event.name.ifBlank { existing?.file ?: "File" }
+                val total = if (event.total > 0) event.total else existing?.total ?: 0
+                val done = maxOf(event.done, existing?.done ?: 0L)
+                if (existing != null && existing.done == done && existing.total == total && existing.file == name) return
+                transfers = transfers + (event.transfer to TransferRow(event.transfer, peer, name, done, total, event.speed, "Transferring"))
             }
             is NexusEvent.TransferCompleted -> {
                 val incomingFile = incomingTransfers.remove(event.transfer)
@@ -499,7 +567,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun beginPhoneMedia(video: Boolean, audioWanted: Boolean, maxWidth: Int, maxHeight: Int, maxFps: Int) {
-        releaseCaptures()
+        releaseCaptures(refresh = false)
         expectVideo = video
         expectAudio = audioWanted
         pendingVideo = null
@@ -523,7 +591,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             cameraConnected = true
             cameraOn = false
             cameraDetail = "Starting…"
-            capture.start(maxWidth, maxHeight, maxFps)
+            NexusForeground.show(getApplication(), camera = true, nearby = radioHeld) { ok ->
+                if (camera !== capture) return@show
+                if (!ok) {
+                    stopPhoneMedia("The camera could not start in the background.")
+                    return@show
+                }
+                capture.start(maxWidth, maxHeight, maxFps)
+            }
         }
         if (audioWanted) {
             val capture = AudioCapture(
@@ -544,6 +619,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             audioDetail = "Starting…"
             capture.start()
         }
+        if (!video) refreshForeground()
         updateSleep()
     }
 
@@ -565,6 +641,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         expectVideo = false
         pendingVideo = null
         updateSleep()
+        refreshForeground()
         if (audio != null) publishReady() else client?.stopMedia()
     }
 
@@ -592,10 +669,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (expectAudio) audioDetail = detail
         expectVideo = false
         expectAudio = false
-        client?.stopMedia()
+        val reason = if (detail == "Stopped.") "stop" else detail
+        client?.stopMedia(reason)
     }
 
-    private fun releaseCaptures() {
+    private fun releaseCaptures(refresh: Boolean = true) {
         camera?.stop()
         audio?.stop()
         camera = null
@@ -603,6 +681,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pendingVideo = null
         pendingAudio = false
         updateSleep()
+        if (refresh) refreshForeground()
     }
 
     private fun updateSleep() {
@@ -615,13 +694,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun beginFind() {
-        if (!active) {
-            pendingFind = true
-            tone.stop()
-            findPlaying = false
-            return
-        }
         pendingFind = false
+        if (!active) holdRadio()
         findPlaying = tone.play()
     }
 
@@ -689,34 +763,182 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val context = getApplication<Application>()
         val stored = context.getSharedPreferences("nexus", Context.MODE_PRIVATE).getString("saveTree", null)
         val uri = stored?.let { runCatching { Uri.parse(it) }.getOrNull() }
-        if (uri != null && context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }) {
+        val kept = uri != null && !privateAppTree(uri) && !plainDownloads(uri) &&
+            context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+        if (uri != null && kept) {
             treeUri = uri
             saveFolderLabel = folderLabel(uri)
         } else {
-            saveFolderLabel = savePath
+            treeUri = null
+            context.getSharedPreferences("nexus", Context.MODE_PRIVATE).edit().remove("saveTree").apply()
+            saveFolderLabel = "Downloads/Nexus"
         }
     }
 
+    private fun plainDownloads(uri: Uri): Boolean {
+        val path = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()?.substringAfter(':')?.trim('/') ?: return false
+        return path.isEmpty() || path == Environment.DIRECTORY_DOWNLOADS || path.equals("Downloads", true)
+    }
+
+    private fun privateAppTree(uri: Uri): Boolean {
+        val path = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()?.substringAfter(':') ?: return false
+        val lowered = path.lowercase()
+        return lowered.contains("nexus.android") ||
+            lowered.contains("/android/data/") || lowered.startsWith("android/data/") ||
+            lowered.contains("/android/media/") || lowered.startsWith("android/media/")
+    }
+
+    fun downloadsLocation(): Uri {
+        return DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:${Environment.DIRECTORY_DOWNLOADS}",
+        )
+    }
+
     private fun folderLabel(uri: Uri): String {
-        val doc = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return "Folder"
-        return doc.substringAfter(':').substringAfterLast('/').ifBlank { "Folder" }
+        val doc = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return "Downloads/Nexus"
+        val path = doc.substringAfter(':').trim('/')
+        if (path.isEmpty() || path == Environment.DIRECTORY_DOWNLOADS || path.equals("Downloads", true) || path.equals("Download/Nexus", true) || path.equals("Downloads/Nexus", true)) {
+            return "Downloads/Nexus"
+        }
+        return "Internal storage/${path.substringAfterLast('/')}"
     }
 
     private fun copyIntoFolder(name: String) {
-        val uri = treeUri ?: return
-        val source = File(savePath, name)
-        if (!source.isFile) return
-        io.execute { runCatching { writeTree(uri, source) } }
+        val tree = treeUri
+        val label = saveFolderLabel
+        io.execute {
+            val sources = receivedFiles(name)
+            if (sources.isEmpty()) return@execute
+            val saved = sources.all { source ->
+                val ok = runCatching {
+                    if (tree != null) writeTree(tree, source) else publishDownloads(source)
+                }.getOrDefault(false)
+                if (ok) source.deleteRecursively()
+                ok
+            }
+            main.post {
+                if (saved) log("Saved to $label") else status = "The file was received, but it could not be saved to $label."
+            }
+        }
     }
 
-    private fun writeTree(uri: Uri, source: File) {
+    private fun receivedFiles(name: String): List<File> {
+        val root = File(savePath)
+        val named = File(root, name)
+        if (named.exists()) return listOf(named)
+        val cutoff = System.currentTimeMillis() - 2 * 60 * 1000
+        return root.walkTopDown().filter { file ->
+            file.isFile && !file.name.startsWith(".") && !file.name.endsWith(".nexuspart") && file.lastModified() >= cutoff
+        }.toList()
+    }
+
+    private fun writeTree(uri: Uri, source: File): Boolean {
         val context = getApplication<Application>()
-        val tree = DocumentFile.fromTreeUri(context, uri) ?: return
+        val tree = DocumentFile.fromTreeUri(context, uri) ?: return false
+        return writeInto(context, tree, source)
+    }
+
+    private fun writeInto(context: Context, dir: DocumentFile, source: File): Boolean {
+        if (source.isDirectory) {
+            val child = dir.findFile(source.name)?.takeIf { it.isDirectory } ?: dir.createDirectory(source.name) ?: return false
+            return source.listFiles()?.all { writeInto(context, child, it) } ?: true
+        }
         val mime = URLConnection.guessContentTypeFromName(source.name) ?: "application/octet-stream"
-        tree.findFile(source.name)?.delete()
-        val dest = tree.createFile(mime, source.name) ?: return
-        context.contentResolver.openOutputStream(dest.uri)?.use { output ->
+        dir.findFile(source.name)?.delete()
+        val dest = dir.createFile(mime, source.name) ?: return false
+        return context.contentResolver.openOutputStream(dest.uri)?.use { output ->
             source.inputStream().use { input -> input.copyTo(output) }
+        } != null
+    }
+
+    private fun publishStaged() {
+        if (treeUri != null) return
+        val staged = File(savePath).listFiles()?.toList().orEmpty()
+        if (staged.isEmpty()) return
+        io.execute {
+            staged.forEach { file ->
+                if (runCatching { publishDownloads(file) }.getOrDefault(false)) file.deleteRecursively()
+            }
+        }
+    }
+
+    private fun publishDownloads(source: File): Boolean {
+        val root = File(savePath)
+        val files = if (source.isDirectory) source.walkTopDown().filter { it.isFile }.toList() else listOf(source)
+        if (files.isEmpty()) return false
+        return files.all { file ->
+            runCatching { insertDownload(file, downloadRelative(root, file)) }.isSuccess
+        }
+    }
+
+    private fun insertDownload(file: File, relative: String) {
+        val context = getApplication<Application>()
+        val kind = mediaKind(file)
+        val nested = relative.removePrefix("${Environment.DIRECTORY_DOWNLOADS}/").removePrefix("Download/").trim('/')
+        val folder = if (nested.isEmpty() || nested.equals("Nexus", true)) "Download/Nexus/" else "Download/Nexus/$nested/"
+        val mime = contentType(file, kind)
+        if (Build.VERSION.SDK_INT < 29) {
+            val destDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), folder.removePrefix("Download/"))
+            destDir.mkdirs()
+            val dest = File(destDir, file.name)
+            file.copyTo(dest, overwrite = true)
+            MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
+            return
+        }
+        val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collections = when (kind) {
+            MediaKind.Image -> listOf(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), downloads)
+            MediaKind.Video -> listOf(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), downloads)
+            MediaKind.File -> listOf(downloads)
+        }
+        var saved: Exception? = null
+        for (collection in collections) {
+            try {
+                writeMedia(collection, file, folder, mime)
+                return
+            } catch (error: Exception) {
+                saved = error
+            }
+        }
+        throw saved ?: IllegalStateException("Downloads did not accept the file")
+    }
+
+    private fun writeMedia(collection: Uri, file: File, folder: String, mime: String) {
+        val context = getApplication<Application>()
+        val resolver = context.contentResolver
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        runCatching {
+            resolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), selection, arrayOf(file.name, folder), null)?.use { cursor ->
+                val column = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                while (cursor.moveToNext()) {
+                    resolver.delete(ContentUris.withAppendedId(collection, cursor.getLong(column)), null, null)
+                }
+            }
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values) ?: error("Downloads did not accept the file")
+        try {
+            resolver.openOutputStream(uri)?.use { output ->
+                file.inputStream().use { input -> input.copyTo(output) }
+            } ?: error("Downloads did not open")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (error: Exception) {
+            resolver.delete(uri, null, null)
+            throw error
+        }
+        val path = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+        if (!path.isNullOrEmpty()) {
+            MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf(mime), null)
         }
     }
 
@@ -738,19 +960,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (files.isEmpty()) return
         val core = client ?: return
         status = null
-        TransferChime.sending()
+        val token = sendToken
         io.execute {
-            files.forEach { file ->
+            for (file in files) {
+                if (token != sendToken) return@execute
                 try {
                     try {
+                        TransferChime.sending()
                         core.sendFile(id, file.absolutePath)
                     } catch (error: NexusException) {
-                        if (!error.reconnect()) throw error
+                        if (token != sendToken || !error.reconnect()) throw error
                         val peer = core.connectDevice(id)
                         core.sendFile(peer, file.absolutePath)
                     }
                 } catch (error: NexusException) {
+                    if (token != sendToken) return@execute
                     main.post { status = error.userMessage() }
+                    return@execute
                 }
             }
         }
@@ -829,10 +1055,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun rememberIncomingImage(path: String) {
         val file = File(path)
-        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return
-        file.delete()
-        writeImage(bytes)
-        rememberImage(bytes)
+        if (!file.isFile) {
+            status = "The photo was received, but it could not be saved to Downloads/Nexus."
+            return
+        }
+        val bytes = runCatching { if (file.length() <= 20L * 1024 * 1024) file.readBytes() else null }.getOrNull()
+        if (bytes != null) {
+            writeImage(bytes)
+            rememberImage(bytes)
+        }
+        io.execute {
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss", java.util.Locale.US).format(java.util.Date())
+            val named = File(file.parentFile, "Photo $stamp.jpg")
+            val target = if (!named.exists() && file.renameTo(named)) named else file
+            val saved = runCatching { insertDownload(target, "Download/Nexus/") }.isSuccess
+            target.delete()
+            file.delete()
+            main.post {
+                if (saved) log("Saved to Downloads/Nexus") else status = "The photo was received, but it could not be saved to Downloads/Nexus."
+            }
+        }
     }
 
     private fun writeImage(bytes: ByteArray) {
@@ -879,10 +1121,40 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         logs = (logs + message).takeLast(200)
     }
 
+    private fun mediaKind(file: File): MediaKind {
+        val mime = URLConnection.guessContentTypeFromName(file.name)?.lowercase()
+        if (mime != null && mime.startsWith("image/")) return MediaKind.Image
+        if (mime != null && mime.startsWith("video/")) return MediaKind.Video
+        return when (file.extension.lowercase()) {
+            "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp" -> MediaKind.Image
+            "mp4", "mov", "m4v", "3gp", "webm", "mkv" -> MediaKind.Video
+            else -> MediaKind.File
+        }
+    }
+
+    private fun contentType(file: File, kind: MediaKind): String {
+        val head = runCatching { file.inputStream().use { it.readNBytes(12) } }.getOrNull()
+        if (head != null && head.size >= 8 && head[0] == 0x89.toByte() && head[1] == 0x50.toByte()) return "image/png"
+        if (head != null && head.size >= 3 && head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte()) return "image/jpeg"
+        return URLConnection.guessContentTypeFromName(file.name) ?: when (kind) {
+            MediaKind.Image -> "image/jpeg"
+            MediaKind.Video -> "video/mp4"
+            MediaKind.File -> "application/octet-stream"
+        }
+    }
+
     private fun phoneName(context: Context): String {
         return Settings.Global.getString(context.contentResolver, "device_name")
             ?: Settings.Secure.getString(context.contentResolver, "bluetooth_name")
             ?: android.os.Build.MODEL
             ?: "Nexus"
     }
+}
+
+private enum class MediaKind { Image, Video, File }
+
+fun downloadRelative(root: File, file: File): String {
+    val parent = root.toPath().relativize(file.toPath()).parent?.toString()?.replace('\\', '/')?.trim('/')
+    val folder = if (parent.isNullOrEmpty()) Environment.DIRECTORY_DOWNLOADS else "${Environment.DIRECTORY_DOWNLOADS}/$parent"
+    return if (folder.endsWith("/")) folder else "$folder/"
 }

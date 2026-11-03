@@ -13,7 +13,6 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /** Draws each camera frame, rotated upright, into the encoder input. */
-// TODO: the remote camera picture is still stretched.
 class CameraPump(
     private val sensorWidth: Int,
     private val sensorHeight: Int,
@@ -32,7 +31,8 @@ class CameraPump(
     private var matrixHandle = 0
     private var mirrorHandle = 0
     private var angleHandle = 0
-    private val displayAngle = CameraFrame.displayAngle(sensor).toFloat()
+    private val displayAngle = CameraFrame.displayAngle(sensor)
+    var held = 0
     private var surfaceTexture: SurfaceTexture? = null
     var input: Surface? = null
         private set
@@ -125,7 +125,7 @@ class CameraPump(
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
         GLES20.glUniformMatrix4fv(matrixHandle, 1, false, matrix, 0)
         GLES20.glUniform1f(mirrorHandle, if (mirror) 1f else 0f)
-        GLES20.glUniform1f(angleHandle, displayAngle)
+        GLES20.glUniform1f(angleHandle, ((displayAngle + held) % 360).toFloat())
         positions.position(0)
         GLES20.glVertexAttribPointer(positionHandle, 2, GLES20.GL_FLOAT, false, 0, positions)
         GLES20.glEnableVertexAttribArray(positionHandle)

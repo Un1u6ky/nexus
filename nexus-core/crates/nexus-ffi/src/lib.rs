@@ -465,7 +465,7 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
             (NEXUS_MEDIA_VIDEO, u32::from(keyframe), timestamp_us, 0, 0, 0, 0, 0, bytes)
         }
         MediaNotice::Audio { timestamp_us, bytes } => (NEXUS_MEDIA_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
-        MediaNotice::Stopped => (NEXUS_MEDIA_STOPPED, 0, 0, 0, 0, 0, 0, 0, Vec::new()),
+        MediaNotice::Stopped { reason } => (NEXUS_MEDIA_STOPPED, 0, 0, 0, 0, 0, 0, 0, reason.into_bytes()),
     };
     let event = NexusMediaC {
         kind,
@@ -506,7 +506,7 @@ pub unsafe extern "C" fn nexus_set_media_callback(core: *mut NexusCore, callback
         match tx.try_send(notice) {
             Ok(()) => {}
             Err(std::sync::mpsc::TrySendError::Full(notice)) => {
-                if matches!(notice, MediaNotice::Stopped | MediaNotice::Opened { .. } | MediaNotice::Ready { .. }) {
+                if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. }) {
                     let _ = tx.send(notice);
                 }
             }
@@ -580,10 +580,23 @@ pub unsafe extern "C" fn nexus_media_send(
 
 #[no_mangle]
 pub unsafe extern "C" fn nexus_media_stop(core: *mut NexusCore) {
+    nexus_media_stop_reason(core, std::ptr::null());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_media_stop_reason(core: *mut NexusCore, reason: *const c_char) {
     if core.is_null() {
         return;
     }
-    (*core).node.stop_media();
+    let text = if reason.is_null() {
+        "stop".to_string()
+    } else {
+        match CStr::from_ptr(reason).to_str() {
+            Ok(value) if !value.is_empty() => value.to_string(),
+            _ => "stop".to_string(),
+        }
+    };
+    (*core).node.stop_media_with(&text);
 }
 
 #[no_mangle]

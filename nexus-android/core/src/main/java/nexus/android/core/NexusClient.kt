@@ -3,13 +3,14 @@ package nexus.android.core
 import android.os.Handler
 import android.os.Looper
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NexusClient {
     private var handle = 0L
     private val main = Handler(Looper.getMainLooper())
-    private val progressLock = Any()
-    private var pendingProgress: NexusEvent.TransferProgress? = null
-    private var progressDue = false
+    private val latestProgress = ConcurrentHashMap<UUID, NexusEvent.TransferProgress>()
+    private val progressPumping = AtomicBoolean(false)
 
     @Volatile var onEvent: ((NexusEvent) -> Unit)? = null
     @Volatile var onMedia: ((NexusMedia) -> Unit)? = null
@@ -119,7 +120,7 @@ class NexusClient {
         nativeSendMedia(handle, if (video) 1 else 0, flags, timestampUs, bytes)
     }
 
-    fun stopMedia() = nativeStopMedia(handle)
+    fun stopMedia(reason: String = "stop") = nativeStopMedia(handle, reason)
 
     fun sealFind(play: Boolean): ByteArray = nativeSealFind(handle, if (play) 1 else 0)
 
@@ -167,24 +168,40 @@ class NexusClient {
         publish(event)
     }
 
-    /** Progress for a large file arrives once per chunk. Keep the latest and post it a few times a second. */
+    /** Chunks arrive faster than the screen can draw. Keep the newest count for each transfer and paint it on a steady tick. */
     private fun publish(event: NexusEvent) {
         if (event is NexusEvent.TransferProgress) {
-            synchronized(progressLock) {
-                pendingProgress = event
-                if (progressDue) return
-                progressDue = true
-            }
-            main.postDelayed({
-                val next = synchronized(progressLock) {
-                    progressDue = false
-                    pendingProgress.also { pendingProgress = null }
-                }
-                next?.let { onEvent?.invoke(it) }
-            }, 200)
+            latestProgress[event.transfer] = event
+            if (progressPumping.compareAndSet(false, true)) main.post(pumpProgress)
             return
         }
         main.post { onEvent?.invoke(event) }
+    }
+
+    private val pumpProgress = object : Runnable {
+        override fun run() {
+            try {
+                val ready = ArrayList<NexusEvent.TransferProgress>()
+                for (id in latestProgress.keys) {
+                    latestProgress.remove(id)?.let { ready.add(it) }
+                }
+                ready.forEach { event ->
+                    try {
+                        onEvent?.invoke(event)
+                    } catch (_: Throwable) {
+                    }
+                }
+            } finally {
+                if (latestProgress.isNotEmpty()) {
+                    main.postDelayed(this, 32)
+                } else {
+                    progressPumping.set(false)
+                    if (latestProgress.isNotEmpty() && progressPumping.compareAndSet(false, true)) {
+                        main.post(this)
+                    }
+                }
+            }
+        }
     }
 
     @Suppress("unused")
@@ -234,7 +251,7 @@ class NexusClient {
     private external fun nativeBlock(handle: Long, id: ByteArray)
     private external fun nativeMediaReady(handle: Long, width: Int, height: Int, fps: Int, rate: Int, channels: Int)
     private external fun nativeSendMedia(handle: Long, video: Int, flags: Int, timestamp: Long, bytes: ByteArray)
-    private external fun nativeStopMedia(handle: Long)
+    private external fun nativeStopMedia(handle: Long, reason: String)
     private external fun nativeSealFind(handle: Long, play: Int): ByteArray
     private external fun nativeOpenFind(handle: Long, packet: ByteArray): Boolean
 

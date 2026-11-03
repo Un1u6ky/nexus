@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
@@ -120,6 +120,8 @@ struct Inner {
     auto_files: AtomicBool,
     cancel: Arc<AtomicBool>,
     cancelled: Arc<Mutex<HashSet<Uuid>>>,
+    cancel_wake: Arc<tokio::sync::Notify>,
+    later: Arc<Mutex<HashMap<Uuid, VecDeque<Command>>>>,
     presence: Arc<Mutex<HashMap<Uuid, u32>>>,
     break_link: Arc<AtomicBool>,
     advertised: Arc<Mutex<Vec<Capability>>>,
@@ -160,6 +162,8 @@ impl Inner {
             peers: Arc::clone(&self.peers),
             cancel: Arc::clone(&self.cancel),
             cancelled: Arc::clone(&self.cancelled),
+            cancel_wake: Arc::clone(&self.cancel_wake),
+            later: Arc::clone(&self.later),
             presence: Arc::clone(&self.presence),
             break_link: Arc::clone(&self.break_link),
             advertised: Arc::clone(&self.advertised),
@@ -219,6 +223,8 @@ impl NexusNode {
                 auto_files: AtomicBool::new(config.auto_accept_files),
                 cancel: Arc::new(AtomicBool::new(false)),
                 cancelled: Arc::new(Mutex::new(HashSet::new())),
+                cancel_wake: Arc::new(tokio::sync::Notify::new()),
+                later: Arc::new(Mutex::new(HashMap::new())),
                 presence: Arc::new(Mutex::new(HashMap::new())),
                 break_link: Arc::new(AtomicBool::new(false)),
                 transport: Mutex::new(None),
@@ -395,6 +401,7 @@ impl NexusNode {
 
     pub fn cancel_transfer(&self, id: Uuid) {
         self.inner.cancelled.lock().expect("cancelled").insert(id);
+        self.inner.cancel_wake.notify_waiters();
     }
 
     pub fn send_file(&self, peer: Uuid, path: &Path) -> Result<String, NexusError> {
@@ -605,7 +612,14 @@ impl NexusNode {
             ack: ack_tx,
         })
         .map_err(|_| NexusError::Io("session closed".into()))?;
-        self.runtime.block_on(ack_rx).map_err(|_| NexusError::Io("session closed".into()))?
+        // The file session cannot answer until it next reads its command queue.
+        // Waiting here used to freeze the phone for the rest of the transfer:
+        // the progress bar stopped, and Cancel could not run, while the file
+        // still arrived.
+        self.runtime.spawn(async move {
+            let _ = ack_rx.await;
+        });
+        Ok(())
     }
 
     pub fn set_auto_accept_pairing(&self, value: bool) {
@@ -614,6 +628,7 @@ impl NexusNode {
 
     pub fn cancel(&self) {
         self.inner.cancel.store(true, Ordering::Relaxed);
+        self.inner.cancel_wake.notify_waiters();
     }
 
     pub fn arm_link_break(&self) {
@@ -776,7 +791,7 @@ impl NexusNode {
                     inner.emit(NexusEvent::Error { message: err.to_string() });
                     let hook = inner.media_hook.lock().expect("media hook").clone();
                     if let Some(hook) = hook {
-                        hook(MediaNotice::Stopped);
+                        hook(MediaNotice::Stopped { reason: "stop".into() });
                     }
                 }
             }
@@ -799,8 +814,13 @@ impl NexusNode {
     }
 
     pub fn stop_media(&self) {
+        self.stop_media_with("stop");
+    }
+
+    pub fn stop_media_with(&self, reason: &str) {
         self.inner.media_generation.fetch_add(1, Ordering::SeqCst);
-        let _ = self.media_send(MediaOut::Stop);
+        let text = if reason.is_empty() { "stop" } else { reason };
+        let _ = self.media_send(MediaOut::Stop { reason: text.to_string() });
     }
 
     fn media_send(&self, message: MediaOut) -> Result<(), NexusError> {

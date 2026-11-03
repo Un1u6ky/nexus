@@ -2,12 +2,26 @@ package nexus.android.camera
 
 object CameraFrame {
     /**
-     * Half turn from the sensor's upright angle. 90° and 270° stay quarter turns, so a
-     * 1920×1080 buffer is encoded as 1080×1920 and the picture keeps its aspect.
+     * One clockwise quarter from the sensor's upright angle. The previous half-turn
+     * left the picture upside down. 90° and 270° still swap the frame so the aspect stays.
      */
-    const val extraDegrees = 180
+    const val extraDegrees = 90
 
-    fun displayAngle(sensor: Int): Int = (sensor + extraDegrees) % 360
+    fun displayAngle(sensor: Int, held: Int = 0): Int = (sensor + extraDegrees + held) % 360
+
+    /**
+     * Portrait and upside down keep the upright picture. Landscape turns with the phone.
+     * The two landscape sides are exchanged so a phone lying on its side is not upside down.
+     * A flat phone reports a negative angle and is ignored.
+     */
+    fun heldAngle(degrees: Int): Int? {
+        if (degrees < 0) return null
+        return when (((degrees + 45) / 90 * 90) % 360) {
+            90 -> 270
+            270 -> 90
+            else -> 0
+        }
+    }
 
     fun caps(maxWidth: Int, maxHeight: Int): Pair<Int, Int> {
         val capW = if (maxWidth > 0) minOf(1920, maxWidth) else 1920
@@ -21,17 +35,28 @@ object CameraFrame {
         return longSide <= maxOf(capW, capH) && shortSide <= minOf(capW, capH)
     }
 
-    /** Largest camera size that fits the cap. Full HD is 1920×1080. */
-    fun choose(sizes: List<Pair<Int, Int>>, capW: Int, capH: Int): Pair<Int, Int> {
-        val fitting = sizes.filter { fits(it.first, it.second, capW, capH) }
-        val picked = fitting.maxByOrNull { it.first * it.second }
-        if (picked != null && picked.first >= 16 && picked.second >= 16) return picked
-        return 1920 to 1080
+    /** Largest listed size that fits the cap. If none fit, the smallest size the sensor actually offers. */
+    fun choose(sizes: List<Pair<Int, Int>>, capW: Int, capH: Int): Pair<Int, Int>? {
+        val real = sizes.filter { it.first >= 16 && it.second >= 16 }
+        if (real.isEmpty()) return null
+        val fitting = real.filter { fits(it.first, it.second, capW, capH) }
+        val pool = if (fitting.isNotEmpty()) fitting else real
+        val score: (Pair<Int, Int>) -> Long = { it.first.toLong() * it.second }
+        return if (fitting.isNotEmpty()) pool.maxByOrNull(score) else pool.minByOrNull(score)
     }
 
-    fun outputSize(width: Int, height: Int, sensor: Int): Pair<Int, Int> {
-        val angle = displayAngle(sensor)
-        return if (angle == 90 || angle == 270) height to width else width to height
+    /**
+     * Encoder size for the picture that actually goes out.
+     * The camera buffer stays in sensor orientation, and SurfaceTexture's matrix turns it
+     * upright, swapping the sides on a 90° or 270° sensor. The extra shader turn swaps
+     * them only at 90° and 270°. One swap needs a portrait buffer; two swaps land back
+     * on the sensor's own shape. A landscape buffer around a portrait picture is what
+     * stretched the Android image.
+     */
+    fun outputSize(width: Int, height: Int, sensor: Int, held: Int = 0): Pair<Int, Int> {
+        val matrixSwaps = sensor % 180 == 90
+        val shaderSwaps = displayAngle(sensor, held) % 180 == 90
+        return if (matrixSwaps != shaderSwaps) height to width else width to height
     }
 
     /** Clockwise sensor rotation plus [extraDegrees], then a left-right mirror for the front camera. */

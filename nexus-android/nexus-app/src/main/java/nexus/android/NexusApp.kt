@@ -123,6 +123,7 @@ fun NexusApp(model: AppModel) {
                             transfers = model.transfers.values.toList(),
                             status = model.status,
                             startupError = model.startupError,
+                            bluetoothNote = model.bluetoothNote,
                             onSend = { picker.launch(arrayOf("*/*")) },
                             onSendPhotos = {
                                 photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -151,7 +152,7 @@ fun NexusApp(model: AppModel) {
                     TextField(value = model.nameDraft, onValueChange = { model.nameDraft = it }, label = { Text("Name") })
                     Text("Save folder")
                     Text(model.saveFolderLabel)
-                    TextButton(onClick = { folder.launch(null) }) { Text("Choose folder") }
+                    TextButton(onClick = { folder.launch(model.downloadsLocation()) }) { Text("Choose folder") }
                     Text("Incoming files are saved here.")
                 }
             },

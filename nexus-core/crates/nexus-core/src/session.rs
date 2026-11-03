@@ -44,6 +44,10 @@ pub struct Shared {
     pub peers: Arc<Mutex<std::collections::HashMap<Uuid, PeerInfo>>>,
     pub cancel: Arc<AtomicBool>,
     pub cancelled: Arc<Mutex<HashSet<Uuid>>>,
+    /// Wakes a transfer that is sitting in a socket read so Cancel is seen immediately.
+    pub cancel_wake: Arc<tokio::sync::Notify>,
+    /// Commands that arrived while a file was being received and must run after it.
+    pub later: Arc<Mutex<HashMap<Uuid, VecDeque<Command>>>>,
     pub presence: Arc<Mutex<HashMap<Uuid, u32>>>,
     pub break_link: Arc<AtomicBool>,
     pub advertised: Arc<Mutex<Vec<Capability>>>,
@@ -62,7 +66,7 @@ pub struct MediaSlot {
 pub enum MediaOut {
     Ready(MediaReadyBody),
     Sample { video: bool, timestamp_us: u64, flags: u16, data: Vec<u8> },
-    Stop,
+    Stop { reason: String },
 }
 
 #[derive(Debug, Clone)]
@@ -71,7 +75,7 @@ pub enum MediaNotice {
     Ready { width: u32, height: u32, fps: u32, sample_rate: u32, channels: u32 },
     Video { timestamp_us: u64, keyframe: bool, bytes: Vec<u8>, ready: std::time::Instant },
     Audio { timestamp_us: u64, bytes: Vec<u8> },
-    Stopped,
+    Stopped { reason: String },
 }
 
 struct MediaPaceSlots {
@@ -280,7 +284,12 @@ async fn file_server(
     first: Option<ProtocolMessage>,
 ) {
     if let Some(message) = first {
-        if handle_server_message(link, shared, peer, message).await.is_err() {
+        if handle_server_message(link, shared, peer, message, cmd_rx).await.is_err() {
+            drop_link(shared, peer.info.device_id, cmd_tx);
+            return;
+        }
+        let mut lane = Lane { image: None, file: None, waiting: VecDeque::new(), prefer_file: true };
+        if play_later(link, shared, peer, &mut lane).await || finish_lane(link, shared, peer, &mut lane).await {
             drop_link(shared, peer.info.device_id, cmd_tx);
             return;
         }
@@ -304,7 +313,7 @@ pub async fn media_client_session(
         Err(err) => {
             if shared.media_generation.load(Ordering::SeqCst) == generation {
                 (shared.emit)(NexusEvent::Error { message: err.to_string() });
-                (shared.media_emit)(MediaNotice::Stopped);
+                (shared.media_emit)(MediaNotice::Stopped { reason: "stop".into() });
             }
             return;
         }
@@ -326,7 +335,7 @@ pub async fn media_client_session(
         clear_media(&shared, &tx);
         release(&shared, peer.info.device_id);
         if shared.media_generation.load(Ordering::SeqCst) == generation {
-            (shared.media_emit)(MediaNotice::Stopped);
+            (shared.media_emit)(MediaNotice::Stopped { reason: "stop".into() });
         }
         return;
     }
@@ -335,14 +344,17 @@ pub async fn media_client_session(
     let mut waited = Duration::ZERO;
     let mut reads = 0u32;
     let mut bytes = 0usize;
+    let mut stop_reason = String::from("stop");
     loop {
         tokio::select! {
             cmd = rx.recv() => {
                 match cmd {
-                    Some(MediaOut::Stop) | None => {
-                        let _ = send_msg(&mut link, ProtocolMessage::MediaStop(MediaStopBody { reason: "stop".into() })).await;
+                    Some(MediaOut::Stop { reason }) => {
+                        stop_reason = reason.clone();
+                        let _ = send_msg(&mut link, ProtocolMessage::MediaStop(MediaStopBody { reason })).await;
                         break;
                     }
+                    None => break,
                     Some(MediaOut::Ready(_)) | Some(MediaOut::Sample { .. }) => {}
                 }
             }
@@ -379,7 +391,10 @@ pub async fn media_client_session(
                             (shared.media_emit)(MediaNotice::Audio { timestamp_us, bytes });
                         }
                     }
-                    Ok(ProtocolMessage::MediaStop(_)) => break,
+                    Ok(ProtocolMessage::MediaStop(body)) => {
+                        stop_reason = body.reason;
+                        break;
+                    }
                     Ok(_) => {}
                     Err(_) => break,
                 }
@@ -389,16 +404,16 @@ pub async fn media_client_session(
     let current = clear_media(&shared, &tx);
     release(&shared, peer.info.device_id);
     if current && shared.media_generation.load(Ordering::SeqCst) == generation {
-        (shared.media_emit)(MediaNotice::Stopped);
+        (shared.media_emit)(MediaNotice::Stopped { reason: stop_reason });
     }
 }
 
 async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, open: MediaOpenBody) {
     link.low_latency();
     if open.version != 1 {
-        let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "version".into() })).await;
+        let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "The phone did not accept the camera session.".into() })).await;
         if shared.media.lock().expect("media").is_none() {
-            (shared.media_emit)(MediaNotice::Stopped);
+            (shared.media_emit)(MediaNotice::Stopped { reason: "stop".into() });
         }
         return;
     }
@@ -412,6 +427,7 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
         max_height: open.max_height as u32,
         max_fps: open.max_fps as u32,
     });
+    let mut stop_reason = String::from("stop");
     loop {
         tokio::select! {
             cmd = rx.recv() => {
@@ -436,10 +452,12 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
                         }
                         failed
                     }
-                    Some(MediaOut::Stop) | None => {
-                        let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "stop".into() })).await;
+                    Some(MediaOut::Stop { reason }) => {
+                        stop_reason = reason.clone();
+                        let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason })).await;
                         true
                     }
+                    None => true,
                 };
                 if stop {
                     break;
@@ -447,7 +465,10 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
             }
             incoming = recv(link) => {
                 match incoming {
-                    Ok(ProtocolMessage::MediaStop(_)) => break,
+                    Ok(ProtocolMessage::MediaStop(body)) => {
+                        stop_reason = body.reason;
+                        break;
+                    }
                     Ok(_) => {}
                     Err(_) => break,
                 }
@@ -455,14 +476,14 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
         }
     }
     if clear_media(shared, &tx) {
-        (shared.media_emit)(MediaNotice::Stopped);
+        (shared.media_emit)(MediaNotice::Stopped { reason: stop_reason });
     }
 }
 
 fn install_media(shared: &Shared, tx: mpsc::UnboundedSender<MediaOut>) {
     let mut slot = shared.media.lock().expect("media");
     if let Some(old) = slot.replace(MediaSlot { tx }) {
-        let _ = old.tx.send(MediaOut::Stop);
+        let _ = old.tx.send(MediaOut::Stop { reason: "stop".into() });
     }
 }
 
@@ -642,7 +663,10 @@ async fn run_session(
                     }
                 }
                 incoming = recv_idle(link) => {
-                    if !note_incoming(link, shared, peer, incoming, report_incoming).await {
+                    if !note_incoming(link, shared, peer, incoming, report_incoming, commands).await {
+                        break;
+                    }
+                    if play_later(link, shared, peer, &mut lane).await {
                         break;
                     }
                 }
@@ -650,7 +674,10 @@ async fn run_session(
         } else {
             match recv_idle(link).await {
                 Ok(message) => {
-                    if handle_server_message(link, shared, peer, message).await.is_err() {
+                    if handle_server_message(link, shared, peer, message, commands).await.is_err() {
+                        break;
+                    }
+                    if play_later(link, shared, peer, &mut lane).await {
                         break;
                     }
                 }
@@ -675,9 +702,10 @@ async fn note_incoming(
     peer: &VerifiedPeer,
     incoming: Result<ProtocolMessage, NexusError>,
     report_incoming: bool,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> bool {
     match incoming {
-        Ok(message) => handle_server_message(link, shared, peer, message).await.is_ok(),
+        Ok(message) => handle_server_message(link, shared, peer, message, commands).await.is_ok(),
         Err(err) => {
             if report_incoming {
                 let text = err.to_string();
@@ -948,12 +976,22 @@ fn take_image_burst(out: &mut Vec<u8>, id: Uuid, total: u64, bytes: &[u8], offse
 }
 
 async fn drain_session(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer) -> Result<(), NexusError> {
+    let (_, mut commands) = mpsc::unbounded_channel();
     loop {
         match recv_for(link, Duration::from_millis(0)).await? {
-            Some(message) => handle_server_message(link, shared, peer, message).await?,
+            Some(message) => handle_server_message(link, shared, peer, message, &mut commands).await?,
             None => return Ok(()),
         }
     }
+}
+
+async fn finish_lane(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, lane: &mut Lane) -> bool {
+    while lane.busy() {
+        if step_lane(link, shared, peer, lane).await {
+            return true;
+        }
+    }
+    false
 }
 
 fn absorb_clipboard_text(parts: &mut HashMap<Uuid, ClipboardTextPart>, device: Uuid, body: ClipboardTextBody) -> Option<String> {
@@ -1016,8 +1054,12 @@ fn absorb_clipboard_image(parts: &mut HashMap<Uuid, ClipboardImagePart>, chunk: 
 }
 
 fn publish_clipboard_image(shared: &Shared, device: Uuid, bytes: &[u8]) {
-    let path = std::env::temp_dir().join(format!("nexus-clipboard-{}.png", Uuid::new_v4()));
-    if std::fs::write(&path, bytes).is_err() {
+    let dir = shared.save_dir.lock().expect("save").clone();
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join(format!("nexus-clipboard-{}.jpg", Uuid::new_v4()));
+    if fs::write(&path, bytes).is_err() {
         return;
     }
     (shared.emit)(NexusEvent::ClipboardImageReceived {
@@ -1404,7 +1446,13 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
     }
 }
 
-async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
+async fn handle_server_message(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    message: ProtocolMessage,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+) -> Result<(), NexusError> {
     if matches!(
         message,
         ProtocolMessage::Ping(_)
@@ -1416,7 +1464,7 @@ async fn handle_server_message(link: &mut TlsLink, shared: &Shared, peer: &Verif
         return handle_side(link, shared, peer, message).await;
     }
     match message {
-        ProtocolMessage::FileTransferRequest(body) => receive_files(link, shared, peer, body).await,
+        ProtocolMessage::FileTransferRequest(body) => receive_files(link, shared, peer, body, commands).await,
         ProtocolMessage::TrustRevoke(_) => {
             shared.trust.lock().expect("trust").remove(peer.info.device_id);
             let _ = shared.trust.lock().expect("trust").save(&shared.trust_path);
@@ -1689,7 +1737,61 @@ async fn cancel_send(link: &mut TlsLink, shared: &Shared, transfer_id: Uuid, _se
     Err(NexusError::Cancelled)
 }
 
-async fn receive_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, request: FileTransferRequestBody) -> Result<(), NexusError> {
+/// Answers a command without starting another file. File and clipboard sends are kept until this transfer ends.
+async fn side_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, command: Command) -> Result<bool, NexusError> {
+        match command {
+            Command::ReplyDeviceStatus { model, system, battery_percent, battery_state, ack } => {
+                let result = send_msg(
+                    link,
+                    ProtocolMessage::DeviceStatus(DeviceStatusBody {
+                        model,
+                        system,
+                        battery_percent,
+                        battery_state,
+                    }),
+                )
+                .await;
+                let broken = result.as_ref().err().is_some_and(link_closed);
+                let _ = ack.send(result);
+                Ok(broken)
+            }
+            Command::Ping { ack } => {
+                let result = ping(link).await;
+                let broken = result.as_ref().err().is_some_and(link_closed);
+                let _ = ack.send(result);
+                Ok(broken)
+            }
+            Command::RequestDeviceStatus { ack } => {
+                let result = send_msg(link, ProtocolMessage::DeviceStatusRequest(DeviceStatusRequestBody {})).await;
+                let broken = result.as_ref().err().is_some_and(link_closed);
+                let _ = ack.send(result);
+                Ok(broken)
+            }
+            Command::Close => Ok(true),
+            other => {
+                shared.later.lock().expect("later").entry(peer.info.device_id).or_default().push_back(other);
+                Ok(false)
+            }
+        }
+}
+
+async fn play_later(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, lane: &mut Lane) -> bool {
+    let queued = shared.later.lock().expect("later").remove(&peer.info.device_id).unwrap_or_default();
+    for command in queued {
+        if handle_command(link, shared, peer, lane, command).await {
+            return true;
+        }
+    }
+    false
+}
+
+async fn receive_files(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    request: FileTransferRequestBody,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+) -> Result<(), NexusError> {
     if !peer.info.common.iter().any(|c| c == "file-transfer") {
         send_msg(
             link,
@@ -1704,10 +1806,16 @@ async fn receive_files(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer,
     if request.file_count == 0 || request.file_count > MAX_FILES || request.total_bytes > MAX_FILE_BYTES {
         return Err(NexusError::InvalidArgument("transfer limits".into()));
     }
-    receive_one(link, shared, request, peer).await
+    receive_one(link, shared, request, peer, commands).await
 }
 
-async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferRequestBody, peer: &VerifiedPeer) -> Result<(), NexusError> {
+async fn receive_one(
+    link: &mut TlsLink,
+    shared: &Shared,
+    request: FileTransferRequestBody,
+    peer: &VerifiedPeer,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+) -> Result<(), NexusError> {
     let mut metas = Vec::new();
     for _ in 0..request.file_count {
         match recv(link).await? {
@@ -1801,6 +1909,7 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
     let mut done = 0u64;
     let outcome = async {
         let mut quiet = std::time::Instant::now();
+        let mut commands_open = true;
         loop {
             if stop_requested(shared, request.transfer_id) {
                 let _ = send_msg(
@@ -1814,7 +1923,26 @@ async fn receive_one(link: &mut TlsLink, shared: &Shared, request: FileTransferR
                 (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
                 return Err(NexusError::Cancelled);
             }
-            let incoming = match recv_for(link, Duration::from_millis(200)).await? {
+            // A status reply used to wait on this session until the file ended, and that
+            // wait ran on the phone's main thread. Read the command here, and wake the
+            // read as soon as Cancel is pressed.
+            let incoming = tokio::select! {
+                biased;
+                _ = shared.cancel_wake.notified() => continue,
+                command = commands.recv(), if commands_open => {
+                    match command {
+                        Some(command) => {
+                            if side_command(link, shared, peer, command).await? {
+                                return Err(NexusError::Io("connection closed".into()));
+                            }
+                        }
+                        None => commands_open = false,
+                    }
+                    continue;
+                }
+                incoming = recv_for(link, Duration::from_millis(200)) => incoming?,
+            };
+            let incoming = match incoming {
                 Some(message) => {
                     quiet = std::time::Instant::now();
                     message

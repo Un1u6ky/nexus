@@ -146,6 +146,7 @@ NexusResult nexus_media_open(NexusCore *core, const char *host, uint16_t port, i
 NexusResult nexus_media_ready(NexusCore *core, uint16_t width, uint16_t height, uint16_t fps, uint32_t sample_rate, uint16_t channels);
 NexusResult nexus_media_send(NexusCore *core, int video, uint16_t flags, uint64_t timestamp_us, const uint8_t *bytes, size_t len);
 void nexus_media_stop(NexusCore *core);
+void nexus_media_stop_reason(NexusCore *core, const char *reason);
 void nexus_media_pace(NexusMediaPace *out);
 void nexus_string_free(char *value);
 void nexus_string_list_free(NexusStringList list);

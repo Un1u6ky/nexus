@@ -76,6 +76,9 @@ class MainActivity : ComponentActivity() {
         val names = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) {
             names += Manifest.permission.NEARBY_WIFI_DEVICES
+            names += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
             names += Manifest.permission.BLUETOOTH_SCAN
             names += Manifest.permission.BLUETOOTH_CONNECT
             names += Manifest.permission.BLUETOOTH_ADVERTISE

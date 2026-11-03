@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -37,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
@@ -76,6 +76,7 @@ fun FileTransferScreen(
     transfers: List<TransferRow>,
     status: String?,
     startupError: String?,
+    bluetoothNote: String?,
     onSend: () -> Unit,
     onSendPhotos: () -> Unit,
     onRemoveTrust: (UUID) -> Unit,
@@ -87,7 +88,6 @@ fun FileTransferScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -102,7 +102,24 @@ fun FileTransferScreen(
         }
         if (startupError != null) Text(startupError, color = MaterialTheme.colorScheme.error)
         if (status != null) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            when (section) {
+                "Trusted" -> TrustedList(trusted, onRemoveTrust, onBlock)
+                "Log" -> if (logs.isEmpty()) {
+                    Text("Connection messages will show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    logs.forEach { Text(it) }
+                }
+                else -> NearbyList(devices, selectedId, onSelect, onSend, onSendPhotos, bluetoothNote)
+            }
+        }
         transfers.forEach { row ->
+            androidx.compose.runtime.key(row.id) {
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -119,23 +136,15 @@ fun FileTransferScreen(
                     }
                 }
             }
-        }
-        when (section) {
-            "Trusted" -> TrustedList(trusted, onRemoveTrust, onBlock)
-            "Log" -> if (logs.isEmpty()) {
-                Text("Connection messages will show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                logs.forEach { Text(it) }
             }
-            else -> NearbyList(devices, selectedId, onSelect, onSend, onSendPhotos)
         }
     }
 }
 
 fun transferFraction(done: Long, total: Long, state: String): Float {
     if (state == "Completed") return 1f
-    if (total <= 0L) return 0f
-    return (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    if (total <= 0L || done <= 0L) return 0f
+    return (done.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
 }
 
 @Composable
@@ -168,17 +177,16 @@ private fun TransferMark(row: TransferRow) {
 @Composable
 private fun TransferBar(row: TransferRow) {
     val fraction = transferFraction(row.done, row.total, row.state).coerceIn(0f, 1f)
-    val color = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-    Canvas(
-        Modifier
+    LinearProgressIndicator(
+        progress = { fraction },
+        modifier = Modifier
             .fillMaxWidth()
             .height(12.dp)
             .clip(RoundedCornerShape(6.dp)),
-    ) {
-        drawRect(track)
-        drawRect(color, size = Size(size.width * fraction, size.height))
-    }
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+        drawStopIndicator = {},
+    )
 }
 
 @Composable
@@ -188,10 +196,16 @@ private fun NearbyList(
     onSelect: (UUID) -> Unit,
     onSend: () -> Unit,
     onSendPhotos: () -> Unit,
+    bluetoothNote: String?,
 ) {
+    if (bluetoothNote != null) {
+        Text(bluetoothNote, color = MaterialTheme.colorScheme.error)
+    }
     val nearby = devices.filter { it.trust != TRUST_BLOCKED }
     if (nearby.isEmpty()) {
-        Text("Computers running Nexus on this network show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (bluetoothNote == null) {
+            Text("Computers running Nexus on this network show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         return
     }
     nearby.forEach { device ->

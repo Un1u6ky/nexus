@@ -595,11 +595,15 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeSendMedia(
     }
 }
 
-JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStopMedia(JNIEnv *env, jobject thiz, jlong handle) {
-    (void)env;
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStopMedia(JNIEnv *env, jobject thiz, jlong handle, jstring reason) {
     (void)thiz;
-    if (handle) {
-        nexus_media_stop(core_of(handle));
+    if (!handle) {
+        return;
+    }
+    const char *text = reason ? (*env)->GetStringUTFChars(env, reason, NULL) : NULL;
+    nexus_media_stop_reason(core_of(handle), text);
+    if (text) {
+        (*env)->ReleaseStringUTFChars(env, reason, text);
     }
 }
 

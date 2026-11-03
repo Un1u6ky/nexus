@@ -109,6 +109,13 @@ public enum DeviceFacts {
         return trimmed
     }
 
+    /// A store code such as 23030RAC7Y, not the name on the box.
+    public static func productCode(_ value: String) -> Bool {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 5, !text.contains(where: \.isWhitespace), text.contains(where: \.isNumber) else { return false }
+        return text.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+    }
+
     private static var cachedMac: String?
 
     private static func macModel() -> String {
@@ -287,7 +294,7 @@ private struct DeviceCard: View {
                     .frame(width: 44, height: 44)
                     .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(details.model)
+                    Text(headline)
                         .font(.headline)
                     if !captionLine.isEmpty {
                         Text(captionLine)
@@ -307,9 +314,17 @@ private struct DeviceCard: View {
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
     }
 
+    private var headline: String {
+        let model = details.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if DeviceFacts.productCode(model), !name.isEmpty, !DeviceFacts.productCode(name) { return name }
+        if !model.isEmpty { return model }
+        return name
+    }
+
     private var captionLine: String {
-        if let caption, !caption.isEmpty, caption != details.model { return caption }
-        if !name.isEmpty, name != details.model { return name }
+        if let caption, !caption.isEmpty, caption != headline { return caption }
+        if !name.isEmpty, name != headline, name != details.model { return name }
+        if !details.model.isEmpty, details.model != headline, !DeviceFacts.productCode(details.model) { return details.model }
         return ""
     }
 

@@ -11,16 +11,33 @@ class CameraFrameTest {
         assertEquals(1920, capW)
         assertEquals(1080, capH)
         assertEquals(1920 to 1080, CameraFrame.choose(listOf(1920 to 1080, 1280 to 720), capW, capH))
-        assertEquals(1920 to 1080, CameraFrame.outputSize(1920, 1080, 0))
+        assertEquals(1080 to 1920, CameraFrame.outputSize(1920, 1080, 0))
+        assertEquals(1080 to 1920, CameraFrame.outputSize(1920, 1080, 90))
         assertEquals(1080 to 1920, CameraFrame.outputSize(1920, 1080, 270))
+        assertEquals(1920 to 1080, CameraFrame.outputSize(1920, 1080, 270, 90))
+        assertEquals(1920 to 1080, CameraFrame.outputSize(1920, 1080, 270, 270))
+        assertEquals(0, CameraFrame.heldAngle(0))
+        assertEquals(0, CameraFrame.heldAngle(180))
+        assertEquals(270, CameraFrame.heldAngle(90))
+        assertEquals(90, CameraFrame.heldAngle(270))
+        assertEquals(null, CameraFrame.heldAngle(-1))
         assertEquals(60, CameraFrame.reportedFps(listOf(15 to 60), 60))
+    }
+
+    @Test
+    fun frameSizeComesFromTheSensor() {
+        assertEquals(1280 to 720, CameraFrame.choose(listOf(1280 to 720, 640 to 480), 1920, 1080))
+        assertEquals(640 to 480, CameraFrame.choose(listOf(4000 to 3000, 640 to 480), 1920, 1080))
+        assertEquals(4000 to 3000, CameraFrame.choose(listOf(4000 to 3000), 1920, 1080))
+        assertEquals(null, CameraFrame.choose(emptyList(), 1920, 1080))
     }
 
     @Test
     fun frontCameraStaysInsideTheSensor() {
         val width = 16
         val height = 8
-        val (outW, outH) = CameraFrame.outputSize(width, height, 270)
+        val angle = CameraFrame.displayAngle(270)
+        val (outW, outH) = if (angle == 90 || angle == 270) height to width else width to height
         for (dy in 0 until outH) {
             for (dx in 0 until outW) {
                 val (sx, sy) = CameraFrame.source(dx, dy, outW, width, height, 270, true)

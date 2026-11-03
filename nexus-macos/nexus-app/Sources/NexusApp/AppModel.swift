@@ -537,7 +537,7 @@ final class AppModel: ObservableObject {
             cameraPlayback.decode(bytes: bytes, timestampUs: timestampUs, keyframe: keyframe)
         case .audio(_, let bytes):
             audioPlayback.push(bytes)
-        case .stopped:
+        case .stopped(let reason):
             mediaAttempt += 1
             cameraSilence?.cancel()
             cameraSilence = nil
@@ -552,6 +552,10 @@ final class AppModel: ObservableObject {
             cameraState = "Off"
             microphoneState = "Off"
             microphoneLevel = 0
+            let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, text != "stop" {
+                statusMessage = text
+            }
         case .opened:
             break
         }

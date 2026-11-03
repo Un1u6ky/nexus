@@ -388,7 +388,7 @@ final class AppModel: ObservableObject {
         switch event {
         case .opened(let video, let audio, let maxWidth, let maxHeight, let maxFps):
             beginPhoneMedia(video: video, audio: audio, maxWidth: Int(maxWidth), maxHeight: Int(maxHeight), maxFps: Int(maxFps))
-        case .stopped:
+        case .stopped(_):
             releaseCaptures()
             cameraOn = false
             microphoneOn = false

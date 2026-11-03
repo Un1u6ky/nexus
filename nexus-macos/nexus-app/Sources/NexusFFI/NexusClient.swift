@@ -123,7 +123,7 @@ public enum NexusMediaEvent: Sendable {
     case ready(width: UInt32, height: UInt32, fps: UInt32, sampleRate: UInt32, channels: UInt32)
     case video(timestampUs: UInt64, keyframe: Bool, bytes: Data)
     case audio(timestampUs: UInt64, bytes: Data)
-    case stopped
+    case stopped(reason: String)
 }
 
 public final class NexusClient: @unchecked Sendable {
@@ -480,7 +480,8 @@ public final class NexusClient: @unchecked Sendable {
         case NEXUS_MEDIA_AUDIO:
             return .audio(timestampUs: event.timestamp_us, bytes: bytes)
         default:
-            return .stopped
+            let reason = String(data: bytes, encoding: .utf8) ?? ""
+            return .stopped(reason: reason)
         }
     }
 
