@@ -17,13 +17,24 @@ public enum SystemMicrophone {
     ]
     private static let lock = NSLock()
     private static var maps: [UnsafeMutableRawPointer] = []
+    private static var mapped: [String: SharedMap] = [:]
+    private static var lastCheck: TimeInterval = 0
     private static var written: UInt32 = 0
+
+    /// One mapped share file and the inode it came from. Packaging replaces the
+    /// driver bundle, and a map of the old file kept the Mac meter moving while
+    /// every other app read silence from the new one.
+    private struct SharedMap {
+        let pointer: UnsafeMutableRawPointer
+        let device: dev_t
+        let inode: ino_t
+    }
 
     static func write(_ samples: [Int16]) {
         guard !samples.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
-        openMaps()
+        openMaps(check: false)
         let cursor = written
         for map in maps {
             let ring = map.advanced(by: 16).assumingMemoryBound(to: Int16.self)
@@ -48,7 +59,7 @@ public enum SystemMicrophone {
             writeLive(path, data)
         }
         lock.lock()
-        openMaps()
+        openMaps(check: true)
         lock.unlock()
     }
 
@@ -62,7 +73,7 @@ public enum SystemMicrophone {
     static func clear() {
         lock.lock()
         defer { lock.unlock() }
-        openMaps()
+        openMaps(check: false)
         for map in maps {
             memset(map.advanced(by: 16), 0, capacity * MemoryLayout<Int16>.size)
         }
@@ -84,20 +95,38 @@ public enum SystemMicrophone {
         try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
     }
 
-    private static func openMaps() {
-        guard maps.isEmpty else { return }
+    /// Maps the share files, and once a second checks that each path still names the
+    /// file that is mapped. A replaced file is mapped again.
+    private static func openMaps(check: Bool) {
+        let now = Date().timeIntervalSinceReferenceDate
+        guard check || maps.isEmpty || now - lastCheck >= 1 else { return }
+        lastCheck = now
         let bytes = 16 + capacity * MemoryLayout<Int16>.size
         for path in sharePaths {
+            var info = stat()
+            if let current = mapped[path], stat(path, &info) == 0, info.st_dev == current.device, info.st_ino == current.inode {
+                continue
+            }
+            if let stale = mapped.removeValue(forKey: path) {
+                munmap(stale.pointer, bytes)
+            }
             if let map = mapFile(path, bytes: bytes) {
-                maps.append(map)
+                mapped[path] = map
             }
         }
+        maps = sharePaths.compactMap { mapped[$0]?.pointer }
     }
 
-    private static func mapFile(_ path: String, bytes: Int) -> UnsafeMutableRawPointer? {
+    private static func mapFile(_ path: String, bytes: Int) -> SharedMap? {
         let fd = Darwin.open(path, O_RDWR | O_CREAT, 0o666)
         guard fd >= 0 else { return nil }
-        return adopt(fd, bytes: bytes)
+        var info = stat()
+        guard fstat(fd, &info) == 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        guard let pointer = adopt(fd, bytes: bytes) else { return nil }
+        return SharedMap(pointer: pointer, device: info.st_dev, inode: info.st_ino)
     }
 
     private static func adopt(_ fd: Int32, bytes: Int) -> UnsafeMutableRawPointer? {

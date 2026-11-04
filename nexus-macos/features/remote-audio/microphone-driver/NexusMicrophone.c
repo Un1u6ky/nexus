@@ -47,6 +47,9 @@ static Float64 gCyclePos = 0;
 static Boolean gCycleReady = false;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic int gPublished = -1;
+/* coreaudiod switches the input stream on and off for a client that sets stream
+   usage. Discord and Telegram do. Refusing it stopped their capture from starting. */
+static _Atomic UInt32 gStreamActive = 1;
 
 /* The marker lives in this bundle. The audio host can read that directory and
    cannot read /tmp, so a marker there never showed or hid the device. */
@@ -218,7 +221,7 @@ static Boolean hasProperty(AudioObjectID object, const AudioObjectPropertyAddres
         }
     }
     if (object == kDevice && (address->mSelector == kAudioDevicePropertyPreferredChannelsForStereo || address->mSelector == kAudioDevicePropertyPreferredChannelLayout)) {
-        return address->mScope == kAudioObjectPropertyScopeInput;
+        return address->mScope != kAudioObjectPropertyScopeOutput;
     }
     if (object == kDevice) {
         switch (address->mSelector) {
@@ -257,6 +260,7 @@ static Boolean hasProperty(AudioObjectID object, const AudioObjectPropertyAddres
             case kAudioStreamPropertyAvailableVirtualFormats:
             case kAudioStreamPropertyAvailablePhysicalFormats:
             case kAudioStreamPropertyIsActive:
+            case kAudioStreamPropertyLatency:
                 return true;
             default:
                 return false;
@@ -400,7 +404,9 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
     if (object == kDevice && address->mSelector == kAudioDevicePropertyDeviceCanBeDefaultDevice) {
         // Sound settings lists an input that can be selected. Saying yes on the output
         // scope makes Discord treat this microphone as a speaker and hide AirPods.
-        UInt32 value = address->mScope == kAudioObjectPropertyScopeInput ? 1 : 0;
+        // Only the output scope says no: coreaudiod and capture frameworks ask on the
+        // global or wildcard scope, and a no there kept other apps from reading the input.
+        UInt32 value = address->mScope == kAudioObjectPropertyScopeOutput ? 0 : 1;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyClockAlgorithm) {
@@ -444,12 +450,12 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return kAudioHardwareNoError;
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyPreferredChannelsForStereo) {
-        if (address->mScope != kAudioObjectPropertyScopeInput) return kAudioHardwareUnknownPropertyError;
+        if (address->mScope == kAudioObjectPropertyScopeOutput) return kAudioHardwareUnknownPropertyError;
         UInt32 value[2] = {1, 2};
         return writeBlock(value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyPreferredChannelLayout) {
-        if (address->mScope != kAudioObjectPropertyScopeInput) return kAudioHardwareUnknownPropertyError;
+        if (address->mScope == kAudioObjectPropertyScopeOutput) return kAudioHardwareUnknownPropertyError;
         AudioChannelLayout layout = {0};
         layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
         return writeBlock(&layout, offsetof(AudioChannelLayout, mChannelDescriptions), size, data);
@@ -482,7 +488,12 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&format, sizeof(format), size, data);
     }
     if (object == kStream && address->mSelector == kAudioStreamPropertyIsActive) {
-        UInt32 value = gIOClients > 0;
+        UInt32 value = atomic_load(&gStreamActive);
+        return writeBlock(&value, sizeof(value), size, data);
+    }
+    if (object == kStream && address->mSelector == kAudioStreamPropertyLatency) {
+        // coreaudiod reads this while it starts IO and does not ask first whether it exists.
+        UInt32 value = 0;
         return writeBlock(&value, sizeof(value), size, data);
     }
     return kAudioHardwareUnknownPropertyError;
@@ -560,7 +571,8 @@ static Boolean NexusHasProperty(AudioServerPlugInDriverRef driver, AudioObjectID
 static OSStatus NexusIsPropertySettable(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t client, const AudioObjectPropertyAddress* address, Boolean* settable) {
     (void)driver; (void)client;
     if (!hasProperty(object, address)) return kAudioHardwareUnknownPropertyError;
-    *settable = object == kBox && (address->mSelector == kAudioObjectPropertyName || address->mSelector == kAudioObjectPropertyIdentify || address->mSelector == kAudioBoxPropertyAcquired);
+    *settable = (object == kBox && (address->mSelector == kAudioObjectPropertyName || address->mSelector == kAudioObjectPropertyIdentify || address->mSelector == kAudioBoxPropertyAcquired))
+        || (object == kStream && address->mSelector == kAudioStreamPropertyIsActive);
     return kAudioHardwareNoError;
 }
 
@@ -605,6 +617,15 @@ static OSStatus NexusSetPropertyData(AudioServerPlugInDriverRef driver, AudioObj
         return kAudioHardwareNoError;
     }
     if (object == kBox && (address->mSelector == kAudioObjectPropertyName || address->mSelector == kAudioObjectPropertyIdentify || address->mSelector == kAudioBoxPropertyAcquired)) {
+        return kAudioHardwareNoError;
+    }
+    if (object == kStream && address->mSelector == kAudioStreamPropertyIsActive) {
+        if (size < sizeof(UInt32) || !data) return kAudioHardwareBadPropertySizeError;
+        UInt32 value = *(const UInt32*)data ? 1 : 0;
+        if (atomic_exchange(&gStreamActive, value) != value && gHost && gHost->PropertiesChanged) {
+            AudioObjectPropertyAddress changed = { kAudioStreamPropertyIsActive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+            gHost->PropertiesChanged(gHost, kStream, 1, &changed);
+        }
         return kAudioHardwareNoError;
     }
     return kAudioHardwareUnknownPropertyError;
