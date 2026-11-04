@@ -59,7 +59,7 @@ sealed class PointerAdvertiser : IDisposable
             Marshal.WriteIntPtr(registration.Request, 24, GCHandle.ToIntPtr(registration.Self));
             Marshal.WriteIntPtr(registration.Request, 32, IntPtr.Zero);
             Marshal.WriteInt32(registration.Request, 40, 0);
-            var status = DnsServiceRegister(registration.Request, ref registration.Cancel);
+            var status = DnsServiceRegister(registration.Request, registration.Cancel);
             if (status != 0 && status != 9506)
             {
                 return;
@@ -87,7 +87,7 @@ sealed class PointerAdvertiser : IDisposable
             return;
         }
 
-        DnsServiceDeRegister(registration.Request, ref registration.Cancel);
+        DnsServiceDeRegister(registration.Request, registration.Cancel);
     }
 
     static void OnComplete(int status, IntPtr context, IntPtr instance)
@@ -110,7 +110,7 @@ sealed class PointerAdvertiser : IDisposable
         public GCHandle Self;
         public IntPtr Instance;
         public IntPtr Request;
-        public DnsCancel Cancel;
+        public IntPtr Cancel = NewCancel();
     }
 
     static string Sanitize(string name)
@@ -145,10 +145,13 @@ sealed class PointerAdvertiser : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     delegate void RegisterCallback(int status, IntPtr context, IntPtr instance);
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct DnsCancel
+    // DnsServiceBrowse, DnsServiceResolve and DnsServiceRegister keep the cancel pointer until the request ends.
+    // It lives in unmanaged memory: a stack slot or a field of a managed object would be overwritten later.
+    static IntPtr NewCancel()
     {
-        public IntPtr Reserved;
+        var cancel = Marshal.AllocHGlobal(IntPtr.Size);
+        Marshal.WriteIntPtr(cancel, IntPtr.Zero);
+        return cancel;
     }
 
     [DllImport("dnsapi.dll", CharSet = CharSet.Unicode)]
@@ -165,8 +168,8 @@ sealed class PointerAdvertiser : IDisposable
         IntPtr values);
 
     [DllImport("dnsapi.dll")]
-    static extern int DnsServiceRegister(IntPtr request, ref DnsCancel cancel);
+    static extern int DnsServiceRegister(IntPtr request, IntPtr cancel);
 
     [DllImport("dnsapi.dll")]
-    static extern int DnsServiceDeRegister(IntPtr request, ref DnsCancel cancel);
+    static extern int DnsServiceDeRegister(IntPtr request, IntPtr cancel);
 }

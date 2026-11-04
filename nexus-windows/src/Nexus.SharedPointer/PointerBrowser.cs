@@ -15,7 +15,7 @@ sealed class PointerBrowser : IDisposable
     GCHandle browseHandle;
     IntPtr request;
     IntPtr queryName;
-    DnsCancel cancel;
+    readonly IntPtr cancel = NewCancel();
     int alive;
     bool started;
 
@@ -49,7 +49,7 @@ sealed class PointerBrowser : IDisposable
         Marshal.WriteIntPtr(request, 8, queryName);
         Marshal.WriteIntPtr(request, 16, Marshal.GetFunctionPointerForDelegate(browseCallback));
         Marshal.WriteIntPtr(request, 24, IntPtr.Zero);
-        var status = DnsServiceBrowse(request, ref cancel);
+        var status = DnsServiceBrowse(request, cancel);
         if (status != 0 && status != 9506)
         {
             Interlocked.Exchange(ref alive, 0);
@@ -154,16 +154,43 @@ sealed class PointerBrowser : IDisposable
         Marshal.WriteIntPtr(state.Request, 8, state.Name);
         Marshal.WriteIntPtr(state.Request, 16, Marshal.GetFunctionPointerForDelegate(resolveCallback));
         Marshal.WriteIntPtr(state.Request, 24, GCHandle.ToIntPtr(state.Handle));
-        var cancelResolve = new DnsCancel();
-        var status = DnsServiceResolve(state.Request, ref cancelResolve);
+        state.Cancel = NewCancel();
+        var status = DnsServiceResolve(state.Request, state.Cancel);
         if (status != 0 && status != 9506)
         {
             lock (gate)
             {
                 resolving.Remove(instanceName);
             }
+
+            Retire(state);
         }
     }
+
+    static void Retire(ResolveState state)
+    {
+        // The callback has returned, but the system may still touch the request for a moment.
+        _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ =>
+        {
+            Marshal.FreeHGlobal(state.Name);
+            Marshal.FreeHGlobal(state.Request);
+            Marshal.FreeHGlobal(state.Cancel);
+            if (state.Handle.IsAllocated)
+            {
+                state.Handle.Free();
+            }
+        });
+    }
+
+    // DnsServiceBrowse, DnsServiceResolve and DnsServiceRegister keep the cancel pointer until the request ends.
+    // It lives in unmanaged memory: a stack slot or a field of a managed object would be overwritten later.
+    static IntPtr NewCancel()
+    {
+        var cancel = Marshal.AllocHGlobal(IntPtr.Size);
+        Marshal.WriteIntPtr(cancel, IntPtr.Zero);
+        return cancel;
+    }
+
 
     sealed class ResolveState
     {
@@ -171,6 +198,7 @@ sealed class PointerBrowser : IDisposable
         public string InstanceName = "";
         public IntPtr Name;
         public IntPtr Request;
+        public IntPtr Cancel;
         public GCHandle Handle;
     }
 
@@ -215,6 +243,13 @@ sealed class PointerBrowser : IDisposable
         }
         catch (Exception)
         {
+        }
+        finally
+        {
+            if (state is not null)
+            {
+                Retire(state);
+            }
         }
     }
 
@@ -291,15 +326,9 @@ sealed class PointerBrowser : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     delegate void ResolveCallback(int status, IntPtr context, IntPtr instance);
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct DnsCancel
-    {
-        public IntPtr Reserved;
-    }
-
     [DllImport("dnsapi.dll", CharSet = CharSet.Unicode)]
-    static extern int DnsServiceBrowse(IntPtr request, ref DnsCancel cancel);
+    static extern int DnsServiceBrowse(IntPtr request, IntPtr cancel);
 
     [DllImport("dnsapi.dll")]
-    static extern int DnsServiceResolve(IntPtr request, ref DnsCancel cancel);
+    static extern int DnsServiceResolve(IntPtr request, IntPtr cancel);
 }

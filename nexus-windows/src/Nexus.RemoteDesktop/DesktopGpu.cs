@@ -46,6 +46,7 @@ public sealed class DesktopCapture : IDisposable
     int processorInHeight;
     bool running = true;
     bool forceKeyframe = true;
+    long keyframeAskedAt;
     long lastViewerKeyframe;
     bool haveFrame;
     bool asyncEncoder;
@@ -1509,12 +1510,36 @@ public sealed class DesktopCapture : IDisposable
             forceKeyframe = false;
         }
 
+        // An encoder that still has not produced the requested keyframe is opened again. A new encoder starts with one.
+        if (force)
+        {
+            var now = Stopwatch.GetTimestamp();
+            if (keyframeAskedAt == 0)
+            {
+                keyframeAskedAt = now;
+            }
+            else if (now - keyframeAskedAt > Stopwatch.Frequency)
+            {
+                keyframeAskedAt = 0;
+                RestartEncoder();
+                if (!encoderStarted || encoder == IntPtr.Zero)
+                {
+                    return null;
+                }
+            }
+        }
+
         try
         {
             var packed = Submit(force, out keyframe);
             if (packed is not null)
             {
                 packed = WithParameters(packed, keyframe);
+            }
+
+            if (packed is not null && keyframe)
+            {
+                keyframeAskedAt = 0;
             }
             if (packed is not null && force && !keyframe)
             {
@@ -4340,7 +4365,10 @@ static class Com
 
         try
         {
-            return SetVariant(codec, Mf.ForceKeyframe, 11, -1);
+            // CODECAPI_AVEncVideoForceKeyFrame is a UINT32. The NVIDIA HEVC encoder ignores a VT_BOOL here,
+            // so a viewer that lost a frame waited for a keyframe that never came.
+            var hr = SetVariant(codec, Mf.ForceKeyframe, 19, 1);
+            return hr >= 0 ? hr : SetVariant(codec, Mf.ForceKeyframe, 11, -1);
         }
         finally
         {
