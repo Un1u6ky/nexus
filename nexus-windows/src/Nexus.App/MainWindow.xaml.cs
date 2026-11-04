@@ -65,7 +65,10 @@ public sealed partial class MainWindow : Window
     private bool exitRequested;
     private int shownLogLines;
     private string section = "nearby";
-    private string mode = "files";
+    private string mode = "devices";
+    private readonly ObservableCollection<NearbyDevice> sendDevices = new();
+    private bool syncingSend;
+    private string devicesShown = "";
     private readonly ObservableCollection<PhoneRow> cameraPhones = new();
     private readonly ObservableCollection<PhoneRow> microphonePhones = new();
     private readonly CameraSurface camera = new();
@@ -130,7 +133,6 @@ public sealed partial class MainWindow : Window
         desktop.Changed += () => DispatcherQueue.TryEnqueue(Render);
         desktop.Hello += name => DispatcherQueue.TryEnqueue(() => _ = ShowDesktopHelloAsync(name));
         DeviceList.ItemTemplate = DeviceTemplate();
-        TrustedList.ItemTemplate = TrustedTemplate();
         DesktopList.ItemTemplate = DesktopTemplate();
         DesktopList.ItemsSource = desktopPeers;
         ClipboardList.ItemsSource = clipboardPeers;
@@ -262,15 +264,12 @@ public sealed partial class MainWindow : Window
             NameBox.Text = model.DeviceName;
         }
 
-        if (!ReferenceEquals(DeviceList.ItemsSource, model.Devices))
+        if (!ReferenceEquals(DeviceList.ItemsSource, sendDevices))
         {
-            DeviceList.ItemsSource = model.Devices;
+            DeviceList.ItemsSource = sendDevices;
         }
 
-        if (!ReferenceEquals(TrustedList.ItemsSource, model.Trusted))
-        {
-            TrustedList.ItemsSource = model.Trusted;
-        }
+        SyncSendDevices();
 
         if (!ReferenceEquals(LogList.ItemsSource, model.Lines))
         {
@@ -289,8 +288,9 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        var device = model.Selected;
+        var device = model.Selected is { Trust: TrustState.Trusted } chosen ? chosen : null;
         var files = mode == "files";
+        var devicesMode = mode == "devices";
         var desktopMode = mode == "desktop";
         var clipboardMode = mode == "clipboard";
         var pointerMode = mode == "pointer";
@@ -301,8 +301,13 @@ public sealed partial class MainWindow : Window
         model.DevicePageOpen = deviceMode;
         var showDevice = !settingsOpen && files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = !settingsOpen && files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
+        EmptyTitle.Text = sendDevices.Count == 0 ? "No confirmed devices" : "Confirmed devices";
+        EmptyHint.Text = sendDevices.Count == 0
+            ? "Confirm a device on the Confirm devices page. It shows up here when it is nearby."
+            : "Select a computer to send files.";
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
-        TrustedDetail.Visibility = !settingsOpen && files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
+        DevicesDetail.Visibility = !settingsOpen && devicesMode ? Visibility.Visible : Visibility.Collapsed;
+        DevicesHint.Visibility = devicesMode ? Visibility.Visible : Visibility.Collapsed;
         LogDetail.Visibility = !settingsOpen && files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
         SettingsDetail.Visibility = settingsOpen ? Visibility.Visible : Visibility.Collapsed;
         if (settingsOpen)
@@ -310,7 +315,6 @@ public sealed partial class MainWindow : Window
             RefreshSaveFolder();
         }
         DeviceList.Visibility = files && section == "nearby" ? Visibility.Visible : Visibility.Collapsed;
-        TrustedList.Visibility = files && section == "trusted" ? Visibility.Visible : Visibility.Collapsed;
         LogList.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
         SettingsHint.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
         FileNav.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
@@ -348,6 +352,7 @@ public sealed partial class MainWindow : Window
         }
 
         RenderDevice();
+        RenderTrust();
         RenderFind();
         RenderDesktop();
         RenderPhone();
@@ -479,14 +484,12 @@ public sealed partial class MainWindow : Window
     }
 
     private void ShowNearby(object sender, RoutedEventArgs e) => Show("nearby");
-    private void ShowTrusted(object sender, RoutedEventArgs e) => Show("trusted");
     private void ShowLog(object sender, RoutedEventArgs e) => Show("log");
 
     private void Show(string next)
     {
         section = next;
         DeviceList.Visibility = next == "nearby" ? Visibility.Visible : Visibility.Collapsed;
-        TrustedList.Visibility = next == "trusted" ? Visibility.Visible : Visibility.Collapsed;
         LogList.Visibility = next == "log" ? Visibility.Visible : Visibility.Collapsed;
         SettingsHint.Visibility = next == "settings" ? Visibility.Visible : Visibility.Collapsed;
         Render();
@@ -500,7 +503,38 @@ public sealed partial class MainWindow : Window
 
     private void DeviceSelected(object sender, SelectionChangedEventArgs e)
     {
+        if (syncingSend)
+        {
+            return;
+        }
+
         model.Select(DeviceList.SelectedItem as NearbyDevice);
+    }
+
+    /// File transfer lists only confirmed devices. The rest wait on the Confirm devices page.
+    private void SyncSendDevices()
+    {
+        var incoming = model.Devices.Where(item => item.Trust == TrustState.Trusted).ToList();
+        if (incoming.Count == sendDevices.Count && incoming.Select((item, index) => ReferenceEquals(item, sendDevices[index])).All(same => same))
+        {
+            return;
+        }
+
+        syncingSend = true;
+        try
+        {
+            sendDevices.Clear();
+            foreach (var item in incoming)
+            {
+                sendDevices.Add(item);
+            }
+
+            DeviceList.SelectedItem = sendDevices.FirstOrDefault(item => item.DeviceId == model.Selected?.DeviceId);
+        }
+        finally
+        {
+            syncingSend = false;
+        }
     }
 
     private void SaveName(object sender, RoutedEventArgs e) => model.Rename(NameBox.Text);
@@ -629,7 +663,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (mode != "files" || model.Selected is not { CanSendFiles: true })
+        if (mode != "files" || model.Selected is not { CanSendFiles: true, Trust: TrustState.Trusted })
         {
             return;
         }
@@ -668,21 +702,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RemoveTrusted(object sender, RoutedEventArgs e)
-    {
-        if (TrustedList.SelectedItem is TrustedDeviceRecord record)
-        {
-            model.RemoveTrusted(record.DeviceId);
-        }
-    }
-
-    private void BlockTrusted(object sender, RoutedEventArgs e)
-    {
-        if (TrustedList.SelectedItem is TrustedDeviceRecord record)
-        {
-            model.Block(record.DeviceId);
-        }
-    }
 
     private async Task<bool> ShowPairingAsync(PairingPrompt prompt)
     {
@@ -814,18 +833,6 @@ public sealed partial class MainWindow : Window
         return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
     }
 
-    private static DataTemplate TrustedTemplate()
-    {
-        var xaml = """
-            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <StackPanel Padding="4">
-                    <TextBlock Text="{Binding DeviceName}" TextWrapping="WrapWholeWords" />
-                    <TextBlock Text="{Binding State}" Opacity="0.7" TextWrapping="WrapWholeWords" />
-                </StackPanel>
-            </DataTemplate>
-            """;
-        return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
-    }
 
     private void RenderDesktop()
     {
@@ -836,7 +843,8 @@ public sealed partial class MainWindow : Window
             "pointer" => "Shared pointer",
             "camera" => "Remote camera",
             "microphone" => "Remote audio",
-            "device" => "Device",
+            "devices" => "Confirm devices",
+            "device" => "Device info",
             "find" => "Find device",
             _ => "File transfer",
         };
@@ -876,6 +884,8 @@ public sealed partial class MainWindow : Window
         var plain = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
         var mark = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        DevicesMenuLabel.Foreground = mode == "devices" ? accent : plain;
+        DevicesMenuButton.Background = mode == "devices" ? mark : clear;
         FileMenuLabel.Foreground = mode == "files" ? accent : plain;
         DesktopMenuLabel.Foreground = mode == "desktop" ? accent : plain;
         ClipboardMenuLabel.Foreground = mode == "clipboard" ? accent : plain;
@@ -899,6 +909,15 @@ public sealed partial class MainWindow : Window
     private void CloseMenu(object sender, RoutedEventArgs e)
     {
         HideMenu();
+    }
+
+    private void ShowDevices(object sender, RoutedEventArgs e)
+    {
+        mode = "devices";
+        settingsOpen = false;
+        HideMenu();
+        Render();
+        model.Refresh();
     }
 
     private void ShowFiles(object sender, RoutedEventArgs e)
@@ -994,6 +1013,158 @@ public sealed partial class MainWindow : Window
                 Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
             });
         }
+    }
+
+    private void RenderTrust()
+    {
+        if (mode != "devices")
+        {
+            devicesShown = "";
+            return;
+        }
+
+        DevicesStatus.Text = model.StatusMessage;
+        DevicesStatus.Visibility = string.IsNullOrEmpty(model.StatusMessage) ? Visibility.Collapsed : Visibility.Visible;
+        var waiting = model.Devices
+            .Where(item => item.Trust == TrustState.Unknown && item.Online)
+            .OrderBy(item => item.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var confirmed = model.Trusted
+            .Where(record => record.State == TrustState.Trusted)
+            .OrderBy(record => record.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var blocked = model.Trusted
+            .Where(record => record.State == TrustState.Blocked)
+            .OrderBy(record => record.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var shown = string.Join("|", waiting.Select(item => $"w{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{item.Lan?.Host}"))
+            + string.Join("|", confirmed.Select(record => $"c{record.DeviceId}{record.DeviceName}{Online(record.DeviceId)}"))
+            + string.Join("|", blocked.Select(record => $"b{record.DeviceId}{record.DeviceName}"))
+            + model.Trusting;
+        if (shown == devicesShown)
+        {
+            return;
+        }
+
+        devicesShown = shown;
+        DevicesPanel.Children.Clear();
+        DevicesPanel.Children.Add(SectionTitle("Waiting"));
+        if (waiting.Length == 0)
+        {
+            DevicesPanel.Children.Add(Note("Devices on this network that still need confirmation show up here."));
+        }
+
+        foreach (var item in waiting)
+        {
+            var confirm = new Button
+            {
+                Content = model.Trusting == item.DeviceId ? "Waiting" : "Confirm",
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                IsEnabled = item.CanSendFiles && model.Trusting is null,
+            };
+            var id = item.DeviceId;
+            confirm.Click += (_, _) => model.TrustDevice(id);
+            DevicesPanel.Children.Add(Card(item.DeviceName, $"{PlatformName(item.Platform)} · {Presence(item)}", confirm));
+        }
+
+        DevicesPanel.Children.Add(SectionTitle("Confirmed"));
+        if (confirmed.Length == 0)
+        {
+            DevicesPanel.Children.Add(Note("Confirmed devices can be used from the other pages."));
+        }
+
+        foreach (var record in confirmed)
+        {
+            var id = record.DeviceId;
+            var remove = new Button { Content = "Remove" };
+            remove.Click += (_, _) => model.RemoveTrusted(id);
+            var block = new Button { Content = "Block" };
+            block.Click += (_, _) => model.Block(id);
+            var caption = PlatformName(record.Platform) + (Online(id) ? " · Online" : " · Offline");
+            DevicesPanel.Children.Add(Card(record.DeviceName, caption, remove, block));
+        }
+
+        DevicesPanel.Children.Add(SectionTitle("Blocked"));
+        if (blocked.Length == 0)
+        {
+            DevicesPanel.Children.Add(Note("Blocked devices stay off the other pages."));
+        }
+
+        foreach (var record in blocked)
+        {
+            var id = record.DeviceId;
+            var unblock = new Button { Content = "Unblock" };
+            unblock.Click += (_, _) => model.RemoveTrusted(id);
+            var name = string.IsNullOrWhiteSpace(record.DeviceName) ? "Blocked device" : record.DeviceName;
+            DevicesPanel.Children.Add(Card(name, PlatformName(record.Platform), unblock));
+        }
+    }
+
+    private bool Online(Guid id) => model.Devices.Any(item => item.DeviceId == id && item.Online);
+
+    private static TextBlock SectionTitle(string text) => new()
+    {
+        Text = text,
+        Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"],
+        Margin = new Thickness(0, 8, 0, 0),
+    };
+
+    private static TextBlock Note(string text) => new()
+    {
+        Text = text,
+        TextWrapping = TextWrapping.WrapWholeWords,
+        Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+    };
+
+    private static Border Card(string title, string caption, params Button[] actions)
+    {
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.WrapWholeWords });
+        text.Children.Add(new TextBlock
+        {
+            Text = caption,
+            TextWrapping = TextWrapping.WrapWholeWords,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var action in actions)
+        {
+            buttons.Children.Add(action);
+        }
+
+        var row = new Grid { ColumnSpacing = 16 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(text);
+        Grid.SetColumn(buttons, 1);
+        row.Children.Add(buttons);
+        return new Border
+        {
+            Child = row,
+            Padding = new Thickness(16),
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderThickness = new Thickness(1),
+        };
+    }
+
+    private static string PlatformName(DevicePlatform platform) => platform switch
+    {
+        DevicePlatform.Macos => "Mac",
+        DevicePlatform.Windows => "Windows",
+        DevicePlatform.Ios => "iPhone",
+        DevicePlatform.Android => "Android",
+        DevicePlatform.Linux => "Linux",
+        _ => "Computer",
+    };
+
+    private static string Presence(NearbyDevice device)
+    {
+        var link = device.Transports.Contains(TransportKind.LocalNetwork)
+            ? "On the local network"
+            : device.Transports.Contains(TransportKind.Bluetooth) ? "Nearby via Bluetooth" : "Nearby";
+        return $"{link} · {(device.Online ? "Online" : "Offline")}";
     }
 
     private void RenderFind()
@@ -1426,7 +1597,7 @@ public sealed partial class MainWindow : Window
         if (peer is null)
         {
             PointerHint.Text = pointerPeers.Count == 0
-                ? "Pair a computer in File transfer. The pointer can then leave either side of this screen."
+                ? "Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen."
                 : "Select the computer that sits to the right of this screen.";
             return;
         }

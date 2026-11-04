@@ -412,6 +412,9 @@ public class PacketTests
         var phone = new DesktopComputer { Id = Guid.NewGuid(), Name = "Phone", Host = "192.168.1.11", Online = true, Phone = true };
         var phonePeer = new DesktopPeer { Id = phone.Id, Name = "Phone", Host = "192.168.1.11", Port = 47623 };
         Assert.Empty(DesktopTarget.Visible(new[] { phonePeer }, new[] { phone }));
+
+        var stranger = new DesktopPeer { Id = Guid.NewGuid(), Name = "Stranger", Host = "192.168.1.40", Port = 47623 };
+        Assert.Empty(DesktopTarget.Visible(new[] { stranger }, new[] { paired }));
     }
 
     [Fact]

@@ -425,6 +425,45 @@ public sealed class SessionModel : IDisposable
         Changed?.Invoke();
     }
 
+    public Guid? Trusting { get; private set; }
+
+    /// Connecting asks the other device to allow this PC. Once it allows, both sides keep the key.
+    public void TrustDevice(Guid deviceId)
+    {
+        var core = client;
+        var device = Devices.FirstOrDefault(item => item.DeviceId == deviceId);
+        if (core is null || device is null || Trusting is not null)
+        {
+            return;
+        }
+
+        Trusting = deviceId;
+        StatusMessage = "Waiting for the other device to allow this connection.";
+        Changed?.Invoke();
+        Task.Run(() =>
+        {
+            string message;
+            try
+            {
+                ConnectForSend(core, device);
+                message = "";
+            }
+            catch (Exception exception)
+            {
+                message = exception is NexusException nexus ? nexus.UserMessage : "The device could not be confirmed.";
+                Note(message);
+            }
+
+            dispatcher.TryEnqueue(() =>
+            {
+                Trusting = null;
+                StatusMessage = message;
+                Refresh();
+                Changed?.Invoke();
+            });
+        });
+    }
+
     public void RemoveTrusted(Guid deviceId)
     {
         try

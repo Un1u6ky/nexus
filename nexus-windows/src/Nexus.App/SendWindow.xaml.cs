@@ -82,7 +82,7 @@ public sealed partial class SendWindow : Window
         }
 
         var chosen = targets.Select(item => item.Device.DeviceId).ToHashSet();
-        var available = model.Devices.Where(device => device.CanSendFiles).OrderBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase).ToList();
+        var available = model.Devices.Where(device => device.Trust == TrustState.Trusted && device.CanSendFiles).OrderBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase).ToList();
         var ids = available.Select(device => device.DeviceId).ToHashSet();
         if (!chosen.SetEquals(ids))
         {
@@ -94,7 +94,9 @@ public sealed partial class SendWindow : Window
         }
 
         var empty = targets.Count == 0;
-        EmptyText.Text = "Looking for devices…";
+        EmptyText.Text = model.Trusted.Any(record => record.State == TrustState.Trusted)
+            ? "Looking for devices…"
+            : "Confirm a device on the Confirm devices page in Nexus first.";
         EmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         Devices.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
     }

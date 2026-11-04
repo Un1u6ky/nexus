@@ -328,6 +328,7 @@ public sealed class DesktopHost : IDisposable
                 bool same;
                 bool known;
                 uint session;
+                var trusted = false;
                 Guid? caller = CallerId(packet.Payload);
                 var peerKey = PeerPublic(packet.Payload);
                 if (caller is Guid id && peerKey is not null)
@@ -345,7 +346,21 @@ public sealed class DesktopHost : IDisposable
                         {
                             sessionKey = secret;
                         }
+
+                        trusted = true;
                     }
+                }
+
+                // Only a trusted computer has a device key this PC agrees with. Anyone else is turned away without a prompt.
+                if (!trusted)
+                {
+                    lock (gate)
+                    {
+                        session = sessionId;
+                    }
+
+                    socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, remote);
+                    break;
                 }
 
                 lock (gate)

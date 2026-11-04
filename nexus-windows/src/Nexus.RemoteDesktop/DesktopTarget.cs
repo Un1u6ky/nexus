@@ -88,20 +88,21 @@ public static class DesktopTarget
         return second is >= 64 and <= 127;
     }
 
+    /// A computer is listed only while it is advertising the screen and is already trusted. The trusted list supplies the name.
     public static List<DesktopPeer> Visible(IReadOnlyList<DesktopPeer> discovered, IReadOnlyList<DesktopComputer> computers)
     {
         var listed = new List<DesktopPeer>();
         foreach (var peer in discovered)
         {
             var computer = computers.FirstOrDefault(item => item.Id == peer.Id);
-            if (computer is { Phone: true })
+            if (computer is null || computer.Phone)
             {
                 continue;
             }
 
-            var name = computer is null || string.IsNullOrWhiteSpace(computer.Name) ? peer.Name : computer.Name;
+            var name = string.IsNullOrWhiteSpace(computer.Name) ? peer.Name : computer.Name;
             var host = peer.Host;
-            if (computer is { Online: true })
+            if (computer.Online)
             {
                 host = Choose(computer.Host, peer.Host, true, true) ?? peer.Host;
             }
