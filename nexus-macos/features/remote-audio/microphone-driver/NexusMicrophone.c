@@ -217,6 +217,9 @@ static Boolean hasProperty(AudioObjectID object, const AudioObjectPropertyAddres
                 return false;
         }
     }
+    if (object == kDevice && (address->mSelector == kAudioDevicePropertyPreferredChannelsForStereo || address->mSelector == kAudioDevicePropertyPreferredChannelLayout)) {
+        return address->mScope == kAudioObjectPropertyScopeInput;
+    }
     if (object == kDevice) {
         switch (address->mSelector) {
             case kAudioDevicePropertyDeviceUID:
@@ -235,8 +238,6 @@ static Boolean hasProperty(AudioObjectID object, const AudioObjectPropertyAddres
             case kAudioDevicePropertyZeroTimeStampPeriod:
             case kAudioDevicePropertyStreams:
             case kAudioObjectPropertyControlList:
-            case kAudioDevicePropertyPreferredChannelsForStereo:
-            case kAudioDevicePropertyPreferredChannelLayout:
             case kAudioDevicePropertyIsHidden:
             case kAudioDevicePropertyClockAlgorithm:
             case kAudioDevicePropertyClockIsStable:
@@ -397,9 +398,9 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyDeviceCanBeDefaultDevice) {
-        // Sound settings only lists an input that can be selected. The device stays
-        // off the system-output role below, so it does not replace AirPods on its own.
-        UInt32 value = 1;
+        // Sound settings lists an input that can be selected. Saying yes on the output
+        // scope makes Discord treat this microphone as a speaker and hide AirPods.
+        UInt32 value = address->mScope == kAudioObjectPropertyScopeInput ? 1 : 0;
         return writeBlock(&value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyClockAlgorithm) {
@@ -443,10 +444,12 @@ static OSStatus readProperty(AudioObjectID object, const AudioObjectPropertyAddr
         return kAudioHardwareNoError;
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyPreferredChannelsForStereo) {
+        if (address->mScope != kAudioObjectPropertyScopeInput) return kAudioHardwareUnknownPropertyError;
         UInt32 value[2] = {1, 2};
         return writeBlock(value, sizeof(value), size, data);
     }
     if (object == kDevice && address->mSelector == kAudioDevicePropertyPreferredChannelLayout) {
+        if (address->mScope != kAudioObjectPropertyScopeInput) return kAudioHardwareUnknownPropertyError;
         AudioChannelLayout layout = {0};
         layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
         return writeBlock(&layout, offsetof(AudioChannelLayout, mChannelDescriptions), size, data);
