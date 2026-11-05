@@ -30,17 +30,25 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var nexusOf: [UUID: UUID] = [:]
     private var pending: [UUID: Data] = [:]
     private var findParts: [UUID: Data] = [:]
+    private var connectingSince: [UUID: Date] = [:]
     private var advertisedFallback = false
     private var infoAt: [UUID: Date] = [:]
     private var infoFailed: [UUID: Date] = [:]
 
     func ring(device: UUID, packet: Data) {
         pending[device] = packet
-        if let peripheral = peripheralOf[device], let central {
+        if let peripheral = peripheralOf[device], peripheral.state == .connecting {
+            // A connect to an old address never times out. After a few seconds drop it and look for the device again.
+            guard let started = connectingSince[device], Date().timeIntervalSince(started) > 5 else { return }
+            connectingSince[device] = nil
+            central?.cancelPeripheralConnection(peripheral)
+            seen[peripheral.identifier] = nil
+        } else if let peripheral = peripheralOf[device], let central {
             peripheral.delegate = self
             if peripheral.state == .connected {
                 peripheral.discoverServices([Self.service])
             } else {
+                connectingSince[device] = Date()
                 central.connect(peripheral)
             }
             return
@@ -103,6 +111,11 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         }
         guard ours || services.contains(Self.service) else { return }
         guard seen[peripheral.identifier] == nil else { return }
+        // A Windows PC advertises only the service. Reading its info on every advertisement kept a link to it
+        // open nearly all the time, and the PC stopped answering both this Mac and its own reads.
+        if let known = nexusOf[peripheral.identifier], pending[known] == nil, !infoDue(known) {
+            return
+        }
         seen[peripheral.identifier] = peripheral
         peripheral.delegate = self
         central.connect(peripheral)

@@ -39,6 +39,11 @@
                         <TextBlock x:Name="SectionCaption" Text="Confirm devices" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </StackPanel>
+                <InfoBar x:Name="FindPlayingBar" IsOpen="False" IsClosable="False" Severity="Informational" Title="This PC is playing a sound.">
+                    <InfoBar.ActionButton>
+                        <Button Content="Stop" Click="StopFindHere" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
             </StackPanel>
             <StackPanel x:Name="FileNav" Grid.Row="1" Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="8">

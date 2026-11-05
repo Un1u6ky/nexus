@@ -67,6 +67,10 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 Проверка формулы — `cargo test -p nexus-ffi pointer::`.
 
+## Перетаскивание общим курсором
+
+`nexus_send_drag(core, peer, drag_id, paths, count)` отправляет `count` путей одной передачей с полем `dragId`. Ответ приходит, когда передача закончилась. На принимающей стороне событие `NEXUS_EVENT_DRAG_FILES` (`17`): `device_id` — отправитель, `transfer_id` — `drag_id`, `message` — пути перетащенных элементов в папке `pointer-drop`, по одному на строку. Системное перетаскивание с этими путями начинают Swift и C#.
+
 ## Камера и микрофон
 
 `nexus_set_media_callback` ставит отдельный callback, не `NexusEvent`. Указатели внутри `NexusMediaC` живут только на время вызова. Байты нужно скопировать до возврата.

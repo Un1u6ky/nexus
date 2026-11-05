@@ -20,6 +20,7 @@ using Nexus.SecureApproval;
 using Nexus.SharedPointer;
 using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
+using Nexus.FindDevice;
 using Nexus.Pairing;
 using Nexus.Protocol;
 using Nexus.RemoteAudio;
@@ -146,6 +147,7 @@ public sealed partial class MainWindow : Window
         LoadAutostart();
         LoadPointerSwitch();
         LoadKeyboardSwitch();
+        FindTone.Changed += () => DispatcherQueue.TryEnqueue(ShowFindPlaying);
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
         pointer.AnnouncedChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerAnnounced(items));
         pointer.AwayChanged += away => DispatcherQueue.TryEnqueue(() =>
@@ -987,6 +989,17 @@ public sealed partial class MainWindow : Window
         {
             model.PlayFind(peer.Id);
         }
+    }
+
+    /// Stops the sound another device started on this PC.
+    private void StopFindHere(object sender, RoutedEventArgs e)
+    {
+        FindTone.Stop();
+    }
+
+    private void ShowFindPlaying()
+    {
+        FindPlayingBar.IsOpen = FindTone.Playing;
     }
 
     private void StopFind(object sender, RoutedEventArgs e)

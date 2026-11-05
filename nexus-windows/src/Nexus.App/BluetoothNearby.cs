@@ -64,16 +64,127 @@ sealed class BluetoothNearby : IDisposable
         deviceName = name;
         watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
         watcher.Received += OnReceived;
+        scanCancel = new CancellationTokenSource();
+        _ = ScanCycle(scanCancel.Token);
+
+        _ = PublishAsync();
+    }
+
+    // While this PC scans, its Bluetooth service does not answer: a Mac or a phone that connects to ring it
+    // waits 30 s and is dropped, and reads of other devices time out the same way. Scan in short bursts,
+    // and never while a Bluetooth read or write of our own is running.
+    static readonly TimeSpan ScanOn = TimeSpan.FromSeconds(4);
+    static readonly TimeSpan ScanOff = TimeSpan.FromSeconds(11);
+    CancellationTokenSource? scanCancel;
+    int busy;
+
+    async Task ScanCycle(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            if (Volatile.Read(ref busy) == 0)
+            {
+                // Windows can drop the advertisement around a connection. A Mac or a phone then cannot find this PC.
+                Advertise(true);
+                SetScanning(true);
+                await Delay(ScanOn, stop);
+                SetScanning(false);
+            }
+
+            await Delay(ScanOff, stop);
+        }
+    }
+
+    static async Task Delay(TimeSpan span, CancellationToken stop)
+    {
         try
         {
-            watcher.Start();
+            await Task.Delay(span, stop);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    void SetScanning(bool on)
+    {
+        var current = watcher;
+        if (current is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (on && current.Status != BluetoothLEAdvertisementWatcherStatus.Started)
+            {
+                current.Start();
+            }
+            else if (!on && current.Status == BluetoothLEAdvertisementWatcherStatus.Started)
+            {
+                current.Stop();
+            }
         }
         catch (Exception exception)
         {
             Report($"Bluetooth scan failed: {exception.Message}");
         }
+    }
 
-        _ = PublishAsync();
+    /// Stops the scan while a read or write of our own runs. The cycle starts it again afterwards.
+    IDisposable Quiet()
+    {
+        if (Interlocked.Increment(ref busy) == 1)
+        {
+            Advertise(false);
+        }
+
+        SetScanning(false);
+        return new Release(() =>
+        {
+            if (Interlocked.Decrement(ref busy) == 0)
+            {
+                Advertise(true);
+            }
+        });
+    }
+
+    void Advertise(bool on)
+    {
+        var current = provider;
+        if (current is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (on)
+            {
+                // Throws when the service already advertises. AdvertisementStatus does not always say so.
+                current.StartAdvertising(new GattServiceProviderAdvertisingParameters { IsConnectable = true, IsDiscoverable = true });
+            }
+            else
+            {
+                current.StopAdvertising();
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    sealed class Release(Action done) : IDisposable
+    {
+        int once;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref once, 1) == 0)
+            {
+                done();
+            }
+        }
     }
 
     public void Rename(Guid id, string name)
@@ -85,6 +196,7 @@ sealed class BluetoothNearby : IDisposable
 
     public void Dispose()
     {
+        scanCancel?.Cancel();
         watcher?.Stop();
         provider?.StopAdvertising();
         if (infoCharacteristic is not null)
@@ -141,7 +253,9 @@ sealed class BluetoothNearby : IDisposable
             infoCharacteristic = info.Characteristic;
             var find = new GattLocalCharacteristicParameters
             {
-                CharacteristicProperties = GattCharacteristicProperties.Write | GattCharacteristicProperties.ReliableWrites,
+                // Plain write. A 155-byte packet still arrives as a long write in parts with offsets.
+                // ReliableWrites is an extended property and made Windows refuse the whole service.
+                CharacteristicProperties = GattCharacteristicProperties.Write,
                 WriteProtectionLevel = GattProtectionLevel.Plain,
             };
             var written = await created.ServiceProvider.Service.CreateCharacteristicAsync(FindId, find);
@@ -246,6 +360,7 @@ sealed class BluetoothNearby : IDisposable
     async Task WriteFind(Radio radio, byte[] packet)
     {
         await writeGate.WaitAsync();
+        using var quiet = Quiet();
         try
         {
             ConnectedRadio? link = null;
@@ -508,27 +623,29 @@ sealed class BluetoothNearby : IDisposable
     {
         BluetoothLEDevice? device = null;
         byte[]? pending = null;
+        using var quiet = Quiet();
         try
         {
-            device = await BluetoothLEDevice.FromBluetoothAddressAsync(address, addressType);
+            var limit = TimeSpan.FromSeconds(10);
+            device = await BluetoothLEDevice.FromBluetoothAddressAsync(address, addressType).AsTask().WaitAsync(limit);
             if (device is null)
             {
                 return;
             }
 
-            var services = await device.GetGattServicesForUuidAsync(ServiceId, BluetoothCacheMode.Uncached);
+            var services = await device.GetGattServicesForUuidAsync(ServiceId, BluetoothCacheMode.Uncached).AsTask().WaitAsync(limit);
             if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0)
             {
                 return;
             }
 
-            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(InfoId, BluetoothCacheMode.Uncached);
+            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(InfoId, BluetoothCacheMode.Uncached).AsTask().WaitAsync(limit);
             if (characteristics.Status != GattCommunicationStatus.Success || characteristics.Characteristics.Count == 0)
             {
                 return;
             }
 
-            var value = await characteristics.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Uncached);
+            var value = await characteristics.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Uncached).AsTask().WaitAsync(limit);
             if (value.Status != GattCommunicationStatus.Success)
             {
                 return;

@@ -9,6 +9,12 @@ public static class FindTone
 {
     static MediaPlayer? player;
 
+    /// True while the burst plays on this PC.
+    public static bool Playing => player is not null;
+
+    /// Raised when the burst starts or stops, also when it ends by itself. It can come on any thread.
+    public static event Action? Changed;
+
     public static void Play()
     {
         Stop();
@@ -23,8 +29,16 @@ public static class FindTone
         stream.Seek(0);
         var next = new MediaPlayer { AutoPlay = false };
         next.Source = MediaSource.CreateFromStream(stream, "audio/wav");
+        next.MediaEnded += (source, _) =>
+        {
+            if (ReferenceEquals(player, source))
+            {
+                Stop();
+            }
+        };
         next.Play();
         player = next;
+        Changed?.Invoke();
     }
 
     public static void Stop()
@@ -34,10 +48,12 @@ public static class FindTone
             return;
         }
 
-        player.Pause();
-        player.Source = null;
-        player.Dispose();
+        var stopping = player;
         player = null;
+        stopping.Pause();
+        stopping.Source = null;
+        stopping.Dispose();
+        Changed?.Invoke();
     }
 
     internal static short[] Pcm()
