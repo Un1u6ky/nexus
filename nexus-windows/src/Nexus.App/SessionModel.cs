@@ -895,10 +895,25 @@ public sealed class SessionModel : IDisposable
             rememberedCapabilities[device.Id] = names;
         }
 
+        // A Bluetooth sighting of a phone in the background has no name. The name already shown,
+        // or the trusted one, stays instead of a placeholder.
+        var name = device.Name;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = peerNames.TryGetValue(device.Id, out var shown) && !string.IsNullOrWhiteSpace(shown)
+                ? shown
+                : Trusted.FirstOrDefault(record => record.DeviceId == device.Id)?.DeviceName ?? "";
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = "Nexus";
+        }
+
         return new NearbyDevice
         {
             DeviceId = device.Id,
-            DeviceName = device.Name,
+            DeviceName = name,
             Platform = platform,
             ProtocolVersion = 1,
             PublicKeyX963 = Array.Empty<byte>(),
@@ -906,7 +921,7 @@ public sealed class SessionModel : IDisposable
             Transports = transports,
             Lan = device.Lan && device.Host.Length > 0 ? new LanService
             {
-                Name = device.Name,
+                Name = name,
                 Type = "_nexus._tcp",
                 Domain = "local.",
                 Host = device.Host,

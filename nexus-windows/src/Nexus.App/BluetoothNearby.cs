@@ -460,6 +460,7 @@ sealed class BluetoothNearby : IDisposable
             var addressType = AddressType(args);
             if (TryNote(data, args.Advertisement.LocalName, args.BluetoothAddress, addressType, out var pending))
             {
+                NoteHeard(args.BluetoothAddress);
                 if (pending is not null)
                 {
                     _ = WriteFind(new Radio(args.BluetoothAddress, addressType), pending);
@@ -470,6 +471,14 @@ sealed class BluetoothNearby : IDisposable
         }
 
         if (!AdvertisesService(args))
+        {
+            return;
+        }
+
+        // Windows reports the advertisement and the scan response as two events. The advertisement alone
+        // carries only the service, so without this check every phone was connected over GATT every few seconds.
+        // On Android that connection shares the radio with Wi-Fi and stalled the camera stream for a second or more.
+        if (RecentlyHeard(args.BluetoothAddress))
         {
             return;
         }
@@ -526,7 +535,10 @@ sealed class BluetoothNearby : IDisposable
             }
 
             CryptographicBuffer.CopyToByteArray(value.Value, out byte[] data);
-            TryNote(data, localName, address, addressType, out pending);
+            if (TryNote(data, localName, address, addressType, out pending))
+            {
+                NoteHeard(address);
+            }
         }
         catch (Exception)
         {
@@ -543,6 +555,42 @@ sealed class BluetoothNearby : IDisposable
         if (pending is not null)
         {
             await WriteFind(new Radio(address, addressType), pending);
+        }
+    }
+
+    readonly Dictionary<Guid, string> names = new();
+    readonly Dictionary<ulong, DateTimeOffset> heard = new();
+    static readonly TimeSpan HeardFor = TimeSpan.FromSeconds(60);
+
+    void NoteHeard(ulong address)
+    {
+        lock (heard)
+        {
+            heard[address] = DateTimeOffset.UtcNow;
+        }
+    }
+
+    bool RecentlyHeard(ulong address)
+    {
+        lock (heard)
+        {
+            return heard.TryGetValue(address, out var at) && DateTimeOffset.UtcNow - at < HeardFor;
+        }
+    }
+
+    /// A phone with Nexus in the background sends the short scan response, and its name does not fit.
+    /// The last name it sent is kept. An empty name leaves the one the device list already has.
+    string KnownName(Guid id, string? sent)
+    {
+        lock (names)
+        {
+            if (!string.IsNullOrWhiteSpace(sent))
+            {
+                names[id] = sent;
+                return sent;
+            }
+
+            return names.TryGetValue(id, out var known) ? known : "";
         }
     }
 
@@ -578,13 +626,9 @@ sealed class BluetoothNearby : IDisposable
                 hosts.Add($"{data[offset]}.{data[offset + 1]}.{data[offset + 2]}.{data[offset + 3]}");
             }
 
-            var name = data.Length > body
+            var name = KnownName(id, data.Length > body
                 ? System.Text.Encoding.UTF8.GetString(data, body, data.Length - body)
-                : localName;
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                name = "Nexus";
-            }
+                : localName);
 
             var listen = (ushort)((data[18] << 8) | data[19]);
             try
@@ -611,13 +655,9 @@ sealed class BluetoothNearby : IDisposable
 
         pending = Remember(legacyId, address, addressType);
 
-        var legacyName = data.Length > 17
+        var legacyName = KnownName(legacyId, data.Length > 17
             ? System.Text.Encoding.UTF8.GetString(data, 17, data.Length - 17)
-            : localName;
-        if (string.IsNullOrWhiteSpace(legacyName))
-        {
-            legacyName = "Nexus";
-        }
+            : localName);
 
         try
         {
