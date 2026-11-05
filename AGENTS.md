@@ -4,6 +4,18 @@ Nexus sends files between a person's own computers, can show one computer's scre
 
 Read this file before changing the repository. Platform notes: [README.md](README.md), [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [nexus-core/docs/protocol.md](nexus-core/docs/protocol.md), [nexus-core/docs/ffi.md](nexus-core/docs/ffi.md).
 
+## Communication with the user (MANDATORY, takes priority)
+
+This rule concerns communication with the user: the language of responses and the format of questions, not the code itself. English-language artifacts (specifications, commits, comments, names within the code) are NOT subject to this rule.
+
+- Any text addressed to the user, such as chat responses, reports intended for the user to review, or questions, must be in Russian.
+- Internal reasoning and rough notes may (and should) be in English. This restriction applies only to content visible to the user.
+- Questions for the user must be posed EXCLUSIVELY via the `AskUserQuestion` tool, not as free-form text in the chat. Any choice or clarification requiring user input must be presented as a structured question with specific options (users can always give a custom answer by selecting "Other"). Asking a question in plain text, for example "Should I do X or Y?" at the end of a response, is a violation; such questions must go through the tool.
+
+## Documentation (`nexus-core/docs/`, MANDATORY)
+
+Whenever a feature is implemented or updated, the corresponding documentation in `nexus-core/docs/` must be updated accordingly. If you implement something new or change the behavior of an existing feature, update the relevant document in `docs/` (e.g., `architecture.md`, `features.md`, `ffi.md`, or `protocol.md`) as part of the same task, so the documentation stays in sync with the code. A feature is not complete until its documentation is updated.
+
 ## Project map
 
 ```text
