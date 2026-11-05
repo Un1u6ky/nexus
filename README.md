@@ -29,12 +29,12 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Общий курсор и клавиатура | да | да | — | — | — |
 | Перенос файлов курсором между компьютерами | да | да | — | — | — |
 | Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | — |
-| Микрофон телефона на компьютере | да | да | отдаёт | отдаёт | — |
+| Микрофон телефона на компьютере | да | через виртуальный микрофон | отдаёт | отдаёт | — |
 | Найти устройство (звук) | да | да | да | да | — |
 | Сведения об устройстве: модель, система, батарея | да | да | да | да | — |
 | Подтверждение сопряжения биометрией | да | да | да | да | — |
 
-«Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. На Linux окно уже есть, но кроме передачи файлов экраны пока пустые. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
+«Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux окно уже есть, но кроме передачи файлов экраны пока пустые. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
 ### Как это работает
 
@@ -100,12 +100,12 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Shared pointer and keyboard | yes | yes | — | — | — |
 | Dragging files across computers with the pointer | yes | yes | — | — | — |
 | Phone camera on a computer | in OBS | yes | sends | sends | — |
-| Phone microphone on a computer | yes | yes | sends | sends | — |
+| Phone microphone on a computer | yes | via a virtual mic | sends | sends | — |
 | Find device (a sound) | yes | yes | yes | yes | — |
 | Device details: model, system, battery | yes | yes | yes | yes | — |
 | Biometric pairing confirmation | yes | yes | yes | yes | — |
 
-"Sends" means the phone captures the camera or microphone and sends it to a computer. Linux already has the window, but its screens other than file transfer are still empty. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
+"Sends" means the phone captures the camera or microphone and sends it to a computer. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. Linux already has the window, but its screens other than file transfer are still empty. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
 ### How it works
 

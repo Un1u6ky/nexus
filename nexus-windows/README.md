@@ -16,7 +16,7 @@
 - **Удалённый стол** с Mac в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
 - **Общий курсор** с Mac. Файл или папку можно перетащить курсором на Mac и бросить в любое приложение. Можно и забрать файл с экрана Mac к себе.
 - **Камера телефона.** Картинка с iPhone или Android в окне Nexus. Пока Nexus запущен, те же кадры видны другим программам как камера Nexus Camera, без драйвера ядра. Превью в окне выключено, пока его не включат кнопкой Show preview.
-- **Микрофон телефона.** Звук уходит в Virtual Audio Cable, если он установлен: другие программы выбирают его как микрофон. Без него звук играет в динамики.
+- **Микрофон телефона.** Звук телефона уходит в уже установленный виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/): другие программы выбирают его запись как микрофон. Своего драйвера микрофона на Windows у Nexus нет: Windows ставит звуковой драйвер, только если он подписан через платную подписку (EV-сертификат и подпись Microsoft). Без виртуального микрофона звук играет в динамики.
 - **Найти устройство.** ПК пищит по команде с другого устройства, и пока пищит, в окне видна полоса «This PC is playing a sound.» с кнопкой Stop. Сам ПК тоже может вызвать звук на другом устройстве. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого ПК и доверенных устройств рядом.
 
@@ -25,6 +25,7 @@
 - Windows 11 x64.
 - .NET SDK 8. Окно использует установленный Windows App Runtime.
 - Rust ([rustup](https://rustup.rs)) с инструментами сборки MSVC: только для `nexus_ffi.dll`. ПК, где окно лишь запускают, Rust не нужен.
+- Для микрофона телефона в других программах: виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/).
 
 ### Сборка
 
@@ -100,7 +101,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Remote desktop** with a Mac both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.
 - **Shared pointer** with a Mac. A file or folder can be dragged to the Mac with the pointer and dropped into any app. A file on the Mac's screen can be brought back too.
 - **Phone camera.** The picture from an iPhone or Android phone shows in the Nexus window. While Nexus runs, other apps see the same frames as the Nexus Camera, with no kernel driver. The preview in the window stays off until Show preview turns it on.
-- **Phone microphone.** The sound goes to Virtual Audio Cable when it is installed, so other apps can pick it as a microphone. Without it, the sound plays through the speakers.
+- **Phone microphone.** The phone sound goes to an already installed virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/), so other apps can pick its recording side as a microphone. Nexus has no microphone driver of its own on Windows: Windows installs an audio driver only when it is signed through a paid subscription (an EV certificate and Microsoft signing). Without a virtual microphone, the sound plays through the speakers.
 - **Find device.** The PC beeps on another device's command, and while it plays the window shows a "This PC is playing a sound." bar with Stop. The PC can ring other devices too. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this PC and of trusted devices nearby.
 
@@ -109,6 +110,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - Windows 11 x64.
 - .NET SDK 8. The window uses the installed Windows App Runtime.
 - Rust ([rustup](https://rustup.rs)) with the MSVC build tools, only for `nexus_ffi.dll`. A PC that only runs the window does not need Rust.
+- For the phone microphone in other apps: a virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/).
 
 ### Build
 
