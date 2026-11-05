@@ -178,6 +178,10 @@ pub enum Command {
     RequestDeviceStatus {
         ack: oneshot::Sender<Result<(), NexusError>>,
     },
+    SendFind {
+        packet: Vec<u8>,
+        ack: oneshot::Sender<Result<(), NexusError>>,
+    },
     ReplyDeviceStatus {
         model: String,
         system: String,
@@ -624,7 +628,7 @@ impl Lane {
         let index = self.waiting.iter().position(|command| match command {
             Command::SendClipboardImage { .. } => self.image.is_none(),
             Command::SendFile { .. } => self.file.is_none(),
-            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::Close => true,
+            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::SendFind { .. } | Command::Close => true,
         })?;
         self.waiting.remove(index)
     }
@@ -655,7 +659,7 @@ fn fail_command(command: Command, err: NexusError) {
         Command::SendClipboardImage { ack, .. } => {
             let _ = ack.send(Err(err));
         }
-        Command::Ping { ack } | Command::RequestDeviceStatus { ack } | Command::ReplyDeviceStatus { ack, .. } => {
+        Command::Ping { ack } | Command::RequestDeviceStatus { ack } | Command::ReplyDeviceStatus { ack, .. } | Command::SendFind { ack, .. } => {
             let _ = ack.send(Err(err));
         }
         Command::Close => {}
@@ -831,6 +835,12 @@ async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer
         }
         Command::RequestDeviceStatus { ack } => {
             let result = send_msg(link, ProtocolMessage::DeviceStatusRequest(DeviceStatusRequestBody {})).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
+        Command::SendFind { packet, ack } => {
+            let result = push_find(link, peer, packet).await;
             let broken = result.as_ref().err().is_some_and(link_closed);
             let _ = ack.send(result);
             broken
@@ -1426,6 +1436,17 @@ fn verify_pair_response(public_key: &PublicKeyBytes, body: &PairResponseBody, no
     verify_p256(public_key, &message, &signature).map_err(|e| NexusError::Protocol(e.to_string()))
 }
 
+/// Sends a signed Find device packet. A peer that did not announce `find-device` would not know the frame.
+async fn push_find(link: &mut TlsLink, peer: &VerifiedPeer, packet: Vec<u8>) -> Result<(), NexusError> {
+    if packet.len() != nexus_protocol::FIND_PACKET_LEN {
+        return Err(NexusError::InvalidArgument("find packet has the wrong size".into()));
+    }
+    if !peer.info.capabilities.iter().any(|item| item == "find-device") {
+        return Err(NexusError::Unsupported);
+    }
+    send_msg(link, ProtocolMessage::Find(packet)).await
+}
+
 fn device_status_allowed(shared: &Shared, peer: &VerifiedPeer) -> bool {
     if !peer.info.capabilities.iter().any(|item| item == "device-context") {
         return false;
@@ -1486,6 +1507,13 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
             }
             Ok(())
         }
+        ProtocolMessage::Find(packet) => {
+            // The app checks the signature, the age, and the trust of the sender, the same as for Bluetooth.
+            if packet.len() == nexus_protocol::FIND_PACKET_LEN {
+                (shared.emit)(NexusEvent::FindReceived { device_id: peer.info.device_id, packet });
+            }
+            Ok(())
+        }
         ProtocolMessage::DeviceStatusRequest(_) => {
             if device_status_allowed(shared, peer) {
                 (shared.emit)(NexusEvent::DeviceStatusRequested { device_id: peer.info.device_id });
@@ -1524,6 +1552,7 @@ async fn handle_server_message(
             | ProtocolMessage::ClipboardImage(_)
             | ProtocolMessage::DeviceStatusRequest(_)
             | ProtocolMessage::DeviceStatus(_)
+            | ProtocolMessage::Find(_)
     ) {
         return handle_side(link, shared, peer, message).await;
     }
@@ -1770,7 +1799,7 @@ async fn drain_transfer_side(link: &mut TlsLink, shared: &Shared, peer: &Verifie
                 (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
                 return Ok(true);
             }
-            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_))) => {
+            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_))) => {
                 handle_side(link, shared, peer, message).await?;
             }
             Some(_) => return Err(NexusError::Protocol("unexpected transfer frame".into())),
@@ -1783,7 +1812,7 @@ async fn recv_skipping_side(link: &mut TlsLink, shared: &Shared, peer: &Verified
     loop {
         let message = recv(link).await?;
         match message {
-            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_)) => {
+            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_)) => {
                 handle_side(link, shared, peer, side).await?;
             }
             other => return Ok(other),
@@ -1831,6 +1860,12 @@ async fn side_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
             }
             Command::RequestDeviceStatus { ack } => {
                 let result = send_msg(link, ProtocolMessage::DeviceStatusRequest(DeviceStatusRequestBody {})).await;
+                let broken = result.as_ref().err().is_some_and(link_closed);
+                let _ = ack.send(result);
+                Ok(broken)
+            }
+            Command::SendFind { packet, ack } => {
+                let result = push_find(link, peer, packet).await;
                 let broken = result.as_ref().err().is_some_and(link_closed);
                 let _ = ack.send(result);
                 Ok(broken)
@@ -2131,7 +2166,7 @@ async fn receive_one(
                     (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
                     return Err(NexusError::Cancelled);
                 }
-                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_)) => {
+                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_)) => {
                     handle_side(link, shared, peer, side).await?;
                 }
                 _ => return Err(NexusError::Protocol("unexpected transfer frame".into())),

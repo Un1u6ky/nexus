@@ -115,12 +115,22 @@ final class AppModel: ObservableObject {
 
     func playFind(_ id: UUID) {
         guard id != selfId, let packet = try? client?.sealFind(play: true) else { return }
-        radio?.ring(device: id, packet: packet)
+        ringEverywhere(id, packet)
     }
 
     func stopRemoteFind(_ id: UUID) {
         guard id != selfId, let packet = try? client?.sealFind(play: false) else { return }
+        ringEverywhere(id, packet)
+    }
+
+    /// The same signed packet goes over Bluetooth and over the LAN. The first one to arrive starts the sound,
+    /// the other is dropped as a repeat.
+    private func ringEverywhere(_ id: UUID, _ packet: Data) {
         radio?.ring(device: id, packet: packet)
+        let client = client
+        Task.detached {
+            try? client?.sendFind(packet, to: id)
+        }
     }
 
     func stopLocalFind() {
@@ -175,7 +185,7 @@ final class AppModel: ObservableObject {
                 autoAcceptFiles: false,
                 loopbackOnly: false
             )
-            try client.setCapabilities("file-transfer,clipboard,device-context,battery")
+            try client.setCapabilities("file-transfer,clipboard,device-context,battery,find-device")
             UIDevice.current.isBatteryMonitoringEnabled = true
             client.deliverOnMain = true
             client.onEvent = { [weak self] event in
@@ -1175,6 +1185,8 @@ final class AppModel: ObservableObject {
             guard clipboardEnabled else { break }
             PasteboardAccess.writeText(text)
             rememberClipboardText(text)
+        case .find(_, let packet):
+            receiveFind(packet)
         case .clipboardImage(_, let path):
             guard clipboardEnabled else { break }
             let url = URL(fileURLWithPath: path)

@@ -25,6 +25,8 @@ pub enum Capability {
     Presence,
     RemoteAudio,
     Battery,
+    /// Takes a Find device command over the LAN session too, not only over Bluetooth.
+    FindDevice,
 }
 
 impl Capability {
@@ -54,6 +56,7 @@ impl Capability {
             Self::Presence => "presence",
             Self::RemoteAudio => "remote-audio",
             Self::Battery => "battery",
+            Self::FindDevice => "find-device",
         }
     }
 }
@@ -80,6 +83,7 @@ pub fn parse_capability(name: &str) -> Option<Capability> {
         "presence" => Capability::Presence,
         "remote-audio" => Capability::RemoteAudio,
         "battery" => Capability::Battery,
+        "find-device" => Capability::FindDevice,
         _ => return None,
     })
 }

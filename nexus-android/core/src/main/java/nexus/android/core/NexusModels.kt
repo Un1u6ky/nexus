@@ -52,6 +52,8 @@ sealed class NexusEvent {
     data class TransferCancelled(val transfer: UUID) : NexusEvent()
     data class Clipboard(val device: UUID, val text: String) : NexusEvent()
     data class ClipboardImage(val device: UUID, val path: String) : NexusEvent()
+    /** A Find device packet came over the LAN. Open it like one from Bluetooth. */
+    class Find(val device: UUID, val packet: ByteArray) : NexusEvent()
     data class DeviceStatusRequested(val device: UUID) : NexusEvent()
     data class DeviceStatus(val device: UUID, val model: String, val system: String, val state: String, val percent: Int) : NexusEvent()
     data class Error(val message: String) : NexusEvent()

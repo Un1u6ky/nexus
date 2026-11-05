@@ -361,6 +361,8 @@ pub enum ProtocolMessage {
     TrustRevoke(TrustRevokeBody),
     DeviceStatusRequest(DeviceStatusRequestBody),
     DeviceStatus(DeviceStatusBody),
+    /// A signed Find device packet, sent raw. The receiver checks it like the Bluetooth one.
+    Find(Vec<u8>),
     FileTransferRequest(FileTransferRequestBody),
     FileTransferAccept(FileTransferCompleteBody),
     FileTransferReject(ErrorBody),
@@ -391,6 +393,7 @@ impl ProtocolMessage {
             Self::TrustRevoke(_) => ty::TRUST_REVOKE,
             Self::DeviceStatusRequest(_) => ty::DEVICE_STATUS_REQUEST,
             Self::DeviceStatus(_) => ty::DEVICE_STATUS,
+            Self::Find(_) => ty::FIND,
             Self::FileTransferRequest(_) => ty::FILE_TRANSFER_REQUEST,
             Self::FileTransferAccept(_) => ty::FILE_TRANSFER_ACCEPT,
             Self::FileTransferReject(_) => ty::FILE_TRANSFER_REJECT,
@@ -421,6 +424,7 @@ pub fn encode_message(message: &ProtocolMessage) -> Result<Vec<u8>, ProtocolErro
         ProtocolMessage::TrustRevoke(b) => json(b)?,
         ProtocolMessage::DeviceStatusRequest(b) => json(b)?,
         ProtocolMessage::DeviceStatus(b) => json(b)?,
+        ProtocolMessage::Find(b) => b.clone(),
         ProtocolMessage::FileTransferRequest(b) => json(b)?,
         ProtocolMessage::FileMetadata(b) => json(b)?,
         ProtocolMessage::FileChunk(b) => b.encode()?,
@@ -456,6 +460,7 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
         ty::TRUST_REVOKE => ProtocolMessage::TrustRevoke(from_json(p)?),
         ty::DEVICE_STATUS_REQUEST => ProtocolMessage::DeviceStatusRequest(from_json(p)?),
         ty::DEVICE_STATUS => ProtocolMessage::DeviceStatus(from_json(p)?),
+        ty::FIND => ProtocolMessage::Find(p.to_vec()),
         ty::FILE_TRANSFER_REQUEST => ProtocolMessage::FileTransferRequest(from_json(p)?),
         ty::FILE_TRANSFER_ACCEPT => ProtocolMessage::FileTransferAccept(from_json(p)?),
         ty::FILE_TRANSFER_REJECT => ProtocolMessage::FileTransferReject(from_json(p)?),
@@ -477,6 +482,14 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_find_packet_round_trips_raw() {
+        let bytes = encode_message(&ProtocolMessage::Find(vec![7; 155])).unwrap();
+        let frame = frame::decode_frame(&bytes).unwrap();
+        assert_eq!(frame.message_type, ty::FIND);
+        assert_eq!(decode_message(&frame).unwrap(), ProtocolMessage::Find(vec![7; 155]));
+    }
 
     #[test]
     fn a_request_from_an_older_peer_has_no_drag() {

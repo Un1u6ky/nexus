@@ -40,6 +40,8 @@ pub const NEXUS_EVENT_DEVICE_STATUS_REQUEST: i32 = 15;
 pub const NEXUS_EVENT_DEVICE_STATUS: i32 = 16;
 /// Files dragged over with Shared pointer are stored. transfer_id is the drag, message the paths, one per line.
 pub const NEXUS_EVENT_DRAG_FILES: i32 = 17;
+/// A Find device packet came over the LAN. message is the 155-byte packet in hex, for `nexus_find_open`.
+pub const NEXUS_EVENT_FIND: i32 = 18;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -236,6 +238,7 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::DeviceStatusRequested { .. } => NEXUS_EVENT_DEVICE_STATUS_REQUEST,
         NexusEvent::DeviceStatus { .. } => NEXUS_EVENT_DEVICE_STATUS,
         NexusEvent::DragFilesReady { .. } => NEXUS_EVENT_DRAG_FILES,
+        NexusEvent::FindReceived { .. } => NEXUS_EVENT_FIND,
         _ => NEXUS_EVENT_OTHER,
     }
 }
@@ -281,6 +284,9 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         }
         NexusEvent::DeviceStatus { device_id, .. } => {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::FindReceived { device_id, packet } => {
+            (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), packet.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), 0, 0, 0, -1)
         }
         NexusEvent::DragFilesReady { device_id, drag_id, paths } => {
             (*device_id, *drag_id, String::new(), String::new(), String::new(), String::new(), paths.join("\n"), 0, 0, 0, -1)
@@ -855,6 +861,19 @@ pub unsafe extern "C" fn nexus_find_open(core: *mut NexusCore, packet: *const u8
             *out_play = i32::from(play);
             ok()
         }
+        Err(err) => fail(err),
+    }
+}
+
+/// Sends a sealed Find device packet over the LAN session to peer. Bluetooth stays the app's own path.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_find_send(core: *mut NexusCore, peer: *const NexusUuid, packet: *const u8, len: usize) -> NexusResult {
+    if core.is_null() || peer.is_null() || packet.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let bytes = std::slice::from_raw_parts(packet, len);
+    match (*core).node.send_find(uuid_from(&*peer), bytes) {
+        Ok(()) => ok(),
         Err(err) => fail(err),
     }
 }

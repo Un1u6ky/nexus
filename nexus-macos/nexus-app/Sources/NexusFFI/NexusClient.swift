@@ -76,6 +76,8 @@ public enum NexusEventModel: Sendable, Equatable {
     case clipboardImage(UUID, String)
     /// Files dragged over with Shared pointer are stored: the device, the drag, and the dragged items.
     case dragFiles(UUID, UUID, [String])
+    /// A Find device packet came over the LAN. Open it like one from Bluetooth.
+    case find(UUID, Data)
     case deviceStatusRequested(UUID)
     case deviceStatus(UUID, String, String, String, UInt64)
     case other
@@ -208,6 +210,17 @@ public final class NexusClient: @unchecked Sendable {
         return Data(output)
     }
 
+    static func bytes(hex: String) -> Data {
+        var data = Data(capacity: hex.count / 2)
+        var index = hex.startIndex
+        while index < hex.endIndex, let next = hex.index(index, offsetBy: 2, limitedBy: hex.endIndex) {
+            guard let byte = UInt8(hex[index..<next], radix: 16) else { return Data() }
+            data.append(byte)
+            index = next
+        }
+        return data
+    }
+
     public func sealFind(play: Bool) throws -> Data {
         guard let core else { throw NexusError.io("Nexus could not read this Mac.") }
         var bytes = [UInt8](repeating: 0, count: Int(NEXUS_FIND_PACKET))
@@ -216,6 +229,16 @@ public final class NexusClient: @unchecked Sendable {
         }
         try check(result)
         return Data(bytes)
+    }
+
+    /// Sends a sealed Find device packet over the LAN session. Bluetooth sends the same packet on its own.
+    public func sendFind(_ packet: Data, to peer: UUID) throws {
+        guard let core else { throw NexusError.io("Nexus could not read this Mac.") }
+        var id = NexusUuid(bytes: peer.uuid)
+        let result = packet.withUnsafeBytes { raw in
+            nexus_find_send(core, &id, raw.bindMemory(to: UInt8.self).baseAddress, packet.count)
+        }
+        try check(result)
     }
 
     public func openFind(_ packet: Data) throws -> Bool {
@@ -560,6 +583,8 @@ public final class NexusClient: @unchecked Sendable {
             return .clipboard(device, message)
         case NEXUS_EVENT_CLIPBOARD_IMAGE:
             return .clipboardImage(device, message)
+        case NEXUS_EVENT_FIND:
+            return .find(device, Self.bytes(hex: message))
         case NEXUS_EVENT_DRAG_FILES:
             return .dragFiles(device, transfer, message.split(separator: "\n").map(String.init))
         case NEXUS_EVENT_DEVICE_STATUS_REQUEST:

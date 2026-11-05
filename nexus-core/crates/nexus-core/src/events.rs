@@ -85,6 +85,11 @@ pub enum NexusEvent {
     DeviceStatusRequested {
         device_id: Uuid,
     },
+    /// A Find device packet came over the LAN session. The app opens it like one from Bluetooth.
+    FindReceived {
+        device_id: Uuid,
+        packet: Vec<u8>,
+    },
     DeviceStatus {
         device_id: Uuid,
         model: String,

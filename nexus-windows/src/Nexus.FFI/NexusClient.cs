@@ -57,6 +57,8 @@ public abstract record NexusEvent
     public sealed record Clipboard(Guid Id, string Text) : NexusEvent;
     public sealed record ClipboardImage(Guid Id, string Path) : NexusEvent;
     /// Files dragged over with Shared pointer are stored and can be dropped. Paths are the dragged items.
+    /// A Find device packet came over the LAN. Open it like one from Bluetooth.
+    public sealed record Find(Guid PeerId, byte[] Packet) : NexusEvent;
     public sealed record DragFiles(Guid PeerId, Guid DragId, string[] Paths) : NexusEvent;
     public sealed record DeviceStatusRequested(Guid Id) : NexusEvent;
     public sealed record DeviceStatus(Guid Id, string Model, string SystemName, string BatteryState, int BatteryPercent) : NexusEvent;
@@ -294,6 +296,13 @@ public sealed class NexusClient : IDisposable
         return packet;
     }
 
+    /// Sends a sealed Find device packet over the LAN session. Bluetooth sends the same packet on its own.
+    public void SendFind(byte[] packet, Guid peer)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        Check(NexusNative.FindSend(Handle, ref id, packet, (nuint)packet.Length));
+    }
+
     public bool OpenFind(byte[] packet)
     {
         Check(NexusNative.FindOpen(Handle, packet, (nuint)packet.Length, out var play));
@@ -464,6 +473,7 @@ public sealed class NexusClient : IDisposable
             13 => new NexusEvent.Clipboard(device, message),
             14 => new NexusEvent.ClipboardImage(device, message),
             15 => new NexusEvent.DeviceStatusRequested(device),
+            18 => new NexusEvent.Find(device, Convert.FromHexString(message.Length % 2 == 0 ? message : "")),
             17 => new NexusEvent.DragFiles(device, transfer, message.Split('\n', StringSplitOptions.RemoveEmptyEntries)),
             16 => new NexusEvent.DeviceStatus(device, NexusNative.Read(native.model), NexusNative.Read(native.system_name), NexusNative.Read(native.battery_state), native.battery_percent),
             _ => new NexusEvent.Other(),
@@ -788,6 +798,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_seal")]
     public static extern Result FindSeal(IntPtr core, int play, byte[] packet, nuint length);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_send")]
+    public static extern Result FindSend(IntPtr core, ref Uuid peer, byte[] packet, nuint length);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_open")]
     public static extern Result FindOpen(IntPtr core, byte[] packet, nuint length, out int play);

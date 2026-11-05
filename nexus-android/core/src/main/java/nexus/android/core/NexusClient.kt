@@ -126,6 +126,9 @@ class NexusClient {
 
     fun openFind(packet: ByteArray): Boolean = nativeOpenFind(handle, packet)
 
+    /** Sends a sealed Find device packet over the LAN session. Bluetooth sends the same packet on its own. */
+    fun sendFind(id: UUID, packet: ByteArray) = nativeSendFind(handle, uuidBytes(id), packet)
+
     @Suppress("unused")
     private fun onNativeEvent(
         kind: Int,
@@ -162,10 +165,16 @@ class NexusClient {
             14 -> NexusEvent.ClipboardImage(deviceId, message)
             15 -> NexusEvent.DeviceStatusRequested(deviceId)
             16 -> NexusEvent.DeviceStatus(deviceId, model, systemName, batteryState, batteryPercent)
+            18 -> NexusEvent.Find(deviceId, hexBytes(message))
             6 -> NexusEvent.Error(sanitize(message, "Something went wrong."))
             else -> NexusEvent.Other
         }
         publish(event)
+    }
+
+    private fun hexBytes(text: String): ByteArray {
+        if (text.length % 2 != 0) return ByteArray(0)
+        return ByteArray(text.length / 2) { index -> text.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
     }
 
     /** Chunks arrive faster than the screen can draw. Keep the newest count for each transfer and paint it on a steady tick. */
@@ -255,6 +264,7 @@ class NexusClient {
     private external fun nativeStopMedia(handle: Long, reason: String)
     private external fun nativeSealFind(handle: Long, play: Int): ByteArray
     private external fun nativeOpenFind(handle: Long, packet: ByteArray): Boolean
+    private external fun nativeSendFind(handle: Long, id: ByteArray, packet: ByteArray)
 
     companion object {
         init {

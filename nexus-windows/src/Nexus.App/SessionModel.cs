@@ -181,7 +181,7 @@ public sealed class SessionModel : IDisposable
             dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
             details = new DeviceDetailStore(data);
-            core.SetCapabilities("file-transfer,clipboard,device-context,battery");
+            core.SetCapabilities("file-transfer,clipboard,device-context,battery,find-device");
             core.Event += OnEvent;
             core.Media += notice => Media?.Invoke(notice);
             core.Start();
@@ -747,6 +747,9 @@ public sealed class SessionModel : IDisposable
             case NexusEvent.Clipboard clipboard when clipboard.Text.Length > 0:
                 dispatcher.TryEnqueue(() => ClipboardArrived?.Invoke(clipboard.Text));
                 break;
+            case NexusEvent.Find find when find.Packet.Length > 0:
+                ReceiveFind(find.Packet);
+                break;
             case NexusEvent.DragFiles drag when drag.Paths.Length > 0:
                 Note($"[TRANSFER] dragged {drag.Paths.Length} item(s) ready to drop");
                 DragFilesArrived?.Invoke(drag.PeerId, drag.Paths);
@@ -1170,15 +1173,32 @@ public sealed class SessionModel : IDisposable
             return;
         }
 
+        byte[] packet;
         try
         {
-            radio.Ring(id, client.SealFind(play));
+            packet = client.SealFind(play);
         }
         catch (NexusException exception)
         {
             StatusMessage = exception.UserMessage;
             Changed?.Invoke();
+            return;
         }
+
+        // The same signed packet goes over Bluetooth and over the LAN. The first one to arrive starts the sound,
+        // the other is dropped as a repeat. A locked iPhone still hears Bluetooth only.
+        radio.Ring(id, packet);
+        var core = client;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                core.SendFind(packet, id);
+            }
+            catch (NexusException)
+            {
+            }
+        });
     }
 
     void ReceiveFind(byte[] packet)

@@ -187,7 +187,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             core.onEvent = { apply(it) }
             core.onMedia = { applyMedia(it) }
             core.open(data.absolutePath, phoneName(context), save.absolutePath)
-            core.setCapabilities("file-transfer,clipboard,device-context,battery")
+            core.setCapabilities("file-transfer,clipboard,device-context,battery,find-device")
             core.start()
             client = core
             val identity = core.identity()
@@ -484,13 +484,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun playFind(id: UUID) {
         if (id == selfId) return
         val packet = runCatching { client?.sealFind(true) }.getOrNull() ?: return
-        radio?.ring(id, packet)
+        ringEverywhere(id, packet)
     }
 
     fun stopRemoteFind(id: UUID) {
         if (id == selfId) return
         val packet = runCatching { client?.sealFind(false) }.getOrNull() ?: return
+        ringEverywhere(id, packet)
+    }
+
+    /** The same signed packet goes over Bluetooth and over the LAN. The first one to arrive starts the sound, the other is dropped as a repeat. */
+    private fun ringEverywhere(id: UUID, packet: ByteArray) {
         radio?.ring(id, packet)
+        val core = client ?: return
+        io.execute { runCatching { core.sendFind(id, packet) } }
     }
 
     fun stopLocalFind() {
@@ -558,6 +565,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 rememberText(event.text)
             }
             is NexusEvent.ClipboardImage -> rememberIncomingImage(event.path)
+            is NexusEvent.Find -> receiveFind(event.packet)
             is NexusEvent.DeviceStatusRequested -> replyStatus(event.device)
             is NexusEvent.DeviceStatus -> {
                 val percent = if (event.percent < 0) -1 else event.percent

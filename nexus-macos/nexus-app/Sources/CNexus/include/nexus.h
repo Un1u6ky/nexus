@@ -47,7 +47,9 @@ typedef enum NexusEventKind {
     NEXUS_EVENT_DEVICE_STATUS_REQUEST = 15,
     NEXUS_EVENT_DEVICE_STATUS = 16,
     /* Files dragged over with Shared pointer are stored. transfer_id is the drag, message the paths, one per line. */
-    NEXUS_EVENT_DRAG_FILES = 17
+    NEXUS_EVENT_DRAG_FILES = 17,
+    /* A Find device packet came over the LAN. message is the 155-byte packet in hex, for nexus_find_open. */
+    NEXUS_EVENT_FIND = 18
 } NexusEventKind;
 
 /* String pointers are valid only for the duration of the callback. */
@@ -214,6 +216,8 @@ int nexus_pointer_encode(
 #define NEXUS_FIND_PACKET 155
 NexusResult nexus_find_seal(NexusCore *core, int play, uint8_t *out_packet, size_t out_len);
 NexusResult nexus_find_open(NexusCore *core, const uint8_t *packet, size_t len, int *out_play);
+/* Sends a sealed Find device packet over the LAN session to peer, connecting first if needed. */
+NexusResult nexus_find_send(NexusCore *core, const NexusUuid *peer, const uint8_t *packet, size_t len);
 NexusResult nexus_device_public_key(NexusCore *core, uint8_t *out_key);
 NexusResult nexus_agree(NexusCore *core, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
 int nexus_pointer_decode(

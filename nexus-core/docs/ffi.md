@@ -67,6 +67,10 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 Проверка формулы — `cargo test -p nexus-ffi pointer::`.
 
+## Звук поиска по сети
+
+`nexus_find_send(core, peer, packet, len)` отправляет пакет из `nexus_find_seal` по сессии NXS1 и при необходимости сначала подключается по LAN. Устройство без возможности `find-device` даёт `NEXUS_UNSUPPORTED`. На принимающей стороне событие `NEXUS_EVENT_FIND` (`18`): `device_id` — отправитель, `message` — пакет в hex. Приложение превращает его в байты и проверяет `nexus_find_open`, как пакет из Bluetooth. `nexus_find_open` отклоняет повтор того же пакета в течение минуты.
+
 ## Перетаскивание общим курсором
 
 `nexus_send_drag(core, peer, drag_id, paths, count)` отправляет `count` путей одной передачей с полем `dragId`. Ответ приходит, когда передача закончилась. На принимающей стороне событие `NEXUS_EVENT_DRAG_FILES` (`17`): `device_id` — отправитель, `transfer_id` — `drag_id`, `message` — пути перетащенных элементов в папке `pointer-drop`, по одному на строку. Системное перетаскивание с этими путями начинают Swift и C#.

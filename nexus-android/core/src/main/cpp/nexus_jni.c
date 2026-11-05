@@ -616,6 +616,20 @@ JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeSealFind(
     return jbytes(env, packet, NEXUS_FIND_PACKET);
 }
 
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeSendFind(JNIEnv *env, jobject thiz, jlong handle, jbyteArray id, jbyteArray packet) {
+    (void)thiz;
+    NexusUuid device;
+    if (!read_uuid(env, id, &device)) {
+        return;
+    }
+    jsize len = packet ? (*env)->GetArrayLength(env, packet) : 0;
+    jbyte *raw = len ? (*env)->GetByteArrayElements(env, packet, NULL) : NULL;
+    failed(env, nexus_find_send(core_of(handle), &device, (const uint8_t *)raw, (size_t)len));
+    if (raw) {
+        (*env)->ReleaseByteArrayElements(env, packet, raw, JNI_ABORT);
+    }
+}
+
 JNIEXPORT jboolean JNICALL Java_nexus_android_core_NexusClient_nativeOpenFind(JNIEnv *env, jobject thiz, jlong handle, jbyteArray packet) {
     (void)thiz;
     jsize len = packet ? (*env)->GetArrayLength(env, packet) : 0;

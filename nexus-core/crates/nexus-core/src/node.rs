@@ -136,6 +136,7 @@ struct Inner {
     accept: Mutex<Option<tokio::task::JoinHandle<()>>>,
     nearby: Mutex<HashMap<Uuid, NearbyRecord>>,
     status_connect: Mutex<HashSet<Uuid>>,
+    seen_finds: Mutex<Vec<([u8; 32], std::time::Instant)>>,
 }
 
 impl Inner {
@@ -236,6 +237,7 @@ impl NexusNode {
                 accept: Mutex::new(None),
                 nearby: Mutex::new(HashMap::new()),
                 status_connect: Mutex::new(HashSet::new()),
+                seen_finds: Mutex::new(Vec::new()),
                 config,
             }),
         })
@@ -705,7 +707,44 @@ impl NexusNode {
         if decision != TrustDecision::Trusted {
             return Err(NexusError::Protocol("find command is not from a trusted device".into()));
         }
+        // The same command comes over the LAN and over Bluetooth. Only the first one counts, so the
+        // sound does not start over. A packet lives about 30 s, so a minute of memory is enough.
+        let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(bytes).into();
+        let mut seen = self.inner.seen_finds.lock().expect("finds");
+        seen.retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
+        if seen.iter().any(|(known, _)| *known == digest) {
+            return Err(NexusError::Protocol("find command already handled".into()));
+        }
+        seen.push((digest, std::time::Instant::now()));
         Ok(packet.play)
+    }
+
+    /// Sends a sealed Find device packet over the LAN session, connecting first if there is none.
+    pub fn send_find(&self, peer: Uuid, packet: &[u8]) -> Result<(), NexusError> {
+        match self.send_find_on_link(peer, packet) {
+            Err(NexusError::InvalidArgument(_)) => {
+                let connected = self.connect_device(peer)?;
+                self.send_find_on_link(connected, packet)
+            }
+            other => other,
+        }
+    }
+
+    fn send_find_on_link(&self, peer: Uuid, packet: &[u8]) -> Result<(), NexusError> {
+        let tx = self
+            .inner
+            .links
+            .lock()
+            .expect("links")
+            .get(&peer)
+            .cloned()
+            .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
+        let (ack_tx, ack_rx) = oneshot::channel();
+        tx.send(Command::SendFind { packet: packet.to_vec(), ack: ack_tx })
+            .map_err(|_| NexusError::Io("session closed".into()))?;
+        self.runtime
+            .block_on(ack_rx)
+            .map_err(|_| NexusError::Io("session closed".into()))?
     }
 
     pub fn agree(&self, peer: &[u8]) -> Result<[u8; 32], NexusError> {
@@ -1190,6 +1229,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&sender.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&receiver.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&stranger.inner.config.data_dir);
+    }
+
+    #[test]
+    fn the_same_find_command_counts_once() {
+        let sender = temp_node("find-twice-s", false);
+        let receiver = temp_node("find-twice-r", false);
+        let id = sender.identity();
+        receiver.inner.trust.lock().expect("trust").trust(id.device_id, id.public_key_fingerprint.clone(), id.device_name.clone(), "macos");
+        let play = sender.seal_find(true).unwrap();
+        assert!(receiver.open_find(&play).unwrap());
+        assert!(receiver.open_find(&play).is_err());
+        // Stop is a different packet and still counts.
+        assert!(!receiver.open_find(&sender.seal_find(false).unwrap()).unwrap());
+        let _ = std::fs::remove_dir_all(&sender.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&receiver.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_find_command_goes_over_the_lan_session() {
+        let server = temp_node("find-lan-s", true);
+        server.set_capabilities(vec![Capability::FileTransfer, Capability::FindDevice]);
+        let port = server.start().unwrap();
+        let client = temp_node("find-lan-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let packet = client.seal_find(true).unwrap();
+        client.send_find(id, &packet).unwrap();
+        let mut got = None;
+        for _ in 0..50 {
+            got = server.inner.history.lock().expect("history").iter().find_map(|event| match event {
+                NexusEvent::FindReceived { packet, .. } => Some(packet.clone()),
+                _ => None,
+            });
+            if got.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(got.expect("find arrived"), packet);
+        assert!(server.open_find(&packet).unwrap());
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_peer_without_find_device_gets_no_find_frame() {
+        let server = temp_node("find-old-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("find-old-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let packet = client.seal_find(true).unwrap();
+        assert!(matches!(client.send_find(id, &packet), Err(NexusError::Unsupported)));
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
 
     #[test]
