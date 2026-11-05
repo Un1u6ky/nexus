@@ -4,312 +4,153 @@
 
 ```text
 nexus/
-├── nexus-core      # Rust
-├── nexus-cli       # Rust
+├── nexus-core      # Rust: протокол, доверие, сеть, файлы / protocol, trust, network, files
+├── nexus-cli       # Rust: команда без окна / command line, no window
 ├── nexus-macos     # SwiftUI
-├── nexus-windows   # C#/WinUI
+├── nexus-windows   # C# / WinUI 3
 ├── nexus-ios       # SwiftUI
 ├── nexus-android   # Kotlin
-└── nexus-linux     # C++/Qt, file transfer
+└── nexus-linux     # C++ / Qt 6
 ```
 
 ## Русский
 
-Один проект для передачи файлов между своими устройствами, экрана между компьютерами и микрофона с камерой с iPhone и телефона на Android на Mac и Windows. Общие вещи — личность устройства, поиск, доверие, сессия и передача файла — живут в Rust-ядре. У каждой системы свой экран.
+### Что это
 
-`nexus-macos`, `nexus-windows`, `nexus-ios`, `nexus-android` и `nexus-linux` ходят в одно ядро через C ABI и говорят на `NXS1` (mDNS `_nexus._tcp`). Bluetooth только показывает, что устройство рядом. Файл идёт по Wi-Fi, Ethernet или mesh-сети вроде Tailscale. На Linux работает передача файлов. Остальные экраны есть, но ещё не подключены.
+Nexus связывает свои устройства: Mac, ПК на Windows, iPhone, телефон на Android и Linux. Он передаёт файлы, синхронизирует буфер обмена, показывает экран одного компьютера на другом, ведёт один курсор на два компьютера и превращает телефон в камеру и микрофон для компьютера. Аккаунт, облако и сервер не нужны: устройства находят друг друга в локальной сети, запоминают друг друга по ключу и говорят напрямую.
 
+### Что умеет
 
-| Каталог         | Что внутри                                                                                                 |
-| --------------- | ---------------------------------------------------------------------------------------------------------- |
-| `nexus-core`    | Протокол `NXS1`, identity, mDNS, TCP+TLS, файлы, буфер, камера и микрофон, C-заголовок `include/nexus.h`   |
-| `nexus-cli`     | Команда `nexus` без окна                                                                                   |
-| `nexus-macos`   | Существующее окно SwiftUI                                                                                  |
-| `nexus-windows` | Существующее окно WinUI 3                                                                                  |
-| `nexus-ios`     | Существующее окно SwiftUI. Как поставить на iPhone: [nexus-ios/README.md](nexus-ios/README.md)             |
-| `nexus-linux`   | Окно на C++ и Qt. Ядро подключено: передача файлов. Сборка: [nexus-linux/README.md](nexus-linux/README.md) |
-| `nexus-android` | Существующее окно на Kotlin. Как поставить на Android: [nexus-android/README.md](nexus-android/README.md)  |
+| Возможность | macOS | Windows | iPhone | Android | Linux |
+| --- | --- | --- | --- | --- | --- |
+| Передача файлов и папок | да | да | да | да | да |
+| Буфер обмена: текст и фото | да | да | да | да | — |
+| Удалённый стол: экран и управление | да | да | — | — | — |
+| Общий курсор и клавиатура | да | да | — | — | — |
+| Перенос файлов курсором между компьютерами | да | да | — | — | — |
+| Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | — |
+| Микрофон телефона на компьютере | да | да | отдаёт | отдаёт | — |
+| Найти устройство (звук) | да | да | да | да | — |
+| Сведения об устройстве: модель, система, батарея | да | да | да | да | — |
+| Подтверждение сопряжения биометрией | да | да | да | да | — |
 
+«Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. На Linux окно уже есть, но кроме передачи файлов экраны пока пустые. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
-Подробности ядра: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
+### Как это работает
+
+- **Ядро на Rust** (`nexus-core`) держит личность устройства, ключи, доверие, сопряжение, сессию `NXS1` поверх TCP + TLS 1.3, поиск в сети через mDNS `_nexus._tcp` и сами байты файлов. Все пять приложений вызывают его через C ABI из `nexus-core/include/nexus.h`.
+- **Доверие по ключу.** Новое устройство подтверждается один раз, со сверкой отпечатка ключа. Смена имени — то же устройство, смена ключа — новое.
+- **Сеть.** Файлы, буфер, камера и микрофон идут по Wi-Fi или Ethernet в одной сети или по mesh-сети вроде Tailscale. Экран и курсор идут отдельным зашифрованным UDP-каналом.
+- **Bluetooth** показывает, что устройство рядом, и несёт команду «найти устройство». Байты файлов по нему не идут.
+- **Экран у каждой системы свой.** Захват экрана, видео и ввод остаются в Swift, C# и Kotlin, а не в Rust.
+
+Подробно: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
+
+### Где что собирается
+
+| Приложение | Собирается на | Чем | Как |
+| --- | --- | --- | --- |
+| macOS | Mac | Swift из Command Line Tools, Xcode не обязателен | [nexus-macos/README.md](nexus-macos/README.md) |
+| Windows | Windows | .NET SDK 8 | [nexus-windows/README.md](nexus-windows/README.md) |
+| iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
+| Android | Mac, Windows или Linux | Gradle из терминала, Android Studio не обязательна | [nexus-android/README.md](nexus-android/README.md) |
+| Linux | Linux | CMake и Qt 6 | [nexus-linux/README.md](nexus-linux/README.md) |
+
+С одного Mac собираются три приложения: macOS, iPhone и Android. На Windows собираются приложение Windows и тот же Android APK. APK и на Mac, и на Windows собирается одной командой Gradle без Android Studio: хватает JDK 17, Android SDK с NDK, Rust и Gradle. Приложение Windows собирается только на Windows.
 
 ### Ядро и CLI
 
-Нужен Rust (rustup). Команды из корня `nexus`.
+Нужен Rust ([rustup](https://rustup.rs)). Команды из корня репозитория:
 
 ```bash
 cargo test --workspace
 cargo build -p nexus-ffi --release
 cargo build -p nexus-cli --release
-./target/release/nexus --help
 ```
 
-Слушать файлы и напечатать порт:
+`cargo test` не собирает статическую библиотеку. Её собирает `cargo build -p nexus-ffi --release`: Mac и Linux линкуют `target/release/libnexus_ffi.a`. iPhone и Android собирают ядро сами под свою платформу.
+
+Команда `nexus` без окна. Слушать и принимать всё подряд:
 
 ```bash
-./target/release/nexus \
-  --data-dir /tmp/nexus-peer \
-  --save-dir ~/Downloads \
-  --name "Nexus" \
+./target/release/nexus --data-dir /tmp/nexus-peer --save-dir ~/Downloads --name "Nexus" \
   receive --auto-accept --auto-files
 ```
 
 Отправить файл на `host:port`:
 
 ```bash
-./target/release/nexus \
-  --data-dir /tmp/nexus-sender \
-  --name "Nexus Send" \
+./target/release/nexus --data-dir /tmp/nexus-sender --name "Nexus Send" \
   send 127.0.0.1:PORT ~/some-file
-```
-
-Статическая библиотека для macOS появляется здесь: `target/release/libnexus_ffi.a`. Без этой сборки `nexus-macos` не линкуется.
-
-### macOS
-
-Нужны macOS 14+ и Swift из Command Line Tools. Полный Xcode не обязателен. Сначала соберите `libnexus_ffi.a`, как выше.
-
-```bash
-cd nexus-macos
-swift run Nexus
-```
-
-Мост к ядру:
-
-```bash
-swift run nexus-bridge-tests
-```
-
-Окно в `.app`:
-
-```bash
-swift build -c release
-./Scripts/package-app.sh
-open ./App/Nexus.app
-```
-
-При первом запуске разрешите локальную сеть. Файлы по умолчанию сохраняются в «Загрузки». Подробности: [nexus-macos/README.md](nexus-macos/README.md).
-
-Камера телефона в OBS, 1920×1080 и 60 кадров в секунду. Это источник OBS, не системная камера: другие программы её не видят.
-
-Поставьте [OBS](https://obsproject.com) в `/Applications`. Сборка Mac ставит плагин сама, если OBS уже есть:
-
-```bash
-cd nexus-macos
-./Scripts/package-app.sh
-```
-
-Если OBS поставили позже, плагин ставится отдельно:
-
-```bash
-cd nexus-macos
-./Scripts/install-obs-plugin.sh
-```
-
-Дальше:
-
-1. Полностью закройте OBS и откройте снова. Пункт **Nexus Camera** появляется только после этого.
-2. Запустите `App/Nexus.app`. В меню выберите **Remote camera**, доверенный iPhone или Android и **Start**.
-3. В OBS откройте **Настройки → Видео**. Базовое разрешение `1920×1080`, частота кадров `60`.
-4. В сцене нажмите **Источники → + → Nexus Camera**.
-
-Плагин лежит в `~/Library/Application Support/obs-studio/plugins/nexus-camera.plugin`. Пока телефон не передаёт картинку, источник чёрный.
-
-### Windows
-
-Нужны Windows 11 x64, .NET SDK 8 и `nexus_ffi.dll` рядом с программой. На самой Windows:
-
-```powershell
-cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
-```
-
-Сборка кладёт DLL в вывод, если она уже лежит в `target\x86_64-pc-windows-msvc\release\` или в `nexus-windows\native\`. Rust на компьютере, где только запускают окно, не нужен.
-
-```powershell
-cd nexus-windows
-dotnet test Nexus.sln
-dotnet build src\Nexus.App\Nexus.App.csproj
-dotnet run --project src\Nexus.App\Nexus.App.csproj
-```
-
-Подробности, брандмауэр и CLI: [nexus-windows/README.md](nexus-windows/README.md).
-
-### iOS
-
-Приложение лежит в `nexus-ios` и открывается в Xcode. На телефон его ставит Run, отдельный IPA для своего iPhone не нужен. Ядро подключено: передача файлов, буфер обмена, камера и микрофон на Mac. Шаги: [nexus-ios/README.md](nexus-ios/README.md).
-
-### Linux
-
-Окно на C++ и Qt 6. Ядро подключено: передача файлов. Нужны Rust, CMake и Qt 6 Widgets. Сборка: [nexus-linux/README.md](nexus-linux/README.md).
-
-```bash
-cargo build -p nexus-ffi --release
-cd nexus-linux
-cmake -S . -B build
-cmake --build build
-./app/Nexus
-```
-
-### Android
-
-Приложение лежит в `nexus-android` и открывается в Android Studio. Ядро подключено: передача файлов, буфер обмена, камера, микрофон, поиск устройства, карточка Device и подтверждение сопряжения. Готовый APK — `nexus-android/app/Nexus.apk`.
-
-Собрать его на Windows можно без кнопки Run. Нужны JDK 17 или новее, Android SDK Platform 37, NDK, Rust и Gradle 9.3.1. В `nexus-android/local.properties` одна строка `sdk.dir` с путём к SDK. Подробности: [nexus-android/README.md](nexus-android/README.md).
-
-```powershell
-cd nexus-android
-$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-gradle :nexus-app:assembleDebug
 ```
 
 ## English
 
-One project for sending files between your own devices, a screen between computers, and an iPhone or Android phone microphone and camera to a Mac or Windows. Identity, discovery, trust, the session, and the file transfer live in the Rust core. Each system keeps its own screen.
+### What it is
 
-`nexus-macos`, `nexus-windows`, `nexus-ios`, `nexus-android`, and `nexus-linux` call the same core through the C ABI and speak `NXS1` (mDNS `_nexus._tcp`). Bluetooth only reports that a device is nearby. A file travels over Wi-Fi, Ethernet, or a mesh network such as Tailscale. On Linux, file transfer works. The other screens are present and are not connected yet.
+Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phone, and Linux. It sends files, syncs the clipboard, shows one computer's screen on another, drives two computers with one pointer, and turns a phone into a camera and microphone for a computer. No account, cloud, or server is needed: devices find each other on the local network, remember each other by key, and talk directly.
 
+### What it does
 
-| Directory       | What it holds                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `nexus-core`    | The `NXS1` protocol, identity, mDNS, TCP+TLS, files, clipboard, camera and microphone, and `include/nexus.h`     |
-| `nexus-cli`     | The `nexus` command, with no window                                                                              |
-| `nexus-macos`   | The existing SwiftUI window                                                                                      |
-| `nexus-windows` | The existing WinUI 3 window                                                                                      |
-| `nexus-ios`     | The existing SwiftUI window. Install notes: [nexus-ios/README.md](nexus-ios/README.md)                           |
-| `nexus-linux`   | A C++ and Qt window. The core is linked for file transfer. Build: [nexus-linux/README.md](nexus-linux/README.md) |
-| `nexus-android` | The existing Kotlin window. Install notes: [nexus-android/README.md](nexus-android/README.md)                    |
+| Feature | macOS | Windows | iPhone | Android | Linux |
+| --- | --- | --- | --- | --- | --- |
+| Files and folders | yes | yes | yes | yes | yes |
+| Clipboard: text and photos | yes | yes | yes | yes | — |
+| Remote desktop: screen and control | yes | yes | — | — | — |
+| Shared pointer and keyboard | yes | yes | — | — | — |
+| Dragging files across computers with the pointer | yes | yes | — | — | — |
+| Phone camera on a computer | in OBS | yes | sends | sends | — |
+| Phone microphone on a computer | yes | yes | sends | sends | — |
+| Find device (a sound) | yes | yes | yes | yes | — |
+| Device details: model, system, battery | yes | yes | yes | yes | — |
+| Biometric pairing confirmation | yes | yes | yes | yes | — |
 
+"Sends" means the phone captures the camera or microphone and sends it to a computer. Linux already has the window, but its screens other than file transfer are still empty. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
-Core notes: [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
+### How it works
+
+- **The Rust core** (`nexus-core`) holds the device identity, keys, trust, pairing, the `NXS1` session over TCP + TLS 1.3, network discovery over mDNS `_nexus._tcp`, and the file bytes. All five apps call it through the C ABI in `nexus-core/include/nexus.h`.
+- **Trust by key.** A new device is confirmed once, against its key fingerprint. A new name is the same device; a new key is a new device.
+- **Network.** Files, clipboard, camera, and microphone go over Wi-Fi or Ethernet on one network, or over a mesh network such as Tailscale. The screen and the pointer use a separate encrypted UDP channel.
+- **Bluetooth** shows that a device is nearby and carries the Find device command. File bytes never go over it.
+- **Each system keeps its own screen.** Screen capture, video, and input stay in Swift, C#, and Kotlin, not in Rust.
+
+Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md).
+
+### Where each app builds
+
+| App | Builds on | With | How |
+| --- | --- | --- | --- |
+| macOS | Mac | Swift from the Command Line Tools; Xcode is optional | [nexus-macos/README.md](nexus-macos/README.md) |
+| Windows | Windows | .NET SDK 8 | [nexus-windows/README.md](nexus-windows/README.md) |
+| iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
+| Android | Mac, Windows, or Linux | Gradle from a terminal; Android Studio is optional | [nexus-android/README.md](nexus-android/README.md) |
+| Linux | Linux | CMake and Qt 6 | [nexus-linux/README.md](nexus-linux/README.md) |
+
+One Mac builds three apps: macOS, iPhone, and Android. Windows builds the Windows app and the same Android APK. On both a Mac and Windows the APK is one Gradle command without Android Studio: JDK 17, the Android SDK with the NDK, Rust, and Gradle are enough. The Windows app builds only on Windows.
 
 ### Core and CLI
 
-Rust (rustup) is required. Run these from the `nexus` root.
+Rust ([rustup](https://rustup.rs)) is required. Run these from the repository root:
 
 ```bash
 cargo test --workspace
 cargo build -p nexus-ffi --release
 cargo build -p nexus-cli --release
-./target/release/nexus --help
 ```
 
-Listen for files and print the port:
+`cargo test` does not build the static library. `cargo build -p nexus-ffi --release` does: the Mac and Linux apps link `target/release/libnexus_ffi.a`. The iPhone and Android builds compile the core for their own platform.
+
+The `nexus` command has no window. Listen and accept everything:
 
 ```bash
-./target/release/nexus \
-  --data-dir /tmp/nexus-peer \
-  --save-dir ~/Downloads \
-  --name "Nexus" \
+./target/release/nexus --data-dir /tmp/nexus-peer --save-dir ~/Downloads --name "Nexus" \
   receive --auto-accept --auto-files
 ```
 
 Send a file to `host:port`:
 
 ```bash
-./target/release/nexus \
-  --data-dir /tmp/nexus-sender \
-  --name "Nexus Send" \
+./target/release/nexus --data-dir /tmp/nexus-sender --name "Nexus Send" \
   send 127.0.0.1:PORT ~/some-file
 ```
-
-The macOS static library is `target/release/libnexus_ffi.a`. `nexus-macos` does not link without that build.
-
-### macOS
-
-macOS 14+ and Swift from the Command Line Tools. Full Xcode is optional. Build `libnexus_ffi.a` first, as above.
-
-```bash
-cd nexus-macos
-swift run Nexus
-```
-
-The core bridge:
-
-```bash
-swift run nexus-bridge-tests
-```
-
-A `.app` bundle:
-
-```bash
-swift build -c release
-./Scripts/package-app.sh
-open ./App/Nexus.app
-```
-
-Allow Local Network on first launch. Files go to Downloads unless you pick another folder. Details: [nexus-macos/README.md](nexus-macos/README.md).
-
-Phone camera in OBS, 1920×1080 at 60 fps. This is an OBS source, not a system camera, so other apps do not see it.
-
-Install [OBS](https://obsproject.com) into `/Applications`. The Mac build installs the plugin when OBS is already there:
-
-```bash
-cd nexus-macos
-./Scripts/package-app.sh
-```
-
-If OBS is installed later, install the plugin on its own:
-
-```bash
-cd nexus-macos
-./Scripts/install-obs-plugin.sh
-```
-
-Then:
-
-1. Quit OBS completely and open it again. **Nexus Camera** is listed only after that restart.
-2. Open `App/Nexus.app`. Choose **Remote camera**, a trusted iPhone or Android phone, and **Start**.
-3. In OBS open **Settings → Video**. Set the base resolution to `1920×1080` and the frame rate to `60`.
-4. In the scene choose **Sources → + → Nexus Camera**.
-
-The plugin is `~/Library/Application Support/obs-studio/plugins/nexus-camera.plugin`. The source stays black until the phone is sending video.
-
-### Windows
-
-Windows 11 x64, the .NET SDK 8, and `nexus_ffi.dll` next to the program. On Windows:
-
-```powershell
-cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
-```
-
-The build copies the DLL when it is already in `target\x86_64-pc-windows-msvc\release\` or `nexus-windows\native\`. A machine that only runs the window does not need Rust.
-
-```powershell
-cd nexus-windows
-dotnet test Nexus.sln
-dotnet build src\Nexus.App\Nexus.App.csproj
-dotnet run --project src\Nexus.App\Nexus.App.csproj
-```
-
-Firewall notes and the CLI: [nexus-windows/README.md](nexus-windows/README.md).
-
-### iOS
-
-The app is in `nexus-ios` and opens in Xcode. Run installs it on a phone; a separate IPA is not required for your own iPhone. The core is linked for file transfer, clipboard sync, and the phone camera and microphone on a Mac. Steps: [nexus-ios/README.md](nexus-ios/README.md).
-
-### Linux
-
-A C++ and Qt 6 window. The core is linked for file transfer. Rust, CMake, and Qt 6 Widgets are required. Build notes: [nexus-linux/README.md](nexus-linux/README.md).
-
-```bash
-cargo build -p nexus-ffi --release
-cd nexus-linux
-cmake -S . -B build
-cmake --build build
-./app/Nexus
-```
-
-### Android
-
-The app is in `nexus-android` and opens in Android Studio. The core is linked for file transfer, clipboard sync, the camera, the microphone, Find device, the Device card, and pairing confirmation. The built APK is `nexus-android/app/Nexus.apk`.
-
-On Windows you can build it without pressing Run. JDK 17 or newer, Android SDK Platform 37, the NDK, Rust, and Gradle 9.3.1 are required. `nexus-android/local.properties` is one `sdk.dir` line with the SDK path. Details: [nexus-android/README.md](nexus-android/README.md).
-
-```powershell
-cd nexus-android
-$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-gradle :nexus-app:assembleDebug
-```
-

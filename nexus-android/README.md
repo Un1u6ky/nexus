@@ -1,36 +1,68 @@
-# nexus-android
+# Nexus для Android · Nexus for Android
 
-Приложение для Android. Ядро `nexus-core` подключено. В меню File transfer, Clipboard sync, Remote camera, Remote audio, Find device и Device. Новое сопряжение подтверждается отпечатком, лицом или паролем экрана блокировки. Отмена оставляет запрос. Входящий файл это подтверждение не требует. В системном «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить. Удалённого стола и общего курсора на телефоне нет. Буфер уходит кнопкой Paste: Android не даёт читать буфер в фоне. Камера и микрофон работают, только пока Nexus на экране, и уход из приложения их останавливает. Пока идёт захват, экран не гаснет. Кадры и звук уходят на доверенный компьютер по второму TLS-соединению. На Mac звук не играет в колонки: там шкала уровня и системный вход Nexus Microphone. Пункт Remote camera в меню Mac скрыт, потому что системная камера для других программ требует платный Apple Developer Program.
+[Русский](#русский) · [English](#english)
 
-This is the Android phone app. `nexus-core` is linked. The menu has File transfer, Clipboard sync, Remote camera, Remote audio, Find device, and Device. A new pairing is confirmed with a fingerprint, face, or the lock-screen passcode. Cancelling leaves the request on screen. An incoming file does not ask for that confirmation. The system share sheet can hand a file to Nexus, which asks which computer should receive it. Remote desktop and the shared pointer are not on the phone. Clipboard leaves with the Paste button, because Android does not let an app read the clipboard in the background. The camera and microphone run only while Nexus is on screen, and leaving the app stops them. While either capture is running, the screen stays awake. Frames and audio go to a trusted computer on a second TLS connection. The Mac does not play that audio through its speakers: it shows a level meter and writes the Nexus Microphone input. The Mac menu hides Remote camera, because a system camera for other apps needs a paid Apple Developer Program membership.
+## Русский
 
-Сборка кладёт APK в `nexus-android/app`. Исходники окна — в `nexus-app`, вызовы ядра — в `core`, экраны — в `features`.
+### Что это
 
-The build writes the APK to `nexus-android/app`. The window sources live in `nexus-app`, the core calls live in `core`, and the screens live in `features`.
+Приложение Nexus для телефона на Android, на Kotlin. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`. Сборка сама собирает ядро под телефон (`libnexus_ffi.so`). Общее описание проекта: [README.md](../README.md).
 
-Нужны Android Studio, Rust и NDK. Телефон — Android 8 или новее. Без Rust и NDK библиотека ядра не соберётся.
+Исходники окна — в `nexus-app`, вызовы ядра через JNI — в `core`, экраны — в `features`.
 
-## Поставить на свой телефон
+### Что умеет
 
-1. Установи [Android Studio](https://developer.android.com/studio). В SDK Manager поставь Android SDK, Android SDK Platform 37 и NDK (Side by side).
-2. Установи [Rust](https://rustup.rs). В терминале выполни `rustup target add aarch64-linux-android x86_64-linux-android`. Каталог `%USERPROFILE%\.cargo\bin` должен быть в PATH, иначе Gradle не найдёт `cargo`.
-3. File → Open и выбери папку `nexus-android` (не весь репозиторий `nexus`). Дождись Gradle Sync. Если Studio спросит, создать ли Gradle Wrapper, согласись.
-4. На телефоне открой Настройки → О телефоне и нажми номер сборки семь раз. Включи параметры разработчика и отладку по USB.
-5. Подключи телефон кабелем и разреши отладку на его экране.
-6. Вверху окна проекта выбери этот телефон и нажми Run. Приложение установится на телефон. Готовый файл — `nexus-android/app/Nexus.apk`.
-7. При первом запуске разреши камеру, микрофон, устройства поблизости и Bluetooth.
+- **Устройства.** Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается отпечатком, лицом или паролем экрана блокировки.
+- **Файлы** в обе стороны. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
+- **Буфер обмена** с компьютерами и iPhone: текст и фото. С телефона буфер уходит кнопкой Paste: Android не даёт читать буфер в фоне.
+- **Камера и микрофон для компьютера.** Телефон снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
+- **Найти устройство.** Телефон пищит по команде с другого устройства, пока Nexus на экране, и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
+- **Device.** Модель, система и батарея этого телефона и доверенных устройств рядом.
 
-## Собрать APK на компьютере
+### Что нужно
 
-Кнопка Run для этого не нужна. Нужны JDK 17 или новее, Android SDK Platform 37, NDK (Side by side), Rust с целями `aarch64-linux-android` и `x86_64-linux-android`, и [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). Скрипта `gradlew` в каталоге нет: эта версия Gradle записана в `gradle/wrapper/gradle-wrapper.properties`. Каталог `bin` Gradle и `%USERPROFILE%\.cargo\bin` должны быть в PATH.
+- Телефон с Android 8 или новее.
+- JDK 17 или новее.
+- Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1` и Platform-Tools. Их ставит Android Studio или одни command-line tools: Studio не обязательна.
+- Rust ([rustup](https://rustup.rs)) с целями `aarch64-linux-android` и `x86_64-linux-android`.
+- [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). Скрипта `gradlew` в каталоге нет, нужная версия записана в `gradle/wrapper/gradle-wrapper.properties`.
 
-В `nexus-android/local.properties` одна строка. Этот файл не коммитится. Слэши прямые:
+### Сборка
+
+Сборка идёт из терминала одной командой Gradle на Mac, Windows и Linux. Первая сборка сама вызывает Rust и кладёт `libnexus_ffi.so` в `core/src/main/jniLibs`. Готовый файл — `nexus-android/app/Nexus.apk`.
+
+В `nexus-android/local.properties` одна строка с путём к SDK. Файл не коммитится, слэши прямые:
 
 ```text
-sdk.dir=C:/Users/NAME/AppData/Local/Android/Sdk
+sdk.dir=/Users/NAME/Library/Android/sdk
 ```
 
-PowerShell из `nexus-android`. `JAVA_HOME` может указывать на JDK внутри Android Studio:
+На Windows путь вида `C:/Users/NAME/AppData/Local/Android/Sdk`.
+
+**Mac без Android Studio.** Один раз подготовить:
+
+```bash
+brew install openjdk@17
+rustup target add aarch64-linux-android x86_64-linux-android
+```
+
+Android command-line tools: архив «Command line tools only» со страницы [developer.android.com/studio](https://developer.android.com/studio#command-line-tools-only). Распакуйте его так, чтобы получился путь `~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager`, и поставьте остальное:
+
+```bash
+SDKM=~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager
+JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM --licenses
+JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM "platform-tools" "platforms;android-37" \
+  "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+```
+
+Gradle: распакуйте `gradle-9.3.1-bin.zip` в `~/.gradle/`. Сборка, из `nexus-android`:
+
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
+~/.gradle/gradle-9.3.1/bin/gradle :nexus-app:assembleDebug
+```
+
+**Windows.** PowerShell, из `nexus-android`. `JAVA_HOME` может указывать на JDK внутри Android Studio. Каталог `bin` Gradle и `%USERPROFILE%\.cargo\bin` должны быть в PATH:
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
@@ -38,41 +70,98 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 gradle :nexus-app:assembleDebug
 ```
 
-Первая сборка сама вызывает Rust и кладёт `libnexus_ffi.so` в `core/src/main/jniLibs`. Готовый файл — `nexus-android/app/Nexus.apk`. Поставить его на подключённый телефон (`adb` лежит в `%LOCALAPPDATA%\Android\Sdk\platform-tools`):
+**Android Studio.** File → Open, выберите папку `nexus-android` (не весь репозиторий), дождитесь Gradle Sync. Если Studio предложит создать Gradle Wrapper, согласитесь.
 
-```powershell
-adb install -r app\Nexus.apk
+### Установка и запуск
+
+Готовый APK на подключённый телефон (`adb` лежит в `platform-tools` внутри SDK):
+
+```bash
+adb install -r app/Nexus.apk
 ```
 
-## Запуск в эмуляторе
+Перед этим на телефоне: «Настройки → О телефоне», семь раз нажать номер сборки, включить отладку по USB и разрешить её на экране телефона после подключения. APK можно и просто скопировать на телефон и открыть.
 
-1. Device Manager → Create Device. Для проверки хватит Pixel с образом API 35 (Android 15). Нажми загрузку образа, если его ещё нет, затем Finish.
-2. Запусти эмулятор кнопкой Play в Device Manager и дождись рабочего стола.
-3. Вверху окна проекта выбери этот эмулятор и нажми Run.
+Из Android Studio: выберите телефон вверху окна и нажмите Run. Эмулятор: Device Manager → Create Device, Pixel с образом API 35 хватит, потом Run.
 
-Android Studio, Rust, and the NDK are required. The phone needs Android 8 or newer. Without Rust and the NDK the core library does not build.
+### Тесты
 
-## Install on a phone
+Тесты каждой возможности лежат в `features/<name>/src/test`:
 
-1. Install [Android Studio](https://developer.android.com/studio). In the SDK Manager install the Android SDK, Android SDK Platform 37, and NDK (Side by side).
-2. Install [Rust](https://rustup.rs). In a terminal run `rustup target add aarch64-linux-android x86_64-linux-android`. `%USERPROFILE%\.cargo\bin` has to be on PATH, or Gradle will not find `cargo`.
-3. File → Open and choose the `nexus-android` folder (not the whole `nexus` repository). Wait for Gradle Sync. If Studio asks to create the Gradle Wrapper, accept.
-4. On the phone open Settings → About phone and tap the build number seven times. Turn on developer options and USB debugging.
-5. Connect the phone with a cable and allow debugging on its screen.
-6. At the top of the project window select that phone and press Run. The app installs on the phone. The built file is `nexus-android/app/Nexus.apk`.
-7. On first launch allow the camera, microphone, nearby devices, and Bluetooth.
+```bash
+~/.gradle/gradle-9.3.1/bin/gradle :file-transfer:test :find-device:test :remote-camera:test :device:test
+```
 
-## Build the APK on a PC
+### Первый запуск
 
-Run is not required. You need JDK 17 or newer, Android SDK Platform 37, NDK (Side by side), Rust with the `aarch64-linux-android` and `x86_64-linux-android` targets, and [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). There is no `gradlew` script in the folder: that Gradle version is recorded in `gradle/wrapper/gradle-wrapper.properties`. Gradle's `bin` directory and `%USERPROFILE%\.cargo\bin` have to be on PATH.
+Разрешите камеру, микрофон, устройства поблизости и Bluetooth. Без них не будет камеры, микрофона и «найти устройство».
 
-`nexus-android/local.properties` is one line. That file is not committed. Use forward slashes:
+### Полезно знать
+
+- Уход из приложения останавливает камеру, микрофон и радио: звук «найти устройство» играет, только пока Nexus на экране.
+- Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с телефона на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
+
+## English
+
+### What it is
+
+The Nexus app for an Android phone, in Kotlin. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`. The build compiles the core for the phone itself (`libnexus_ffi.so`). Project overview: [README.md](../README.md).
+
+The window sources live in `nexus-app`, the JNI calls into the core in `core`, and the screens in `features`.
+
+### What it does
+
+- **Devices.** The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with a fingerprint, face, or the lock-screen passcode.
+- **Files** both ways. From the system Share sheet, Nexus takes a file and asks which computer should get it.
+- **Clipboard** with computers and an iPhone: text and photos. From the phone the clipboard leaves with the Paste button: Android does not let an app read the clipboard in the background.
+- **Camera and microphone for a computer.** The phone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
+- **Find device.** The phone beeps on another device's command while Nexus is on screen, and rings other devices. The command goes over Bluetooth and over the network.
+- **Device.** Model, system, and battery of this phone and of trusted devices nearby.
+
+### Requirements
+
+- A phone with Android 8 or newer.
+- JDK 17 or newer.
+- Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1`, and Platform-Tools. Android Studio installs them, or the command-line tools alone do: Studio is optional.
+- Rust ([rustup](https://rustup.rs)) with the `aarch64-linux-android` and `x86_64-linux-android` targets.
+- [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). There is no `gradlew` script in the folder; the version is recorded in `gradle/wrapper/gradle-wrapper.properties`.
+
+### Build
+
+The build is one Gradle command from a terminal on a Mac, Windows, or Linux. The first build runs Rust itself and writes `libnexus_ffi.so` into `core/src/main/jniLibs`. The result is `nexus-android/app/Nexus.apk`.
+
+`nexus-android/local.properties` is one line with the SDK path. The file is not committed; use forward slashes:
 
 ```text
-sdk.dir=C:/Users/NAME/AppData/Local/Android/Sdk
+sdk.dir=/Users/NAME/Library/Android/sdk
 ```
 
-PowerShell, from `nexus-android`. `JAVA_HOME` can point at the JDK inside Android Studio:
+On Windows the path looks like `C:/Users/NAME/AppData/Local/Android/Sdk`.
+
+**Mac without Android Studio.** Prepare once:
+
+```bash
+brew install openjdk@17
+rustup target add aarch64-linux-android x86_64-linux-android
+```
+
+The Android command-line tools: the "Command line tools only" archive from [developer.android.com/studio](https://developer.android.com/studio#command-line-tools-only). Unpack it so the path is `~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager`, then install the rest:
+
+```bash
+SDKM=~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager
+JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM --licenses
+JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM "platform-tools" "platforms;android-37" \
+  "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+```
+
+Gradle: unpack `gradle-9.3.1-bin.zip` into `~/.gradle/`. Build, from `nexus-android`:
+
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
+~/.gradle/gradle-9.3.1/bin/gradle :nexus-app:assembleDebug
+```
+
+**Windows.** PowerShell, from `nexus-android`. `JAVA_HOME` can point at the JDK inside Android Studio. Gradle's `bin` directory and `%USERPROFILE%\.cargo\bin` have to be on PATH:
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
@@ -80,14 +169,33 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 gradle :nexus-app:assembleDebug
 ```
 
-The first build runs Rust itself and writes `libnexus_ffi.so` into `core/src/main/jniLibs`. The APK is `nexus-android/app/Nexus.apk`. Install it on a connected phone (`adb` is in `%LOCALAPPDATA%\Android\Sdk\platform-tools`):
+**Android Studio.** File → Open, choose the `nexus-android` folder (not the whole repository), and wait for Gradle Sync. If Studio offers to create the Gradle Wrapper, accept.
 
-```powershell
-adb install -r app\Nexus.apk
+### Install and run
+
+The APK onto a connected phone (`adb` is in `platform-tools` inside the SDK):
+
+```bash
+adb install -r app/Nexus.apk
 ```
 
-## Run in the emulator
+On the phone first: Settings → About phone, tap the build number seven times, turn on USB debugging, and allow it on the phone's screen once connected. The APK can also be copied to the phone and opened there.
 
-1. Device Manager → Create Device. A Pixel with the API 35 image (Android 15) is enough. Download the image if it is not there, then Finish.
-2. Start the emulator with Play in Device Manager and wait for the home screen.
-3. At the top of the project window select that emulator and press Run.
+From Android Studio: pick the phone at the top of the window and press Run. Emulator: Device Manager → Create Device; a Pixel with the API 35 image is enough; then Run.
+
+### Tests
+
+Each feature's tests live in `features/<name>/src/test`:
+
+```bash
+~/.gradle/gradle-9.3.1/bin/gradle :file-transfer:test :find-device:test :remote-camera:test :device:test
+```
+
+### First launch
+
+Allow the camera, microphone, nearby devices, and Bluetooth. Without them there is no camera, microphone, or Find device.
+
+### Good to know
+
+- Leaving the app stops the camera, the microphone, and the radio: the Find device sound plays only while Nexus is on screen.
+- The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The phone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

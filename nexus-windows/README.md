@@ -1,143 +1,171 @@
-# Nexus for Windows
+# Nexus для Windows · Nexus for Windows
 
 [Русский](#русский) · [English](#english)
 
-Windows-клиент внутри [Nexus](../README.md). Окно WinUI прежнее. Сеть, доверие и файлы идут через Rust-ядро и `NXS1`, как на Mac.
-
-Windows client inside [Nexus](../README.md). The WinUI window is unchanged. The network, trust, and files go through the Rust core and `NXS1`, the same as on Mac.
-
 ## Русский
 
-Nexus ищет компьютеры рядом и в локальной сети, запоминает их по ключу, а не по имени, и передаёт файлы напрямую.
+### Что это
 
-В одной локальной сети файл идёт напрямую. Bluetooth только замечает, что устройство близко, и байты по нему не идут. Между разными сетями файл идёт по mesh-адресу, например Tailscale. Удалённый стол идёт на тот же адрес, включая Tailscale.
+Приложение Nexus для Windows на C# и WinUI 3. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`, так же как на Mac. Общее описание проекта: [README.md](../README.md).
 
-### Что есть в этом клиенте
+### Что умеет
 
-- Окно WinUI 3: устройства рядом, отправка, перетаскивание файлов, прогресс, Allow / Reject, Accept / Decline, список доверенных, Block и Remove.
-- Поиск по Bluetooth LE (радио Windows) и по mDNS `_nexus._tcp` в ядре.
-- Пара по идентификатору устройства и отпечатку ключа. Источник истины — ядро. Смена имени не создаёт новое устройство, смена ключа создаёт.
-- Отправитель подключается, получатель слушает. Чтение потока не считает один `Receive` одним сообщением.
-- Передача в обе стороны потоком, SHA-256 по ходу записи, отмена и отказ от имён вроде `../../file.exe`.
-- CLI для проверки с Mac без окна.
+- **Устройства.** Поиск через mDNS `_nexus._tcp` в ядре и по Bluetooth LE. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Файлы, удалённый стол и курсор работают только с подтверждёнными. Новое сопряжение подтверждается Windows Hello: PIN, отпечатком или лицом.
+- **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой.
+- **Буфер обмена** с Mac, iPhone и Android: текст и фото.
+- **Удалённый стол** с Mac в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
+- **Общий курсор** с Mac. Файл или папку можно перетащить курсором на Mac и бросить в любое приложение. Можно и забрать файл с экрана Mac к себе.
+- **Камера телефона.** Картинка с iPhone или Android в окне Nexus. Пока Nexus запущен, те же кадры видны другим программам как камера Nexus Camera, без драйвера ядра. Превью в окне выключено, пока его не включат кнопкой Show preview.
+- **Микрофон телефона.** Звук уходит в Virtual Audio Cable, если он установлен: другие программы выбирают его как микрофон. Без него звук играет в динамики.
+- **Найти устройство.** ПК пищит по команде с другого устройства, и пока пищит, в окне видна полоса «This PC is playing a sound.» с кнопкой Stop. Сам ПК тоже может вызвать звук на другом устройстве. Команда идёт по Bluetooth и по сети.
+- **Device.** Модель, система и батарея этого ПК и доверенных устройств рядом.
 
-В этом окне есть буфер обмена с Mac, iPhone и телефоном на Android, удалённый стол и общий курсор с Mac. Телефоны в общий курсор не входят. Камера и микрофон приходят с iPhone и с Android. Пока нет: уведомления, облако и аккаунты. Linux к ядру не подключён. По Bluetooth байты файла не идут.
+### Что нужно
+
+- Windows 11 x64.
+- .NET SDK 8. Окно использует установленный Windows App Runtime.
+- Rust ([rustup](https://rustup.rs)) с инструментами сборки MSVC: только для `nexus_ffi.dll`. ПК, где окно лишь запускают, Rust не нужен.
 
 ### Сборка
 
-Нужны Windows 11 x64 и .NET SDK 8. На этой машине уже стоит Windows App Runtime 2.5, окно использует его. Сборка не просит права администратора: в `app.manifest` указан `asInvoker`. Самодостаточная сборка `win-x64` здесь блокируется Smart App Control, поэтому приложение зависит от установленного runtime.
+Сначала библиотека ядра, из корня репозитория:
 
 ```powershell
-dotnet test Nexus.sln
-dotnet build src\Nexus.App\Nexus.App.csproj
-dotnet build src\Nexus.Cli\Nexus.Cli.csproj
+cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 ```
 
-### Запуск
+Потом приложение, из `nexus-windows`. Сборка сама кладёт `nexus_ffi.dll` рядом с программой, если находит её в `target\x86_64-pc-windows-msvc\release\` или в `nexus-windows\native\`.
+
+```powershell
+dotnet build src\Nexus.App\Nexus.App.csproj
+```
+
+Программа появляется в `nexus-windows\app\`. Пока Nexus запущен, сборка не может заменить файлы: сначала закройте его.
+
+На Mac приложение Windows не собирается: там нет .NET SDK и инструментов Windows.
+
+### Установка и запуск
 
 ```powershell
 dotnet run --project src\Nexus.App\Nexus.App.csproj
 ```
 
-Значок окна — `Nexus.ico` из `assets/windows`. Тот же рисунок стоит в шапке окна.
-
-### Проверка с Mac
-
-Оба компьютера должны быть в одной локальной сети. На этой машине это Ethernet `192.168.2.36/24`. Wi‑Fi адаптер есть, но при написании клиента он был отключён. Профиль сети — Public.
-
-Брандмауэр Windows остаётся включённым. Входящий TCP закрыт, пока система сама не спросит разрешение: в этом окне нужно разрешить Nexus. mDNS UDP 5353 уже разрешён на Public и Private. Брандмауэр не выключается.
-
-Приложение слушает случайный TCP-порт и публикует его в TXT-записи `_nexus._tcp`, поле `port`.
-
-Окно и CLI говорят на `NXS1` и видят `nexus-macos`. Рядом с exe должна лежать `nexus_ffi.dll`. На Windows её даёт `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc`.
-
-Без окна pairing и входящие файлы принимаются автоматически. Смотрите отпечаток ключа в журнале, прежде чем доверять этому режиму.
+Один файл, чтобы отдать на другой ПК вместе с пунктом меню Проводника:
 
 ```powershell
-dotnet run --project src\Nexus.Cli -- listen --port 8765 --dir $env:USERPROFILE\Downloads
-dotnet run --project src\Nexus.Cli -- send --host <ip> --port 8765 C:\path\to\file
+.\Scripts\package-portable.ps1
 ```
 
-В окне те же шаги: Allow, Send files и Accept. Полученный файл сам не открывается.
+Скрипт пишет `dist\Nexus.App.exe` и печатает его размер.
 
-### Журнал
+### Тесты
 
-```
-[DISCOVERY] Found MacBook Pro
-[DISCOVERY] LAN endpoint: 192.168.1.20:53512
-[PAIRING] Pair request received
-[PAIRING] Device trusted
-[TRANSFER] Starting file transfer
-[TRANSFER] 250 MB / 1 GB
-[TRANSFER] Completed
+```powershell
+dotnet test Nexus.sln
 ```
 
-Приватные ключи в журнал не пишутся.
+Тесты каждой возможности лежат в `tests\Nexus.<Name>.Tests`.
+
+### Первый запуск
+
+- Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
+- Права администратора не нужны: в `app.manifest` указан `asInvoker`.
+- Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
+
+### Полезно знать
+
+- Команда без окна, для проверки с Mac:
+
+  ```powershell
+  dotnet run --project src\Nexus.Cli -- listen --port 8765 --dir $env:USERPROFILE\Downloads
+  dotnet run --project src\Nexus.Cli -- send --host <ip> --port 8765 C:\path\to\file
+  ```
+
+  Без окна сопряжение и файлы принимаются сами. Сверьте отпечаток ключа в журнале.
+- Bluetooth на ПК сканирует коротко, раз в минуту. Пока он сканирует, его служба Bluetooth не отвечает, поэтому звук «найти устройство» с телефона и Mac доходит примерно за секунду, а не сразу во время сканирования.
+- Перетаскиваемые курсором файлы ждут в `%LOCALAPPDATA%\Nexus\pointer-drop` и удаляются через час.
+- Приватные ключи в журнал не пишутся.
 
 ## English
 
-Nexus finds computers nearby and on the local network, remembers them by key rather than by name, and transfers files directly.
+### What it is
 
-On one LAN the file goes directly. Bluetooth only notices that a device is close and never carries the bytes. Across different networks the file uses a mesh address, such as Tailscale. Remote desktop uses that same address, including Tailscale.
+The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`, the same as on Mac. Project overview: [README.md](../README.md).
 
-### What this client does
+### What it does
 
-- WinUI 3 window: nearby devices, send, drag and drop, progress, Allow / Reject, Accept / Decline, trusted list, block, remove.
-- Discovery over Bluetooth LE (the Windows radio) and mDNS `_nexus._tcp` inside the core.
-- Pairing by device id and key fingerprint. The core is the source of truth. A new name is the same device. A new key is a new device.
-- TCP with mutual TLS 1.3. The sender connects. The receiver listens.
-- Streaming file transfer both ways, SHA-256 while writing, cancel, and rejection of names such as `../../file.exe`.
-- CLI for a Mac check without the window.
+- **Devices.** Discovery over mDNS `_nexus._tcp` in the core and over Bluetooth LE. The Confirm devices page trusts, blocks, or removes a device. Files, remote desktop, and the pointer work only with confirmed devices. A new pairing is confirmed with Windows Hello: a PIN, fingerprint, or face.
+- **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel.
+- **Clipboard** with a Mac, an iPhone, and an Android phone: text and photos.
+- **Remote desktop** with a Mac both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.
+- **Shared pointer** with a Mac. A file or folder can be dragged to the Mac with the pointer and dropped into any app. A file on the Mac's screen can be brought back too.
+- **Phone camera.** The picture from an iPhone or Android phone shows in the Nexus window. While Nexus runs, other apps see the same frames as the Nexus Camera, with no kernel driver. The preview in the window stays off until Show preview turns it on.
+- **Phone microphone.** The sound goes to Virtual Audio Cable when it is installed, so other apps can pick it as a microphone. Without it, the sound plays through the speakers.
+- **Find device.** The PC beeps on another device's command, and while it plays the window shows a "This PC is playing a sound." bar with Stop. The PC can ring other devices too. The command goes over Bluetooth and over the network.
+- **Device.** Model, system, and battery of this PC and of trusted devices nearby.
 
-This window has clipboard sync with a Mac, an iPhone, and an Android phone, plus remote desktop and the shared pointer with a Mac. Phones are not in the pointer list. The camera and microphone arrive from an iPhone and from Android. Not in this window: notifications, cloud, and accounts. Linux does not call the core. Bluetooth never carries file bytes.
+### Requirements
+
+- Windows 11 x64.
+- .NET SDK 8. The window uses the installed Windows App Runtime.
+- Rust ([rustup](https://rustup.rs)) with the MSVC build tools, only for `nexus_ffi.dll`. A PC that only runs the window does not need Rust.
 
 ### Build
 
-Windows 11 x64, .NET SDK 8. This PC already has Windows App Runtime 2.5, and the window uses it. The build does not ask for Administrator: `app.manifest` requests `asInvoker`. A self-contained `win-x64` build is blocked here by Smart App Control, so the app stays framework-dependent.
+First the core library, from the repository root:
 
 ```powershell
-dotnet test Nexus.sln
-dotnet build src\Nexus.App\Nexus.App.csproj
-dotnet build src\Nexus.Cli\Nexus.Cli.csproj
+cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 ```
 
-### Run
+Then the app, from `nexus-windows`. The build copies `nexus_ffi.dll` next to the program when it finds it in `target\x86_64-pc-windows-msvc\release\` or `nexus-windows\native\`.
+
+```powershell
+dotnet build src\Nexus.App\Nexus.App.csproj
+```
+
+The program lands in `nexus-windows\app\`. While Nexus runs, the build cannot replace its files: quit it first.
+
+The Windows app does not build on a Mac: there is no .NET SDK or Windows toolchain there.
+
+### Install and run
 
 ```powershell
 dotnet run --project src\Nexus.App\Nexus.App.csproj
 ```
 
-The window icon is `Nexus.ico`, copied from `assets/windows`. The same picture is shown in the header.
-
-### Try it with a Mac
-
-Both computers need to be on the same LAN. On this machine that is Ethernet `192.168.2.36/24`. Wi-Fi is present but was disconnected when the client was written. The network profile here is Public.
-
-Windows Firewall stays enabled. Inbound TCP is blocked until Windows shows its own prompt; allow Nexus. mDNS UDP 5353 is already allowed on Public and Private. Do not turn the firewall off.
-
-The app listens on an ephemeral TCP port and publishes it in the `_nexus._tcp` TXT `port` record.
-
-The window and the CLI speak `NXS1` and can see `nexus-macos`. `nexus_ffi.dll` has to sit next to the exe. On Windows, `cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc` produces it.
-
-Without the window, pairing and incoming files are accepted automatically. Read the fingerprint in the log before trusting that peer.
+One file to hand to another PC, together with the Explorer menu item:
 
 ```powershell
-dotnet run --project src\Nexus.Cli -- listen --port 8765 --dir $env:USERPROFILE\Downloads
-dotnet run --project src\Nexus.Cli -- send --host <ip> --port 8765 C:\path\to\file
+.\Scripts\package-portable.ps1
 ```
 
-In the window the same steps are Allow, Send files, and Accept. Received files are not opened.
+The script writes `dist\Nexus.App.exe` and prints its size.
 
-### Logs
+### Tests
 
-```
-[DISCOVERY] Found MacBook Pro
-[DISCOVERY] LAN endpoint: 192.168.1.20:53512
-[PAIRING] Pair request received
-[PAIRING] Device trusted
-[TRANSFER] Starting file transfer
-[TRANSFER] 250 MB / 1 GB
-[TRANSFER] Completed
+```powershell
+dotnet test Nexus.sln
 ```
 
-Private keys are not written to the log.
+Each feature's tests live in `tests\Nexus.<Name>.Tests`.
+
+### First launch
+
+- Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
+- Administrator rights are not needed: `app.manifest` requests `asInvoker`.
+- Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
+
+### Good to know
+
+- A command without the window, for a check with a Mac:
+
+  ```powershell
+  dotnet run --project src\Nexus.Cli -- listen --port 8765 --dir $env:USERPROFILE\Downloads
+  dotnet run --project src\Nexus.Cli -- send --host <ip> --port 8765 C:\path\to\file
+  ```
+
+  Without the window, pairing and files are accepted on their own. Check the key fingerprint in the log.
+- Bluetooth on the PC scans briefly once a minute. While it scans, its Bluetooth service does not answer, so a Find device sound from a phone or a Mac arrives in about a second rather than instantly during a scan.
+- Files dragged with the pointer wait in `%LOCALAPPDATA%\Nexus\pointer-drop` and are removed after an hour.
+- Private keys are never written to the log.

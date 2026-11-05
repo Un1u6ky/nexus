@@ -1,22 +1,121 @@
-# nexus-ios
+# Nexus для iPhone · Nexus for iPhone
 
-Приложение для iPhone. Ядро `nexus-core` подключено. В меню File transfer, Clipboard sync, Remote camera и Remote audio. В системном «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить. Удалённого стола и общего курсора на iPhone нет. Буфер уходит кнопкой Paste: в фоне iOS останавливает приложение, поэтому само оно копирование не видит. Камера и микрофон работают, только пока Nexus на экране, и уход из приложения их останавливает. Пока идёт захват, экран не гаснет. Кадры и звук уходят на доверенный Mac по второму TLS-соединению. На Mac звук не играет в колонки: там шкала уровня и системный вход Nexus Microphone. Пункт Remote camera в меню Mac скрыт, потому что системная камера для других программ требует платный Apple Developer Program.
+[Русский](#русский) · [English](#english)
 
-This is the iPhone app. `nexus-core` is linked. The menu has File transfer, Clipboard sync, Remote camera, and Remote audio. The system share sheet can hand a file to Nexus, which asks which computer should receive it. Remote desktop and the shared pointer are not on iPhone. Clipboard leaves with the Paste button, because iOS stops the app in the background and it cannot watch copies there. The camera and microphone run only while Nexus is on screen, and leaving the app stops them. While either capture is running, the screen stays awake. Frames and audio go to a trusted Mac on a second TLS connection. The Mac does not play that audio through its speakers: it shows a level meter and writes the Nexus Microphone input. The Mac menu hides Remote camera, because a system camera for other apps needs a paid Apple Developer Program membership.
+## Русский
 
-Нужны Xcode и iPhone с iOS 17 или новее. Command Line Tools, которыми собирается Mac-приложение, iPhone-сборку не делают. Перед первой сборкой Xcode сам собирает библиотеку ядра.
+### Что это
 
-## Поставить на свой iPhone
+Приложение Nexus для iPhone на SwiftUI. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`. Xcode сам собирает ядро под iPhone при каждой сборке. Общее описание проекта: [README.md](../README.md).
 
-1. Установи Xcode из App Store и один раз открой его, чтобы докачались компоненты.
-2. Открой `nexus-ios/Nexus.xcodeproj`.
-3. Подключи iPhone кабелем. На телефоне нажми «Доверять».
-4. Вверху Xcode вместо симулятора выбери свой iPhone.
-5. Выбери цель Nexus, вкладка Signing & Capabilities. Включи Automatically manage signing и выбери свою Apple ID в Team. Bundle id уже `local.nexus.ios`; если Xcode скажет, что он занят, допиши к нему что-нибудь своё, например `local.nexus.ios.123`.
-6. Нажми Run. Приложение установится на телефон. Если iPhone пишет, что разработчик не доверенный: Настройки → Основные → VPN и управление устройством → доверить своему Apple ID.
+### Что умеет
 
-Бесплатный Apple ID держит такую установку около 7 дней, потом Run надо нажать снова. Отдельный IPA для этого не нужен.
+- **Устройства.** Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается Face ID, Touch ID или паролем iPhone.
+- **Файлы** в обе стороны. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
+- **Буфер обмена** с компьютерами и Android: текст и фото. С iPhone буфер уходит кнопкой Paste: в фоне iOS останавливает приложение, и само оно копирование не видит.
+- **Камера и микрофон для компьютера.** iPhone снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
+- **Найти устройство.** iPhone пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети. На заблокированном iPhone звук может включиться, если Nexus не смахнули из списка приложений.
+- **Device info.** Модель, система и батарея этого iPhone и доверенных устройств рядом.
 
-## IPA
+### Что нужно
 
-IPA нужен, чтобы поставить сборку без кнопки Run. В Xcode: Product → Archive, затем Distribute App → Debugging или Release Testing. Для установки на телефон, который не подключён к этому Xcode, нужен платный аккаунт Apple Developer. TestFlight идёт тем же путём: Archive → App Store Connect.
+- Mac с Xcode. Command Line Tools, которыми собирается приложение Mac, iPhone-сборку не делают.
+- Rust ([rustup](https://rustup.rs)). Нужные цели `aarch64-apple-ios` и `aarch64-apple-ios-sim` скрипт сборки добавляет сам.
+- iPhone с iOS 17 или новее.
+- Apple ID. Бесплатного хватает, чтобы поставить на свой iPhone.
+
+### Сборка
+
+Откройте `nexus-ios/Nexus.xcodeproj` в Xcode. Перед компиляцией Xcode запускает `Scripts/build-core.sh`: тот собирает `libnexus_ffi.a` под телефон или под симулятор.
+
+Проверить, что всё компилируется, можно из терминала, без подписи и без телефона:
+
+```bash
+cd nexus-ios
+xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+### Установка и запуск
+
+1. Один раз откройте Xcode, чтобы он докачал компоненты.
+2. Подключите iPhone кабелем и нажмите на телефоне «Доверять».
+3. Вверху Xcode вместо симулятора выберите свой iPhone.
+4. Цель Nexus → Signing & Capabilities: включите Automatically manage signing и выберите свою Apple ID в Team. Если Xcode скажет, что bundle id `local.nexus.ios` занят, допишите своё, например `local.nexus.ios.123`.
+5. Нажмите Run. Если iPhone пишет, что разработчик не доверенный: «Настройки → Основные → VPN и управление устройством» → доверить своей Apple ID.
+
+С бесплатной Apple ID установка живёт около 7 дней, потом нажмите Run снова. Отдельный IPA для своего iPhone не нужен.
+
+IPA для установки без кнопки Run: Product → Archive, затем Distribute App → Debugging или Release Testing. Для телефона, не подключённого к этому Xcode, и для TestFlight нужен платный Apple Developer Program.
+
+### Тесты
+
+Тесты лежат в `NexusDeviceTests`. В Xcode: Product → Test (⌘U), на подключённом iPhone или в симуляторе.
+
+### Первый запуск
+
+Разрешите локальную сеть, Bluetooth, камеру и микрофон. Без локальной сети iPhone не увидит компьютеры, без Bluetooth не будет «найти устройство».
+
+### Полезно знать
+
+- Уход приложения в фон останавливает и камеру, и микрофон.
+- Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с iPhone на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
+
+## English
+
+### What it is
+
+The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`. Xcode builds the core for iPhone on every build. Project overview: [README.md](../README.md).
+
+### What it does
+
+- **Devices.** The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with Face ID, Touch ID, or the iPhone passcode.
+- **Files** both ways. From the system Share sheet, Nexus takes a file and asks which computer should get it.
+- **Clipboard** with computers and Android: text and photos. From the iPhone the clipboard leaves with the Paste button: iOS stops the app in the background, so it cannot see copies on its own.
+- **Camera and microphone for a computer.** The iPhone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
+- **Find device.** The iPhone beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network. A locked iPhone can still start the sound if Nexus was not swiped away.
+- **Device info.** Model, system, and battery of this iPhone and of trusted devices nearby.
+
+### Requirements
+
+- A Mac with Xcode. The Command Line Tools that build the Mac app cannot build for iPhone.
+- Rust ([rustup](https://rustup.rs)). The build script adds the `aarch64-apple-ios` and `aarch64-apple-ios-sim` targets itself.
+- An iPhone with iOS 17 or newer.
+- An Apple ID. A free one is enough for your own iPhone.
+
+### Build
+
+Open `nexus-ios/Nexus.xcodeproj` in Xcode. Before compiling, Xcode runs `Scripts/build-core.sh`, which builds `libnexus_ffi.a` for the phone or the simulator.
+
+To check that everything compiles from a terminal, without signing or a phone:
+
+```bash
+cd nexus-ios
+xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+### Install and run
+
+1. Open Xcode once so it downloads its components.
+2. Connect the iPhone with a cable and tap Trust on the phone.
+3. At the top of Xcode pick your iPhone instead of a simulator.
+4. Nexus target → Signing & Capabilities: turn on Automatically manage signing and pick your Apple ID as the Team. If Xcode says the bundle id `local.nexus.ios` is taken, add something of your own, such as `local.nexus.ios.123`.
+5. Press Run. If the iPhone says the developer is not trusted: Settings → General → VPN & Device Management → trust your Apple ID.
+
+With a free Apple ID the install lasts about 7 days; then press Run again. A separate IPA is not needed for your own iPhone.
+
+An IPA to install without Run: Product → Archive, then Distribute App → Debugging or Release Testing. A phone that is not connected to this Xcode, and TestFlight, need a paid Apple Developer Program membership.
+
+### Tests
+
+The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a connected iPhone or in the simulator.
+
+### First launch
+
+Allow Local Network, Bluetooth, the camera, and the microphone. Without Local Network the iPhone does not see the computers; without Bluetooth there is no Find device.
+
+### Good to know
+
+- Sending the app to the background stops both the camera and the microphone.
+- The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The iPhone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

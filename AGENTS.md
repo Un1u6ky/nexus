@@ -16,6 +16,10 @@ This rule concerns communication with the user: the language of responses and th
 
 Whenever a feature is implemented or updated, the corresponding documentation in `nexus-core/docs/` must be updated accordingly. If you implement something new or change the behavior of an existing feature, update the relevant document in `docs/` (e.g., `architecture.md`, `features.md`, `ffi.md`, or `protocol.md`) as part of the same task, so the documentation stays in sync with the code. A feature is not complete until its documentation is updated.
 
+## READMEs (MANDATORY)
+
+The same applies to the READMEs: the main [README.md](README.md) and the one for each operating system (`nexus-macos/README.md`, `nexus-windows/README.md`, `nexus-ios/README.md`, `nexus-android/README.md`, `nexus-linux/README.md`). When a change affects what a README says, such as what an app can do, the requirements, the build, install, or test steps, or the first-launch permissions, update every README it touches in the same task. The main README describes what Nexus does and where each app builds. Each OS README keeps the same sections, in Russian and in English: what it is, what it does, requirements, build, install and run, tests, first launch, good to know.
+
 ## Project map
 
 ```text
