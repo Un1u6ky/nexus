@@ -849,7 +849,7 @@ impl NexusNode {
     }
 
     pub fn send_media(&self, video: bool, timestamp_us: u64, flags: u16, data: Vec<u8>) -> Result<(), NexusError> {
-        self.media_send(MediaOut::Sample { video, timestamp_us, flags, data })
+        self.media_send(MediaOut::Sample { video, timestamp_us, flags, data, queued: std::time::Instant::now() })
     }
 
     pub fn stop_media(&self) {
@@ -1315,7 +1315,13 @@ mod tests {
         })));
         let err = client.send_file(id, &root).unwrap_err();
         assert_eq!(err, NexusError::Cancelled);
-        assert!(!server.inner.config.save_dir.join("Album").exists());
+        // The sender returns as soon as it cancels. The receiver removes the partial folder on its own task.
+        let partial = server.inner.config.save_dir.join("Album");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while partial.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!partial.exists());
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
