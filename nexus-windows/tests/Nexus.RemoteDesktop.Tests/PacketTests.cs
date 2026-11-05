@@ -418,6 +418,28 @@ public class PacketTests
     }
 
     [Fact]
+    public void ALargeFrameLeavesInBatches()
+    {
+        var pacer = new PacketPacer(1_000_000_000);
+        var now = 1_000L;
+        for (var index = 0; index < PacketPacer.BatchPackets; index++)
+        {
+            Assert.Equal(0, pacer.Next(now));
+        }
+
+        var wait = pacer.Next(now);
+        Assert.Equal(pacer.BatchTicks, wait);
+        now += wait;
+        for (var index = 1; index < PacketPacer.BatchPackets; index++)
+        {
+            Assert.Equal(0, pacer.Next(now));
+        }
+
+        Assert.Equal(pacer.BatchTicks, pacer.Next(now));
+        Assert.Equal(0, pacer.Next(now + 10 * pacer.BatchTicks));
+    }
+
+    [Fact]
     public void TheChosenMonitorIsTheOneThatIsShared()
     {
         var main = new DesktopDisplay(0, 0, 1920, 1080, true, "Display 1 · main");

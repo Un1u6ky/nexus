@@ -21,6 +21,7 @@ public sealed class DesktopHost : IDisposable
     uint lastMouse;
     bool running;
     readonly BlockingCollection<OutgoingFrame> outgoing = new();
+    readonly PacketPacer pacer = new(Stopwatch.Frequency);
     Thread? receiveThread;
     Thread? captureThread;
     Thread? encodeThread;
@@ -278,6 +279,7 @@ public sealed class DesktopHost : IDisposable
                     : DesktopPacket.ProtectedVideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload);
                 for (var index = 0; index < packets.Length; index++)
                 {
+                    PacketPacer.Wait(pacer.Next(Stopwatch.GetTimestamp()));
                     socket.Send(DesktopGuard.Protect(packets[index], item.Key), item.Address);
                 }
 

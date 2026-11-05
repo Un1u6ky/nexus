@@ -66,6 +66,7 @@ final class DesktopViewer {
     private var waitingForKeyframe = false
     private var keyframeRequestedAt: ContinuousClock.Instant?
     private var needsKeyframe = false
+    private var lossSince: ContinuousClock.Instant?
     private var irapFrames: Set<UInt32> = []
     private var rate = FrameRateMeter()
     private var cursor = DesktopCursorFrame()
@@ -118,6 +119,7 @@ final class DesktopViewer {
         waitingForKeyframe = false
         keyframeRequestedAt = nil
         needsKeyframe = false
+        lossSince = nil
         irapFrames.removeAll()
         rate = FrameRateMeter()
         lock.unlock()
@@ -217,19 +219,19 @@ final class DesktopViewer {
             }
         case .video, .parity, .parity2:
             noteTraffic()
-            if let frame = assembler.ingest(packet) {
+            askIfLossLasts()
+            let frame = assembler.ingest(packet)
+            if assembler.replacedUnfinishedFrame || assembler.skippedFrame {
+                noteLoss()
+            }
+            if let frame {
                 if frame.width != 0 { frameWidth = Int(frame.width) }
                 if frame.height != 0 { frameHeight = Int(frame.height) }
                 if frame.isPicture {
                     showPicture(frame)
                     return
                 }
-                if assembler.replacedUnfinishedFrame || assembler.skippedFrame {
-                    needsKeyframe = true
-                    if !frame.isKeyframe {
-                        requestKeyframe()
-                    }
-                }
+                askAfterRecovery(keyframe: frame.isKeyframe)
                 decodeQueue.async { [weak self] in
                     guard let self else { return }
                     let slots = self.decodeSlots
@@ -246,6 +248,40 @@ final class DesktopViewer {
             ingestCursor(packet)
         default:
             break
+        }
+    }
+
+    /// A frame was lost. The keyframe is not asked for yet: during the same hiccup it would be lost too.
+    private func noteLoss() {
+        lock.lock()
+        if lossSince == nil {
+            lossSince = .now
+        }
+        lock.unlock()
+        needsKeyframe = true
+    }
+
+    /// Asks for the keyframe once the network is back, judged the way Moonlight does: the first frame after a loss
+    /// that arrived whole. When nothing arrives whole for a second, it asks anyway so the picture cannot stay frozen.
+    private func askAfterRecovery(keyframe: Bool) {
+        lock.lock()
+        let pending = lossSince != nil
+        lossSince = nil
+        lock.unlock()
+        if pending, !keyframe {
+            requestKeyframe()
+        }
+    }
+
+    private func askIfLossLasts() {
+        lock.lock()
+        let waited = lossSince.map { milliseconds(since: $0) } ?? 0
+        if waited >= 1000 {
+            lossSince = .now
+        }
+        lock.unlock()
+        if waited >= 1000 {
+            requestKeyframe()
         }
     }
 
