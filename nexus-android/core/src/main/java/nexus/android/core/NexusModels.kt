@@ -61,6 +61,7 @@ sealed class NexusEvent {
 sealed class NexusMedia {
     data class Opened(val video: Boolean, val audio: Boolean, val maxWidth: Int, val maxHeight: Int, val maxFps: Int) : NexusMedia()
     data object Stopped : NexusMedia()
+    data object KeyframeWanted : NexusMedia()
     data object Other : NexusMedia()
 }
 

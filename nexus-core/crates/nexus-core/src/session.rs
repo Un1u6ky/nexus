@@ -65,7 +65,7 @@ pub struct MediaSlot {
 
 pub enum MediaOut {
     Ready(MediaReadyBody),
-    Sample { video: bool, timestamp_us: u64, flags: u16, data: Vec<u8> },
+    Sample { video: bool, timestamp_us: u64, flags: u16, data: Vec<u8>, queued: std::time::Instant },
     Stop { reason: String },
 }
 
@@ -76,6 +76,8 @@ pub enum MediaNotice {
     Video { timestamp_us: u64, keyframe: bool, bytes: Vec<u8>, ready: std::time::Instant },
     Audio { timestamp_us: u64, bytes: Vec<u8> },
     Stopped { reason: String },
+    /// The phone dropped stale video and needs a keyframe from its encoder to start the picture again.
+    KeyframeWanted,
 }
 
 struct MediaPaceSlots {
@@ -428,18 +430,39 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
         max_fps: open.max_fps as u32,
     });
     let mut stop_reason = String::from("stop");
+    let mut skipping = false;
+    let mut keyframe_asked: Option<std::time::Instant> = None;
+    let mut next_send: Option<std::time::Instant> = None;
     loop {
         tokio::select! {
             cmd = rx.recv() => {
                 let stop = match cmd {
                     Some(MediaOut::Ready(body)) => send_msg(link, ProtocolMessage::MediaReady(body)).await.is_err(),
-                    Some(MediaOut::Sample { video, timestamp_us, flags, data }) => {
+                    Some(MediaOut::Sample { video: true, flags, queued, .. })
+                        if !keep_video(flags & nexus_protocol::MEDIA_KEYFRAME != 0, queued.elapsed(), &mut skipping) =>
+                    {
+                        if keyframe_asked.is_none_or(|asked| asked.elapsed() >= KEYFRAME_RETRY) {
+                            keyframe_asked = Some(std::time::Instant::now());
+                            (shared.media_emit)(MediaNotice::KeyframeWanted);
+                        }
+                        false
+                    }
+                    Some(MediaOut::Sample { video, timestamp_us, flags, data, .. }) => {
                         let parts = match MediaSample::split(timestamp_us, flags, &data) {
                             Ok(parts) => parts,
                             Err(_) => break,
                         };
+                        if video && flags & nexus_protocol::MEDIA_KEYFRAME != 0 {
+                            keyframe_asked = None;
+                        }
                         let mut failed = false;
                         for part in parts {
+                            if video {
+                                let wait = pace_video(&mut next_send, std::time::Instant::now(), part.data.len());
+                                if !wait.is_zero() {
+                                    tokio::time::sleep(wait).await;
+                                }
+                            }
                             let message = if video {
                                 ProtocolMessage::MediaVideo(part)
                             } else {
@@ -478,6 +501,43 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
     if clear_media(shared, &tx) {
         (shared.media_emit)(MediaNotice::Stopped { reason: stop_reason });
     }
+}
+
+/// A video frame that waited this long behind a stalled link is old news to the viewer.
+const STALE_VIDEO: Duration = Duration::from_millis(500);
+
+/// Whether a queued video frame still goes out. Once one is stale, every frame up to the next keyframe
+/// is dropped too, because those frames refer back to the dropped one. The phones send a keyframe
+/// every two seconds, so a slow link shows a short skip instead of a delay that keeps growing.
+fn keep_video(keyframe: bool, waited: Duration, skipping: &mut bool) -> bool {
+    if keyframe {
+        *skipping = false;
+        return true;
+    }
+    if *skipping || waited > STALE_VIDEO {
+        *skipping = true;
+        return false;
+    }
+    true
+}
+
+/// How often the phone is asked again while it still has not sent the keyframe.
+const KEYFRAME_RETRY: Duration = Duration::from_secs(1);
+
+/// The rate video leaves the phone at. A normal frame fits well inside one frame time and is not held;
+/// a keyframe several parts long is spread over a few milliseconds instead of filling the Wi-Fi queue at once.
+const VIDEO_PACE_BITS_PER_SECOND: u64 = 80_000_000;
+
+/// How long to wait before the next video part so the stream stays at VIDEO_PACE_BITS_PER_SECOND.
+/// The schedule carries over between frames, so a frame right after a keyframe waits its turn too.
+fn pace_video(next: &mut Option<std::time::Instant>, now: std::time::Instant, bytes: usize) -> Duration {
+    let start = match *next {
+        Some(at) if at > now => at,
+        _ => now,
+    };
+    let span = Duration::from_nanos((bytes as u64).saturating_mul(8).saturating_mul(1_000_000_000) / VIDEO_PACE_BITS_PER_SECOND);
+    *next = Some(start + span);
+    start - now
 }
 
 fn install_media(shared: &Shared, tx: mpsc::UnboundedSender<MediaOut>) {
@@ -2173,6 +2233,34 @@ fn decode_hex32(text: &str) -> Result<[u8; 32], NexusError> {
 
 #[cfg(test)]
 mod tests {
+    use super::{keep_video, pace_video, STALE_VIDEO};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_keyframe_leaves_the_phone_in_paced_parts() {
+        let now = Instant::now();
+        let mut next = None;
+        let part = 64 * 1024;
+        assert!(pace_video(&mut next, now, part).is_zero(), "the first part goes at once");
+        let second = pace_video(&mut next, now, part);
+        assert!(second >= Duration::from_millis(6) && second <= Duration::from_millis(7), "64 KB at 80 Mbit/s is about 6.5 ms");
+        let third = pace_video(&mut next, now, part);
+        assert!(third >= Duration::from_millis(13));
+        assert!(pace_video(&mut next, now + Duration::from_millis(100), 20 * 1024).is_zero(), "a small frame later is not held");
+    }
+
+    #[test]
+    fn stale_video_is_dropped_until_the_next_keyframe() {
+        let fresh = Duration::from_millis(20);
+        let stale = STALE_VIDEO + Duration::from_millis(1);
+        let mut skipping = false;
+        assert!(keep_video(false, fresh, &mut skipping));
+        assert!(!keep_video(false, stale, &mut skipping));
+        assert!(!keep_video(false, fresh, &mut skipping), "a frame after a dropped one cannot be decoded");
+        assert!(keep_video(true, stale, &mut skipping), "a keyframe always goes out");
+        assert!(keep_video(false, fresh, &mut skipping));
+    }
+
     use super::quiet_disconnect;
 
     #[test]

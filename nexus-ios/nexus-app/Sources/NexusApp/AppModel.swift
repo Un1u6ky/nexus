@@ -428,6 +428,8 @@ final class AppModel: ObservableObject {
             if audioDetail == "Starting…" || audioDetail == "Connected." {
                 audioDetail = "Not connected."
             }
+        case .keyframeWanted:
+            cameraCapture?.requestKeyframe()
         default:
             break
         }

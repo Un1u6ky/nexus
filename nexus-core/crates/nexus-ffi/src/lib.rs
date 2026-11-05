@@ -127,6 +127,7 @@ pub const NEXUS_MEDIA_READY: i32 = 2;
 pub const NEXUS_MEDIA_VIDEO: i32 = 3;
 pub const NEXUS_MEDIA_AUDIO: i32 = 4;
 pub const NEXUS_MEDIA_STOPPED: i32 = 5;
+pub const NEXUS_MEDIA_KEYFRAME: i32 = 6;
 
 #[repr(C)]
 pub struct NexusMediaC {
@@ -466,6 +467,7 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
         }
         MediaNotice::Audio { timestamp_us, bytes } => (NEXUS_MEDIA_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
         MediaNotice::Stopped { reason } => (NEXUS_MEDIA_STOPPED, 0, 0, 0, 0, 0, 0, 0, reason.into_bytes()),
+        MediaNotice::KeyframeWanted => (NEXUS_MEDIA_KEYFRAME, 0, 0, 0, 0, 0, 0, 0, Vec::new()),
     };
     let event = NexusMediaC {
         kind,
@@ -506,7 +508,7 @@ pub unsafe extern "C" fn nexus_set_media_callback(core: *mut NexusCore, callback
         match tx.try_send(notice) {
             Ok(()) => {}
             Err(std::sync::mpsc::TrySendError::Full(notice)) => {
-                if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. }) {
+                if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. } | MediaNotice::KeyframeWanted) {
                     let _ = tx.send(notice);
                 }
             }

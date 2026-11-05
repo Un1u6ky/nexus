@@ -585,6 +585,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (cameraDetail == "Starting…" || cameraDetail == "Connected.") cameraDetail = "Not connected."
                 if (audioDetail == "Starting…" || audioDetail == "Connected.") audioDetail = "Not connected."
             }
+            NexusMedia.KeyframeWanted -> camera?.requestKeyframe()
             NexusMedia.Other -> Unit
         }
     }

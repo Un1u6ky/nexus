@@ -116,6 +116,7 @@ void nexus_set_event_callback(NexusCore *core, NexusEventCallback callback, void
 #define NEXUS_MEDIA_VIDEO 3
 #define NEXUS_MEDIA_AUDIO 4
 #define NEXUS_MEDIA_STOPPED 5
+#define NEXUS_MEDIA_KEYFRAME 6
 
 typedef struct NexusMediaC {
     int32_t kind;

@@ -219,6 +219,7 @@ class NexusClient {
         val event = when (kind) {
             1 -> NexusMedia.Opened(flags and 1 != 0, flags and 2 != 0, width, height, fps)
             5 -> NexusMedia.Stopped
+            6 -> NexusMedia.KeyframeWanted
             else -> NexusMedia.Other
         }
         val handler = onMedia

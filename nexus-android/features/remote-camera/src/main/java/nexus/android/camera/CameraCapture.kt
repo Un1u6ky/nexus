@@ -50,6 +50,8 @@ class CameraCapture(
     private var sessionToken = 0
     @Volatile private var running = false
     @Volatile private var opened = false
+    @Volatile private var keyframeWanted = false
+    private var pendingTurn: Int? = null
 
     fun start(maxWidth: Int, maxHeight: Int, maxFps: Int) {
         if (running) return
@@ -83,7 +85,8 @@ class CameraCapture(
     private fun watchPhone() {
         val listener = object : OrientationEventListener(app) {
             override fun onOrientationChanged(degrees: Int) {
-                val turn = CameraFrame.heldAngle(degrees) ?: return
+                // With the system rotation lock on, the picture stays upright like the phone's own screen.
+                val turn = if (rotationLocked()) 0 else CameraFrame.heldAngle(degrees) ?: return
                 handler?.post { turnPhone(turn) }
             }
         }
@@ -91,11 +94,28 @@ class CameraCapture(
         if (listener.canDetectOrientation()) listener.enable()
     }
 
+    private fun rotationLocked(): Boolean = runCatching {
+        android.provider.Settings.System.getInt(app.contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+    }.getOrDefault(false)
+
     private fun turnPhone(turn: Int) {
-        if (!running || turn == held) return
-        held = turn
-        if (device == null) return
-        mount()
+        if (!running) return
+        if (turn == held) {
+            pendingTurn = null
+            return
+        }
+        if (pendingTurn == turn) return
+        pendingTurn = turn
+        // A new orientation restarts the camera and the encoder, which stops the picture for a moment.
+        // A shaken phone flipped it several times a second and the picture stopped for seconds,
+        // so the turn is applied only once the phone stays in it.
+        handler?.postDelayed({
+            if (!running || pendingTurn != turn) return@postDelayed
+            pendingTurn = null
+            held = turn
+            if (device == null) return@postDelayed
+            mount()
+        }, TURN_SETTLE_MS)
     }
 
     private fun open(maxWidth: Int, maxHeight: Int, maxFps: Int) {
@@ -126,7 +146,7 @@ class CameraCapture(
                 ?.map { it.lower to it.upper }
                 .orEmpty()
             fps = CameraFrame.reportedFps(ranges, maxFps)
-            interval = maxOf(fps * 2, 1)
+            interval = maxOf(fps * KEYFRAME_SECONDS, 1)
             cameras.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     if (!running) {
@@ -278,23 +298,47 @@ class CameraCapture(
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         format.setInteger(MediaFormat.KEY_BIT_RATE, if (maxOf(width, height) >= 1920) 8_000_000 else 4_000_000)
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEYFRAME_SECONDS)
         format.setInteger(MediaFormat.KEY_PRIORITY, 0)
         if (Build.VERSION.SDK_INT >= 29) format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
         if (Build.VERSION.SDK_INT >= 30) format.setInteger(MediaFormat.KEY_LATENCY, 0)
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        // Constant bitrate keeps a shaken camera from producing frames several times the usual size,
+        // which a slow link cannot carry in time.
+        val cbr = runCatching {
+            encoder.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
+                ?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true
+        }.getOrDefault(false)
+        if (cbr) format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         frames = 0
         header = ByteArray(0)
         return encoder
     }
 
+    // The core dropped stale video on a slow link. The next frame is a keyframe so the picture starts again.
+    fun requestKeyframe() {
+        keyframeWanted = true
+        // Asked on the camera thread at once. Waiting for the next drawn frame let some encoders skip the request.
+        handler?.post {
+            val encoder = codec ?: return@post
+            if (!running || !keyframeWanted) return@post
+            keyframeWanted = false
+            requestSyncFrame(encoder)
+        }
+    }
+
+    private fun requestSyncFrame(encoder: MediaCodec) {
+        val params = android.os.Bundle()
+        params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+        runCatching { encoder.setParameters(params) }
+    }
+
     private fun onFrame(encoder: MediaCodec) {
         if (!running) return
-        if (frames % interval == 0) {
-            val params = android.os.Bundle()
-            params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
-            runCatching { encoder.setParameters(params) }
+        if (frames % interval == 0 || keyframeWanted) {
+            keyframeWanted = false
+            requestSyncFrame(encoder)
         }
         frames++
         drain(encoder)
@@ -339,6 +383,13 @@ class CameraCapture(
         return out.toByteArray()
     }
 }
+
+// Over TCP nothing is lost, so a keyframe is only needed at the start and after the core drops stale video.
+// A keyframe every two seconds made a frame several times larger arrive that often and stall a slow link.
+private const val KEYFRAME_SECONDS = 10
+
+// How long the phone has to stay in a new orientation before the camera turns with it.
+private const val TURN_SETTLE_MS = 800L
 
 private fun ByteArray.startsWithNal(header: ByteArray): Boolean {
     if (header.isEmpty() || size < header.size) return false

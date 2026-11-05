@@ -123,6 +123,8 @@ public enum NexusMediaEvent: Sendable {
     case video(timestampUs: UInt64, keyframe: Bool, bytes: Data)
     case audio(timestampUs: UInt64, bytes: Data)
     case stopped(reason: String)
+    /// The core dropped stale video and needs a keyframe from the camera encoder.
+    case keyframeWanted
 }
 
 public final class NexusClient: @unchecked Sendable {
@@ -491,6 +493,8 @@ public final class NexusClient: @unchecked Sendable {
             return .video(timestampUs: event.timestamp_us, keyframe: event.flags & 1 != 0, bytes: bytes)
         case NEXUS_MEDIA_AUDIO:
             return .audio(timestampUs: event.timestamp_us, bytes: bytes)
+        case NEXUS_MEDIA_KEYFRAME:
+            return .keyframeWanted
         default:
             let reason = String(data: bytes, encoding: .utf8) ?? ""
             return .stopped(reason: reason)

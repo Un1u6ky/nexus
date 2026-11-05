@@ -22,6 +22,10 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
     private var videoSize = CMVideoDimensions(width: 0, height: 0)
     private var videoFps: Int32 = 30
     private var frameIndex = 0
+    private var keyframeWanted = false
+    /// Over TCP nothing is lost, so a keyframe is only needed at the start and after the core drops stale video.
+    /// A keyframe every two seconds made a frame several times larger arrive that often and stall a slow link.
+    private static let keyframeSeconds = 10
     private var camera: AVCaptureDevice?
     private var orientationWatch = 0
 
@@ -182,6 +186,13 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         frameIndex = 0
     }
 
+    /// The next frame is encoded as a keyframe so the picture starts again after the core dropped stale video.
+    func requestKeyframe() {
+        state.lock()
+        keyframeWanted = true
+        state.unlock()
+    }
+
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         encode(sampleBuffer)
     }
@@ -217,7 +228,11 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         }
         guard let encoder else { return }
         frameIndex += 1
-        let force = fresh || frameIndex == 1 || frameIndex % max(Int(videoFps) * 2, 1) == 0
+        state.lock()
+        let wanted = keyframeWanted
+        keyframeWanted = false
+        state.unlock()
+        let force = fresh || wanted || frameIndex == 1 || frameIndex % max(Int(videoFps) * Self.keyframeSeconds, 1) == 0
         let props = force ? [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary : nil
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         var flags = VTEncodeInfoFlags()
@@ -339,7 +354,7 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 0))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(fps * 2, 1)))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: max(Int(fps) * keyframeSeconds, 1)))
         let fullHD = max(width, height) >= 1920
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: fullHD ? 8_000_000 : 3_000_000))
         VTCompressionSessionPrepareToEncodeFrames(session)
