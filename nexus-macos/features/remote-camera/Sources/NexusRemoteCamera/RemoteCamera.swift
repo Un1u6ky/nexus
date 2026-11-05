@@ -24,6 +24,8 @@ public struct RemoteCameraView: View {
     public var select: (UUID) -> Void
     public var start: () -> Void
     public var stop: () -> Void
+    // The preview is off until asked for. The camera keeps running for apps that use Nexus Camera.
+    @State private var preview = false
 
     public init(
         phones: [CameraPhone],
@@ -79,6 +81,10 @@ public struct RemoteCameraView: View {
                     Button("Stop", action: stop)
                         .disabled(!canStop)
                 }
+                Button(preview ? "Hide preview" : "Show preview") {
+                    preview.toggle()
+                }
+                .disabled(!canStop)
                 Text("Connection: \(connection)")
                 Text("Camera: \(camera)")
                 Text("OBS source: Nexus Camera, 1920×1080, 60 fps")
@@ -88,9 +94,17 @@ public struct RemoteCameraView: View {
             .padding(20)
             .frame(width: 280, alignment: .topLeading)
             Divider()
-            CameraPicture(playback: picture)
-                .background(Color.black)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if preview && canStop {
+                CameraPicture(playback: picture)
+                    .background(Color.black)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text(canStop ? "Preview is off. Apps that use Nexus Camera still get the picture." : "Start the camera to see a preview.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 }

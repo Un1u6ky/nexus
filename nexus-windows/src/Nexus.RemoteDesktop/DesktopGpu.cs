@@ -4280,6 +4280,9 @@ static class Com
 
     public static void SetSampleTime(IntPtr sample, long time) => Fn<SetLong>(sample, 36)(sample, time);
 
+    /// IMFSample::GetSampleTime, in 100 ns units. -1 when the sample has no time.
+    public static long GetSampleTime(IntPtr sample) => Fn<GetLong>(sample, 35)(sample, out var time) < 0 ? -1 : time;
+
     public static void SetSampleDuration(IntPtr sample, long duration) => Fn<SetLong>(sample, 38)(sample, duration);
 
     public static IntPtr Contiguous(IntPtr sample)
@@ -4518,6 +4521,9 @@ static class Com
 
     public static void PresentNow(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 0, 0);
 
+    /// Present with sync interval 1: the picture waits for the next refresh and is never replaced before it is shown.
+    public static void PresentOnRefresh(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 1, 0);
+
     public static bool WaitForVBlank(IntPtr chain)
     {
         if (Fn<GetOutputFn>(chain, 15)(chain, out var output) < 0 || output == IntPtr.Zero)
@@ -4601,6 +4607,7 @@ static class Com
     delegate int ProfileAt(IntPtr self, uint index, out Guid profile);
     delegate int AddBuf(IntPtr self, IntPtr buffer);
     delegate int SetLong(IntPtr self, long value);
+    delegate int GetLong(IntPtr self, out long value);
     delegate int LockFn(IntPtr self, out IntPtr data, IntPtr max, out uint current);
     delegate int SetLen(IntPtr self, uint length);
     delegate int ActivateFn(IntPtr self, ref Guid iid, out IntPtr obj);

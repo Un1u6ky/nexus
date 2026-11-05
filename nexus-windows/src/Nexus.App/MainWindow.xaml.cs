@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window
     private bool syncingPhones;
     private double microphoneLevel;
     private bool cameraLive;
+    private bool cameraPreview;
     private bool settingsOpen;
     private int menuMotion;
     private bool menuClosing;
@@ -1285,7 +1286,10 @@ public sealed partial class MainWindow : Window
         }
 
         var cameraOn = phone.CameraConnection == "Connected";
-        CameraHost.Visibility = cameraOn ? Visibility.Visible : Visibility.Collapsed;
+        CameraHost.Visibility = cameraOn && cameraPreview ? Visibility.Visible : Visibility.Collapsed;
+        CameraPreviewNote.Visibility = cameraOn && !cameraPreview ? Visibility.Visible : Visibility.Collapsed;
+        CameraPreviewButton.IsEnabled = cameraOn;
+        CameraPreviewButton.Content = cameraPreview ? "Hide preview" : "Show preview";
         if (cameraOn)
         {
             cameraLive = true;
@@ -1356,6 +1360,14 @@ public sealed partial class MainWindow : Window
     }
 
     private void StartCamera(object sender, RoutedEventArgs e) => phone.StartCamera();
+
+    // The preview in this window is off until asked for. The camera keeps running for apps that use Nexus Camera.
+    private void ToggleCameraPreview(object sender, RoutedEventArgs e)
+    {
+        cameraPreview = !cameraPreview;
+        camera.SetPreview(cameraPreview);
+        Render();
+    }
 
     private void StopCamera(object sender, RoutedEventArgs e) => phone.StopCamera();
 

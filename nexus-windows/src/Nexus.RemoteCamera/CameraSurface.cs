@@ -11,8 +11,12 @@ public sealed class CameraSurface : IDisposable
     readonly object inbox = new();
     readonly object decode = new();
     readonly object frameLock = new();
+    // The present thread draws and copies with the swap chain, the video processor and the shared staging texture.
+    // Reset and dispose run on other threads, so they release those only while holding this lock.
+    readonly object surface = new();
     readonly Queue<PendingFrame> queue = new();
-    readonly Queue<IntPtr> pictures = new();
+    readonly Queue<(IntPtr Texture, double Due)> pictures = new();
+    readonly FramePacer pacer = new();
     readonly AutoResetEvent ready = new(false);
     readonly AutoResetEvent presentReady = new(false);
     readonly Thread worker;
@@ -75,6 +79,20 @@ public sealed class CameraSurface : IDisposable
         ThreadPool.QueueUserWorkItem(_ => OpenVirtualCamera());
     }
 
+    int preview;
+
+    /// Off by default. Without the preview nothing is drawn here; the picture still goes to Nexus Camera.
+    public void SetPreview(bool on)
+    {
+        Volatile.Write(ref preview, on ? 1 : 0);
+        if (!on)
+        {
+            ReleasePictures();
+        }
+
+        presentReady.Set();
+    }
+
     public void SetView(int width, int height)
     {
         if (width < 16 || height < 16 || (viewWidth == width && viewHeight == height))
@@ -111,7 +129,7 @@ public sealed class CameraSurface : IDisposable
         BoostPlayback();
         lock (inbox)
         {
-            queue.Enqueue(new PendingFrame(annexB, keyframe, width, height));
+            queue.Enqueue(new PendingFrame(annexB, keyframe, width, height, timestampUs));
         }
 
         ready.Set();
@@ -239,7 +257,8 @@ public sealed class CameraSurface : IDisposable
         try
         {
             const long duration = 166_667;
-            Com.SetSampleTime(sample, mediaTime);
+            // The capture time from the phone rides through the decoder, so each picture can be shown on its own beat.
+            Com.SetSampleTime(sample, frame.TimestampUs > 0 ? (long)frame.TimestampUs * 10 : mediaTime);
             Com.SetSampleDuration(sample, duration);
             mediaTime += duration;
             if (keyframe)
@@ -247,14 +266,37 @@ public sealed class CameraSurface : IDisposable
                 Com.SetUint32(sample, Mf.CleanPoint, 1);
             }
 
-            if (asyncDecoder && !WaitEvent(601))
+            if (asyncDecoder)
             {
-                return false;
-            }
+                // The decoder asks for input and offers output on its own schedule. Every request is counted,
+                // so a picture it offers while this waits for an input request is still collected.
+                if (!WaitInput(width, height))
+                {
+                    return false;
+                }
 
-            if (Com.ProcessInput(decoder, sample) < 0)
+                if (Com.ProcessInput(decoder, sample) < 0)
+                {
+                    // A count left over from before a flush. The decoder sends a fresh request when it is ready.
+                    needInput = 0;
+                    return false;
+                }
+
+                needInput--;
+            }
+            else
             {
-                return false;
+                var hr = Com.ProcessInput(decoder, sample);
+                if (hr == NotAccepting)
+                {
+                    TakeOutputs(width, height);
+                    hr = Com.ProcessInput(decoder, sample);
+                }
+
+                if (hr < 0)
+                {
+                    return false;
+                }
             }
         }
         finally
@@ -262,47 +304,171 @@ public sealed class CameraSurface : IDisposable
             Com.Release(sample);
         }
 
-        if (asyncDecoder && !WaitEvent(602))
+        if (asyncDecoder)
         {
-            return false;
+            CountEvents(OutputWaitMilliseconds, stopOnOutput: true);
         }
 
-        var output = Com.ProcessDecoderOutput(decoder);
-        if (output == IntPtr.Zero)
+        return TakeOutputs(width, height) > 0;
+    }
+
+    const int NotAccepting = unchecked((int)0xC00D36B5);
+    const int OutputWaitMilliseconds = 20;
+    int needInput;
+    int haveOutput;
+
+    bool WaitInput(int width, int height)
+    {
+        var until = Environment.TickCount64 + 250;
+        while (true)
         {
-            return false;
+            CountEvents(0, stopOnOutput: false);
+            if (haveOutput > 0)
+            {
+                TakeOutputs(width, height);
+            }
+
+            if (needInput > 0)
+            {
+                return true;
+            }
+
+            if (Environment.TickCount64 >= until || Volatile.Read(ref running) == 0)
+            {
+                return false;
+            }
+
+            Thread.Sleep(1);
+        }
+    }
+
+    void CountEvents(int waitMilliseconds, bool stopOnOutput)
+    {
+        var events = Com.Query(decoder, Mf.EventGenerator);
+        if (events == IntPtr.Zero)
+        {
+            return;
         }
 
         try
         {
-            var texture = TextureOf(output);
-            if (texture != IntPtr.Zero)
+            var until = Environment.TickCount64 + waitMilliseconds;
+            while (true)
             {
-                lock (frameLock)
+                var mediaEvent = Com.GetEvent(events);
+                if (mediaEvent == IntPtr.Zero)
                 {
-                    pictures.Enqueue(texture);
-                    while (pictures.Count > 3)
+                    if ((stopOnOutput && haveOutput > 0) || Environment.TickCount64 >= until)
                     {
-                        var old = pictures.Dequeue();
-                        Com.Release(ref old);
+                        return;
+                    }
+
+                    Thread.Sleep(1);
+                    continue;
+                }
+
+                try
+                {
+                    var type = Com.EventType(mediaEvent);
+                    if (type == 601)
+                    {
+                        needInput++;
+                    }
+                    else if (type == 602)
+                    {
+                        haveOutput++;
                     }
                 }
-                if (width > 0 && height > 0)
+                finally
                 {
-                    pictureWidth = width;
-                    pictureHeight = height;
+                    Com.Release(mediaEvent);
                 }
-
-                presentReady.Set();
-                return true;
             }
-
-            return ReadMemory(output, width, height);
         }
         finally
         {
-            Com.Release(output);
+            Com.Release(events);
         }
+    }
+
+    int TakeOutputs(int width, int height)
+    {
+        var taken = 0;
+        while (!asyncDecoder || haveOutput > 0)
+        {
+            if (asyncDecoder)
+            {
+                haveOutput--;
+            }
+
+            var output = Com.ProcessDecoderOutput(decoder);
+            if (output == IntPtr.Zero)
+            {
+                break;
+            }
+
+            try
+            {
+                if (Deliver(output, width, height))
+                {
+                    taken++;
+                }
+            }
+            finally
+            {
+                Com.Release(output);
+            }
+        }
+
+        return taken;
+    }
+
+    bool Deliver(IntPtr output, int width, int height)
+    {
+        var texture = TextureOf(output);
+        if (texture == IntPtr.Zero)
+        {
+            return ReadMemory(output, width, height);
+        }
+
+        // Apps that use Nexus Camera get each picture as soon as it is decoded, without the preview's pacing delay.
+        lock (surface)
+        {
+            PublishVirtual(texture);
+        }
+
+        if (Volatile.Read(ref preview) == 0)
+        {
+            Com.Release(ref texture);
+            if (width > 0 && height > 0)
+            {
+                pictureWidth = width;
+                pictureHeight = height;
+            }
+
+            return true;
+        }
+
+        var captured = Com.GetSampleTime(output);
+        var now = NowMs();
+        lock (frameLock)
+        {
+            pictures.Enqueue((texture, captured > 0 ? pacer.Due(now, captured / 10_000.0) : now));
+            while (pictures.Count > MaxQueuedPictures)
+            {
+                var old = pictures.Dequeue().Texture;
+                Com.Release(ref old);
+            }
+        }
+
+        if (width > 0 && height > 0)
+        {
+            pictureWidth = width;
+            pictureHeight = height;
+        }
+
+        presentReady.Set();
+        return true;
     }
 
     public void Reset()
@@ -381,11 +547,21 @@ public sealed class CameraSurface : IDisposable
     {
         BoostPlayback();
         var current = IntPtr.Zero;
-        var timer = CreateWaitableTimerExW(IntPtr.Zero, null, 2, 0x1F0003);
         try
         {
             while (Volatile.Read(ref running) != 0)
             {
+                if (Volatile.Read(ref preview) == 0)
+                {
+                    if (current != IntPtr.Zero)
+                    {
+                        Com.Release(ref current);
+                    }
+
+                    presentReady.WaitOne(100);
+                    continue;
+                }
+
                 var waiting = false;
                 lock (frameLock)
                 {
@@ -398,18 +574,36 @@ public sealed class CameraSurface : IDisposable
                     continue;
                 }
 
-                Pace(timer);
-                if (Volatile.Read(ref running) == 0)
+                // Each picture waits for its own time from the pacer. Without one, the last picture is shown again
+                // so a resized window still gets drawn.
+                double wait;
+                lock (frameLock)
                 {
-                    return;
+                    wait = pictures.Count > 0 ? pictures.Peek().Due - NowMs() : 16;
                 }
 
-                var fresh = false;
+                if (wait > 0.5)
+                {
+                    presentReady.WaitOne(TimeSpan.FromMilliseconds(Math.Min(wait, 16)));
+                    if (Volatile.Read(ref running) == 0)
+                    {
+                        return;
+                    }
+
+                    lock (frameLock)
+                    {
+                        if (pictures.Count > 0 && pictures.Peek().Due - NowMs() > 0.5)
+                        {
+                            continue;
+                        }
+                    }
+                }
+
                 lock (frameLock)
                 {
                     if (pictures.Count > 0)
                     {
-                        var next = pictures.Dequeue();
+                        var next = pictures.Dequeue().Texture;
                         if (current != IntPtr.Zero)
                         {
                             var old = current;
@@ -417,7 +611,6 @@ public sealed class CameraSurface : IDisposable
                         }
 
                         current = next;
-                        fresh = true;
                     }
                 }
 
@@ -426,15 +619,15 @@ public sealed class CameraSurface : IDisposable
                     continue;
                 }
 
-                if (!PresentTexture(current))
+                bool presented;
+                lock (surface)
                 {
-                    presentReady.WaitOne(15);
-                    continue;
+                    presented = PresentTexture(current);
                 }
 
-                if (fresh)
+                if (!presented)
                 {
-                    PublishVirtual(current);
+                    presentReady.WaitOne(15);
                 }
             }
         }
@@ -444,17 +637,7 @@ public sealed class CameraSurface : IDisposable
             {
                 Marshal.Release(current);
             }
-
-            if (timer != IntPtr.Zero)
-            {
-                CloseHandle(timer);
-            }
         }
-    }
-
-    static void Pace(IntPtr timer)
-    {
-        WaitMillis(timer, 16);
     }
 
     [ThreadStatic] static bool playbackBoosted;
@@ -471,36 +654,10 @@ public sealed class CameraSurface : IDisposable
         SetThreadPriority(GetCurrentThread(), 2);
     }
 
-    static void WaitMillis(IntPtr timer, long milliseconds)
-    {
-        if (milliseconds <= 0)
-        {
-            return;
-        }
-
-        if (milliseconds > 40)
-        {
-            milliseconds = 40;
-        }
-
-        if (timer == IntPtr.Zero)
-        {
-            Thread.Sleep((int)milliseconds);
-            return;
-        }
-
-        var due = -milliseconds * 10_000;
-        if (!SetWaitableTimer(timer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false))
-        {
-            Thread.Sleep((int)milliseconds);
-            return;
-        }
-
-        WaitForSingleObject(timer, (uint)milliseconds + 5);
-    }
-
     void ResetDecoder()
     {
+        needInput = 0;
+        haveOutput = 0;
         prepared = false;
         lengthMode = false;
         decoderStarted = false;
@@ -509,11 +666,15 @@ public sealed class CameraSurface : IDisposable
         pictureHeight = 0;
         picture = null;
         ReleasePictures();
-        Com.Release(ref colorTarget);
-        Com.Release(ref pictureStaging);
-        Com.Release(ref shareStaging);
-        shareWidth = 0;
-        shareHeight = 0;
+        lock (surface)
+        {
+            Com.Release(ref colorTarget);
+            Com.Release(ref pictureStaging);
+            Com.Release(ref shareStaging);
+            shareWidth = 0;
+            shareHeight = 0;
+        }
+
         if (decoder != IntPtr.Zero)
         {
             Com.Message(decoder, 0, IntPtr.Zero);
@@ -521,6 +682,14 @@ public sealed class CameraSurface : IDisposable
     }
 
     void ReleaseAll()
+    {
+        lock (surface)
+        {
+            ReleaseEverything();
+        }
+    }
+
+    void ReleaseEverything()
     {
         if (decoder != IntPtr.Zero)
         {
@@ -612,9 +781,11 @@ public sealed class CameraSurface : IDisposable
         {
             while (pictures.Count > 0)
             {
-                var frame = pictures.Dequeue();
+                var frame = pictures.Dequeue().Texture;
                 Com.Release(ref frame);
             }
+
+            pacer.Reset();
         }
     }
 
@@ -673,7 +844,9 @@ public sealed class CameraSurface : IDisposable
             Com.SetRect(videoContext, 31, processor, 0, 1, destination);
             Com.Blt(videoContext, processor, output, input);
             Com.Flush(context);
-            Com.PresentNow(swapChain);
+            // Without sync the compositor kept only the newest picture at each pass. Two to six frames a second
+            // never reached the screen and their neighbours stayed twice as long, so 30 fps looked jerky.
+            Com.PresentOnRefresh(swapChain);
             pictureWidth = pictureW;
             pictureHeight = pictureH;
             return true;
@@ -834,7 +1007,12 @@ public sealed class CameraSurface : IDisposable
         return new DesktopCapture.Rect { Left = left, Top = top, Right = left + destW, Bottom = top + destH };
     }
 
-    sealed record PendingFrame(byte[] Bytes, bool Keyframe, int Width, int Height);
+    // A burst after a stall is shown in order; beyond this many waiting pictures the oldest are skipped.
+    const int MaxQueuedPictures = 8;
+
+    static double NowMs() => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+    sealed record PendingFrame(byte[] Bytes, bool Keyframe, int Width, int Height, ulong TimestampUs);
 
     bool ReadMemory(IntPtr sample, int width, int height)
     {
@@ -948,47 +1126,6 @@ public sealed class CameraSurface : IDisposable
         }
     }
 
-    bool WaitEvent(uint expected)
-    {
-        var events = Com.Query(decoder, Mf.EventGenerator);
-        if (events == IntPtr.Zero)
-        {
-            return false;
-        }
-
-        try
-        {
-            var until = Environment.TickCount64 + 250;
-            while (Environment.TickCount64 < until)
-            {
-                var mediaEvent = Com.GetEvent(events);
-                if (mediaEvent == IntPtr.Zero)
-                {
-                    Thread.Sleep(0);
-                    continue;
-                }
-
-                try
-                {
-                    if (Com.EventType(mediaEvent) == expected)
-                    {
-                        return true;
-                    }
-                }
-                finally
-                {
-                    Com.Release(mediaEvent);
-                }
-            }
-        }
-        finally
-        {
-            Com.Release(events);
-        }
-
-        return false;
-    }
-
     static IntPtr TextureOf(IntPtr sample)
     {
         var buffer = Com.Contiguous(sample);
@@ -1027,6 +1164,8 @@ public sealed class CameraSurface : IDisposable
 
     void ReleaseDecoder()
     {
+        needInput = 0;
+        haveOutput = 0;
         Com.Release(ref decoder);
         Com.Release(ref manager);
     }
@@ -1228,18 +1367,6 @@ public sealed class CameraSurface : IDisposable
         public uint OutputHeight;
         public uint Usage;
     }
-
-    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern IntPtr CreateWaitableTimerExW(IntPtr attributes, string? name, uint flags, uint access);
-
-    [DllImport("kernel32", SetLastError = true)]
-    static extern bool SetWaitableTimer(IntPtr timer, ref long dueTime, int period, IntPtr completion, IntPtr argument, bool resume);
-
-    [DllImport("kernel32")]
-    static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
-
-    [DllImport("kernel32")]
-    static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("winmm")]
     static extern uint timeBeginPeriod(uint period);

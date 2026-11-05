@@ -278,8 +278,16 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="CameraStartButton" Content="Start" Click="StartCamera" Style="{StaticResource AccentButtonStyle}" />
                             <Button x:Name="CameraStopButton" Content="Stop" Click="StopCamera" />
+                            <Button x:Name="CameraPreviewButton" Content="Show preview" Click="ToggleCameraPreview" />
                         </StackPanel>
                     </StackPanel>
+                    <TextBlock
+                        x:Name="CameraPreviewNote"
+                        Grid.Row="1"
+                        Visibility="Collapsed"
+                        Text="Preview is off. Apps that use Nexus Camera still get the picture."
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="WrapWholeWords" />
                     <Grid x:Name="CameraHost" Grid.Row="1" MinHeight="280" SizeChanged="FitCamera">
                         <SwapChainPanel x:Name="CameraView" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Grid>
