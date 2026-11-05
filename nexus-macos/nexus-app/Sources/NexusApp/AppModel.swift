@@ -166,11 +166,18 @@ final class AppModel: ObservableObject {
             let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
             return urls.filter(\.isFileURL).map(\.path)
         }
+        pointer.dragBoardCount = {
+            NSPasteboard(name: .drag).changeCount
+        }
         pointer.onFiles = { [weak self] id, paths in
-            let urls = paths.map { URL(fileURLWithPath: $0) }
             Task { @MainActor in
                 guard let self, let device = self.devices.first(where: { $0.deviceId == id }), device.platform != .ios, device.platform != .android else { return }
-                self.send(urls: urls, to: id)
+                self.sendDrag(paths: paths, to: id)
+            }
+        }
+        pointer.onSaveDropped = { [weak self] paths in
+            Task { @MainActor in
+                self?.keepDropped(paths)
             }
         }
         audioPlayback.onLevel = { [weak self] level in
@@ -963,6 +970,56 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Sends files dragged across the screen edge. The other computer drops them where the button comes up.
+    func sendDrag(paths: [String], to id: UUID) {
+        guard !paths.isEmpty, let device = devices.first(where: { $0.deviceId == id }), device.canSendFiles else { return }
+        statusMessage = nil
+        let deviceName = device.deviceName
+        let client = client
+        let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
+        Task.detached {
+            do {
+                guard let client else { return }
+                await MainActor.run {
+                    self.pendingFileNames.append(contentsOf: names)
+                    self.peerNames[id] = deviceName
+                }
+                let peer = try client.connectDevice(id)
+                try client.sendDrag(paths: paths, drag: UUID(), to: peer)
+                await MainActor.run { self.refresh() }
+            } catch {
+                let message = (error as? NexusError)?.userMessage ?? "The files could not be sent."
+                if message == "cancelled" { return }
+                await MainActor.run { self.statusMessage = message }
+            }
+        }
+    }
+
+    /// The button came up on this Mac before dragged files arrived. Keep them in the save folder.
+    func keepDropped(_ paths: [String]) {
+        let manager = FileManager.default
+        try? manager.createDirectory(at: saveDirectory, withIntermediateDirectories: true)
+        var kept = 0
+        for path in paths {
+            let source = URL(fileURLWithPath: path)
+            var target = saveDirectory.appendingPathComponent(source.lastPathComponent)
+            var copy = 2
+            while manager.fileExists(atPath: target.path) {
+                let base = source.deletingPathExtension().lastPathComponent
+                let ext = source.pathExtension
+                target = saveDirectory.appendingPathComponent(ext.isEmpty ? "\(base) \(copy)" : "\(base) \(copy).\(ext)")
+                copy += 1
+            }
+            if (try? manager.moveItem(at: source, to: target)) != nil {
+                kept += 1
+            }
+        }
+        if kept > 0 {
+            statusMessage = "Saved to \(saveDirectory.lastPathComponent): the button came up before the copy finished."
+            record("[TRANSFER] kept \(kept) dragged item(s) in \(saveDirectory.path)")
+        }
+    }
+
     func dismiss(_ transferId: UUID) {
         guard transfers[transferId]?.phase.isTerminal == true else { return }
         transfers.removeValue(forKey: transferId)
@@ -1276,6 +1333,9 @@ final class AppModel: ObservableObject {
                 rememberClipboardImage(data)
             }
             try? FileManager.default.removeItem(at: url)
+        case .dragFiles(let id, _, let paths):
+            record("[TRANSFER] dragged \(paths.count) item(s) ready to drop")
+            pointer.filesReady(from: id, paths: paths)
         case .deviceStatusRequested(let id):
             replyToDeviceStatus(from: id)
         case .deviceStatus(let id, let model, let system, let state, let percent):

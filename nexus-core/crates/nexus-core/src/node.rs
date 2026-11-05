@@ -154,6 +154,7 @@ impl Inner {
             trust: Arc::clone(&self.trust),
             trust_path: self.trust_path.clone(),
             save_dir: Arc::clone(&self.save_dir),
+            drag_dir: self.config.data_dir.join("pointer-drop"),
             display_name: Arc::clone(&self.display_name),
             auto_accept_pairing: self.auto_pair.load(Ordering::Relaxed),
             auto_accept_files: self.auto_files.load(Ordering::Relaxed),
@@ -196,6 +197,7 @@ impl NexusNode {
         let identity = Arc::new(IdentityStore::load_or_create(&config.data_dir, &config.device_name)?);
         let trust_path = config.data_dir.join("trust.json");
         let trust = TrustStore::load(&trust_path)?;
+        session::clear_old_drags(&config.data_dir.join("pointer-drop"), Duration::from_secs(3600));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -434,10 +436,23 @@ impl NexusNode {
     }
 
     pub fn send_file(&self, peer: Uuid, path: &Path) -> Result<String, NexusError> {
-        if let Some((host, port)) = self.lan_endpoint(peer) {
-            return self.send_direct(&host, port, path);
+        self.send_paths(peer, vec![path.to_path_buf()], None)
+    }
+
+    /// Sends what was dragged across the screen edge with Shared pointer, all in one transfer.
+    /// The receiver stores it apart from its save folder and reports DragFilesReady.
+    pub fn send_drag(&self, peer: Uuid, drag_id: Uuid, paths: &[PathBuf]) -> Result<String, NexusError> {
+        if paths.is_empty() {
+            return Err(NexusError::InvalidArgument("nothing to send".into()));
         }
-        self.send_on_link(peer, path)
+        self.send_paths(peer, paths.to_vec(), Some(drag_id))
+    }
+
+    fn send_paths(&self, peer: Uuid, paths: Vec<PathBuf>, drag: Option<Uuid>) -> Result<String, NexusError> {
+        if let Some((host, port)) = self.lan_endpoint(peer) {
+            return self.send_direct(&host, port, paths, drag);
+        }
+        self.send_on_link(peer, paths, drag)
     }
 
     /// The address the device list publishes. A remembered session host is not an address.
@@ -466,20 +481,19 @@ impl NexusNode {
         Some((endpoints, obs.port))
     }
 
-    fn send_direct(&self, host: &str, port: u16, path: &Path) -> Result<String, NexusError> {
+    fn send_direct(&self, host: &str, port: u16, paths: Vec<PathBuf>, drag: Option<Uuid>) -> Result<String, NexusError> {
         let addr = parse_socket(host, port)?;
         let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
-        let path = path.to_path_buf();
         let host = host.to_string();
         self.runtime.block_on(async move {
             let transport = TlsTransport::new(material);
             let (link, fp) = transport.connect(addr).await.map_err(|e| NexusError::Io(e.to_string()))?;
-            session::transfer_session(link, fp, inner.shared(), host, port, path).await
+            session::transfer_session(link, fp, inner.shared(), host, port, paths, drag).await
         })
     }
 
-    fn send_on_link(&self, peer: Uuid, path: &Path) -> Result<String, NexusError> {
+    fn send_on_link(&self, peer: Uuid, paths: Vec<PathBuf>, drag: Option<Uuid>) -> Result<String, NexusError> {
         let tx = self
             .inner
             .links
@@ -490,7 +504,8 @@ impl NexusNode {
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
         let (ack_tx, ack_rx) = oneshot::channel();
         tx.send(Command::SendFile {
-            path: path.to_path_buf(),
+            paths,
+            drag,
             ack: ack_tx,
         })
         .map_err(|_| NexusError::Io("session closed".into()))?;
@@ -1239,6 +1254,68 @@ mod tests {
         assert_eq!(std::fs::read(server.inner.config.save_dir.join("note.txt")).unwrap(), b"via-link");
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_pointer_drag_waits_apart_and_reports_its_items() {
+        let server = temp_node("drag-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("drag-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("photo.jpg");
+        std::fs::write(&file, b"picture").unwrap();
+        let folder = client.inner.config.data_dir.join("album");
+        std::fs::create_dir_all(folder.join("inner")).unwrap();
+        std::fs::write(folder.join("inner").join("a.txt"), b"a").unwrap();
+        let drag = Uuid::new_v4();
+        client.send_drag(id, drag, &[file, folder]).unwrap();
+        let stage = server.inner.config.data_dir.join("pointer-drop").join(drag.to_string());
+        assert_eq!(std::fs::read(stage.join("photo.jpg")).unwrap(), b"picture");
+        assert_eq!(std::fs::read(stage.join("album").join("inner").join("a.txt")).unwrap(), b"a");
+        assert!(!server.inner.config.save_dir.join("photo.jpg").exists());
+        let mut ready = None;
+        for _ in 0..50 {
+            ready = server.inner.history.lock().expect("history").iter().find_map(|event| match event {
+                NexusEvent::DragFilesReady { drag_id, paths, .. } if *drag_id == drag => Some(paths.clone()),
+                _ => None,
+            });
+            if ready.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let paths = ready.expect("drag reported");
+        assert_eq!(paths, vec![stage.join("photo.jpg").to_string_lossy().into_owned(), stage.join("album").to_string_lossy().into_owned()]);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_stranger_cannot_drag_files_in() {
+        let server = temp_node("drag-strict", false);
+        server.inner.auto_pair.store(true, Ordering::Relaxed);
+        let port = server.start().unwrap();
+        let client = temp_node("drag-stranger", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        // Pairing on connect trusted the client. Forget it again, keeping the session open.
+        server.inner.trust.lock().expect("trust").remove(client.identity().device_id);
+        let file = client.inner.config.data_dir.join("x.txt");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(client.send_drag(id, Uuid::new_v4(), &[file]).is_err());
+        assert!(!server.inner.config.data_dir.join("pointer-drop").exists());
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn old_drags_are_cleared() {
+        let dir = std::env::temp_dir().join(format!("nexus-drag-clear-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("old")).unwrap();
+        session::clear_old_drags(&dir, Duration::from_secs(3600));
+        assert!(dir.join("old").exists());
+        session::clear_old_drags(&dir, Duration::ZERO);
+        assert!(!dir.join("old").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

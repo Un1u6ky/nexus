@@ -31,6 +31,14 @@ public sealed class PointerEngine : IDisposable
     bool keyboard;
     bool dragging;
     bool dragSent;
+    // The left button was already held when the pointer left this screen, so a local drag waits on it.
+    bool dragAtEntry;
+    PointerDrops? drops;
+    readonly PointerDropPlan dropPlan = new();
+    Guid? dropPeer;
+    string[] dropPaths = Array.Empty<string>();
+    // Files are being carried home from the other computer: the button is held here, not there.
+    bool pulling;
     bool languageArmed;
     byte heldModifiers;
     readonly HashSet<ushort> swallowUp = new();
@@ -61,8 +69,10 @@ public sealed class PointerEngine : IDisposable
     public event Action<IReadOnlyList<PointerNeighbor>>? NeighborsChanged;
     public event Action<IReadOnlyList<Guid>>? AnnouncedChanged;
     public event Action<bool>? AwayChanged;
-    public Func<string[]>? DraggedFiles { get; set; }
     public Action<Guid, string[]>? SendFiles { get; set; }
+
+    /// Dragged files arrived after the button came up on this PC. The app keeps them in its save folder.
+    public Action<string[]>? SaveDropped { get; set; }
 
     public PointerEngine()
     {
@@ -83,6 +93,7 @@ public sealed class PointerEngine : IDisposable
             enabled = on;
             if (on)
             {
+                drops ??= new PointerDrops();
                 OpenSocket();
             }
             else
@@ -277,6 +288,16 @@ public sealed class PointerEngine : IDisposable
                 {
                     RevealCursor();
                     receiving = false;
+                    if (dropPeer is Guid peer)
+                    {
+                        dropPeer = null;
+                        if (dropPlan.Left(peer) is { } action)
+                        {
+                            Act(action);
+                            continue;
+                        }
+                    }
+
                     ReleaseLocalButtons();
                 }
             }
@@ -313,6 +334,12 @@ public sealed class PointerEngine : IDisposable
                 lastHeard = now;
             }
 
+            if (packet.Kind == PointerKind.Hello && packet.Id == dropPeer)
+            {
+                // A drag held still over the target sends no moves. The peer is still there.
+                lastRemote = now;
+            }
+
             if (packet.Kind == PointerKind.Hello || away)
             {
                 return;
@@ -328,9 +355,37 @@ public sealed class PointerEngine : IDisposable
                     receiving = true;
                     RevealCursor();
                     InjectMove(screen.X + packet.X, screen.Y + packet.Y);
+
+                    if (packet.Kind == PointerKind.Enter && packet.Down && packet.Button == 0)
+                    {
+                        dropPeer = packet.Id;
+                        Act(dropPlan.Held(packet.Id, now));
+                    }
+
                     break;
                 case PointerKind.Button:
                     receiving = true;
+                    if (packet.Button == 0 && !packet.Down && packet.Id == dropPeer)
+                    {
+                        dropPeer = null;
+                        if (dropPlan.Released(packet.Id) is { } released)
+                        {
+                            Act(released);
+                            break;
+                        }
+
+                        if (!pressed.Contains(0))
+                        {
+                            break;
+                        }
+                    }
+
+                    if (packet.Button == 0 && packet.Down && dropPeer is null && drops is not null)
+                    {
+                        // The other computer may drag a file from here and take it home.
+                        drops.Catcher.Arm(screen.X, screen.Y, screen.Width, screen.Height);
+                    }
+
                     InjectButton(screen.X + packet.X, screen.Y + packet.Y, packet.Button, packet.Down);
                     break;
                 case PointerKind.Scroll:
@@ -346,6 +401,22 @@ public sealed class PointerEngine : IDisposable
                 case PointerKind.Leave:
                     RevealCursor();
                     receiving = false;
+                    if (dropPeer is null && pressed.Contains(0) && drops is not null)
+                    {
+                        SendHome(packet.Id);
+                        break;
+                    }
+
+                    if (packet.Id == dropPeer)
+                    {
+                        dropPeer = null;
+                        if (dropPlan.Left(packet.Id) is { } left)
+                        {
+                            Act(left);
+                            break;
+                        }
+                    }
+
                     ReleaseLocalButtons();
                     break;
             }
@@ -359,25 +430,177 @@ public sealed class PointerEngine : IDisposable
 
     void OfferFiles(Guid neighbor)
     {
-        if (!dragging || dragSent || DraggedFiles is null || SendFiles is null)
+        if (!dragging || dragSent || SendFiles is null || drops is null)
         {
             return;
         }
 
         dragSent = true;
-        var read = DraggedFiles;
         var send = SendFiles;
-        Task.Run(() =>
+        var catcher = drops.Catcher;
+        _ = Task.Run(async () =>
         {
-            OleInitialize(IntPtr.Zero);
-            var paths = read();
-            if (!PointerDrag.Offer(true, true, paths, neighbor, out var id))
+            // Explorer tells the edge window what it drags on the next mouse message over it.
+            for (var attempt = 0; attempt < 10; attempt++)
             {
+                var paths = catcher.Caught();
+                if (PointerDrag.Offer(true, true, paths, neighbor, out var id))
+                {
+                    send(id, paths);
+                    return;
+                }
+
+                await Task.Delay(50);
+                lock (gate)
+                {
+                    if (!away || !dragging)
+                    {
+                        return;
+                    }
+
+                    Nudge(attempt);
+                }
+            }
+        });
+    }
+
+    /// Moves the parked cursor one pixel along the edge, so the local drag loop looks at the window under it.
+    void Nudge(int attempt)
+    {
+        if (!GetCursorPos(out var point))
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref applying);
+        try
+        {
+            SetCursorPos(point.X, point.Y + (attempt % 2 == 0 ? 1 : -1));
+        }
+        finally
+        {
+            Interlocked.Decrement(ref applying);
+        }
+    }
+
+    /// The other computer pressed the button here, dragged files, and took the pointer back.
+    /// Send the files with it and end the drag here over a window that refuses the drop.
+    void SendHome(Guid peer)
+    {
+        var catcher = drops!.Catcher;
+        var send = SendFiles;
+        var screen = Screen();
+        _ = Task.Run(async () =>
+        {
+            var paths = catcher.Caught();
+            for (var attempt = 0; paths.Length == 0 && attempt < 8; attempt++)
+            {
+                // A fast move can leave the screen without touching the edge window, so Explorer never
+                // showed it the files. Put the cursor on the nearest edge and wiggle it there.
+                lock (gate)
+                {
+                    if (GetCursorPos(out var at))
+                    {
+                        var leftEdge = at.X - screen.X < screen.X + screen.Width - at.X;
+                        var edge = leftEdge ? screen.X : screen.X + Math.Max(screen.Width - 1, 0);
+                        InjectMove(edge, at.Y + (attempt % 2 == 0 ? 1 : -1));
+                    }
+                }
+
+                await Task.Delay(40);
+                paths = catcher.Caught();
+            }
+
+            if (paths.Length > 0 && GetCursorPos(out var point))
+            {
+                send?.Invoke(peer, paths);
+                catcher.ShieldAt(point.X, point.Y);
+                await Task.Delay(80);
+            }
+
+            lock (gate)
+            {
+                ReleaseLocalButtons();
+            }
+
+            catcher.Disarm(400);
+        });
+    }
+
+    /// Files dragged in by peer are stored and can be dropped.
+    public void FilesReady(Guid peer, string[] paths)
+    {
+        lock (gate)
+        {
+            Act(dropPlan.Ready(peer, paths, PointerClock.Now()));
+        }
+    }
+
+    void Act(PointerDropPlan.Action? action)
+    {
+        switch (action)
+        {
+            case PointerDropPlan.Action.Start start when drops is not null:
+                dropPaths = start.Paths;
+                if (!GetCursorPos(out var point))
+                {
+                    point = default;
+                }
+
+                drops.Source.Start(start.Paths, point.X, point.Y, PressForDrop, _ => { });
+                break;
+            case PointerDropPlan.Action.Drop:
+                dropPaths = Array.Empty<string>();
+                if (pressed.Contains(0) && GetCursorPos(out var at))
+                {
+                    InjectButton(at.X, at.Y, 0, false);
+                }
+
+                break;
+            case PointerDropPlan.Action.Cancel when drops is not null:
+                dropPaths = Array.Empty<string>();
+                drops.Source.Cancel();
+                Nudge(0);
+                _ = Task.Delay(100).ContinueWith(_ =>
+                {
+                    lock (gate)
+                    {
+                        ReleaseLocalButtons();
+                    }
+                }, TaskScheduler.Default);
+                break;
+            case PointerDropPlan.Action.Save save:
+                var keep = SaveDropped;
+                _ = Task.Run(() => keep?.Invoke(save.Paths));
+                break;
+        }
+    }
+
+    /// Presses the button inside the drop source window. It starts the drag with the stored files.
+    void PressForDrop()
+    {
+        lock (gate)
+        {
+            if (!dropPlan.Dragging)
+            {
+                // The button came up while the window was being shown. Keep the files instead.
+                var paths = dropPaths;
+                dropPaths = Array.Empty<string>();
+                drops?.Source.Cancel();
+                var keep = SaveDropped;
+                if (paths.Length > 0)
+                {
+                    _ = Task.Run(() => keep?.Invoke(paths));
+                }
+
                 return;
             }
 
-            send(id, paths);
-        });
+            if (GetCursorPos(out var point))
+            {
+                InjectButton(point.X, point.Y, 0, true);
+            }
+        }
     }
 
     void InjectKey(ushort mac, bool down, byte modifiers)
@@ -492,14 +715,32 @@ public sealed class PointerEngine : IDisposable
                 spot = local.Spot;
                 break;
             case PointerCross.Entered entered:
+                string[] carried = Array.Empty<string>();
+                if (pulling && dropPeer is Guid back)
+                {
+                    // Back over the other computer before the drop: end the drag here and take its files along.
+                    carried = dropPaths;
+                    pulling = false;
+                    dropPeer = null;
+                    Act(dropPlan.Left(back));
+                }
+
                 spot = entered.Spot;
                 exitedLeft = dx < 0;
                 away = true;
                 AwayChanged?.Invoke(true);
-                Send(new PointerPacket(PointerKind.Enter, identity, entered.Spot.X, entered.Spot.Y, 0, 0, 0, false, 0), chosen);
-                if (dragging && !buttons.Contains(0))
+                // Down tells the other computer the button is held, so it can start a drag once the files are there.
+                dragAtEntry = dragging;
+                if (dragging)
                 {
-                    NoteButton(0, true);
+                    buttons.Add(0);
+                }
+
+                Send(new PointerPacket(PointerKind.Enter, identity, entered.Spot.X, entered.Spot.Y, 0, 0, 0, dragging, 0), chosen);
+                if (dragging && carried.Length > 0 && SendFiles is { } carry)
+                {
+                    dragSent = true;
+                    _ = Task.Run(() => carry(chosen, carried));
                 }
 
                 OfferFiles(chosen);
@@ -511,6 +752,24 @@ public sealed class PointerEngine : IDisposable
                 break;
             case PointerCross.Returned returned:
                 dragSent = false;
+                var carrying = buttons.Contains(0) && !dragAtEntry;
+                if (dragAtEntry)
+                {
+                    // The button is still held: the local drag goes on here.
+                    dragAtEntry = false;
+                    buttons.Remove(0);
+                }
+
+                if (carrying)
+                {
+                    // The button went down over the other computer and is still held: whatever it dragged
+                    // there comes home and is dropped here when the button comes up.
+                    buttons.Remove(0);
+                    pulling = true;
+                    dropPeer = chosen;
+                    Act(dropPlan.Held(chosen, PointerClock.Now()));
+                }
+
                 spot = returned.Spot;
                 Send(new PointerPacket(PointerKind.Leave, identity, 0, 0, 0, 0, 0, false, 0), chosen);
                 away = false;
@@ -529,6 +788,28 @@ public sealed class PointerEngine : IDisposable
             if (!down)
             {
                 dragSent = false;
+            }
+
+            if (!down && !away && pulling && dropPeer is Guid home)
+            {
+                // The drag carried home ends with this button up, under the real mouse.
+                pulling = false;
+                dropPeer = null;
+                pressed.Remove(0);
+                dropPlan.Released(home);
+            }
+
+            if (!away && drops is not null)
+            {
+                if (down)
+                {
+                    var screen = Screen();
+                    drops.Catcher.Arm(screen.X, screen.Y, screen.Width, screen.Height);
+                }
+                else
+                {
+                    drops.Catcher.Disarm();
+                }
             }
         }
 
@@ -568,6 +849,7 @@ public sealed class PointerEngine : IDisposable
 
     void ComeHome()
     {
+        dragAtEntry = false;
         if (away)
         {
             ReleaseButtons();
@@ -1133,6 +1415,15 @@ public sealed class PointerEngine : IDisposable
     {
         if (code >= 0 && away && applying == 0 && !receiving)
         {
+            if (wParam.ToInt32() == 0x0202 && dragAtEntry)
+            {
+                // The drag that crossed the edge is still running here. Let its button up through over the
+                // edge window, which refuses the drop, so the drag ends and nothing moves on this PC.
+                dragAtEntry = false;
+                drops?.Catcher.Disarm(300);
+                return CallNextHookEx(hook, code, wParam, lParam);
+            }
+
             return new IntPtr(1);
         }
 

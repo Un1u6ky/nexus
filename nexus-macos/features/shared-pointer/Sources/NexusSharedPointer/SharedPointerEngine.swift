@@ -25,7 +25,11 @@ public final class SharedPointerEngine {
     public var onAccessibility: ((Bool) -> Void)?
     public var onKey: ((UInt16, Bool, UInt8) -> Void)?
     public var draggedPaths: () -> [String] = { [] }
+    /// The drag pasteboard's change count. A file drag that started after the mouse down changes it.
+    public var dragBoardCount: () -> Int = { 0 }
     public var onFiles: ((UUID, [String]) -> Void)?
+    /// Dragged files arrived after the button came up on the other computer. The app keeps them in its save folder.
+    public var onSaveDropped: (([String]) -> Void)?
     public private(set) var needsAccessibility = false
 
     private let queue = DispatchQueue(label: "nexus.pointer")
@@ -34,6 +38,19 @@ public final class SharedPointerEngine {
     private var keyboard = false
     private var dragging = false
     private var dragSent = false
+    /// The left button was already held when the pointer left this screen, so a local drag is waiting on it.
+    private var dragAtEntry = false
+    private var boardAtDown = 0
+    private var dropPlan = PointerDropPlan()
+    private var dropPeer: UUID?
+    private var dropPaths: [String] = []
+    private let edgeShield = PointerShield()
+    private let pullShield = PointerShield()
+    /// The drag pasteboard count when the other computer pressed the button here.
+    private var boardAtInject = 0
+    /// Files are being carried home from the other computer: the button is held here, not there.
+    private var pulling = false
+    private let dropSource = PointerDropSource()
     private var languageArmed = false
     private var identity = UUID()
     private var name = "Mac"
@@ -184,6 +201,13 @@ public final class SharedPointerEngine {
         if receiving, now - lastRemote > 1 {
             showCursor()
             receiving = false
+            if let peer = dropPeer {
+                dropPeer = nil
+                if let action = dropPlan.left(to: peer) {
+                    act(action, screen: screen)
+                    return
+                }
+            }
             releaseLocalButtons()
         }
     }
@@ -208,10 +232,26 @@ public final class SharedPointerEngine {
         case .leftMouseDown, .leftMouseUp:
             let down = type == .leftMouseDown
             dragging = down
+            if down { boardAtDown = dragBoardCount() }
             if !down { dragSent = false }
+            if !down, !away, pulling, let peer = dropPeer {
+                // The drag carried home ends with this button up, under the real mouse.
+                pulling = false
+                dropPeer = nil
+                pressed.remove(0)
+                _ = dropPlan.released(by: peer)
+            }
             if away {
                 noteButton(0, down: down)
                 swallow = true
+                if !down, dragAtEntry {
+                    // The drag that crossed the edge is still running here. Let its mouse up through over
+                    // the shield at the parked edge, so it ends without dropping anything on this Mac.
+                    dragAtEntry = false
+                    swallow = false
+                    let shield = edgeShield
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { shield.hide() }
+                }
             }
         case .scrollWheel:
             if away {
@@ -258,11 +298,23 @@ public final class SharedPointerEngine {
         case .local(let next):
             spot = next
         case .entered(let next):
+            if pulling, let peer = dropPeer {
+                // Back over the other computer before the drop: that computer still has its files.
+                pulling = false
+                dropPeer = nil
+                act(dropPlan.left(to: peer), screen: screen)
+            }
             spot = next
             exitedLeft = dx < 0
             away = true
             onAway?(true)
-            send(PointerPacket(kind: .enter, id: identity, x: next.x, y: next.y), to: target)
+            dragAtEntry = dragging
+            if dragging {
+                // Tell the other computer the button is held, so it can start a drag once the files are there.
+                buttons.insert(0)
+                showShield(screen)
+            }
+            send(PointerPacket(kind: .enter, id: identity, x: next.x, y: next.y, button: 0, down: dragging), to: target)
             offerFiles(to: target)
             park(screen)
         case .remote(let next):
@@ -271,16 +323,26 @@ public final class SharedPointerEngine {
             park(screen)
         case .returned(let next):
             spot = next
+            let carrying = buttons.contains(0) && !dragAtEntry
             send(PointerPacket(kind: .leave, id: identity), to: target)
             away = false
             dragSent = false
+            endLocalDrag()
+            if carrying {
+                // The button went down over the other computer and is still held: whatever it dragged
+                // there comes home and is dropped here when the button comes up.
+                buttons.remove(0)
+                pulling = true
+                dropPeer = target
+                act(dropPlan.held(by: target, now: Date().timeIntervalSince1970), screen: screen)
+            }
             onAway?(false)
             place(next, screen: screen)
         }
     }
 
     private func offerFiles(to id: UUID) {
-        guard dragging, !dragSent else { return }
+        guard dragging, !dragSent, dragBoardCount() != boardAtDown else { return }
         let paths = draggedPaths()
         guard let offer = PointerDrag.offer(entered: true, buttonDown: true, paths: paths, neighbor: id) else { return }
         dragSent = true
@@ -345,8 +407,25 @@ public final class SharedPointerEngine {
         }
     }
 
+    private func showShield(_ screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
+        let x = exitedLeft ? screen.minX : screen.maxX - 2
+        let rect = CGRect(x: x, y: screen.minY, width: 2, height: CGFloat(screen.height))
+        let shield = edgeShield
+        DispatchQueue.main.async { shield.show(rect) }
+    }
+
+    /// The pointer came back with the button still held: the local drag goes on here.
+    private func endLocalDrag() {
+        guard dragAtEntry else { return }
+        dragAtEntry = false
+        buttons.remove(0)
+        let shield = edgeShield
+        DispatchQueue.main.async { shield.hide() }
+    }
+
     private func comeHome() {
         if away {
+            endLocalDrag()
             releaseButtons()
             send(PointerPacket(kind: .leave, id: identity), to: target)
             away = false
@@ -373,6 +452,10 @@ public final class SharedPointerEngine {
         if packet.id == target {
             lastHeard = now
         }
+        if packet.kind == .hello, packet.id == dropPeer {
+            // A drag held still over the target sends no moves. The peer is still there.
+            lastRemote = now
+        }
         guard packet.kind != .hello else { return }
         if away { return }
         lastRemote = now
@@ -383,8 +466,20 @@ public final class SharedPointerEngine {
             receiving = true
             showCursor()
             injectMove(x: packet.x, y: packet.y, screen: screen)
+            if packet.kind == .enter, packet.down, packet.button == 0 {
+                dropPeer = packet.id
+                act(dropPlan.held(by: packet.id, now: now), screen: screen)
+            }
         case .button:
             receiving = true
+            if packet.button == 0, !packet.down, packet.id == dropPeer {
+                dropPeer = nil
+                if let action = dropPlan.released(by: packet.id) {
+                    act(action, screen: screen)
+                    return
+                }
+                if !pressed.contains(0) { return }
+            }
             injectButton(packet, screen: screen)
         case .scroll:
             receiving = true
@@ -395,9 +490,117 @@ public final class SharedPointerEngine {
         case .leave:
             showCursor()
             receiving = false
+            if dropPeer == nil, pressed.contains(0), sendHome(to: packet.id) {
+                return
+            }
+            if packet.id == dropPeer {
+                dropPeer = nil
+                if let action = dropPlan.left(to: packet.id) {
+                    act(action, screen: screen)
+                    return
+                }
+            }
             releaseLocalButtons()
         case .hello:
             break
+        }
+    }
+
+    /// The other computer pressed the button here, dragged files, and took the pointer back.
+    /// Send the files with it and end the drag here over a shield, so nothing is dropped on this Mac.
+    private func sendHome(to peer: UUID) -> Bool {
+        guard dragBoardCount() != boardAtInject else { return false }
+        let paths = draggedPaths()
+        guard !paths.isEmpty else { return false }
+        onFiles?(peer, paths)
+        let point = CGEvent(source: nil)?.location ?? .zero
+        let shield = pullShield
+        DispatchQueue.main.async {
+            shield.show(CGRect(x: point.x - 48, y: point.y - 48, width: 96, height: 96))
+            self.queue.asyncAfter(deadline: .now() + 0.08) {
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                self.releaseLocalButtons()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { shield.hide() }
+            }
+        }
+        return true
+    }
+
+    /// Files dragged in by peer are stored and can be dropped.
+    public func filesReady(from peer: UUID, paths: [String]) {
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            let action = self.dropPlan.ready(from: peer, paths: paths, now: Date().timeIntervalSince1970)
+            self.act(action, screen: Self.screen())
+        }
+    }
+
+    private func act(_ action: PointerDropPlan.Action?, screen: (width: Int, height: Int, minX: CGFloat, minY: CGFloat, maxX: CGFloat)) {
+        guard let action else { return }
+        switch action {
+        case .start(let paths):
+            dropPaths = paths
+            let point = CGEvent(source: nil)?.location ?? CGPoint(x: screen.minX, y: screen.minY)
+            let source = dropSource
+            DispatchQueue.main.async {
+                source.prepare(paths: paths, at: point) { [weak self] in
+                    self?.queue.async { self?.pressForDrop(at: point) }
+                }
+            }
+        case .drop:
+            dropPaths = []
+            if pressed.contains(0) {
+                let point = CGEvent(source: nil)?.location ?? .zero
+                postLeft(down: false, at: point)
+            }
+        case .cancel:
+            dropPaths = []
+            let point = CGEvent(source: nil)?.location ?? .zero
+            let source = dropSource
+            DispatchQueue.main.async {
+                source.cancel(at: point)
+                self.queue.asyncAfter(deadline: .now() + 0.08) {
+                    self.lock.lock()
+                    defer { self.lock.unlock() }
+                    self.releaseLocalButtons()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { source.close() }
+                }
+            }
+        case .save(let paths):
+            let save = onSaveDropped
+            DispatchQueue.main.async { save?(paths) }
+        }
+    }
+
+    /// Presses the button inside the start window. It begins the drag with the stored files.
+    private func pressForDrop(at point: CGPoint) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard dropPlan.dragging else {
+            // The button came up while the window was being shown. Keep the files instead.
+            let paths = dropPaths
+            dropPaths = []
+            let source = dropSource
+            let save = onSaveDropped
+            DispatchQueue.main.async {
+                source.close()
+                save?(paths)
+            }
+            return
+        }
+        postLeft(down: true, at: point)
+    }
+
+    private func postLeft(down: Bool, at point: CGPoint) {
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: down ? .leftMouseDown : .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: mark)
+        event.post(tap: .cghidEventTap)
+        if down {
+            pressed.insert(0)
+        } else {
+            pressed.remove(0)
         }
     }
 
@@ -438,6 +641,9 @@ public final class SharedPointerEngine {
         }
         guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
         event.setIntegerValueField(.eventSourceUserData, value: mark)
+        if packet.button == 0, packet.down {
+            boardAtInject = dragBoardCount()
+        }
         event.post(tap: .cghidEventTap)
         if packet.down {
             pressed.insert(packet.button)
@@ -452,8 +658,12 @@ public final class SharedPointerEngine {
         let screen = Self.screen()
         let held = pressed
         pressed.removeAll()
+        // Release where the cursor is. A drag released at the screen corner would drop there.
+        let point = CGEvent(source: nil)?.location ?? CGPoint(x: screen.minX, y: screen.minY)
+        let x = Int(point.x - screen.minX)
+        let y = Int(point.y - screen.minY)
         for button in held {
-            injectButton(PointerPacket(kind: .button, id: identity, x: 0, y: 0, button: button, down: false), screen: screen)
+            injectButton(PointerPacket(kind: .button, id: identity, x: x, y: y, button: button, down: false), screen: screen)
         }
     }
 

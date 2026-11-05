@@ -161,4 +161,58 @@ public class PointerTests
         unknown[5] = 8;
         Assert.False(PointerPacket.TryDecode(unknown, out _));
     }
+
+    [Fact]
+    public void HeldFilesStartADragAndTheButtonDropsThem()
+    {
+        var mac = Guid.NewGuid();
+        var plan = new PointerDropPlan();
+        Assert.Null(plan.Held(mac, 0));
+        Assert.Equal(new[] { "/s/a.txt" }, Assert.IsType<PointerDropPlan.Action.Start>(plan.Ready(mac, new[] { "/s/a.txt" }, 10)).Paths);
+        Assert.IsType<PointerDropPlan.Action.Drop>(plan.Released(mac));
+        Assert.Null(plan.Released(mac));
+    }
+
+    [Fact]
+    public void GoingBackCancelsTheDrag()
+    {
+        var mac = Guid.NewGuid();
+        var plan = new PointerDropPlan();
+        plan.Held(mac, 0);
+        plan.Ready(mac, new[] { "/s/a.txt" }, 10);
+        Assert.IsType<PointerDropPlan.Action.Cancel>(plan.Left(mac));
+    }
+
+    [Fact]
+    public void FilesAfterAnEarlyReleaseAreKept()
+    {
+        var mac = Guid.NewGuid();
+        var plan = new PointerDropPlan();
+        plan.Held(mac, 0);
+        Assert.Null(plan.Released(mac));
+        Assert.Equal(new[] { "/s/big.mov" }, Assert.IsType<PointerDropPlan.Action.Save>(plan.Ready(mac, new[] { "/s/big.mov" }, 9000)).Paths);
+    }
+
+    [Fact]
+    public void AnAbandonedDragDropsNothing()
+    {
+        var mac = Guid.NewGuid();
+        var plan = new PointerDropPlan();
+        plan.Held(mac, 0);
+        Assert.Null(plan.Left(mac));
+        Assert.Null(plan.Ready(mac, new[] { "/s/a.txt" }, 10));
+        Assert.Null(plan.Held(mac, 10 + PointerDropPlan.EarlyLimitMs + 1));
+    }
+
+    [Fact]
+    public void FilesBeforeThePointerWaitForIt()
+    {
+        var mac = Guid.NewGuid();
+        var plan = new PointerDropPlan();
+        Assert.Null(plan.Ready(mac, new[] { "/s/a.txt" }, 0));
+        Assert.Null(plan.Held(Guid.NewGuid(), 10));
+        plan = new PointerDropPlan();
+        plan.Ready(mac, new[] { "/s/a.txt" }, 0);
+        Assert.IsType<PointerDropPlan.Action.Start>(plan.Held(mac, 100));
+    }
 }

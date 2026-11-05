@@ -45,7 +45,9 @@ typedef enum NexusEventKind {
     NEXUS_EVENT_CLIPBOARD = 13,
     NEXUS_EVENT_CLIPBOARD_IMAGE = 14,
     NEXUS_EVENT_DEVICE_STATUS_REQUEST = 15,
-    NEXUS_EVENT_DEVICE_STATUS = 16
+    NEXUS_EVENT_DEVICE_STATUS = 16,
+    /* Files dragged over with Shared pointer are stored. transfer_id is the drag, message the paths, one per line. */
+    NEXUS_EVENT_DRAG_FILES = 17
 } NexusEventKind;
 
 /* String pointers are valid only for the duration of the callback. */
@@ -153,6 +155,8 @@ void nexus_string_list_free(NexusStringList list);
 
 NexusResult nexus_connect(NexusCore *core, const char *host, uint16_t port, NexusUuid *out_id);
 NexusResult nexus_send_file(NexusCore *core, const NexusUuid *peer, const char *path, char **out_sha256);
+/* Sends files dragged across the screen edge with Shared pointer, in one transfer. */
+NexusResult nexus_send_drag(NexusCore *core, const NexusUuid *peer, const NexusUuid *drag_id, const char *const *paths, size_t count);
 NexusResult nexus_send_clipboard(NexusCore *core, const NexusUuid *peer, const char *text);
 NexusResult nexus_request_device_status(NexusCore *core, const NexusUuid *peer);
 NexusResult nexus_reply_device_status(NexusCore *core, const NexusUuid *peer, const char *model, const char *system, int percent, const char *state);

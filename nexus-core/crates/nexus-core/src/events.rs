@@ -65,6 +65,12 @@ pub enum NexusEvent {
     TransferCancelled {
         transfer_id: Uuid,
     },
+    /// Files dragged over with Shared pointer are stored and can be dropped. The paths are the dragged items.
+    DragFilesReady {
+        device_id: Uuid,
+        drag_id: Uuid,
+        paths: Vec<String>,
+    },
     Error {
         message: String,
     },

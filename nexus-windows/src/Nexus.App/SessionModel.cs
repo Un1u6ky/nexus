@@ -43,6 +43,8 @@ public sealed class SessionModel : IDisposable
     public Guid LocalId { get; private set; }
     public event Action<string>? ClipboardArrived;
     public event Action<string>? ClipboardImageArrived;
+    /// Files dragged over with Shared pointer are stored: the computer and the dragged items.
+    public event Action<Guid, string[]>? DragFilesArrived;
 
     string? dataDirectory;
     readonly HashSet<Guid> cancelRequested = new();
@@ -295,6 +297,100 @@ public sealed class SessionModel : IDisposable
         }
 
         return Task.CompletedTask;
+    }
+
+    /// Sends files dragged across the screen edge. The other computer drops them where the button comes up.
+    public void SendDrag(Guid id, IReadOnlyList<string> files)
+    {
+        var device = Devices.FirstOrDefault(item => item.DeviceId == id);
+        if (client is null || device is null || !device.CanSendFiles || files.Count == 0)
+        {
+            return;
+        }
+
+        if (device.Platform is DevicePlatform.Ios or DevicePlatform.Android)
+        {
+            return;
+        }
+
+        var core = client;
+        var paths = files.ToArray();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                lock (gate)
+                {
+                    foreach (var path in paths)
+                    {
+                        pendingNames.Enqueue(Path.GetFileName(path));
+                    }
+                }
+
+                var peer = ConnectForSend(core, device);
+                core.SendDrag(paths, Guid.NewGuid(), peer);
+                dispatcher.TryEnqueue(Refresh);
+            }
+            catch (Exception exception)
+            {
+                if (exception is NexusException nexus && nexus.UserMessage.Equals("cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                var message = exception is NexusException failed ? failed.UserMessage : "The files could not be sent.";
+                Note(message);
+                dispatcher.TryEnqueue(() =>
+                {
+                    StatusMessage = message;
+                    Changed?.Invoke();
+                });
+            }
+        });
+    }
+
+    /// The button came up here before dragged files arrived. Keep them in the save folder.
+    public void KeepDropped(IReadOnlyList<string> paths)
+    {
+        var folder = string.IsNullOrWhiteSpace(saveDirectory) ? DownloadsFolder() : saveDirectory;
+        Directory.CreateDirectory(folder);
+        var kept = 0;
+        foreach (var path in paths)
+        {
+            var name = Path.GetFileName(path);
+            var target = Path.Combine(folder, name);
+            for (var copy = 2; File.Exists(target) || Directory.Exists(target); copy++)
+            {
+                target = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({copy}){Path.GetExtension(name)}");
+            }
+
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Move(path, target);
+                }
+                else
+                {
+                    File.Move(path, target);
+                }
+
+                kept++;
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        if (kept > 0)
+        {
+            Note($"[TRANSFER] kept {kept} dragged item(s) in {folder}");
+            StatusMessage = $"Saved to {Path.GetFileName(folder)}: the button came up before the copy finished.";
+            Changed?.Invoke();
+        }
     }
 
     public void SendClipboard(Guid deviceId, string text)
@@ -650,6 +746,10 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.Clipboard clipboard when clipboard.Text.Length > 0:
                 dispatcher.TryEnqueue(() => ClipboardArrived?.Invoke(clipboard.Text));
+                break;
+            case NexusEvent.DragFiles drag when drag.Paths.Length > 0:
+                Note($"[TRANSFER] dragged {drag.Paths.Length} item(s) ready to drop");
+                DragFilesArrived?.Invoke(drag.PeerId, drag.Paths);
                 break;
             case NexusEvent.ClipboardImage image when image.Path.Length > 0:
                 dispatcher.TryEnqueue(() => ClipboardImageArrived?.Invoke(image.Path));

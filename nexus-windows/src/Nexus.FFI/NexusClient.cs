@@ -56,6 +56,8 @@ public abstract record NexusEvent
     public sealed record Error(string Message) : NexusEvent;
     public sealed record Clipboard(Guid Id, string Text) : NexusEvent;
     public sealed record ClipboardImage(Guid Id, string Path) : NexusEvent;
+    /// Files dragged over with Shared pointer are stored and can be dropped. Paths are the dragged items.
+    public sealed record DragFiles(Guid PeerId, Guid DragId, string[] Paths) : NexusEvent;
     public sealed record DeviceStatusRequested(Guid Id) : NexusEvent;
     public sealed record DeviceStatus(Guid Id, string Model, string SystemName, string BatteryState, int BatteryPercent) : NexusEvent;
     public sealed record Other : NexusEvent;
@@ -317,6 +319,25 @@ public sealed class NexusClient : IDisposable
         return Take(result, sha);
     }
 
+    /// Sends what was dragged across the screen edge with Shared pointer, in one transfer.
+    public void SendDrag(IReadOnlyList<string> paths, Guid drag, Guid peer)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        var dragId = NexusNative.WriteUuid(drag);
+        var strings = paths.Select(path => Marshal.StringToCoTaskMemUTF8(path)).ToArray();
+        try
+        {
+            Check(NexusNative.SendDrag(Handle, ref id, ref dragId, strings, (nuint)strings.Length));
+        }
+        finally
+        {
+            foreach (var pointer in strings)
+            {
+                Marshal.FreeCoTaskMem(pointer);
+            }
+        }
+    }
+
     public void Cancel() => NexusNative.Cancel(Handle);
 
     public void CancelTransfer(Guid id)
@@ -443,6 +464,7 @@ public sealed class NexusClient : IDisposable
             13 => new NexusEvent.Clipboard(device, message),
             14 => new NexusEvent.ClipboardImage(device, message),
             15 => new NexusEvent.DeviceStatusRequested(device),
+            17 => new NexusEvent.DragFiles(device, transfer, message.Split('\n', StringSplitOptions.RemoveEmptyEntries)),
             16 => new NexusEvent.DeviceStatus(device, NexusNative.Read(native.model), NexusNative.Read(native.system_name), NexusNative.Read(native.battery_state), native.battery_percent),
             _ => new NexusEvent.Other(),
         };
@@ -745,6 +767,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_file")]
     public static extern Result SendFile(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, out IntPtr sha);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_drag")]
+    public static extern Result SendDrag(IntPtr core, ref Uuid peer, ref Uuid drag, IntPtr[] paths, nuint count);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_clipboard")]
     public static extern Result SendClipboard(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);

@@ -35,6 +35,8 @@ pub struct Shared {
     pub trust: Arc<Mutex<TrustStore>>,
     pub trust_path: PathBuf,
     pub save_dir: Arc<Mutex<PathBuf>>,
+    /// Where files dragged over with Shared pointer wait to be dropped, one folder per drag.
+    pub drag_dir: PathBuf,
     pub display_name: Arc<Mutex<String>>,
     pub auto_accept_pairing: bool,
     pub auto_accept_files: bool,
@@ -158,7 +160,8 @@ pub(crate) struct ClipboardTextPart {
 
 pub enum Command {
     SendFile {
-        path: PathBuf,
+        paths: Vec<PathBuf>,
+        drag: Option<Uuid>,
         ack: oneshot::Sender<Result<String, NexusError>>,
     },
     SendClipboard {
@@ -780,12 +783,12 @@ async fn note_incoming(
 
 async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, lane: &mut Lane, command: Command) -> bool {
     match command {
-        Command::SendFile { path, ack } => {
+        Command::SendFile { paths, drag, ack } => {
             if lane.file.is_some() {
-                lane.waiting.push_back(Command::SendFile { path, ack });
+                lane.waiting.push_back(Command::SendFile { paths, drag, ack });
                 return false;
             }
-            match begin_file(link, shared, peer, &path).await {
+            match begin_file(link, shared, peer, &paths, drag).await {
                 Ok(mut file) => {
                     file.ack = Some(ack);
                     lane.file = Some(file);
@@ -1134,12 +1137,13 @@ pub async fn transfer_session(
     shared: Arc<Shared>,
     host: String,
     port: u16,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
+    drag: Option<Uuid>,
 ) -> Result<String, NexusError> {
     let peer = handshake(&mut link, tls_fp, &shared, true).await?;
     remember(&shared, &peer, &host, port);
     retain(&shared, peer.info.device_id);
-    let result = send_path(&mut link, &shared, &peer, &path).await;
+    let result = send_path(&mut link, &shared, &peer, &paths, drag).await;
     release(&shared, peer.info.device_id);
     result
 }
@@ -1558,8 +1562,8 @@ struct FileSend {
     ack: Option<oneshot::Sender<Result<String, NexusError>>>,
 }
 
-async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<String, NexusError> {
-    let mut sending = begin_file(link, shared, peer, path).await?;
+async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, paths: &[PathBuf], drag: Option<Uuid>) -> Result<String, NexusError> {
+    let mut sending = begin_file(link, shared, peer, paths, drag).await?;
     let transfer_id = sending.transfer_id;
     loop {
         match step_file(link, shared, peer, &mut sending).await {
@@ -1575,11 +1579,14 @@ async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pat
     }
 }
 
-async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, path: &Path) -> Result<FileSend, NexusError> {
+async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, paths: &[PathBuf], drag: Option<Uuid>) -> Result<FileSend, NexusError> {
     if !peer.info.common.iter().any(|c| c == "file-transfer") {
         return Err(NexusError::Unsupported);
     }
-    let items = collect_tree(path).map_err(|e| NexusError::Io(e.to_string()))?;
+    let mut items = Vec::new();
+    for path in paths {
+        items.extend(collect_tree(path).map_err(|e| NexusError::Io(e.to_string()))?);
+    }
     if items.is_empty() || items.len() > MAX_FILES as usize {
         return Err(NexusError::InvalidArgument("nothing to send".into()));
     }
@@ -1608,6 +1615,7 @@ async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pa
             transfer_id,
             file_count: items.len() as u32,
             total_bytes: total,
+            drag_id: drag,
         }),
     )
     .await?;
@@ -1886,7 +1894,10 @@ async fn receive_one(
     let label = metas.first().map(|m| m.filename.clone()).unwrap_or_default();
     let decision = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint);
     let trusted = shared.auto_accept_files || decision == TrustDecision::Trusted;
-    let accept = if trusted {
+    let accept = if request.drag_id.is_some() {
+        // A drag has no one to ask: it lands under the cursor. Only a confirmed computer may drag files in.
+        trusted && !stop_requested(shared, request.transfer_id)
+    } else if trusted {
         !stop_requested(shared, request.transfer_id)
     } else {
         (shared.emit)(NexusEvent::TransferRequested {
@@ -1945,7 +1956,10 @@ async fn receive_one(
     .await?;
     let label = metas.first().map(|meta| meta.filename.split(['/', '\\']).next().unwrap_or(&meta.filename).to_string()).unwrap_or_else(|| "File".into());
     (shared.emit)(NexusEvent::TransferStarted { transfer_id: request.transfer_id, name: label.clone() });
-    let save_dir = shared.save_dir.lock().expect("save").clone();
+    let save_dir = match request.drag_id {
+        Some(drag) => shared.drag_dir.join(drag.to_string()),
+        None => shared.save_dir.lock().expect("save").clone(),
+    };
     let pace = std::time::Instant::now();
     fs::create_dir_all(&save_dir).map_err(|e| NexusError::Io(e.to_string()))?;
     let mut partials: Vec<Option<PathBuf>> = Vec::with_capacity(metas.len());
@@ -2096,6 +2110,13 @@ async fn receive_one(
                         transfer_id: request.transfer_id,
                         sha256: hex,
                     });
+                    if let Some(drag_id) = request.drag_id {
+                        (shared.emit)(NexusEvent::DragFilesReady {
+                            device_id: peer.info.device_id,
+                            drag_id,
+                            paths: dragged_roots(&save_dir, &metas),
+                        });
+                    }
                     return Ok(());
                 }
                 ProtocolMessage::FileTransferCancel(_) => {
@@ -2183,6 +2204,37 @@ fn ensure_dir(path: &Path, created: &mut Vec<PathBuf>) -> Result<(), NexusError>
         created.push(path.to_path_buf());
     }
     Ok(())
+}
+
+/// The items the user dragged: the first part of every received name, once each, in order.
+fn dragged_roots(dir: &Path, metas: &[FileMetadataBody]) -> Vec<String> {
+    let mut roots: Vec<String> = Vec::new();
+    for meta in metas {
+        let first = meta.filename.split(['/', '\\']).next().unwrap_or(&meta.filename);
+        if let Ok(path) = sanitize_relative(first, dir) {
+            let path = path.to_string_lossy().into_owned();
+            if !roots.contains(&path) {
+                roots.push(path);
+            }
+        }
+    }
+    roots
+}
+
+/// Removes dragged files that waited more than an hour. A drop has copied them long before.
+pub fn clear_old_drags(dir: &Path, age: Duration) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.elapsed().ok())
+            .is_some_and(|elapsed| elapsed > age);
+        if old {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn staging_file(save_dir: &Path, filename: &str, transfer_id: Uuid, index: u32, created: &mut Vec<PathBuf>) -> Result<PathBuf, NexusError> {

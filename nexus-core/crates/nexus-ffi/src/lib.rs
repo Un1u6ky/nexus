@@ -38,6 +38,8 @@ pub const NEXUS_EVENT_CLIPBOARD: i32 = 13;
 pub const NEXUS_EVENT_CLIPBOARD_IMAGE: i32 = 14;
 pub const NEXUS_EVENT_DEVICE_STATUS_REQUEST: i32 = 15;
 pub const NEXUS_EVENT_DEVICE_STATUS: i32 = 16;
+/// Files dragged over with Shared pointer are stored. transfer_id is the drag, message the paths, one per line.
+pub const NEXUS_EVENT_DRAG_FILES: i32 = 17;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -233,6 +235,7 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::ClipboardImageReceived { .. } => NEXUS_EVENT_CLIPBOARD_IMAGE,
         NexusEvent::DeviceStatusRequested { .. } => NEXUS_EVENT_DEVICE_STATUS_REQUEST,
         NexusEvent::DeviceStatus { .. } => NEXUS_EVENT_DEVICE_STATUS,
+        NexusEvent::DragFilesReady { .. } => NEXUS_EVENT_DRAG_FILES,
         _ => NEXUS_EVENT_OTHER,
     }
 }
@@ -278,6 +281,9 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         }
         NexusEvent::DeviceStatus { device_id, .. } => {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
+        }
+        NexusEvent::DragFilesReady { device_id, drag_id, paths } => {
+            (*device_id, *drag_id, String::new(), String::new(), String::new(), String::new(), paths.join("\n"), 0, 0, 0, -1)
         }
         _ => (Uuid::nil(), Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1),
     };
@@ -669,6 +675,25 @@ pub unsafe extern "C" fn nexus_send_file(core: *mut NexusCore, peer: *const Nexu
             }
             ok()
         }
+        Err(err) => fail(err),
+    }
+}
+
+/// Sends files dragged across the screen edge with Shared pointer. paths holds count C strings.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_send_drag(core: *mut NexusCore, peer: *const NexusUuid, drag_id: *const NexusUuid, paths: *const *const c_char, count: usize) -> NexusResult {
+    if core.is_null() || peer.is_null() || drag_id.is_null() || paths.is_null() || count == 0 {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let mut list = Vec::with_capacity(count);
+    for index in 0..count {
+        match c_str(*paths.add(index)) {
+            Ok(path) => list.push(std::path::PathBuf::from(path)),
+            Err(err) => return fail(err),
+        }
+    }
+    match (*core).node.send_drag(uuid_from(&*peer), uuid_from(&*drag_id), &list) {
+        Ok(_) => ok(),
         Err(err) => fail(err),
     }
 }

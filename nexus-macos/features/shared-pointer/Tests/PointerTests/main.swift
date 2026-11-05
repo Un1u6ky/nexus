@@ -68,4 +68,31 @@ check(shiftOption.code == PointerKeys.language, "Shift+Option leaves as the glob
 let letter = PointerKeys.macWire(keyCode: 0x00, modifiers: 1)
 check(letter.code == 0x00 && letter.modifiers == 1, "a shifted letter keeps its key code")
 
+let windows = UUID()
+var plan = PointerDropPlan()
+check(plan.held(by: windows, now: 0) == nil, "a held button waits for the files")
+check(plan.ready(from: windows, paths: ["/s/a.txt"], now: 1) == .start(["/s/a.txt"]), "the files start a drag while the button is held")
+check(plan.released(by: windows) == .drop, "the button coming up drops the files")
+check(plan.released(by: windows) == nil, "the repeated button up does nothing more")
+
+plan = PointerDropPlan()
+_ = plan.held(by: windows, now: 0)
+_ = plan.ready(from: windows, paths: ["/s/a.txt"], now: 1)
+check(plan.left(to: windows) == .cancel, "going back before the drop cancels the drag")
+
+plan = PointerDropPlan()
+_ = plan.held(by: windows, now: 0)
+check(plan.released(by: windows) == nil, "an early release waits for the files")
+check(plan.ready(from: windows, paths: ["/s/big.mov"], now: 9) == .save(["/s/big.mov"]), "files after an early release are kept")
+
+plan = PointerDropPlan()
+_ = plan.held(by: windows, now: 0)
+check(plan.left(to: windows) == nil, "going back before the files arrive starts nothing")
+check(plan.ready(from: windows, paths: ["/s/a.txt"], now: 1) == nil, "files of an abandoned drag are not dropped")
+check(plan.held(by: windows, now: 9) == nil, "stale early files are forgotten")
+
+plan = PointerDropPlan()
+check(plan.ready(from: windows, paths: ["/s/a.txt"], now: 0) == nil, "files before the pointer wait")
+check(plan.held(by: windows, now: 1) == .start(["/s/a.txt"]), "a pointer right after the files starts the drag")
+
 print("shared pointer tests passed")

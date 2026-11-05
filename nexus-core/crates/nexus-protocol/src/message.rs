@@ -99,6 +99,11 @@ pub struct FileTransferRequestBody {
     pub transfer_id: Uuid,
     pub file_count: u32,
     pub total_bytes: u64,
+    /// Set when the files were dragged across the screen edge with Shared pointer.
+    /// The receiver keeps them apart and starts a drag with them under its cursor.
+    /// Older peers leave the field out and older receivers ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drag_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -472,6 +477,17 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_from_an_older_peer_has_no_drag() {
+        let body: FileTransferRequestBody = serde_json::from_str(r#"{"transferId":"00000000-0000-0000-0000-000000000000","fileCount":1,"totalBytes":5}"#).unwrap();
+        assert_eq!(body.drag_id, None);
+        let plain = serde_json::to_string(&body).unwrap();
+        assert!(!plain.contains("dragId"));
+        let drag = FileTransferRequestBody { drag_id: Some(Uuid::nil()), ..body };
+        let back: FileTransferRequestBody = serde_json::from_str(&serde_json::to_string(&drag).unwrap()).unwrap();
+        assert_eq!(back, drag);
+    }
 
     #[test]
     fn chunk_round_trip_inside_a_split_stream() {

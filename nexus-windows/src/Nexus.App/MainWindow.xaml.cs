@@ -153,8 +153,9 @@ public sealed partial class MainWindow : Window
             pointerAway = away;
             ShowPointerPanel();
         });
-        pointer.DraggedFiles = DraggedFiles;
-        pointer.SendFiles = (id, paths) => _ = model.SendToAsync(id, paths);
+        pointer.SendFiles = (id, paths) => DispatcherQueue.TryEnqueue(() => model.SendDrag(id, paths));
+        pointer.SaveDropped = paths => DispatcherQueue.TryEnqueue(() => model.KeepDropped(paths));
+        model.DragFilesArrived += (id, paths) => pointer.FilesReady(id, paths);
         windowReady = true;
         clipboard.SetWatching(ClipboardEnabled.IsOn);
         clipboard.LocalCopy += SendLocalClipboard;
@@ -2363,57 +2364,6 @@ public sealed partial class MainWindow : Window
             </DataTemplate>
             """;
         return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
-    }
-
-    static string[] DraggedFiles()
-    {
-        if (OleGetClipboard(out var data) != 0 || data is null)
-        {
-            return Array.Empty<string>();
-        }
-
-        try
-        {
-            var format = new FORMATETC
-            {
-                cfFormat = 15,
-                dwAspect = DVASPECT.DVASPECT_CONTENT,
-                lindex = -1,
-                tymed = TYMED.TYMED_HGLOBAL,
-            };
-            data.GetData(ref format, out var medium);
-            if (medium.unionmember == IntPtr.Zero)
-            {
-                return Array.Empty<string>();
-            }
-
-            try
-            {
-                var count = DragQueryFile(medium.unionmember, 0xFFFFFFFF, null, 0);
-                var paths = new string[count];
-                for (uint index = 0; index < count; index++)
-                {
-                    var length = (int)DragQueryFile(medium.unionmember, index, null, 0);
-                    var buffer = new StringBuilder(length + 1);
-                    DragQueryFile(medium.unionmember, index, buffer, buffer.Capacity);
-                    paths[index] = buffer.ToString();
-                }
-
-                return paths.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
-            }
-            finally
-            {
-                ReleaseStgMedium(ref medium);
-            }
-        }
-        catch (Exception)
-        {
-            return Array.Empty<string>();
-        }
-        finally
-        {
-            Marshal.ReleaseComObject(data);
-        }
     }
 
     static string[] CopiedFiles()

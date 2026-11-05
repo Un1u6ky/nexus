@@ -74,6 +74,8 @@ public enum NexusEventModel: Sendable, Equatable {
     case error(String)
     case clipboard(UUID, String)
     case clipboardImage(UUID, String)
+    /// Files dragged over with Shared pointer are stored: the device, the drag, and the dragged items.
+    case dragFiles(UUID, UUID, [String])
     case deviceStatusRequested(UUID)
     case deviceStatus(UUID, String, String, String, UInt64)
     case other
@@ -352,6 +354,18 @@ public final class NexusClient: @unchecked Sendable {
         return take(sha)
     }
 
+    /// Sends what was dragged across the screen edge with Shared pointer, in one transfer.
+    public func sendDrag(paths: [String], drag: UUID, to peer: UUID) throws {
+        var id = NexusUuid(bytes: peer.uuid)
+        var dragId = NexusUuid(bytes: drag.uuid)
+        let strings = paths.map { strdup($0) }
+        defer { strings.forEach { free($0) } }
+        let pointers: [UnsafePointer<CChar>?] = strings.map { UnsafePointer($0) }
+        try pointers.withUnsafeBufferPointer { buffer in
+            try check(nexus_send_drag(core, &id, &dragId, buffer.baseAddress, buffer.count))
+        }
+    }
+
     public func cancelTransfer() {
         nexus_cancel(core)
     }
@@ -546,6 +560,8 @@ public final class NexusClient: @unchecked Sendable {
             return .clipboard(device, message)
         case NEXUS_EVENT_CLIPBOARD_IMAGE:
             return .clipboardImage(device, message)
+        case NEXUS_EVENT_DRAG_FILES:
+            return .dragFiles(device, transfer, message.split(separator: "\n").map(String.init))
         case NEXUS_EVENT_DEVICE_STATUS_REQUEST:
             return .deviceStatusRequested(device)
         case NEXUS_EVENT_DEVICE_STATUS:
