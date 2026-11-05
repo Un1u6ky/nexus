@@ -46,6 +46,8 @@ sealed class BluetoothNearby : IDisposable
             pendingFind[id] = packet;
             if (!radios.TryGetValue(id, out radio))
             {
+                // The device was not heard yet: look for it now instead of waiting for the next scan.
+                Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
                 return;
             }
         }
@@ -71,27 +73,47 @@ sealed class BluetoothNearby : IDisposable
     }
 
     // While this PC scans, its Bluetooth service does not answer: a Mac or a phone that connects to ring it
-    // waits 30 s and is dropped, and reads of other devices time out the same way. Scan in short bursts,
-    // and never while a Bluetooth read or write of our own is running.
+    // waits until the scan stops, and reads of other devices time out the same way. So scan only when needed:
+    // a short burst once a minute for the nearby list, and right away while this PC rings a device it has not
+    // heard yet. Never while a Bluetooth read or write of our own is running.
     static readonly TimeSpan ScanOn = TimeSpan.FromSeconds(4);
-    static readonly TimeSpan ScanOff = TimeSpan.FromSeconds(11);
+    static readonly TimeSpan ScanEvery = TimeSpan.FromSeconds(60);
+    static readonly TimeSpan SearchFor = TimeSpan.FromSeconds(20);
+    static readonly TimeSpan AdvertiseEvery = TimeSpan.FromSeconds(30);
     CancellationTokenSource? scanCancel;
     int busy;
+    long scanUntil;
 
     async Task ScanCycle(CancellationToken stop)
     {
+        var lastScan = long.MinValue / 2;
+        var lastAdvertise = Environment.TickCount64;
         while (!stop.IsCancellationRequested)
         {
+            var now = Environment.TickCount64;
+            var searching = Interlocked.Read(ref scanUntil) > now;
             if (Volatile.Read(ref busy) == 0)
             {
                 // Windows can drop the advertisement around a connection. A Mac or a phone then cannot find this PC.
-                Advertise(true);
-                SetScanning(true);
-                await Delay(ScanOn, stop);
-                SetScanning(false);
+                // Starting it again restarts the advertisement and breaks a connection that is being set up,
+                // so do it rarely.
+                if (now - lastAdvertise >= (long)AdvertiseEvery.TotalMilliseconds)
+                {
+                    lastAdvertise = now;
+                    Advertise(true);
+                }
+
+                if (searching || now - lastScan >= (long)ScanEvery.TotalMilliseconds)
+                {
+                    lastScan = now;
+                    SetScanning(true);
+                    await Delay(ScanOn, stop);
+                    SetScanning(false);
+                    continue;
+                }
             }
 
-            await Delay(ScanOff, stop);
+            await Delay(TimeSpan.FromSeconds(1), stop);
         }
     }
 
@@ -388,6 +410,9 @@ sealed class BluetoothNearby : IDisposable
 
                 await Task.Delay(400);
             }
+
+            // Phones and Macs change their address now and then. Search for the device again.
+            Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
         }
         finally
         {
