@@ -211,14 +211,22 @@ public struct FileTransferScreen: View {
     }
 }
 
-@ViewBuilder
-private func platformMark(_ platform: DevicePlatform) -> some View {
-    if let symbol = platform.symbol {
-        Image(systemName: symbol)
-    } else {
-        LinuxComputerMark()
-            .fill(style: FillStyle(eoFill: true))
-            .accessibilityLabel("Linux")
+/// The device icon for a platform. Linux has no SF Symbol, so it is drawn.
+public struct PlatformMark: View {
+    let platform: DevicePlatform
+
+    public init(_ platform: DevicePlatform) {
+        self.platform = platform
+    }
+
+    public var body: some View {
+        if let symbol = platform.symbol {
+            Image(systemName: symbol)
+        } else {
+            LinuxComputerMark()
+                .fill(style: FillStyle(eoFill: true))
+                .accessibilityLabel("Linux")
+        }
     }
 }
 
@@ -231,7 +239,7 @@ public struct DeviceRow: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            platformMark(device.platform)
+            PlatformMark(device.platform)
                 .frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.deviceName)

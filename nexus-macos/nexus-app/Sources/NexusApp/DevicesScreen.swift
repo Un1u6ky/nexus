@@ -1,4 +1,5 @@
 import NexusCore
+import NexusFileTransfer
 import SwiftUI
 
 struct DevicesScreen: View {
@@ -53,7 +54,7 @@ struct DevicesScreen: View {
             } else {
                 ForEach(waitingDevices) { device in
                     HStack(alignment: .center, spacing: 14) {
-                        platformMark(device.platform)
+                        PlatformMark(device.platform)
                             .frame(width: 28, height: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(device.deviceName)
@@ -145,14 +146,5 @@ struct DevicesScreen: View {
         }
         let state = device.online ? "Online" : "Offline"
         return "\(device.platform.label) · \(link) · \(state)"
-    }
-}
-
-@ViewBuilder
-private func platformMark(_ platform: DevicePlatform) -> some View {
-    if let symbol = platform.symbol {
-        Image(systemName: symbol)
-    } else {
-        Image(systemName: "desktopcomputer")
     }
 }
