@@ -525,14 +525,10 @@ private val LinuxComputer: ImageVector = ImageVector.Builder(
 }.build()
 
 
-fun formatBytes(value: Long): String {
-    if (value < 1024) return "$value B"
-    val units = arrayOf("KB", "MB", "GB", "TB")
-    var amount = value.toDouble()
-    var index = -1
-    while (amount >= 1024 && index < units.lastIndex) {
-        amount /= 1024
-        index++
-    }
-    return String.format(Locale.US, "%.1f %s", amount, units[index])
+/** The same size text as the other Nexus apps: decimal units (1 MB = 1 000 000 bytes) and a dot. */
+fun formatBytes(value: Long): String = when {
+    value < 1_000 -> "$value B"
+    value < 1_000_000 -> String.format(Locale.US, "%.1f KB", value / 1e3)
+    value < 1_000_000_000 -> String.format(Locale.US, "%.1f MB", value / 1e6)
+    else -> String.format(Locale.US, "%.2f GB", value / 1e9)
 }

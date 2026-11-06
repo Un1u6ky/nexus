@@ -167,12 +167,13 @@ public enum SendOfferText {
         return "\(paths.count) items"
     }
 
+    /// Decimal units and a dot, the same as every other Nexus app, whatever the system language.
     public static func sizeLabel(_ bytes: Int64) -> String {
         let value = Double(bytes)
         if bytes < 1_000 { return "\(bytes) B" }
-        if bytes < 1_000_000 { return String(format: "%.1f KB", locale: Locale.current, value / 1_000) }
-        if bytes < 1_000_000_000 { return String(format: "%.1f MB", locale: Locale.current, value / 1_000_000) }
-        return String(format: "%.2f GB", locale: Locale.current, value / 1_000_000_000)
+        if bytes < 1_000_000 { return String(format: "%.1f KB", value / 1_000) }
+        if bytes < 1_000_000_000 { return String(format: "%.1f MB", value / 1_000_000) }
+        return String(format: "%.2f GB", value / 1_000_000_000)
     }
 
     public static func detail(platform: String, trusted: Bool) -> String {

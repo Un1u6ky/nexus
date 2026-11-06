@@ -1,3 +1,4 @@
+#include "ByteFormat.hpp"
 #include "DeviceList.hpp"
 
 #include <cstdlib>
@@ -52,7 +53,15 @@ void aShortGapKeepsTheComputer() {
 
 }
 
+void sizesReadTheSameAsTheOtherApps() {
+    expect(nexus::formatBytes(999) == "999 B", "bytes below a thousand stay bytes");
+    expect(nexus::formatBytes(1500) == "1.5 KB", "a kilobyte is a thousand bytes");
+    expect(nexus::formatBytes(129000000) == "129.0 MB", "a megabyte is a million bytes, with a dot");
+    expect(nexus::formatBytes(2500000000ULL) == "2.50 GB", "a gigabyte has two decimals");
+}
+
 int main() {
+    sizesReadTheSameAsTheOtherApps();
     theSelectedComputerGetsOneAddress();
     aShortGapKeepsTheComputer();
     std::cout << checks << " checks passed\n";

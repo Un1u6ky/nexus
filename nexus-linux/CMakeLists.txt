@@ -8,6 +8,7 @@ set(NEXUS_FFI "${CMAKE_SOURCE_DIR}/../target/release/libnexus_ffi.a")
 
 add_library(nexus_file_transfer STATIC
     features/file-transfer/DeviceList.cpp
+    features/file-transfer/ByteFormat.cpp
 )
 target_include_directories(nexus_file_transfer PUBLIC features/file-transfer)
 

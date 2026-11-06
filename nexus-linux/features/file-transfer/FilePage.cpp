@@ -1,3 +1,4 @@
+#include "ByteFormat.hpp"
 #include "FilePage.hpp"
 
 #include <QButtonGroup>
@@ -13,14 +14,7 @@ namespace nexus {
 namespace {
 
 QString bytes(std::uint64_t value) {
-    const char* units[] = {"B", "KB", "MB", "GB"};
-    double size = static_cast<double>(value);
-    int unit = 0;
-    while (size >= 1024.0 && unit < 3) {
-        size /= 1024.0;
-        ++unit;
-    }
-    return QString::number(size, 'f', unit == 0 ? 0 : 1) + " " + units[unit];
+    return QString::fromStdString(formatBytes(value));
 }
 
 }

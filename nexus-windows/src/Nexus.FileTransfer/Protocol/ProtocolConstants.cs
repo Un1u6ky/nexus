@@ -64,17 +64,19 @@ public static class ByteFormat
             return $"{bytes} B";
         }
 
+        // A dot, not the system language's comma, so the size reads the same as on the other Nexus apps.
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
         if (bytes < 1_000_000)
         {
-            return $"{value / 1_000:0.0} KB";
+            return string.Format(invariant, "{0:0.0} KB", value / 1_000);
         }
 
         if (bytes < 1_000_000_000)
         {
-            return $"{value / 1_000_000:0.0} MB";
+            return string.Format(invariant, "{0:0.0} MB", value / 1_000_000);
         }
 
-        return $"{value / 1_000_000_000:0.00} GB";
+        return string.Format(invariant, "{0:0.00} GB", value / 1_000_000_000);
     }
 
     public static string FormatSpeed(double bytesPerSecond) => $"{Format((long)bytesPerSecond)}/s";

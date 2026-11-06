@@ -86,4 +86,8 @@ FileManager.default.createFile(atPath: kept.path, contents: Data("x".utf8))
 check(SavedFiles.existing([kept.path, "/nonexistent/nexus/gone.txt"]).map(\.path) == [kept.path], "a moved or deleted file is left out")
 try? FileManager.default.removeItem(at: kept)
 
+check(ByteFormat.format(129_000_000) == "129.0 MB", "a megabyte is a million bytes, with a dot")
+check(SendOfferText.sizeLabel(129_000_000) == "129.0 MB", "the send window shows the same size text")
+check(SendOfferText.sizeLabel(1_500) == "1.5 KB" && SendOfferText.sizeLabel(2_500_000_000) == "2.50 GB", "kilobytes and gigabytes match too")
+
 print("file transfer tests passed")
