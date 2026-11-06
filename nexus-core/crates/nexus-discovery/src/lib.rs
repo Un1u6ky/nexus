@@ -534,6 +534,18 @@ pub fn mesh_host(host: &str) -> bool {
     host.parse::<Ipv4Addr>().ok().and_then(overlay_id).is_some()
 }
 
+/// A mesh address this device can actually reach: one on a mesh this device is on, or a Tailscale address.
+/// Tailscale on a phone hides its own interface, so the phone cannot see that it is on the mesh. Hamachi,
+/// Radmin VPN, and the others have no such phone client: an address of theirs on a device that is not on
+/// that mesh is not a route, and a phone away from home used to show the PC as on the LAN through it.
+pub fn reachable_mesh_host(host: &str) -> bool {
+    let Ok(addr) = host.parse::<Ipv4Addr>() else {
+        return false;
+    };
+    let mine: Vec<Ipv4Addr> = lan_ipv4s().iter().filter_map(|host| host.parse().ok()).collect();
+    overlay_id(addr).is_some() && reachable_overlay(addr, &mine, mine.iter().any(|ip| overlay_id(*ip).is_some()))
+}
+
 pub fn rank_addresses(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
     let mine: Vec<Ipv4Addr> = lan_ipv4s().iter().filter_map(|host| host.parse().ok()).collect();
     rank_with(addresses, &mine)
@@ -562,6 +574,9 @@ fn rank_with(addresses: impl IntoIterator<Item = IpAddr>, mine: &[Ipv4Addr]) -> 
         // A shared mesh means the other home LAN has no route. A different
         // mesh does not either.
         ips.retain(|ip| matches!(ip, IpAddr::V4(v4) if on_overlay(*v4, mine)));
+    } else {
+        // No mesh here: a mesh address is a route only if it is Tailscale hidden on this phone.
+        ips.retain(|ip| !matches!(ip, IpAddr::V4(v4) if overlay_id(*v4).is_some() && !reachable_overlay(*v4, mine, false)));
     }
     ips.into_iter().map(|ip| ip.to_string()).collect()
 }
@@ -570,11 +585,11 @@ fn reachable_overlay(addr: Ipv4Addr, mine: &[Ipv4Addr], sees_overlay: bool) -> b
     let Some(kind) = overlay_id(addr) else {
         return false;
     };
-    if sees_overlay {
-        mine.iter().any(|local| overlay_id(*local) == Some(kind))
-    } else {
-        true
+    if mine.iter().any(|local| overlay_id(*local) == Some(kind)) {
+        return true;
     }
+    // Only Tailscale hides its interface on a phone; another mesh this device is not on has no route here.
+    !sees_overlay && kind == TAILSCALE
 }
 
 /// The address a probe actually arrived from has to stay ahead of a LAN
@@ -602,7 +617,7 @@ fn address_rank(ip: IpAddr, mine: &[Ipv4Addr]) -> u8 {
         // iOS Network Extension hides utun, so the phone never lists its own
         // 100.64 address. The peer's mesh address is still the route that
         // crosses 192.168.2 and 192.168.1 when local-network access is on.
-        IpAddr::V4(v4) if overlay_id(v4).is_some() && mine.iter().all(|local| overlay_id(*local).is_none()) => 8,
+        IpAddr::V4(v4) if overlay_id(v4) == Some(TAILSCALE) && mine.iter().all(|local| overlay_id(*local).is_none()) => 8,
         IpAddr::V4(v4) if v4.is_private() || overlay_id(v4).is_some() => 15,
         IpAddr::V4(_) => 30,
         IpAddr::V6(v6) if v6.is_loopback() => 95,
@@ -690,10 +705,12 @@ fn usable_lan(addr: Ipv4Addr) -> bool {
 
 /// Ranges that virtual LAN software owns outright. Ordinary private addresses
 /// are not in this list: a home router and a corporate VPN use those too.
+const TAILSCALE: u8 = 1;
+
 fn overlay_id(addr: Ipv4Addr) -> Option<u8> {
     let [a, b, _, _] = addr.octets();
     if a == 100 && (64..128).contains(&b) {
-        return Some(1);
+        return Some(TAILSCALE);
     }
     match a {
         25 => Some(2),
@@ -1352,6 +1369,25 @@ mod tests {
         assert!(!publish_address("NordLynx", "10.1.1.1".parse().unwrap()));
         assert!(publish_address("NordLynx", "100.64.8.8".parse().unwrap()));
         assert!(!publish_address("CloudflareWARP", "100.96.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_mesh_this_device_is_not_on_is_no_route() {
+        // A phone away from home: its Wi-Fi only, and the PC reports a Radmin VPN and a Hamachi address.
+        let phone = ["192.168.0.12".parse().unwrap()];
+        assert!(rank_with(["26.17.73.153".parse().unwrap()], &phone).is_empty());
+        assert!(rank_with(["25.8.8.8".parse().unwrap()], &phone).is_empty());
+        // Tailscale on a phone hides its interface, so its address is still a route.
+        assert_eq!(rank_with(["100.100.7.113".parse().unwrap()], &phone), vec!["100.100.7.113".to_string()]);
+        // On the same Wi-Fi the Radmin address does not ride along behind the LAN one.
+        let home = ["192.168.1.10".parse().unwrap()];
+        assert_eq!(
+            rank_with(["192.168.1.20".parse().unwrap(), "26.17.73.153".parse().unwrap()], &home),
+            vec!["192.168.1.20".to_string()]
+        );
+        // A computer on Radmin VPN itself still reaches another Radmin computer.
+        let radmin = ["192.168.1.10".parse().unwrap(), "26.0.0.8".parse().unwrap()];
+        assert_eq!(rank_with(["26.17.73.153".parse().unwrap()], &radmin), vec!["26.17.73.153".to_string()]);
     }
 
     #[test]

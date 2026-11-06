@@ -423,8 +423,8 @@ impl NexusNode {
     }
 
     /// `source` says which radio produced this report. A Bluetooth report does not
-    /// write a LAN address. A mesh address in it is kept: that is the Tailscale
-    /// address an exit node would otherwise hide.
+    /// write a LAN address. A mesh address in it is kept when this device can reach it:
+    /// that is the Tailscale address an exit node would otherwise hide.
     pub fn note_observed(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str, hosts: &str, port: u16, source: SightSource) {
         if id == self.inner.identity.device_id {
             return;
@@ -433,7 +433,7 @@ impl NexusNode {
             .split(',')
             .map(str::trim)
             .filter(|host| !host.is_empty())
-            .filter(|host| source == SightSource::Lan || nexus_discovery::mesh_host(host))
+            .filter(|host| source == SightSource::Lan || nexus_discovery::reachable_mesh_host(host))
             .map(str::to_string)
             .collect();
         let observation = Observation {
