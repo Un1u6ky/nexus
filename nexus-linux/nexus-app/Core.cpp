@@ -115,6 +115,7 @@ std::vector<Device> Core::discover() {
         device.name = copyString(peer.name);
         device.platform = copyString(peer.platform);
         device.host = copyString(peer.host);
+        device.fingerprint = copyString(peer.fingerprint);
         device.port = peer.port;
         device.trust = peer.trust;
         device.online = peer.online != 0;
@@ -188,6 +189,47 @@ bool Core::setSaveDir(const std::string& path) {
         return false;
     }
     return check(nexus_set_save_dir(core_, path.c_str()));
+}
+
+bool Core::setCapabilities(const std::string& names) {
+    return core_ != nullptr && check(nexus_set_capabilities(core_, names.c_str()));
+}
+
+bool Core::connectDevice(const std::string& id) {
+    NexusUuid uuid{};
+    if (core_ == nullptr || !fillUuid(id, &uuid)) {
+        return false;
+    }
+    NexusUuid out{};
+    return check(nexus_connect_device(core_, &uuid, &out));
+}
+
+bool Core::connectHost(const std::string& host, int port) {
+    if (core_ == nullptr || host.empty() || port <= 0 || port > 65535) {
+        return false;
+    }
+    NexusUuid out{};
+    return check(nexus_connect(core_, host.c_str(), static_cast<std::uint16_t>(port), &out));
+}
+
+bool Core::removeTrust(const std::string& id) {
+    NexusUuid uuid{};
+    if (core_ == nullptr || !fillUuid(id, &uuid)) {
+        return false;
+    }
+    return check(nexus_remove_trust(core_, &uuid));
+}
+
+bool Core::block(const std::string& id) {
+    NexusUuid uuid{};
+    if (core_ == nullptr || !fillUuid(id, &uuid)) {
+        return false;
+    }
+    return check(nexus_block(core_, &uuid));
+}
+
+NexusCore* Core::raw() const {
+    return core_;
 }
 
 const std::string& Core::error() const {

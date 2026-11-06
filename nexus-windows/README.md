@@ -12,9 +12,9 @@
 
 - **Устройства.** Поиск через mDNS `_nexus._tcp` в ядре и по Bluetooth LE. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Файлы, удалённый стол и курсор работают только с подтверждёнными. Новое сопряжение подтверждается Windows Hello: PIN, отпечатком или лицом.
 - **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой. У полученного файла кнопка Show in Explorer открывает Проводник с ним.
-- **Буфер обмена** с Mac, iPhone и Android: текст и фото.
-- **Удалённый стол** с Mac в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
-- **Общий курсор** с Mac. Файл или папку можно перетащить курсором на Mac и бросить в любое приложение. Можно и забрать файл с экрана Mac к себе.
+- **Буфер обмена** с Mac, Linux, iPhone и Android: текст и фото.
+- **Удалённый стол** с Mac и Linux в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
+- **Общий курсор** с Mac и Linux. Файл или папку можно перетащить курсором на Mac и бросить в любое приложение. Можно и забрать файл с экрана Mac к себе.
 - **Камера телефона.** Картинка с iPhone или Android в окне Nexus. Пока Nexus запущен, те же кадры видны другим программам как камера Nexus Camera, без драйвера ядра. Превью в окне выключено, пока его не включат кнопкой Show preview.
 - **Микрофон телефона.** Звук телефона уходит в уже установленный виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/): другие программы выбирают его запись как микрофон. Своего драйвера микрофона на Windows у Nexus нет: Windows ставит звуковой драйвер, только если он подписан через платную подписку (EV-сертификат и подпись Microsoft). Без виртуального микрофона звук играет в динамики.
 - **Найти устройство.** ПК пищит по команде с другого устройства, и пока пищит, в окне видна полоса «This PC is playing a sound.» с кнопкой Stop. Сам ПК тоже может вызвать звук на другом устройстве. Команда идёт по Bluetooth и по сети.
@@ -97,9 +97,9 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 
 - **Devices.** Discovery over mDNS `_nexus._tcp` in the core and over Bluetooth LE. The Confirm devices page trusts, blocks, or removes a device. Files, remote desktop, and the pointer work only with confirmed devices. A new pairing is confirmed with Windows Hello: a PIN, fingerprint, or face.
 - **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel. A received file has Show in Explorer, which opens Explorer on it.
-- **Clipboard** with a Mac, an iPhone, and an Android phone: text and photos.
-- **Remote desktop** with a Mac both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.
-- **Shared pointer** with a Mac. A file or folder can be dragged to the Mac with the pointer and dropped into any app. A file on the Mac's screen can be brought back too.
+- **Clipboard** with a Mac, Linux, an iPhone, and an Android phone: text and photos.
+- **Remote desktop** with a Mac and Linux both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.
+- **Shared pointer** with a Mac and Linux. A file or folder can be dragged to the Mac with the pointer and dropped into any app. A file on the Mac's screen can be brought back too.
 - **Phone camera.** The picture from an iPhone or Android phone shows in the Nexus window. While Nexus runs, other apps see the same frames as the Nexus Camera, with no kernel driver. The preview in the window stays off until Show preview turns it on.
 - **Phone microphone.** The phone sound goes to an already installed virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/), so other apps can pick its recording side as a microphone. Nexus has no microphone driver of its own on Windows: Windows installs an audio driver only when it is signed through a paid subscription (an EV certificate and Microsoft signing). Without a virtual microphone, the sound plays through the speakers.
 - **Find device.** The PC beeps on another device's command, and while it plays the window shows a "This PC is playing a sound." bar with Stop. The PC can ring other devices too. The command goes over Bluetooth and over the network.

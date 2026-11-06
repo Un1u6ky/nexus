@@ -24,17 +24,17 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Возможность | macOS | Windows | iPhone | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | Передача файлов и папок | да | да | да | да | да |
-| Буфер обмена: текст и фото | да | да | да | да | — |
-| Удалённый стол: экран и управление | да | да | — | — | — |
-| Общий курсор и клавиатура | да | да | — | — | — |
-| Перенос файлов курсором между компьютерами | да | да | — | — | — |
-| Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | — |
-| Микрофон телефона на компьютере | да | через виртуальный микрофон | отдаёт | отдаёт | — |
-| Найти устройство (звук) | да | да | да | да | — |
-| Сведения об устройстве: модель, система, батарея | да | да | да | да | — |
-| Подтверждение сопряжения биометрией | да | да | да | да | — |
+| Буфер обмена: текст и фото | да | да | да | да | да |
+| Удалённый стол: экран и управление | да | да | — | — | да |
+| Общий курсор и клавиатура | да | да | — | — | да |
+| Перенос файлов курсором между компьютерами | да | да | — | — | с Linux; на Linux — в загрузки |
+| Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | да |
+| Микрофон телефона на компьютере | да | через виртуальный микрофон | отдаёт | отдаёт | да |
+| Найти устройство (звук) | да | да | да | да | да |
+| Сведения об устройстве: модель, система, батарея | да | да | да | да | да |
+| Подтверждение сопряжения биометрией | да | да | да | да | паролем |
 
-«Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux окно уже есть, но кроме передачи файлов экраны пока пустые. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
+«Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux камера и микрофон телефона видны другим программам как Nexus Camera и Nexus Microphone без драйверов от Nexus: камера через модуль v4l2loopback, микрофон через PipeWire. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
 ### Как это работает
 
@@ -54,7 +54,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Windows | Windows | .NET SDK 8 | [nexus-windows/README.md](nexus-windows/README.md) |
 | iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows или Linux | Gradle из терминала, Android Studio не обязательна | [nexus-android/README.md](nexus-android/README.md) |
-| Linux | Linux | CMake и Qt 6 | [nexus-linux/README.md](nexus-linux/README.md) |
+| Linux | Linux | CMake, Qt 6 и пакеты из `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
 
 С одного Mac собираются три приложения: macOS, iPhone и Android. На Windows собираются приложение Windows и тот же Android APK. APK и на Mac, и на Windows собирается одной командой Gradle без Android Studio: хватает JDK 17, Android SDK с NDK, Rust и Gradle. Приложение Windows собирается только на Windows.
 
@@ -95,17 +95,17 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Feature | macOS | Windows | iPhone | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | Files and folders | yes | yes | yes | yes | yes |
-| Clipboard: text and photos | yes | yes | yes | yes | — |
-| Remote desktop: screen and control | yes | yes | — | — | — |
-| Shared pointer and keyboard | yes | yes | — | — | — |
-| Dragging files across computers with the pointer | yes | yes | — | — | — |
-| Phone camera on a computer | in OBS | yes | sends | sends | — |
-| Phone microphone on a computer | yes | via a virtual mic | sends | sends | — |
-| Find device (a sound) | yes | yes | yes | yes | — |
-| Device details: model, system, battery | yes | yes | yes | yes | — |
-| Biometric pairing confirmation | yes | yes | yes | yes | — |
+| Clipboard: text and photos | yes | yes | yes | yes | yes |
+| Remote desktop: screen and control | yes | yes | — | — | yes |
+| Shared pointer and keyboard | yes | yes | — | — | yes |
+| Dragging files across computers with the pointer | yes | yes | — | — | from Linux; into Linux they go to Downloads |
+| Phone camera on a computer | in OBS | yes | sends | sends | yes |
+| Phone microphone on a computer | yes | via a virtual mic | sends | sends | yes |
+| Find device (a sound) | yes | yes | yes | yes | yes |
+| Device details: model, system, battery | yes | yes | yes | yes | yes |
+| Biometric pairing confirmation | yes | yes | yes | yes | password |
 
-"Sends" means the phone captures the camera or microphone and sends it to a computer. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. Linux already has the window, but its screens other than file transfer are still empty. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
+"Sends" means the phone captures the camera or microphone and sends it to a computer. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. On Linux the phone camera and microphone show in other apps as the Nexus Camera and the Nexus Microphone with no driver of Nexus's own: the camera through the v4l2loopback module, the microphone through PipeWire. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
 ### How it works
 
@@ -125,7 +125,7 @@ Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus
 | Windows | Windows | .NET SDK 8 | [nexus-windows/README.md](nexus-windows/README.md) |
 | iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows, or Linux | Gradle from a terminal; Android Studio is optional | [nexus-android/README.md](nexus-android/README.md) |
-| Linux | Linux | CMake and Qt 6 | [nexus-linux/README.md](nexus-linux/README.md) |
+| Linux | Linux | CMake, Qt 6, and the packages from `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
 
 One Mac builds three apps: macOS, iPhone, and Android. Windows builds the Windows app and the same Android APK. On both a Mac and Windows the APK is one Gradle command without Android Studio: JDK 17, the Android SDK with the NDK, Rust, and Gradle are enough. The Windows app builds only on Windows.
 

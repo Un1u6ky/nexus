@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/nexus">
+        <file alias="logo.png">../../assets/windows/Nexus.png</file>
+    </qresource>
+</RCC>

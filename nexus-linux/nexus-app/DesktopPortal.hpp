@@ -1,0 +1,79 @@
+#pragma once
+
+#include <QDBusUnixFileDescriptor>
+#include <QObject>
+#include <QRect>
+#include <QString>
+#include <QVariantMap>
+
+#include <functional>
+
+class QDBusMessage;
+
+namespace nexus {
+
+// One xdg-desktop-portal RemoteDesktop + ScreenCast session: the shared monitor as a PipeWire
+// stream, and the right to move the pointer and press keys. Remote desktop and Shared pointer
+// share it, so GNOME asks once. The restore token makes later starts silent.
+class DesktopPortal : public QObject {
+    Q_OBJECT
+
+public:
+    explicit DesktopPortal(const QString& tokenFile, QObject* parent = nullptr);
+
+    // Opens the session if needed. withScreen adds the monitor stream; connector names the
+    // monitor (DP-3, HDMI-1) and empty means the primary one.
+    void start(bool withScreen, std::function<void(bool ok, QString error)> done, const QString& connector = {});
+    void stop();
+    bool running() const { return !session_.isEmpty(); }
+    bool hasScreen() const { return node_ != 0; }
+    // Forget the remembered choice so GNOME asks for a monitor again.
+    void chooseAgain();
+
+    quint32 node() const { return node_; }
+    QRect streamRect() const { return rect_; }
+    int pipeWireFd();
+
+    void moveTo(double x, double y);
+    void moveBy(double dx, double dy);
+    void button(int evdevButton, bool down);
+    void scroll(double dx, double dy);
+    void scrollSteps(int vertical);
+    void key(int evdevKey, bool down);
+
+signals:
+    void closed();
+
+private slots:
+    void response(const QDBusMessage& message);
+    void sessionClosed(const QDBusMessage& message);
+    void mutterStreamAdded(const QDBusMessage& message);
+    void mutterClosed(const QDBusMessage& message);
+
+private:
+    // On GNOME, Mutter's own screen cast and remote desktop: no dialog, and the monitor
+    // is chosen by name. Elsewhere the xdg-desktop-portal.
+    bool mutterAvailable() const;
+    void startMutter(bool withScreen, const QString& connector);
+    void finishStart();
+    void request(const QString& interface, const QString& method, const QList<QVariant>& arguments, std::function<void(uint, QVariantMap)> next);
+    void fail(const QString& error);
+    QString token() const;
+    void saveToken(const QString& value);
+
+    QString tokenFile_;
+    QString session_;
+    bool mutter_ = false;
+    QString castSession_;
+    QString stream_;
+    quint32 node_ = 0;
+    QRect rect_;
+    bool withScreen_ = false;
+    bool starting_ = false;
+    int counter_ = 0;
+    QString waiting_;
+    std::function<void(uint, QVariantMap)> next_;
+    std::vector<std::function<void(bool, QString)>> done_;
+};
+
+}

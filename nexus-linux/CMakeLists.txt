@@ -1,21 +1,58 @@
 cmake_minimum_required(VERSION 3.16)
-project(Nexus LANGUAGES CXX)
+project(Nexus LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(NEXUS_FFI "${CMAKE_SOURCE_DIR}/../target/release/libnexus_ffi.a")
+enable_testing()
 
-add_library(nexus_file_transfer STATIC
-    features/file-transfer/DeviceList.cpp
-    features/file-transfer/ByteFormat.cpp
-)
-target_include_directories(nexus_file_transfer PUBLIC features/file-transfer)
+# Each feature keeps its Qt-free logic in a small library with its own test,
+# so ctest runs without a screen, Qt, or the core.
+function(nexus_feature name dir)
+    cmake_parse_arguments(FEATURE "" "" "SOURCES;TESTS;LINKS" ${ARGN})
+    add_library(${name} STATIC ${FEATURE_SOURCES})
+    target_include_directories(${name} PUBLIC ${dir})
+    if(FEATURE_LINKS)
+        target_link_libraries(${name} PUBLIC ${FEATURE_LINKS})
+    endif()
+    if(FEATURE_TESTS)
+        add_executable(${name}_tests ${FEATURE_TESTS})
+        target_link_libraries(${name}_tests PRIVATE ${name})
+        add_test(NAME ${dir} COMMAND ${name}_tests)
+    endif()
+endfunction()
 
-add_executable(NexusFileTransferTests
-    features/file-transfer/Tests/main.cpp
-)
-target_link_libraries(NexusFileTransferTests PRIVATE nexus_file_transfer)
+nexus_feature(nexus_file_transfer features/file-transfer
+    SOURCES features/file-transfer/DeviceList.cpp features/file-transfer/ByteFormat.cpp
+    TESTS features/file-transfer/Tests/main.cpp)
+nexus_feature(nexus_confirm_devices features/confirm-devices
+    SOURCES features/confirm-devices/TrustSections.cpp
+    TESTS features/confirm-devices/Tests/main.cpp
+    LINKS nexus_file_transfer)
+nexus_feature(nexus_device_context features/device-context
+    SOURCES features/device-context/DeviceFacts.cpp
+    TESTS features/device-context/Tests/main.cpp)
+nexus_feature(nexus_clipboard_sync features/clipboard-sync
+    SOURCES features/clipboard-sync/ClipboardBoard.cpp
+    TESTS features/clipboard-sync/Tests/main.cpp)
+nexus_feature(nexus_find_device features/find-device
+    SOURCES features/find-device/FindTone.cpp features/find-device/Presence.cpp
+    TESTS features/find-device/Tests/main.cpp)
+nexus_feature(nexus_remote_camera features/remote-camera
+    SOURCES features/remote-camera/AnnexB.cpp
+    TESTS features/remote-camera/Tests/main.cpp)
+nexus_feature(nexus_remote_audio features/remote-audio
+    SOURCES features/remote-audio/MicrophoneLevel.cpp
+    TESTS features/remote-audio/Tests/main.cpp)
+find_package(OpenSSL REQUIRED)
+nexus_feature(nexus_remote_desktop features/remote-desktop
+    SOURCES features/remote-desktop/Packet.cpp features/remote-desktop/MacKeys.cpp features/remote-desktop/Seal.cpp
+    TESTS features/remote-desktop/Tests/main.cpp
+    LINKS OpenSSL::Crypto)
+nexus_feature(nexus_secure_approval features/secure-approval
+    SOURCES features/secure-approval/ApprovalResult.cpp
+    TESTS features/secure-approval/Tests/main.cpp)
 
 if(NOT EXISTS "${NEXUS_FFI}")
     add_custom_target(Nexus ALL
@@ -23,42 +60,83 @@ if(NOT EXISTS "${NEXUS_FFI}")
         COMMAND ${CMAKE_COMMAND} -E false
         VERBATIM
     )
-else()
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+    return()
+endif()
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Network)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
 add_executable(Nexus
     nexus-app/main.cpp
     nexus-app/MainWindow.cpp
+    nexus-app/Drawer.cpp
+    nexus-app/Page.hpp
     nexus-app/Session.cpp
     nexus-app/Core.cpp
     nexus-app/Uuid.cpp
+    nexus-app/ui/Icons.cpp
+    nexus-app/ui/Ui.cpp
+    nexus-app/nexus.qrc
+    features/confirm-devices/ConfirmDevicesPage.cpp
     features/file-transfer/FilePage.cpp
-    features/remote-desktop/Page.cpp
-    features/clipboard-sync/Page.cpp
-    features/shared-pointer/Page.cpp
-    features/remote-camera/Page.cpp
-    features/remote-audio/Page.cpp
-    features/device-context/Page.cpp
-    features/find-device/Page.cpp
+    features/device-context/DevicePage.cpp
+    features/clipboard-sync/ClipboardPage.cpp
+    features/find-device/FindPage.cpp
+    features/find-device/BluetoothNearby.cpp
+    nexus-app/PhoneMedia.cpp
+    features/remote-camera/CameraDecoder.cpp
+    features/remote-camera/CameraPage.cpp
+    features/remote-audio/PipeWireMicrophone.cpp
+    features/remote-audio/AudioPage.cpp
+    nexus-app/DesktopPortal.cpp
+    nexus-app/Mdns.cpp
+    features/remote-desktop/ScreenStream.cpp
+    features/remote-desktop/HevcEncoder.cpp
+    features/remote-desktop/DesktopHost.cpp
+    features/remote-desktop/DesktopViewer.cpp
+    features/remote-desktop/DesktopPage.cpp
+    features/shared-pointer/PointerWire.cpp
+    features/shared-pointer/DropPlan.cpp
+    features/shared-pointer/PointerDrag.cpp
+    features/shared-pointer/InputCapture.cpp
+    features/shared-pointer/PointerEngine.cpp
+    features/shared-pointer/PointerPage.cpp
+    features/secure-approval/DeviceApproval.cpp
 )
 target_include_directories(Nexus PRIVATE
     nexus-app
-    features/file-transfer
+    features/shared-pointer
     "${CMAKE_SOURCE_DIR}/../nexus-core/include"
 )
 target_link_libraries(Nexus PRIVATE
     Qt6::Widgets
+    Qt6::DBus
+    Qt6::Network
     nexus_file_transfer
+    nexus_confirm_devices
+    nexus_secure_approval
+    nexus_device_context
+    nexus_clipboard_sync
+    nexus_find_device
+    nexus_remote_camera
+    nexus_remote_audio
+    nexus_remote_desktop
+    PkgConfig::MEDIA
     "${NEXUS_FFI}"
     pthread
     dl
     m
     gcc_s
 )
+# The shared-pointer test also checks the core's pointer step and packet, so it needs the core.
+add_executable(nexus_shared_pointer_tests features/shared-pointer/Tests/main.cpp features/shared-pointer/PointerWire.cpp features/shared-pointer/DropPlan.cpp)
+target_include_directories(nexus_shared_pointer_tests PRIVATE features/shared-pointer "${CMAKE_SOURCE_DIR}/../nexus-core/include")
+target_link_libraries(nexus_shared_pointer_tests PRIVATE nexus_remote_desktop "${NEXUS_FFI}" pthread dl m gcc_s)
+add_test(NAME features/shared-pointer COMMAND nexus_shared_pointer_tests)
+
 set_target_properties(Nexus PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/app"
 )
-endif()
-
-enable_testing()
-add_test(NAME file-transfer COMMAND NexusFileTransferTests)

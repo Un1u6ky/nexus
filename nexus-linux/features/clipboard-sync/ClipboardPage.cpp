@@ -1,0 +1,424 @@
+#include "ClipboardPage.hpp"
+
+#include "Session.hpp"
+#include "Uuid.hpp"
+#include "ui/Ui.hpp"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QDir>
+#include <QFile>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMimeData>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QStackedWidget>
+#include <QTimer>
+#include <QToolButton>
+#include <QUrl>
+#include <QUuid>
+#include <QVBoxLayout>
+
+#include <thread>
+
+namespace nexus {
+namespace {
+
+QByteArray pngBytes(const QImage& image) {
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return bytes;
+}
+
+std::uint64_t imageHash(const QImage& image) {
+    const QImage plain = image.convertToFormat(QImage::Format_ARGB32);
+    return hashBytes(plain.constBits(), static_cast<std::size_t>(plain.sizeInBytes()));
+}
+
+bool retryable(const std::string& error) {
+    return error.find("not connected") != std::string::npos || error.find("session closed") != std::string::npos;
+}
+
+}
+
+ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
+    side_ = new QWidget(parent);
+    auto* sideColumn = new QVBoxLayout(side_);
+    sideColumn->setContentsMargins(0, 0, 0, 0);
+    auto* nav = new QHBoxLayout;
+    auto* refresh = iconButton(Glyph::Refresh, "Refresh", side_);
+    nav->addWidget(refresh);
+    nav->addStretch();
+    sideColumn->addLayout(nav);
+    peers_ = new DeviceListWidget(side_);
+    peers_->setSelectionMode(QAbstractItemView::NoSelection);
+    sideColumn->addWidget(peers_, 1);
+    connect(refresh, &QToolButton::clicked, session_, &Session::refresh);
+
+    states_ = new QStackedWidget(parent);
+    auto* empty = new QWidget(states_);
+    auto* emptyColumn = new QVBoxLayout(empty);
+    emptyColumn->addStretch();
+    auto* emptyTitle = pageTitle("Clipboard sync", empty);
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    auto* emptyHint = noteLabel("Confirm a device on the Confirm devices page. A copy on this computer then goes to its clipboard.", empty);
+    emptyHint->setAlignment(Qt::AlignCenter);
+    emptyColumn->addWidget(emptyTitle);
+    emptyColumn->addWidget(emptyHint);
+    emptyColumn->addStretch();
+    states_->addWidget(empty);
+
+    auto* scroll = new QScrollArea(states_);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto* host = new QWidget(scroll);
+    host->setMaximumWidth(640);
+    auto* column = new QVBoxLayout(host);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(12);
+    header_ = pageTitle("Clipboard", host);
+    column->addWidget(header_);
+    toggle_ = new QCheckBox("Sync clipboard", host);
+    column->addWidget(toggle_);
+    note_ = noteLabel("", host);
+    column->addWidget(note_);
+    error_ = errorLabel(host);
+    column->addWidget(error_);
+    auto* listHost = new QWidget(host);
+    list_ = new QVBoxLayout(listHost);
+    list_->setContentsMargins(0, 0, 0, 0);
+    list_->setSpacing(12);
+    column->addWidget(listHost);
+    column->addStretch();
+    auto* holder = new QWidget(scroll);
+    auto* align = new QHBoxLayout(holder);
+    align->setContentsMargins(0, 0, 0, 0);
+    align->addWidget(host);
+    align->addStretch();
+    scroll->setWidget(holder);
+    states_->addWidget(scroll);
+    detail_ = states_;
+
+    connect(toggle_, &QCheckBox::toggled, this, [this](bool on) {
+        QFile file(session_->dataDir() + "/clipboard-sync.txt");
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(on ? "on" : "off");
+        }
+        shownKey_.clear();
+        render();
+    });
+    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &ClipboardPage::copied);
+    // Xwayland reports a copy from an X11 app at once, but not always one from a Wayland
+    // app, so the clipboard is also read every 400 ms, as Windows polls its sequence number.
+    auto* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, &ClipboardPage::poll);
+    timer->start(400);
+    connect(session_, &Session::clipboardText, this, &ClipboardPage::receivedText);
+    connect(session_, &Session::clipboardImage, this, &ClipboardPage::receivedImage);
+}
+
+QString ClipboardPage::historyDir() const {
+    return session_->dataDir() + "/clipboard-history";
+}
+
+bool ClipboardPage::enabled() const {
+    return toggle_->isChecked();
+}
+
+void ClipboardPage::shown() {
+    shownKey_.clear();
+    render();
+}
+
+std::vector<std::string> ClipboardPage::targets() const {
+    std::vector<std::string> ids;
+    for (const auto& record : session_->trusted()) {
+        if (record.trust == 1 && QString::fromStdString(record.id) != session_->localId()) {
+            ids.push_back(record.id);
+        }
+    }
+    return ids;
+}
+
+void ClipboardPage::poll() {
+    if (writing_ || !enabled() || session_->core() == nullptr || QApplication::clipboard()->ownsClipboard()) {
+        return;
+    }
+    const QMimeData* data = QApplication::clipboard()->mimeData();
+    if (data == nullptr) {
+        return;
+    }
+    // Text is cheap to compare every time; a photo is read at most every 2 s.
+    QString signature = data->formats().join(',');
+    if (data->hasText()) {
+        signature += QString::number(qHash(data->text()));
+    }
+    const bool image = data->hasImage();
+    if (image && ++pollTicks_ % 5 != 0 && signature == lastSignature_.section('#', 0, 0)) {
+        return;
+    }
+    if (image) {
+        const QImage picture = qvariant_cast<QImage>(data->imageData());
+        signature += "#" + QString::number(picture.isNull() ? 0 : imageHash(picture));
+    }
+    if (signature == lastSignature_ || (image && signature.section('#', 0, 0) == lastSignature_.section('#', 0, 0) && signature == lastSignature_)) {
+        return;
+    }
+    const bool first = lastSignature_.isEmpty();
+    lastSignature_ = signature;
+    if (!first) {
+        copied();
+    }
+}
+
+void ClipboardPage::copied() {
+    if (writing_ || !enabled() || session_->core() == nullptr) {
+        return;
+    }
+    const QMimeData* data = QApplication::clipboard()->mimeData();
+    if (data == nullptr) {
+        return;
+    }
+    if (data->hasImage()) {
+        const QImage image = qvariant_cast<QImage>(data->imageData());
+        if (!image.isNull()) {
+            sendImage(image);
+            return;
+        }
+    }
+    if (data->hasUrls() && data->urls().size() == 1 && data->urls().first().isLocalFile()) {
+        const QString path = data->urls().first().toLocalFile();
+        if (imageFileName(path.toStdString())) {
+            QImage image(path);
+            if (!image.isNull()) {
+                sendImage(image);
+                return;
+            }
+        }
+    }
+    if (data->hasText()) {
+        sendText(data->text());
+    }
+}
+
+void ClipboardPage::sendText(const QString& text) {
+    // The change event and the poll both report one copy; send it once.
+    if (text == lastSentText_ || !echo_.sendText(text.toStdString())) {
+        return;
+    }
+    lastSentText_ = text;
+    lastSentImage_ = 0;
+    remember({false, text.toStdString(), {}});
+    Core* core = session_->core();
+    const std::string body = text.toStdString();
+    for (const auto& id : targets()) {
+        std::thread([core, id, body] {
+            NexusUuid uuid{};
+            if (!parseUuid(id, uuid.bytes)) {
+                return;
+            }
+            NexusResult result = nexus_send_clipboard(core->raw(), &uuid, body.c_str());
+            std::string error = result.message == nullptr ? "" : result.message;
+            const bool failed = result.status != NEXUS_OK;
+            nexus_string_free(result.message);
+            if (failed && retryable(error) && core->connectDevice(id)) {
+                result = nexus_send_clipboard(core->raw(), &uuid, body.c_str());
+                nexus_string_free(result.message);
+            }
+        }).detach();
+    }
+}
+
+void ClipboardPage::sendImage(const QImage& image) {
+    const std::uint64_t hash = imageHash(image);
+    if (hash == lastSentImage_ || !echo_.sendImage(hash)) {
+        return;
+    }
+    lastSentImage_ = hash;
+    lastSentText_.clear();
+    const QByteArray png = pngBytes(image);
+    if (png.isEmpty() || png.size() > 200 * 1024 * 1024) {
+        return;
+    }
+    QDir().mkpath(historyDir());
+    const QString file = historyDir() + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".png";
+    QFile out(file);
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(png);
+    }
+    remember({true, {}, file.toStdString()});
+    Core* core = session_->core();
+    const std::string bytes = png.toStdString();
+    for (const auto& id : targets()) {
+        std::thread([core, id, bytes] {
+            NexusUuid uuid{};
+            if (!parseUuid(id, uuid.bytes)) {
+                return;
+            }
+            const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.data());
+            NexusResult result = nexus_send_clipboard_image(core->raw(), &uuid, data, bytes.size());
+            std::string error = result.message == nullptr ? "" : result.message;
+            const bool failed = result.status != NEXUS_OK;
+            nexus_string_free(result.message);
+            if (failed && retryable(error) && core->connectDevice(id)) {
+                result = nexus_send_clipboard_image(core->raw(), &uuid, data, bytes.size());
+                nexus_string_free(result.message);
+            }
+        }).detach();
+    }
+}
+
+void ClipboardPage::receivedText(const QString&, const QString& text) {
+    if (!enabled() || text.isEmpty()) {
+        return;
+    }
+    echo_.receivedText(text.toStdString());
+    lastSentText_.clear();
+    lastSentImage_ = 0;
+    writing_ = true;
+    QApplication::clipboard()->setText(text);
+    writing_ = false;
+    remember({false, text.toStdString(), {}});
+}
+
+void ClipboardPage::receivedImage(const QString&, const QString& path) {
+    // The core writes the photo with a .jpg name, but the bytes are PNG.
+    QFile file(path);
+    QByteArray bytes;
+    if (file.open(QIODevice::ReadOnly)) {
+        bytes = file.readAll();
+        file.close();
+    }
+    QFile::remove(path);
+    if (!enabled() || bytes.isEmpty()) {
+        return;
+    }
+    QImage image;
+    if (!image.loadFromData(bytes)) {
+        return;
+    }
+    echo_.receivedImage(imageHash(image));
+    lastSentText_.clear();
+    lastSentImage_ = 0;
+    writing_ = true;
+    QApplication::clipboard()->setImage(image);
+    writing_ = false;
+    QDir().mkpath(historyDir());
+    const QString kept = historyDir() + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".png";
+    image.save(kept, "PNG");
+    remember({true, {}, kept.toStdString()});
+}
+
+void ClipboardPage::remember(const ClipItem& item) {
+    for (const auto& gone : history_.add(item)) {
+        QFile::remove(QString::fromStdString(gone));
+    }
+    saveHistory();
+    shownKey_.clear();
+    render();
+}
+
+void ClipboardPage::putBack(const ClipItem& item) {
+    writing_ = true;
+    if (item.image) {
+        QApplication::clipboard()->setImage(QImage(QString::fromStdString(item.file)));
+    } else {
+        QApplication::clipboard()->setText(QString::fromStdString(item.text));
+    }
+    writing_ = false;
+}
+
+void ClipboardPage::saveHistory() {
+    QDir().mkpath(historyDir());
+    QFile file(historyDir() + "/index.txt");
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.write(QByteArray::fromStdString(history_.write()));
+    }
+}
+
+void ClipboardPage::render() {
+    if (!loaded_ && !session_->dataDir().isEmpty()) {
+        loaded_ = true;
+        QFile state(session_->dataDir() + "/clipboard-sync.txt");
+        const bool on = !state.open(QIODevice::ReadOnly) || state.readAll().trimmed() != "off";
+        toggle_->blockSignals(true);
+        toggle_->setChecked(on);
+        toggle_->blockSignals(false);
+        QFile index(historyDir() + "/index.txt");
+        if (index.open(QIODevice::ReadOnly)) {
+            history_.restore(ClipHistory::read(index.readAll().toStdString()));
+        }
+    }
+
+    std::vector<ListRow> rows;
+    for (const auto& record : session_->trusted()) {
+        if (record.trust != 1 || QString::fromStdString(record.id) == session_->localId()) {
+            continue;
+        }
+        const Device* live = session_->device(QString::fromStdString(record.id));
+        const QString presence = live != nullptr && live->online ? "Online" : "Offline";
+        rows.push_back({QString::fromStdString(record.id), QString::fromStdString(record.name), presence, QString::fromStdString(record.platform)});
+    }
+    peers_->setRows(rows, {});
+
+    if (rows.empty() && history_.items().empty()) {
+        states_->setCurrentIndex(0);
+        return;
+    }
+    states_->setCurrentIndex(1);
+    header_->setText(rows.size() == 1 ? rows.front().name : rows.size() > 1 ? "Trusted computers" : "Clipboard");
+    note_->setText(enabled() ? "Recent copies stay here. Copy puts that item back on this computer." : "Clipboard sync is off. Copies stay on this computer.");
+
+    QString key = enabled() ? "on" : "off";
+    for (const auto& item : history_.items()) {
+        key += QString::fromStdString(item.image ? item.file : item.text) + "|";
+    }
+    if (key == shownKey_) {
+        return;
+    }
+    shownKey_ = key;
+    clearLayout(list_);
+    auto* host = list_->parentWidget();
+    if (history_.items().empty()) {
+        list_->addWidget(noteLabel("Nothing copied yet.", host));
+        return;
+    }
+    for (const auto& item : history_.items()) {
+        auto* copy = new QPushButton("Copy");
+        connect(copy, &QPushButton::clicked, this, [this, item] { putBack(item); });
+        auto* frame = new QFrame(host);
+        frame->setObjectName("card");
+        auto* row = new QHBoxLayout(frame);
+        row->setContentsMargins(16, 16, 16, 16);
+        row->setSpacing(16);
+        auto* content = new QLabel(frame);
+        if (item.image) {
+            const QImage image(QString::fromStdString(item.file));
+            if (image.isNull()) {
+                content->setText("Photo");
+            } else {
+                content->setPixmap(QPixmap::fromImage(image.scaled(280, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            }
+        } else {
+            QString text = QString::fromStdString(item.text);
+            const QStringList lines = text.split('\n');
+            if (lines.size() > 4) {
+                text = lines.mid(0, 4).join('\n') + "…";
+            }
+            content->setText(text);
+            content->setWordWrap(true);
+            content->setTextFormat(Qt::PlainText);
+        }
+        row->addWidget(content, 1);
+        copy->setParent(frame);
+        row->addWidget(copy, 0, Qt::AlignTop);
+        list_->addWidget(frame);
+    }
+}
+
+}

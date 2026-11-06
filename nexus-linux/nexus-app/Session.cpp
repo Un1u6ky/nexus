@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 
 namespace nexus {
 namespace {
@@ -99,7 +100,18 @@ void onEvent(const NexusEvent* event, void* user) {
     copy.message = QString::fromUtf8(event->message == nullptr ? "" : event->message);
     copy.done = event->bytes_done;
     copy.total = event->bytes_total;
+    copy.model = QString::fromUtf8(event->model == nullptr ? "" : event->model);
+    copy.systemName = QString::fromUtf8(event->system_name == nullptr ? "" : event->system_name);
+    copy.batteryState = QString::fromUtf8(event->battery_state == nullptr ? "" : event->battery_state);
+    copy.batteryPercent = event->battery_percent;
     QMetaObject::invokeMethod(session, [session, copy] { session->dispatch(copy); }, Qt::QueuedConnection);
+}
+
+void onMedia(const NexusMediaC* event, void* user) {
+    auto* session = static_cast<Session*>(user);
+    if (event != nullptr && session != nullptr) {
+        session->deliverMedia(*event);
+    }
 }
 
 }
@@ -108,6 +120,10 @@ Session::Session(QObject* parent) : QObject(parent) {}
 
 Session::~Session() {
     open_.store(false);
+    if (core_ && core_->raw() != nullptr) {
+        nexus_set_media_callback(core_->raw(), nullptr, nullptr);
+        nexus_media_stop(core_->raw());
+    }
     core_.reset();
 }
 
@@ -139,6 +155,8 @@ void Session::start() {
         return;
     }
     core_->setCallback(onEvent, this);
+    core_->setCapabilities(kCapabilities);
+    nexus_set_media_callback(core_->raw(), onMedia, this);
     open_.store(true);
     if (!core_->start()) {
         open_.store(false);
@@ -174,6 +192,7 @@ void Session::refresh() {
         TrustedRecord record;
         record.id = parts[0];
         record.name = parts[1];
+        record.fingerprint = parts[2];
         record.trust = trustFromText(parts[3]);
         if (parts.size() >= 5) {
             record.platform = parts[4];
@@ -381,6 +400,24 @@ void Session::dispatch(const AppEvent& event) {
         note("Transfer cancelled");
         emit changed();
         break;
+    case NEXUS_EVENT_CLIPBOARD:
+        emit clipboardText(event.deviceId, event.message);
+        break;
+    case NEXUS_EVENT_CLIPBOARD_IMAGE:
+        emit clipboardImage(event.deviceId, event.message);
+        break;
+    case NEXUS_EVENT_DEVICE_STATUS_REQUEST:
+        emit deviceStatusRequested(event.deviceId);
+        break;
+    case NEXUS_EVENT_DEVICE_STATUS:
+        emit deviceStatus(event.deviceId, event.model, event.systemName, event.batteryState, event.batteryPercent);
+        break;
+    case NEXUS_EVENT_FIND:
+        emit findPacket(event.message);
+        break;
+    case NEXUS_EVENT_DRAG_FILES:
+        emit dragFiles(event.deviceId, event.transferId, event.message.split('\n', Qt::SkipEmptyParts));
+        break;
     case NEXUS_EVENT_ERROR:
         if (!event.message.isEmpty()) {
             status_ = event.message;
@@ -391,6 +428,104 @@ void Session::dispatch(const AppEvent& event) {
     default:
         break;
     }
+}
+
+void Session::trustDevice(const QString& id) {
+    if (!core_ || !trusting_.isEmpty()) {
+        return;
+    }
+    trusting_ = id;
+    trustStatus_ = "Waiting for the other device to allow this connection.";
+    emit changed();
+    // Connecting waits for the other side to allow it, so it runs off the window thread.
+    std::string host;
+    int port = 0;
+    if (const Device* found = device(id); found != nullptr && found->lan) {
+        host = found->host;
+        port = found->port;
+    }
+    Core* core = core_.get();
+    const std::string key = id.toStdString();
+    std::thread([this, core, key, host, port] {
+        const bool connected = (!host.empty() && core->connectHost(host, port)) || core->connectDevice(key);
+        QMetaObject::invokeMethod(this, [this, connected] {
+            trustStatus_ = connected ? QString() : QString("The device could not be confirmed.");
+            trusting_.clear();
+            refresh();
+            emit changed();
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void Session::removeTrusted(const QString& id) {
+    if (core_ && !core_->removeTrust(id.toStdString())) {
+        trustStatus_ = QString::fromStdString(core_->error());
+    }
+    refresh();
+    emit changed();
+}
+
+void Session::blockDevice(const QString& id) {
+    if (core_ && !core_->block(id.toStdString())) {
+        trustStatus_ = QString::fromStdString(core_->error());
+    }
+    refresh();
+    emit changed();
+}
+
+bool Session::reconnect(const QString& id) {
+    if (!core_) {
+        return false;
+    }
+    if (const Device* found = device(id); found != nullptr && found->lan && !found->host.empty() && found->port > 0) {
+        if (core_->connectHost(found->host, found->port)) {
+            return true;
+        }
+    }
+    return core_->connectDevice(id.toStdString());
+}
+
+void Session::setStatus(const QString& text) {
+    status_ = text;
+    emit changed();
+}
+
+void Session::setMediaHandler(MediaHandler handler) {
+    std::lock_guard<std::mutex> guard(mediaLock_);
+    media_ = std::move(handler);
+}
+
+void Session::deliverMedia(const NexusMediaC& event) {
+    std::lock_guard<std::mutex> guard(mediaLock_);
+    if (media_) {
+        media_(event);
+    }
+}
+
+Core* Session::core() const { return core_.get(); }
+QString Session::localId() const { return localId_; }
+QString Session::dataDir() const { return dataDir_; }
+QString Session::trusting() const { return trusting_; }
+QString Session::trustStatus() const { return trustStatus_; }
+
+const Device* Session::device(const QString& id) const {
+    const std::string key = id.toStdString();
+    for (const auto& row : devices_) {
+        if (row.id == key) {
+            return &row;
+        }
+    }
+    return nullptr;
+}
+
+const TrustedRecord* Session::trustedRecord(const QString& id) const {
+    const std::string key = id.toStdString();
+    for (const auto& record : trusted_) {
+        if (record.id == key) {
+            return &record;
+        }
+    }
+    return nullptr;
 }
 
 void Session::note(const QString& line) {

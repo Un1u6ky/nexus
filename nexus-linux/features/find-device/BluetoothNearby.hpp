@@ -1,0 +1,69 @@
+#pragma once
+
+#include "Presence.hpp"
+
+#include <QDBusVirtualObject>
+#include <QMap>
+#include <QObject>
+#include <QString>
+#include <QVariantMap>
+
+#include <functional>
+#include <map>
+
+class QTimer;
+
+namespace nexus {
+
+// Bluetooth LE through BlueZ on D-Bus, the same radio contract as Mac, Windows, and the phones:
+// the Nexus GATT service (Info to read, Find to write), its advertisement, and a short scan
+// that tells the core who is nearby. File bytes never go over Bluetooth.
+class BluetoothNearby : public QDBusVirtualObject {
+    Q_OBJECT
+
+public:
+    explicit BluetoothNearby(QObject* parent = nullptr);
+    ~BluetoothNearby() override;
+
+    // payload is the presence this computer publishes; it is read again on every Info read.
+    void start(std::function<std::vector<std::uint8_t>()> payload);
+    void ring(const std::string& deviceId, const std::vector<std::uint8_t>& packet);
+    bool running() const { return registered_; }
+
+    std::function<void(const Presence&)> onNearby;
+    std::function<void(const std::vector<std::uint8_t>&)> onFind;
+
+    QString introspect(const QString& path) const override;
+    bool handleMessage(const QDBusMessage& message, const QDBusConnection& connection) override;
+
+private slots:
+    void interfacesAdded(const QDBusMessage& message);
+    void propertiesChanged(const QDBusMessage& message);
+
+private:
+    void findAdapter();
+    void registerAll();
+    void advertise();
+    void scan(int seconds);
+    void stopScan();
+    void seen(const QString& path, const QVariantMap& device);
+    void readInfo(const QString& path);
+    void writeFind(const QString& path, const std::vector<std::uint8_t>& packet);
+    void withCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(QString)> done, int attempts = 20);
+    QVariantMap properties(const QString& path) const;
+    static QString interfaceOf(const QString& path);
+    QDBusMessage managedObjects(const QDBusMessage& message) const;
+
+    std::function<std::vector<std::uint8_t>()> payload_;
+    QString adapter_;
+    bool registered_ = false;
+    bool scanning_ = false;
+    std::int64_t scanUntil_ = 0;
+    QTimer* cycle_ = nullptr;
+    std::map<QString, std::int64_t> lastRead_;
+    std::map<QString, QString> pathOf_;
+    std::map<QString, std::vector<std::uint8_t>> pending_;
+    std::map<QString, FindAssembler> writes_;
+};
+
+}

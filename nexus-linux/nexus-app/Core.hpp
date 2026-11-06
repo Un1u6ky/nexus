@@ -35,11 +35,18 @@ public:
     bool cancelTransfer(const std::string& id);
     bool rename(const std::string& name);
     bool setSaveDir(const std::string& path);
+    bool setCapabilities(const std::string& names);
+    bool connectDevice(const std::string& id);
+    bool connectHost(const std::string& host, int port);
+    bool removeTrust(const std::string& id);
+    bool block(const std::string& id);
     const std::string& error() const;
 
-private:
+    // The other feature folders call the C ABI themselves through these two.
+    NexusCore* raw() const;
     bool check(NexusResult result);
 
+private:
     NexusCore* core_ = nullptr;
     std::string error_;
 };

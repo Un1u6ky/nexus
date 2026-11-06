@@ -7,6 +7,8 @@
 #include <QStringList>
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <map>
 #include <memory>
 #include <string>
@@ -24,7 +26,16 @@ struct AppEvent {
     QString message;
     std::uint64_t done = 0;
     std::uint64_t total = 0;
+    QString model;
+    QString systemName;
+    QString batteryState;
+    int batteryPercent = -1;
 };
+
+// The capabilities this app advertises, the same set as Mac and Windows.
+inline constexpr const char* kCapabilities = "file-transfer,clipboard,device-context,battery,find-device";
+
+using MediaHandler = std::function<void(const NexusMediaC& event)>;
 
 class Session : public QObject {
     Q_OBJECT
@@ -44,6 +55,23 @@ public:
     bool rename(const QString& name);
     bool setSaveDir(const QString& path);
     void dispatch(const AppEvent& event);
+    void trustDevice(const QString& id);
+    void removeTrusted(const QString& id);
+    void blockDevice(const QString& id);
+    // Connects to a trusted device by its LAN address, else by id. Used before a retry.
+    bool reconnect(const QString& id);
+    void setStatus(const QString& text);
+    // Called on the core's media thread; the handler copies what it keeps.
+    void setMediaHandler(MediaHandler handler);
+    void deliverMedia(const NexusMediaC& event);
+
+    Core* core() const;
+    const Device* device(const QString& id) const;
+    const TrustedRecord* trustedRecord(const QString& id) const;
+    QString localId() const;
+    QString dataDir() const;
+    QString trusting() const;
+    QString trustStatus() const;
 
     const std::vector<Device>& devices() const;
     const std::vector<TrustedRecord>& trusted() const;
@@ -59,6 +87,12 @@ signals:
     void changed();
     void pairingRequested(QString id, QString name, QString platform, QString fingerprint);
     void transferRequested(QString id, QString name, QString peerId, quint64 bytes);
+    void clipboardText(QString peerId, QString text);
+    void clipboardImage(QString peerId, QString path);
+    void deviceStatusRequested(QString peerId);
+    void deviceStatus(QString peerId, QString model, QString system, QString state, int percent);
+    void findPacket(QString hex);
+    void dragFiles(QString peerId, QString dragId, QStringList paths);
 
 private:
     void note(const QString& line);
@@ -78,7 +112,11 @@ private:
     QString saveDir_;
     QString status_;
     QString dataDir_;
+    QString trusting_;
+    QString trustStatus_;
     bool logDirty_ = false;
+    std::mutex mediaLock_;
+    MediaHandler media_;
 };
 
 }

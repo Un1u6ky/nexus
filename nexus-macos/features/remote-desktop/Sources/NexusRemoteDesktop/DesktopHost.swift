@@ -410,6 +410,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         guard status == noErr, let session else { throw DesktopError.encoder("The hardware encoder could not start.") }
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        // A forced keyframe must be a closed IDR. With an open GOP VideoToolbox sends a CRA, and the
+        // pictures after it still point at frames the viewer never got, which FFmpeg draws grey on Linux.
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowOpenGOP, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 0))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main_AutoLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)

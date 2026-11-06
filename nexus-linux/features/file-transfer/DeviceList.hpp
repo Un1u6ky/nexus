@@ -13,6 +13,7 @@ struct Device {
     std::string name;
     std::string platform;
     std::string host;
+    std::string fingerprint;
     int port = 0;
     int trust = 0;
     bool online = true;
@@ -45,6 +46,7 @@ struct TrustedRecord {
     std::string id;
     std::string name;
     std::string platform;
+    std::string fingerprint;
     int trust = 0;
 };
 

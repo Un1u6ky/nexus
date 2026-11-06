@@ -1,180 +1,317 @@
-#include "ByteFormat.hpp"
 #include "FilePage.hpp"
 
-#include <QButtonGroup>
+#include "ByteFormat.hpp"
+#include "Session.hpp"
+#include "ui/Ui.hpp"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
-#include <QListWidgetItem>
+#include <QMimeData>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QShortcut>
 #include <QStackedWidget>
+#include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <functional>
+
 namespace nexus {
+
+// The dashed area that takes dropped files, as on Windows.
+class DropZone : public QWidget {
+public:
+    explicit DropZone(QWidget* parent) : QWidget(parent) {
+        setAcceptDrops(true);
+        setMinimumHeight(240);
+        auto* column = new QVBoxLayout(this);
+        column->addStretch();
+        auto* title = new QLabel("Drop files or a folder", this);
+        QFont font = title->font();
+        font.setPointSizeF(font.pointSizeF() * 1.5);
+        title->setFont(font);
+        title->setAlignment(Qt::AlignCenter);
+        column->addWidget(title);
+        auto* hint = noteLabel("Or paste with Ctrl+V. They go to the selected computer.", this);
+        hint->setAlignment(Qt::AlignCenter);
+        column->addWidget(hint);
+        column->addStretch();
+    }
+
+    std::function<void(const QStringList&)> dropped;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QColor accent = accentColor(this);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 16, 16);
+        if (hot_) {
+            QColor fill = accent;
+            fill.setAlphaF(0.12);
+            painter.fillPath(path, fill);
+        }
+        QPen pen(accent, 1.5);
+        pen.setDashPattern({5, 3});
+        painter.setPen(pen);
+        painter.drawPath(path);
+    }
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        if (event->mimeData()->hasUrls()) {
+            hot_ = true;
+            update();
+            event->acceptProposedAction();
+        }
+    }
+    void dragLeaveEvent(QDragLeaveEvent*) override {
+        hot_ = false;
+        update();
+    }
+    void dropEvent(QDropEvent* event) override {
+        hot_ = false;
+        update();
+        QStringList paths;
+        for (const auto& url : event->mimeData()->urls()) {
+            if (url.isLocalFile()) {
+                paths << url.toLocalFile();
+            }
+        }
+        if (!paths.isEmpty() && dropped) {
+            dropped(paths);
+            event->acceptProposedAction();
+        }
+    }
+
+private:
+    bool hot_ = false;
+};
+
 namespace {
 
 QString bytes(std::uint64_t value) {
     return QString::fromStdString(formatBytes(value));
 }
 
+QString subtitle(const Device& device) {
+    QStringList parts{QString::fromStdString(device.platform.empty() ? "unknown" : device.platform)};
+    if (device.lan) parts << "LAN";
+    if (device.bluetooth) parts << "BLE";
+    if (!device.host.empty() && device.port > 0) parts << QString::fromStdString(device.host) + ":" + QString::number(device.port);
+    if (device.trust == 1) parts << "Trusted";
+    if (device.trust == 2) parts << "Blocked";
+    if (!device.online) parts << "Offline";
+    return parts.join(" · ");
 }
 
-FilePage::FilePage(QWidget* parent) : QWidget(parent) {
-    auto* nearby = new QPushButton("Nearby", this);
-    auto* trustedButton = new QPushButton("Trusted", this);
-    auto* logButton = new QPushButton("Log", this);
-    nearby->setCheckable(true);
-    trustedButton->setCheckable(true);
-    logButton->setCheckable(true);
-    nearby->setChecked(true);
-    auto* group = new QButtonGroup(this);
-    group->setExclusive(true);
-    group->addButton(nearby, 0);
-    group->addButton(trustedButton, 1);
-    group->addButton(logButton, 2);
-    connect(group, &QButtonGroup::idClicked, this, &FilePage::showSection);
+}
 
-    auto* sections = new QHBoxLayout;
-    sections->addWidget(nearby);
-    sections->addWidget(trustedButton);
-    sections->addWidget(logButton);
-    sections->addStretch();
+FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(session) {
+    side_ = new QWidget(parent);
+    auto* sideColumn = new QVBoxLayout(side_);
+    sideColumn->setContentsMargins(0, 0, 0, 0);
+    sideColumn->setSpacing(8);
+    auto* sendButton = new QPushButton("Send", side_);
+    auto* logButton = new QPushButton("Log", side_);
+    auto* refresh = iconButton(Glyph::Refresh, "Refresh", side_);
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(sendButton);
+    buttons->addWidget(logButton);
+    buttons->addStretch();
+    buttons->addWidget(refresh);
+    sideColumn->addLayout(buttons);
+    lists_ = new QStackedWidget(side_);
+    devices_ = new DeviceListWidget(lists_);
+    log_ = new QListWidget(lists_);
+    log_->setFrameShape(QFrame::NoFrame);
+    log_->setWordWrap(true);
+    lists_->addWidget(devices_);
+    lists_->addWidget(log_);
+    sideColumn->addWidget(lists_, 1);
+    auto* local = noteLabel("This PC", side_);
+    name_ = new QLineEdit(side_);
+    auto* saveName = new QPushButton("Save name", side_);
+    sideColumn->addWidget(local);
+    sideColumn->addWidget(name_);
+    sideColumn->addWidget(saveName, 0, Qt::AlignLeft);
+    connect(sendButton, &QPushButton::clicked, this, [this] { lists_->setCurrentIndex(0); });
+    connect(logButton, &QPushButton::clicked, this, [this] { lists_->setCurrentIndex(1); });
+    connect(refresh, &QToolButton::clicked, session_, &Session::refresh);
+    connect(saveName, &QPushButton::clicked, this, [this] { session_->rename(name_->text()); });
+    connect(devices_, &DeviceListWidget::picked, session_, &Session::select);
 
-    devices_ = new QListWidget(this);
-    trusted_ = new QListWidget(this);
-    log_ = new QListWidget(this);
-    stack_ = new QStackedWidget(this);
-    stack_->addWidget(devices_);
-    stack_->addWidget(trusted_);
-    stack_->addWidget(log_);
-    connect(devices_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* current, QListWidgetItem*) {
-        if (filling_ || current == nullptr) {
-            return;
-        }
-        emit deviceSelected(current->data(Qt::UserRole).toString());
-    });
+    states_ = new QStackedWidget(parent);
+    auto* empty = new QWidget(states_);
+    auto* emptyColumn = new QVBoxLayout(empty);
+    emptyColumn->addStretch();
+    emptyTitle_ = pageTitle("Confirmed devices", empty);
+    emptyTitle_->setAlignment(Qt::AlignCenter);
+    emptyHint_ = noteLabel("Select a computer to send files.", empty);
+    emptyHint_->setAlignment(Qt::AlignCenter);
+    emptyColumn->addWidget(emptyTitle_);
+    emptyColumn->addWidget(emptyHint_);
+    emptyColumn->addStretch();
+    states_->addWidget(empty);
 
-    detail_ = new QLabel("Computers on this network will show up here.", this);
-    detail_->setWordWrap(true);
-    sendFiles_ = new QPushButton("Send files", this);
-    sendFolder_ = new QPushButton("Send folder", this);
-    sendFiles_->setEnabled(false);
-    sendFolder_->setEnabled(false);
-    connect(sendFiles_, &QPushButton::clicked, this, &FilePage::sendFilesRequested);
-    connect(sendFolder_, &QPushButton::clicked, this, &FilePage::sendFolderRequested);
-
+    auto* peer = new QWidget(states_);
+    auto* peerColumn = new QVBoxLayout(peer);
+    peerColumn->setContentsMargins(0, 0, 0, 0);
+    peerColumn->setSpacing(16);
+    auto* heading = new QVBoxLayout;
+    heading->setSpacing(6);
+    peerName_ = pageTitle("", peer);
+    peerDetail_ = noteLabel("", peer);
+    heading->addWidget(peerName_);
+    heading->addWidget(peerDetail_);
+    peerColumn->addLayout(heading);
     auto* actions = new QHBoxLayout;
+    sendFiles_ = accentButton("Send files", peer);
+    sendFolder_ = new QPushButton("Send folder", peer);
+    auto* block = new QPushButton("Block", peer);
     actions->addWidget(sendFiles_);
     actions->addWidget(sendFolder_);
+    actions->addWidget(block);
     actions->addStretch();
-
-    auto* progressHost = new QWidget(this);
+    peerColumn->addLayout(actions);
+    auto* drop = new DropZone(peer);
+    drop->dropped = [this](const QStringList& paths) { sendPaths(paths); };
+    peerColumn->addWidget(drop, 1);
+    auto* progressScroll = new QScrollArea(peer);
+    progressScroll->setFrameShape(QFrame::NoFrame);
+    progressScroll->setWidgetResizable(true);
+    progressScroll->setMaximumHeight(220);
+    auto* progressHost = new QWidget(progressScroll);
     progress_ = new QVBoxLayout(progressHost);
     progress_->setContentsMargins(0, 0, 0, 0);
+    progress_->setSpacing(12);
+    progress_->addStretch();
+    progressScroll->setWidget(progressHost);
+    peerColumn->addWidget(progressScroll);
+    error_ = errorLabel(peer);
+    peerColumn->addWidget(error_);
+    states_->addWidget(peer);
+    detail_ = states_;
 
-    auto* layout = new QVBoxLayout(this);
-    layout->addLayout(sections);
-    layout->addWidget(stack_, 1);
-    layout->addWidget(detail_);
-    layout->addLayout(actions);
-    layout->addWidget(progressHost);
+    connect(sendFiles_, &QPushButton::clicked, this, [this] {
+        const auto paths = QFileDialog::getOpenFileNames(detail_, "Send files");
+        if (!paths.isEmpty()) {
+            sendPaths(paths);
+        }
+    });
+    connect(sendFolder_, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getExistingDirectory(detail_, "Send folder");
+        if (!path.isEmpty()) {
+            sendPaths({path});
+        }
+    });
+    connect(block, &QPushButton::clicked, this, [this] {
+        if (!session_->selectedId().isEmpty()) {
+            session_->blockDevice(session_->selectedId());
+        }
+    });
+    auto* paste = new QShortcut(QKeySequence::Paste, peer);
+    connect(paste, &QShortcut::activated, this, [this] {
+        const QMimeData* data = QApplication::clipboard()->mimeData();
+        QStringList paths;
+        if (data != nullptr) {
+            for (const auto& url : data->urls()) {
+                if (url.isLocalFile()) {
+                    paths << url.toLocalFile();
+                }
+            }
+        }
+        if (!paths.isEmpty()) {
+            sendPaths(paths);
+        }
+    });
 }
 
-void FilePage::showSection(int section) {
-    stack_->setCurrentIndex(section);
+void FilePage::shown() {
+    name_->setText(session_->deviceName());
+    render();
 }
 
-void FilePage::setDevices(const std::vector<Device>& devices, const QString& selectedId) {
-    filling_ = true;
-    bool same = devices_->count() == static_cast<int>(devices.size());
-    for (int index = 0; same && index < devices_->count(); ++index) {
-        same = devices_->item(index)->data(Qt::UserRole).toString().toStdString() == devices[static_cast<size_t>(index)].id;
-    }
-    if (!same) {
-        devices_->clear();
-        for (const auto& device : devices) {
-            auto* item = new QListWidgetItem(QString::fromStdString(device.name) + "\n" + QString::fromStdString(deviceSummary(device)));
-            item->setData(Qt::UserRole, QString::fromStdString(device.id));
-            devices_->addItem(item);
-        }
-    } else {
-        for (int index = 0; index < devices_->count(); ++index) {
-            const auto& device = devices[static_cast<size_t>(index)];
-            devices_->item(index)->setText(QString::fromStdString(device.name) + "\n" + QString::fromStdString(deviceSummary(device)));
-        }
-    }
-    for (int index = 0; index < devices_->count(); ++index) {
-        if (devices_->item(index)->data(Qt::UserRole).toString() == selectedId) {
-            devices_->setCurrentRow(index);
-            break;
-        }
-    }
-    filling_ = false;
+void FilePage::sendPaths(const QStringList& paths) {
+    session_->sendFiles(paths);
 }
 
-void FilePage::setTrusted(const std::vector<TrustedRecord>& records) {
-    bool same = trusted_->count() == static_cast<int>(records.size());
-    for (int index = 0; same && index < trusted_->count(); ++index) {
-        const auto& record = records[static_cast<size_t>(index)];
-        const QString state = record.trust == 1 ? "Trusted" : record.trust == 2 ? "Blocked" : "Unknown";
-        const QString text = QString::fromStdString(record.name) + "\n" + QString::fromStdString(record.platform) + " · " + state;
-        same = trusted_->item(index)->data(Qt::UserRole).toString().toStdString() == record.id && trusted_->item(index)->text() == text;
+void FilePage::render() {
+    if (!name_->hasFocus() && name_->text().isEmpty()) {
+        name_->setText(session_->deviceName());
     }
-    if (same) {
+    std::vector<ListRow> rows;
+    for (const auto& device : session_->devices()) {
+        if (device.trust != 1) {
+            continue;
+        }
+        rows.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), subtitle(device), QString::fromStdString(device.platform)});
+    }
+    std::sort(rows.begin(), rows.end(), [](const ListRow& left, const ListRow& right) {
+        return left.name.compare(right.name, Qt::CaseInsensitive) < 0;
+    });
+    const QString selected = session_->selectedId();
+    devices_->setRows(rows, selected);
+
+    const auto& lines = session_->log();
+    if (log_->count() != lines.size()) {
+        log_->clear();
+        log_->addItems(lines);
+        log_->scrollToBottom();
+    }
+
+    const Device* peer = selected.isEmpty() ? nullptr : session_->device(selected);
+    if (peer == nullptr || peer->trust != 1) {
+        emptyTitle_->setText(rows.empty() ? "No confirmed devices" : "Confirmed devices");
+        emptyHint_->setText(rows.empty() ? "Confirm a device on the Confirm devices page. It shows up here when it is nearby." : "Select a computer to send files.");
+        states_->setCurrentIndex(0);
         return;
     }
-    trusted_->clear();
-    for (const auto& record : records) {
-        const QString state = record.trust == 1 ? "Trusted" : record.trust == 2 ? "Blocked" : "Unknown";
-        auto* item = new QListWidgetItem(QString::fromStdString(record.name) + "\n" + QString::fromStdString(record.platform) + " · " + state);
-        item->setData(Qt::UserRole, QString::fromStdString(record.id));
-        trusted_->addItem(item);
-    }
+    states_->setCurrentIndex(1);
+    peerName_->setText(QString::fromStdString(peer->name));
+    peerDetail_->setText(subtitle(*peer));
+    const bool canSend = session_->canSend();
+    sendFiles_->setEnabled(canSend);
+    sendFolder_->setEnabled(canSend);
+    error_->setText(session_->status());
+    error_->setVisible(!session_->status().isEmpty());
+    renderTransfers();
 }
 
-void FilePage::setLog(const QStringList& lines) {
-    bool same = log_->count() == lines.size();
-    for (int index = 0; same && index < lines.size(); ++index) {
-        same = log_->item(index)->text() == lines.at(index);
+void FilePage::renderTransfers() {
+    QString key;
+    for (const auto& transfer : session_->transfers()) {
+        key += QString::fromStdString(transfer.id + transfer.status + transfer.name) + QString::number(transfer.done) + "/" + QString::number(transfer.total);
     }
-    if (same) {
+    if (key == transfersKey_) {
         return;
     }
-    log_->clear();
-    log_->addItems(lines);
-    log_->scrollToBottom();
-}
-
-void FilePage::setTransfers(const std::vector<Transfer>& transfers) {
-    while (QLayoutItem* child = progress_->takeAt(0)) {
-        delete child->widget();
-        delete child;
-    }
-    for (const auto& transfer : transfers) {
-        auto* row = new QWidget(this);
-        auto* line = new QHBoxLayout(row);
+    transfersKey_ = key;
+    clearLayout(progress_);
+    auto* host = progress_->parentWidget();
+    for (const auto& transfer : session_->transfers()) {
         const QString name = QString::fromStdString(transfer.name);
-        const QString progress = transfer.total == 0 ? QString::fromStdString(transfer.status) : bytes(transfer.done) + " / " + bytes(transfer.total) + " · " + QString::fromStdString(transfer.status);
-        auto* label = new QLabel(name + "\n" + progress, row);
-        label->setWordWrap(true);
-        line->addWidget(label, 1);
+        const QString line = transfer.total == 0 ? QString::fromStdString(transfer.status) : bytes(transfer.done) + " / " + bytes(transfer.total) + " · " + QString::fromStdString(transfer.status);
+        std::vector<QPushButton*> buttons;
         if (!transfer.finished) {
-            auto* cancel = new QPushButton("Cancel", row);
+            auto* cancel = new QPushButton("Cancel");
             const QString id = QString::fromStdString(transfer.id);
-            connect(cancel, &QPushButton::clicked, this, [this, id] { emit cancelRequested(id); });
-            line->addWidget(cancel);
+            connect(cancel, &QPushButton::clicked, this, [this, id] { session_->cancel(id); });
+            buttons.push_back(cancel);
         }
-        progress_->addWidget(row);
+        progress_->addWidget(card(name, line, buttons, {}, host));
     }
-}
-
-void FilePage::setDetail(const QString& text) {
-    detail_->setText(text);
-}
-
-void FilePage::setSendEnabled(bool enabled) {
-    sendFiles_->setEnabled(enabled);
-    sendFolder_->setEnabled(enabled);
+    progress_->addStretch();
 }
 
 }
