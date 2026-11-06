@@ -48,7 +48,6 @@ final class AppModel: ObservableObject {
     @Published var section: SidebarSection = .nearby
     @Published var area: AppArea = .devices
     @Published var trusting: UUID?
-    @Published var menuOpen = false
     @Published var settingsOpen = false
     @Published var importing = false
     @Published var choosingFolder = false
@@ -934,7 +933,6 @@ final class AppModel: ObservableObject {
         guard url.isFileURL else { return }
         area = .fileTransfer
         section = .nearby
-        menuOpen = false
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let stored = Self.materialize(url)

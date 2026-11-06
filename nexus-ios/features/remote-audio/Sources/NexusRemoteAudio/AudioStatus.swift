@@ -7,16 +7,41 @@ struct AudioStatusView: View {
     var stop: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(detail)
-                .font(.title3)
-            Text(CaptureStatus.power("Microphone", on: microphoneOn))
-            Text(CaptureStatus.connection(connected))
-            Button("Stop", action: stop)
-                .disabled(!connected)
-            Spacer()
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                Image(systemName: microphoneOn ? "mic.fill" : "mic.slash.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background((microphoneOn ? Color.red : Color.gray).gradient, in: Circle())
+                    .symbolEffect(.pulse, isActive: microphoneOn)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Microphone")
+                        .font(.headline)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Text(microphoneOn ? "On" : "Off")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(microphoneOn ? Color.red : Color.secondary)
+                    .background((microphoneOn ? Color.red : Color.secondary).opacity(0.15), in: Capsule())
+            }
+            HStack {
+                Label(connected ? "Connected" : "Not connected", systemImage: connected ? "link" : "link.badge.plus")
+                    .font(.subheadline)
+                    .foregroundStyle(connected ? Color.primary : Color.secondary)
+                Spacer()
+                Button("Stop", role: .destructive, action: stop)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!connected)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
     }
 }

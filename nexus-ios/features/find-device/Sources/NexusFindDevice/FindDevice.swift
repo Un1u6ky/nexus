@@ -7,41 +7,67 @@ struct FindPeer: Identifiable, Equatable {
     var name: String
 }
 
-struct FindDeviceScreen: View {
+/// The page lists peers with a mark from the window, which knows each device's platform.
+struct FindDeviceScreen<Mark: View>: View {
     var peers: [FindPeer]
+    @ViewBuilder var mark: (FindPeer) -> Mark
     var playingHere: Bool
     var play: (UUID) -> Void
     var stopRemote: (UUID) -> Void
     var stopHere: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Play a sound on a trusted device that is nearby. This iPhone does not search for itself.")
-                .foregroundStyle(.secondary)
+        List {
             if playingHere {
-                HStack {
-                    Text("This iPhone is playing a sound.")
-                    Spacer()
-                    Button("Stop", action: stopHere)
-                }
-            }
-            if peers.isEmpty {
-                Text("No trusted device is nearby.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(peers) { peer in
+                Section {
                     HStack {
-                        Text(peer.name)
+                        Label("This iPhone is playing a sound.", systemImage: "speaker.wave.3.fill")
+                            .symbolEffect(.variableColor.iterative, isActive: true)
                         Spacer()
-                        Button("Play sound") { play(peer.id) }
-                        Button("Stop") { stopRemote(peer.id) }
+                        Button("Stop", action: stopHere)
+                            .buttonStyle(.borderedProminent)
                     }
                 }
             }
-            Spacer()
+            Section {
+                if peers.isEmpty {
+                    Label("No trusted device is nearby.", systemImage: "antenna.radiowaves.left.and.right.slash")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(peers) { peer in
+                        HStack(spacing: 12) {
+                            mark(peer)
+                                .frame(width: 24, height: 24)
+                                .foregroundStyle(.tint)
+                                .frame(width: 32)
+                            Text(peer.name)
+                                .fontWeight(.medium)
+                            Spacer()
+                            Button {
+                                stopRemote(peer.id)
+                            } label: {
+                                Image(systemName: "stop.fill")
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Stop")
+                            Button {
+                                play(peer.id)
+                            } label: {
+                                Image(systemName: "speaker.wave.2.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityLabel("Play sound")
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            } header: {
+                Text("Nearby devices")
+            } footer: {
+                Text("Play a sound on a trusted device that is nearby. This iPhone does not search for itself.")
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24)
+        .listStyle(.insetGrouped)
     }
 }
 

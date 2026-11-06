@@ -10,7 +10,7 @@
 
 ### Что умеет
 
-- **Устройства.** Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается Face ID, Touch ID или паролем iPhone.
+- **Устройства.** Вкладка Devices: подтвердить устройство, а свайпом влево убрать или заблокировать его. Оттуда же открывается Device info. Новое сопряжение подтверждается Face ID, Touch ID или паролем iPhone.
 - **Файлы** в обе стороны. Полученные файлы лежат в папке Nexus, её видно в «Файлах»: «На iPhone → Nexus». Кнопка Show in Files у полученного файла открывает «Файлы» прямо на нём. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
 - **Буфер обмена** с компьютерами и Android: текст и фото. С iPhone буфер уходит кнопкой Paste: в фоне iOS останавливает приложение, и само оно копирование не видит.
 - **Камера и микрофон для компьютера.** iPhone снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
@@ -58,6 +58,7 @@ IPA для установки без кнопки Run: Product → Archive, за
 
 ### Полезно знать
 
+- Разделы — вкладки внизу экрана: Devices, Files, Clipboard, Camera & Mic, Find. Настройки (имя iPhone, папка для файлов) — шестерёнка справа вверху.
 - Уход приложения в фон останавливает и камеру, и микрофон. Пункт управления их не останавливает. Шторка уведомлений для iOS — уход в фон, поэтому Nexus ждёт 20 секунд: микрофон под шторкой работает, камера стоит на паузе, а после закрытия шторки всё продолжается. Если не вернуться за 20 секунд, захват останавливается.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с iPhone на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
@@ -69,7 +70,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 
 ### What it does
 
-- **Devices.** The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with Face ID, Touch ID, or the iPhone passcode.
+- **Devices.** The Devices tab trusts a device, and a swipe to the left removes or blocks it. Device info opens from there too. A new pairing is confirmed with Face ID, Touch ID, or the iPhone passcode.
 - **Files** both ways. Received files go to the Nexus folder, which the Files app lists under On My iPhone › Nexus. Show in Files on a received file opens Files right on it. From the system Share sheet, Nexus takes a file and asks which computer should get it.
 - **Clipboard** with computers and Android: text and photos. From the iPhone the clipboard leaves with the Paste button: iOS stops the app in the background, so it cannot see copies on its own.
 - **Camera and microphone for a computer.** The iPhone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
@@ -117,5 +118,6 @@ Allow Local Network, Bluetooth, the camera, and the microphone. Without Local Ne
 
 ### Good to know
 
+- The sections are tabs at the bottom of the screen: Devices, Files, Clipboard, Camera & Mic, and Find. Settings (the iPhone name and the save folder) is the gear at the top right.
 - Sending the app to the background stops both the camera and the microphone. Control Center does not stop them. iOS treats Notification Center as leaving the app, so Nexus waits 20 seconds: the microphone keeps running under it, the camera pauses, and both go on once it is closed. If the app does not come back within 20 seconds, capture stops.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The iPhone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

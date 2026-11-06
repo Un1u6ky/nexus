@@ -17,16 +17,41 @@ struct CameraStatusView: View {
     var stop: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(detail)
-                .font(.title3)
-            Text(CaptureStatus.power("Camera", on: cameraOn))
-            Text(CaptureStatus.connection(connected))
-            Button("Stop", action: stop)
-                .disabled(!connected)
-            Spacer()
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                Image(systemName: cameraOn ? "video.fill" : "video.slash.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background((cameraOn ? Color.pink : Color.gray).gradient, in: Circle())
+                    .symbolEffect(.pulse, isActive: cameraOn)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Camera")
+                        .font(.headline)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Text(cameraOn ? "On" : "Off")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(cameraOn ? Color.pink : Color.secondary)
+                    .background((cameraOn ? Color.pink : Color.secondary).opacity(0.15), in: Capsule())
+            }
+            HStack {
+                Label(connected ? "Connected" : "Not connected", systemImage: connected ? "link" : "link.badge.plus")
+                    .font(.subheadline)
+                    .foregroundStyle(connected ? Color.primary : Color.secondary)
+                Spacer()
+                Button("Stop", role: .destructive, action: stop)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!connected)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
     }
 }

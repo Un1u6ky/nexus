@@ -12,38 +12,65 @@ struct ClipboardSyncView: View {
         List {
             Section {
                 Toggle("Sync clipboard", isOn: $enabled)
-                Button("Paste", action: paste)
-                    .disabled(!enabled || peerNames.isEmpty)
+                Button {
+                    paste()
+                } label: {
+                    Label("Paste", systemImage: "doc.on.clipboard.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!enabled || peerNames.isEmpty)
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             } footer: {
                 Text(PasteboardAccess.explanation(enabled: enabled, peerNames: peerNames))
             }
             if let status {
-                Text(status)
-                    .foregroundStyle(.red)
+                Section {
+                    Label(status, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
             }
             Section("Recent") {
                 if history.isEmpty {
-                    Text("Nothing copied yet.")
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        Text("Nothing copied yet.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
                 } else {
                     ForEach(history) { item in
                         HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                if let thumbnail = item.thumbnail {
-                                    Image(uiImage: thumbnail)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(maxWidth: 280, maxHeight: 120, alignment: .leading)
-                                }
-                                Text(item.text ?? "Photo")
-                                    .lineLimit(4)
+                            if let thumbnail = item.thumbnail {
+                                Image(uiImage: thumbnail)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else {
+                                Image(systemName: "text.quote")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28)
                             }
-                            Spacer()
-                            Button("Copy") { copy(item.id) }
+                            Text(item.text ?? "Photo")
+                                .lineLimit(3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                copy(item.id)
+                            } label: {
+                                Image(systemName: "doc.on.doc")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Copy")
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
         }
+        .listStyle(.insetGrouped)
     }
 }

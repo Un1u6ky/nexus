@@ -30,6 +30,14 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(DeviceFacts.present("MacBook Pro · M5"), "MacBook Pro · M5")
     }
 
+    func testLinuxComputerIsRecognized() {
+        XCTAssertTrue(DeviceFacts.isLinux(system: "Ubuntu 24.04.3 LTS"))
+        XCTAssertTrue(DeviceFacts.isLinux(system: "Fedora Linux 41"))
+        XCTAssertFalse(DeviceFacts.isLinux(system: "Windows 11 25H2 (26200)"))
+        XCTAssertFalse(DeviceFacts.isLinux(system: "Android 12"))
+        XCTAssertFalse(DeviceFacts.isLinux(system: "iOS 27.2"))
+    }
+
     func testThisPhone() {
         let facts = DeviceFacts.current()
         XCTAssertFalse(facts.model.isEmpty)
