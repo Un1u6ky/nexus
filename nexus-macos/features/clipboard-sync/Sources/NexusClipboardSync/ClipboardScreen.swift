@@ -1,13 +1,16 @@
+import NexusCore
 import AppKit
 import SwiftUI
 
 public struct ClipboardPeer: Identifiable, Equatable {
     public var id: UUID
     public var name: String
+    public var platform: DevicePlatform
 
-    public init(id: UUID, name: String) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .macos) {
         self.id = id
         self.name = name
+        self.platform = platform
     }
 }
 
@@ -19,6 +22,7 @@ public struct ClipboardSyncView: View {
     var refresh: () -> Void
     var copy: (UUID) -> Void
     var appear: () -> Void
+    @State private var query = ""
 
     public init(
         peers: [ClipboardPeer],
@@ -39,75 +43,99 @@ public struct ClipboardSyncView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button("Refresh", action: refresh)
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 4)
-                List {
-                    if peers.isEmpty {
-                        ContentUnavailableView(
-                            "No trusted computers",
-                            systemImage: "doc.on.clipboard",
-                            description: Text("Confirm a device on the Confirm devices page. It shows up here.")
-                        )
-                    } else {
-                        ForEach(peers) { device in
-                            Text(device.name)
-                        }
-                    }
-                }
-            }
-            .frame(width: 300)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .background(Color(nsColor: .windowBackgroundColor))
-            Divider()
-            VStack(alignment: .leading, spacing: 16) {
+        Form {
+            Section {
                 Toggle("Sync clipboard", isOn: $enabled)
-                    .toggleStyle(.switch)
+            } footer: {
                 Text(ClipboardCopy.explanation(enabled: enabled, peerNames: peers.map(\.name)))
-                    .foregroundStyle(.secondary)
-                if history.isEmpty {
-                    if enabled, !peers.isEmpty {
-                        Text("Nothing copied yet.")
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                } else {
-                    List {
-                        ForEach(history) { item in
-                            HStack(alignment: .center, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    if let thumbnail = item.thumbnail {
-                                        Image(nsImage: thumbnail)
-                                            .resizable()
-                                            .scaledToFit()
-                                            .frame(maxWidth: 280, maxHeight: 120, alignment: .leading)
-                                    }
-                                    Text(item.text ?? "Photo")
-                                        .lineLimit(4)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                Button("Copy") { copy(item.id) }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if let status, !status.isEmpty {
-                    Text(status)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let status, !status.isEmpty {
+                Section {
+                    Label(status, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                 }
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Section("Synced with") {
+                if peers.isEmpty {
+                    Label("Confirm a device on the Confirm devices page. It shows up here.", systemImage: "checkmark.shield")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(peers) { device in
+                        HStack {
+                            Label {
+                                Text(device.name)
+                            } icon: {
+                                PlatformMark(device.platform)
+                                    .frame(width: 18, height: 18)
+                                    .foregroundStyle(.tint)
+                            }
+                            Spacer()
+                            if enabled {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .foregroundStyle(.teal)
+                                    .help("Syncing")
+                            }
+                        }
+                    }
+                }
+            }
+            Section("History") {
+                if shownHistory.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(systemName: query.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text(emptyHistoryText)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                } else {
+                    ForEach(shownHistory) { item in
+                        HStack(alignment: .center, spacing: 12) {
+                            if let thumbnail = item.thumbnail {
+                                Image(nsImage: thumbnail)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            } else {
+                                Image(systemName: "text.quote")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24)
+                            }
+                            Text(item.text ?? "Photo")
+                                .lineLimit(3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Copy", systemImage: "doc.on.doc") { copy(item.id) }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .help("Copy again")
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .searchable(text: $query, placement: .toolbar, prompt: "Search history")
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
+            }
         }
         .onAppear(perform: appear)
+    }
+
+    private var shownHistory: [ClipboardHistoryItem] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return history }
+        return history.filter { ($0.text ?? "Photo").localizedCaseInsensitiveContains(text) }
+    }
+
+    private var emptyHistoryText: String {
+        if !query.isEmpty { return "Nothing matches “\(query)”." }
+        if enabled && !peers.isEmpty { return "Nothing copied yet." }
+        return "Copied text and photos show up here."
     }
 }

@@ -17,121 +17,23 @@ struct ContentView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var desktop: DesktopController
 
+    @State private var plannedExpanded = false
+
     var body: some View {
-        ZStack(alignment: .leading) {
-            VStack(spacing: 0) {
-                header
-                if model.settingsOpen {
-                    SettingsView(model: model)
-                } else if let feature = model.plannedFeature {
-                    PlannedFeatureView(feature: feature)
-                } else if model.area == .devices {
-                    DevicesScreen(
-                        devices: model.devices,
-                        trusted: model.trusted,
-                        statusMessage: model.statusMessage,
-                        trusting: model.trusting,
-                        trust: model.trustDevice,
-                        removeTrusted: model.removeTrusted,
-                        blockTrusted: model.blockTrusted
-                    )
-                } else if model.area == .fileTransfer {
-                    FileTransferScreen(
-                        section: $model.section,
-                        devices: model.devices,
-                        selectedID: $model.selectedID,
-                        logs: model.logs,
-                        verbose: Binding(get: { model.verboseLogs }, set: { model.setVerbose($0) }),
-                        nameDraft: $model.nameDraft,
-                        rename: model.renameDevice,
-                        startupError: model.startupError,
-                        selected: model.selectedDevice,
-                        transfers: model.visibleTransfers,
-                        dropTargeted: $model.dropTargeted,
-                        statusMessage: model.statusMessage,
-                        refresh: model.refresh,
-                        send: { model.importing = true },
-                        paste: model.pasteCopiedFiles,
-                        cancel: model.cancel,
-                        dismiss: model.dismiss,
-                        drop: { model.send(urls: $0) },
-                        watchPaste: model.watchFilePaste
-                    )
-                } else if model.area == .remoteDesktop {
-                    RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() })
-                } else if model.area == .clipboardSync {
-                    ClipboardSyncView(
-                        peers: model.devices.filter { $0.trust == .trusted }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName) },
-                        enabled: $model.clipboardEnabled,
-                        history: model.clipboardHistory,
-                        status: model.statusMessage,
-                        refresh: model.refresh,
-                        copy: model.copyClipboardItem,
-                        appear: model.syncClipboardWatch
-                    )
-                } else if model.area == .remoteCamera {
-                    RemoteCameraView(
-                        phones: model.cameraPhones,
-                        selection: model.cameraSelection,
-                        connection: model.cameraConnection,
-                        camera: model.cameraState,
-                        canStart: model.canStartCamera,
-                        canStop: model.canStopCamera,
-                        picture: model.cameraPlayback,
-                        select: { model.cameraSelection = $0 },
-                        start: model.startRemoteCamera,
-                        stop: model.stopRemoteCamera
-                    )
-                } else if model.area == .findDevice {
-                    FindDeviceScreen(
-                        peers: model.findPeers,
-                        playingHere: model.findPlaying,
-                        play: model.playFind,
-                        stopRemote: model.stopRemoteFind,
-                        stopHere: model.stopLocalFind
-                    )
-                } else if model.area == .remoteAudio {
-                    RemoteAudioView(
-                        phones: model.audioPhones,
-                        selection: model.audioSelection,
-                        connection: model.audioConnection,
-                        microphone: model.microphoneState,
-                        level: model.microphoneLevel,
-                        canStart: model.canStartAudio,
-                        canStop: model.canStopAudio,
-                        select: { model.audioSelection = $0 },
-                        start: model.startRemoteAudio,
-                        stop: model.stopRemoteAudio
-                    )
-                } else if model.area == .device {
-                    DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: "This Mac")
-                } else {
-                    SharedPointerView(
-                        peers: model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName) },
-                        enabled: $model.sharedPointerEnabled,
-                        keyboard: $model.sharedKeyboardEnabled,
-                        target: model.pointerTarget,
-                        neighborIDs: Set(model.pointerNeighbors.map(\.id)),
-                        announced: model.pointerAnnounced,
-                        away: model.pointerAway,
-                        needsAccessibility: model.pointerNeedsAccessibility,
-                        refresh: model.refresh,
-                        select: model.selectPointer,
-                        appear: model.syncPointer
-                    )
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: Self.sidebarMinWidth, ideal: 220, max: 300)
+        } detail: {
+            detail
+                .navigationTitle(paneTitle)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        SettingsLink {
+                            Label("Settings", systemImage: "gearshape")
+                        }
+                        .help("Settings (⌘,)")
+                    }
                 }
-            }
-            if model.menuOpen {
-                Color.black.opacity(0.35)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onTapGesture { closeMenu() }
-                    .transition(.opacity)
-                areaDrawer
-                    .frame(width: 280)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .background(Color(nsColor: .windowBackgroundColor))
-                    .transition(.move(edge: .leading))
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -181,157 +83,213 @@ struct ContentView: View {
         }
     }
 
-    private var showsSplit: Bool {
-        !model.settingsOpen && model.plannedFeature == nil
-    }
-
     private var paneTitle: String {
-        if model.settingsOpen { return "Settings" }
         if let feature = model.plannedFeature { return feature.title }
         return model.area.rawValue
     }
 
-    private var header: some View {
-        Group {
-            if showsSplit {
-                HStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        menuButton
-                        Text("Nexus")
-                            .font(.headline)
-                    }
-                    .padding(.leading, 12)
-                    .frame(width: 300, alignment: .leading)
-                    paneTitleBar
-                }
-            } else {
-                ZStack {
-                    Text(paneTitle)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    HStack(spacing: 12) {
-                        menuButton
-                        Text("Nexus")
-                            .font(.headline)
-                        Spacer()
-                        settingsButton
-                    }
-                    .padding(.horizontal, 12)
+    private var selection: Binding<SidebarItem?> {
+        Binding(
+            get: { model.plannedFeature.map(SidebarItem.planned) ?? .area(model.area) },
+            set: { item in
+                switch item {
+                case .area(let area): model.selectArea(area)
+                case .planned(let feature): model.selectPlanned(feature)
+                case nil: break
                 }
             }
-        }
-        .padding(.vertical, 10)
+        )
     }
 
-    private var paneTitleBar: some View {
-        ZStack {
-            Text(paneTitle)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            HStack {
-                Spacer()
-                settingsButton
+    private var waitingCount: Int {
+        model.devices.filter { $0.trust == .unknown }.count
+    }
+
+    private var sidebar: some View {
+        List(selection: selection) {
+            Section("Devices") {
+                areaRow(.devices, badge: waitingCount)
+                areaRow(.device)
+                areaRow(.findDevice)
             }
-            .padding(.trailing, 12)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var menuButton: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = true }
-        } label: {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 24, weight: .semibold))
-                .frame(width: 36, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .accessibilityLabel("Menu")
-    }
-
-    private var settingsButton: some View {
-        Button {
-            model.settingsOpen.toggle()
-        } label: {
-            Image(systemName: model.settingsOpen ? "gearshape.fill" : "gearshape")
-                .font(.system(size: 18, weight: .medium))
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Settings")
-    }
-
-    private var areaDrawer: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Nexus")
-                    .font(.title2.bold())
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                    .padding(.bottom, 12)
-                ForEach(AppArea.allCases) { area in
-                    featureButton(title: area.rawValue, symbol: areaIcon(area), selected: model.plannedFeature == nil && model.area == area) {
-                        model.selectArea(area)
-                    }
-                }
+            Section("Share") {
+                areaRow(.fileTransfer)
+                areaRow(.clipboardSync)
+                areaRow(.remoteDesktop)
+                areaRow(.sharedPointer)
+            }
+            Section("Phone") {
+                areaRow(.remoteCamera)
+                areaRow(.remoteAudio)
+            }
+            Section("Coming later", isExpanded: $plannedExpanded) {
                 ForEach(PlannedFeature.all) { feature in
-                    featureButton(title: feature.menuTitle, symbol: feature.symbol, selected: model.plannedFeature == feature) {
-                        model.selectPlanned(feature)
+                    Label {
+                        Text(feature.title)
+                            .foregroundStyle(.secondary)
+                    } icon: {
+                        SidebarIcon(symbol: feature.symbol, color: .gray)
                     }
+                    .tag(SidebarItem.planned(feature))
                 }
+            }
+        }
+        .listStyle(.sidebar)
+        // While the column slides open it starts narrow. A fixed minimum keeps the rows
+        // at full width and lets the column clip them, instead of squeezing them.
+        .frame(minWidth: Self.sidebarMinWidth)
+    }
+
+    private static let sidebarMinWidth: CGFloat = 190
+
+    /// The badge goes on before the tag: a tag under another modifier is lost to the list selection.
+    private func areaRow(_ area: AppArea, badge: Int = 0) -> some View {
+        Label {
+            Text(area.rawValue)
+        } icon: {
+            SidebarIcon(symbol: areaIcon(area), color: areaColor(area))
+        }
+        .badge(badge)
+            .tag(SidebarItem.area(area))
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        if let feature = model.plannedFeature {
+            PlannedFeatureView(feature: feature)
+        } else {
+            switch model.area {
+            case .devices:
+                DevicesScreen(
+                    devices: model.devices,
+                    trusted: model.trusted,
+                    statusMessage: model.statusMessage,
+                    trusting: model.trusting,
+                    trust: model.trustDevice,
+                    removeTrusted: model.removeTrusted,
+                    blockTrusted: model.blockTrusted
+                )
+            case .fileTransfer:
+                FileTransferScreen(
+                    section: $model.section,
+                    devices: model.devices,
+                    selectedID: $model.selectedID,
+                    logs: model.logs,
+                    verbose: Binding(get: { model.verboseLogs }, set: { model.setVerbose($0) }),
+                    startupError: model.startupError,
+                    selected: model.selectedDevice,
+                    transfers: model.visibleTransfers,
+                    dropTargeted: $model.dropTargeted,
+                    statusMessage: model.statusMessage,
+                    refresh: model.refresh,
+                    send: { model.importing = true },
+                    paste: model.pasteCopiedFiles,
+                    cancel: model.cancel,
+                    dismiss: model.dismiss,
+                    drop: { model.send(urls: $0) },
+                    watchPaste: model.watchFilePaste
+                )
+            case .remoteDesktop:
+                RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() })
+            case .clipboardSync:
+                ClipboardSyncView(
+                    peers: model.devices.filter { $0.trust == .trusted }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
+                    enabled: $model.clipboardEnabled,
+                    history: model.clipboardHistory,
+                    status: model.statusMessage,
+                    refresh: model.refresh,
+                    copy: model.copyClipboardItem,
+                    appear: model.syncClipboardWatch
+                )
+            case .remoteCamera:
+                RemoteCameraView(
+                    phones: model.cameraPhones,
+                    selection: model.cameraSelection,
+                    connection: model.cameraConnection,
+                    camera: model.cameraState,
+                    canStart: model.canStartCamera,
+                    canStop: model.canStopCamera,
+                    picture: model.cameraPlayback,
+                    select: { model.cameraSelection = $0 },
+                    start: model.startRemoteCamera,
+                    stop: model.stopRemoteCamera
+                )
+            case .findDevice:
+                FindDeviceScreen(
+                    peers: model.findPeers,
+                    playingHere: model.findPlaying,
+                    play: model.playFind,
+                    stopRemote: model.stopRemoteFind,
+                    stopHere: model.stopLocalFind
+                )
+            case .remoteAudio:
+                RemoteAudioView(
+                    phones: model.audioPhones,
+                    selection: model.audioSelection,
+                    connection: model.audioConnection,
+                    microphone: model.microphoneState,
+                    level: model.microphoneLevel,
+                    canStart: model.canStartAudio,
+                    canStop: model.canStopAudio,
+                    select: { model.audioSelection = $0 },
+                    start: model.startRemoteAudio,
+                    stop: model.stopRemoteAudio
+                )
+            case .device:
+                DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: "This Mac")
+            case .sharedPointer:
+                SharedPointerView(
+                    peers: model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
+                    enabled: $model.sharedPointerEnabled,
+                    keyboard: $model.sharedKeyboardEnabled,
+                    target: model.pointerTarget,
+                    neighborIDs: Set(model.pointerNeighbors.map(\.id)),
+                    announced: model.pointerAnnounced,
+                    away: model.pointerAway,
+                    needsAccessibility: model.pointerNeedsAccessibility,
+                    refresh: model.refresh,
+                    select: model.selectPointer,
+                    appear: model.syncPointer
+                )
             }
         }
     }
 
-    private func featureButton(title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            closeMenu()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .frame(width: 24)
-                Text(title)
-                    .multilineTextAlignment(.leading)
-                Spacer()
-            }
-            .foregroundStyle(selected ? Color.accentColor : Color.primary)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            .background(selected ? Color.accentColor.opacity(0.14) : Color.clear)
-            .contentShape(Rectangle())
+    private func areaColor(_ area: AppArea) -> Color {
+        switch area {
+        case .devices: return .green
+        case .device: return .gray
+        case .findDevice: return .orange
+        case .fileTransfer: return .blue
+        case .clipboardSync: return .teal
+        case .remoteDesktop: return .indigo
+        case .sharedPointer: return .purple
+        case .remoteCamera: return .pink
+        case .remoteAudio: return .red
         }
-        .buttonStyle(.plain)
     }
 
     private func areaIcon(_ area: AppArea) -> String {
         switch area {
         case .devices:
-            return "checkmark.shield"
+            return "checkmark.shield.fill"
         case .fileTransfer:
             return "arrow.left.arrow.right"
         case .remoteDesktop:
             return "display"
         case .clipboardSync:
-            return "doc.on.clipboard"
+            return "doc.on.clipboard.fill"
         case .sharedPointer:
             return "cursorarrow.motionlines"
         case .remoteCamera:
-            return "camera"
+            return "camera.fill"
         case .remoteAudio:
-            return "mic"
+            return "mic.fill"
         case .findDevice:
-            return "speaker.wave.3"
+            return "speaker.wave.3.fill"
         case .device:
-            return "info.circle"
+            return "info"
         }
-    }
-
-    private func closeMenu() {
-        withAnimation(.easeInOut(duration: 0.22)) { model.menuOpen = false }
     }
 
     private var desktopComputers: [DesktopComputer] {
@@ -347,62 +305,37 @@ struct ContentView: View {
     }
 }
 
+/// A white symbol on a small coloured tile, as in System Settings.
+private struct SidebarIcon: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+}
+
+/// One row of the window sidebar: a working page or a planned one.
+enum SidebarItem: Hashable {
+    case area(AppArea)
+    case planned(PlannedFeature)
+}
+
 private struct PlannedFeatureView: View {
     let feature: PlannedFeature
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Not working")
-                .foregroundStyle(.secondary)
+        ContentUnavailableView {
+            Label(feature.title, systemImage: feature.symbol)
+        } description: {
             Text(feature.summary)
-                .foregroundStyle(.secondary)
-            Spacer()
+            Text("Not built yet.")
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-private struct SettingsView: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Devices are found on Wi-Fi, Ethernet, and mesh networks such as Tailscale.")
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Launch at login", isOn: Binding(
-                        get: { model.launchAtLogin },
-                        set: { model.setLaunchAtLogin($0) }
-                    ))
-                    .toggleStyle(.switch)
-                    Text("Nexus opens when you sign in to this Mac.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    if let note = model.launchAtLoginNote {
-                        Text(note)
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Save folder")
-                        .font(.headline)
-                    Text(model.saveDirectory.path)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                    Button("Choose folder") { model.choosingFolder = true }
-                    Text("Incoming files are saved here.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(28)
-            .frame(maxWidth: 560, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

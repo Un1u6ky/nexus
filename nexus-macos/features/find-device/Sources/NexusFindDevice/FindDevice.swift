@@ -1,3 +1,4 @@
+import NexusCore
 import AVFoundation
 import CoreAudio
 import SwiftUI
@@ -5,10 +6,12 @@ import SwiftUI
 public struct FindPeer: Identifiable, Equatable {
     public var id: UUID
     public var name: String
+    public var platform: DevicePlatform
 
-    public init(id: UUID, name: String) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .ios) {
         self.id = id
         self.name = name
+        self.platform = platform
     }
 }
 
@@ -28,34 +31,47 @@ public struct FindDeviceScreen: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Find device")
-                .font(.title2.bold())
-            Text("Play a sound on a trusted device that is nearby. This Mac does not search for itself.")
-                .foregroundStyle(.secondary)
+        Form {
             if playingHere {
-                HStack {
-                    Text("This Mac is playing a sound.")
-                    Spacer()
-                    Button("Stop", action: stopHere)
-                }
-            }
-            if peers.isEmpty {
-                Text("No trusted device is nearby.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(peers) { peer in
+                Section {
                     HStack {
-                        Text(peer.name)
+                        Label("This Mac is playing a sound.", systemImage: "speaker.wave.3.fill")
+                            .symbolEffect(.variableColor.iterative, isActive: true)
                         Spacer()
-                        Button("Play sound") { play(peer.id) }
-                        Button("Stop") { stopRemote(peer.id) }
+                        Button("Stop", action: stopHere)
+                            .buttonStyle(.borderedProminent)
                     }
                 }
             }
-            Spacer()
+            Section {
+                if peers.isEmpty {
+                    Label("No trusted device is nearby.", systemImage: "antenna.radiowaves.left.and.right.slash")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(peers) { peer in
+                        HStack {
+                            Label {
+                                Text(peer.name)
+                            } icon: {
+                                PlatformMark(peer.platform)
+                                    .frame(width: 18, height: 18)
+                                    .foregroundStyle(.tint)
+                            }
+                            Spacer()
+                            Button("Stop") { stopRemote(peer.id) }
+                            Button("Play Sound", systemImage: "speaker.wave.2.fill") { play(peer.id) }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+            } header: {
+                Text("Nearby devices")
+            } footer: {
+                Text("Play a sound on a trusted device that is nearby. This Mac does not search for itself.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .padding(24)
+        .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

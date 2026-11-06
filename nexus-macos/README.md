@@ -80,6 +80,7 @@ swift run nexus-rd-tests
 
 ### Полезно знать
 
+- Окно: слева боковая панель со страницами по группам, будущие функции свёрнуты в Coming later. В File transfer файлы можно бросить прямо на плитку устройства. Имя Mac, запуск при входе и папка для файлов — в окне Settings: шестерёнка справа вверху окна, Nexus → Settings… (⌘,) или меню значка в строке меню.
 - При входе в систему окно не открывается, Nexus остаётся в строке меню.
 - Вторая сторона для проверки — ПК на Windows или команда `nexus` из корня ([README.md](../README.md#ядро-и-cli)). Без окна есть и своя проверка: `swift run nexus-cli listen --dir ~/Downloads` и `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Перетаскиваемые курсором файлы ждут в `~/Library/Application Support/Nexus/pointer-drop` и удаляются через час.
@@ -162,6 +163,7 @@ swift run nexus-rd-tests
 
 ### Good to know
 
+- The window has a sidebar with the pages in groups; future features are folded into Coming later. In File transfer, files can be dropped straight on a device tile. The Mac name, launch at login, and the save folder are in the Settings window: the gear at the top right of the window, Nexus → Settings… (⌘,), or the menu-bar icon menu.
 - A login launch does not open the window; Nexus stays in the menu bar.
 - The other side for a check can be a Windows PC or the `nexus` command from the root ([README.md](../README.md#core-and-cli)). There is also a check without the window: `swift run nexus-cli listen --dir ~/Downloads` and `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Files dragged with the pointer wait in `~/Library/Application Support/Nexus/pointer-drop` and are removed after an hour.

@@ -1,12 +1,15 @@
+import NexusCore
 import SwiftUI
 
 public struct PointerComputer: Identifiable, Equatable {
     public var id: UUID
     public var name: String
+    public var platform: DevicePlatform
 
-    public init(id: UUID, name: String) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .macos) {
         self.id = id
         self.name = name
+        self.platform = platform
     }
 }
 
@@ -50,68 +53,82 @@ public struct SharedPointerView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button("Refresh", action: refresh)
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 4)
-                List(selection: Binding(get: { target }, set: { id in
-                    if let id { select(id) }
-                })) {
-                    if peers.isEmpty {
-                        ContentUnavailableView(
-                            "No trusted computers",
-                            systemImage: "cursorarrow.motionlines",
-                            description: Text("Confirm a device on the Confirm devices page. It shows up here.")
-                        )
-                    } else {
-                        ForEach(peers) { device in
-                            Text(device.name)
-                                .tag(device.id)
-                        }
-                    }
-                }
-            }
-            .frame(width: 300)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .background(Color(nsColor: .windowBackgroundColor))
-            Divider()
-            VStack(alignment: .leading, spacing: 16) {
+        Form {
+            Section {
                 Toggle("Share pointer", isOn: $enabled)
-                    .toggleStyle(.switch)
                 if enabled {
-                    Toggle("Shared Keyboard", isOn: $keyboard)
-                        .toggleStyle(.switch)
+                    Toggle("Share keyboard", isOn: $keyboard)
                 }
-                if !enabled {
-                    Text("Shared pointer is off. The pointer stays on this Mac.")
-                        .foregroundStyle(.secondary)
-                } else if peers.isEmpty {
-                    Text("Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen.")
-                        .foregroundStyle(.secondary)
-                } else if let peer = peers.first(where: { $0.id == target }) ?? (peers.count == 1 ? peers.first : nil) {
-                    Text(PointerStatus.text(name: peer.name, announced: announced.contains(peer.id), heard: neighborIDs.contains(peer.id)))
-                        .foregroundStyle(.secondary)
-                    if away {
-                        Text("The pointer is on \(peer.name).")
-                    }
-                } else {
-                    Text("Select the computer that sits to the right of this screen.")
-                        .foregroundStyle(.secondary)
-                }
-                if needsAccessibility {
-                    Text("Allow Nexus in Accessibility settings so the pointer can leave this screen.")
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+            } footer: {
+                Text(statusLine)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if enabled, away, let peer = activePeer {
+                Section {
+                    Label("The pointer is on \(peer.name).", systemImage: "cursorarrow.rays")
+                        .symbolEffect(.pulse)
+                }
+            }
+            if needsAccessibility {
+                Section {
+                    Label("Allow Nexus in Accessibility settings so the pointer can leave this screen.", systemImage: "hand.raised.fill")
+                        .foregroundStyle(.orange)
+                }
+            }
+            Section("Other computer") {
+                if peers.isEmpty {
+                    Label("Confirm a device on the Confirm devices page. It shows up here.", systemImage: "checkmark.shield")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(peers) { device in
+                        Button {
+                            select(device.id)
+                        } label: {
+                            HStack {
+                                Label {
+                                Text(device.name)
+                            } icon: {
+                                PlatformMark(device.platform)
+                                    .frame(width: 18, height: 18)
+                                    .foregroundStyle(.tint)
+                            }
+                                Spacer()
+                                if target == device.id {
+                                    Image(systemName: "checkmark")
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
+            }
         }
         .onAppear(perform: appear)
+    }
+
+    private var activePeer: PointerComputer? {
+        peers.first(where: { $0.id == target }) ?? (peers.count == 1 ? peers.first : nil)
+    }
+
+    private var statusLine: String {
+        if !enabled {
+            return "Shared pointer is off. The pointer stays on this Mac."
+        }
+        if peers.isEmpty {
+            return "Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen."
+        }
+        if let peer = activePeer {
+            return PointerStatus.text(name: peer.name, announced: announced.contains(peer.id), heard: neighborIDs.contains(peer.id))
+        }
+        return "Select the computer that sits to the right of this screen."
     }
 }

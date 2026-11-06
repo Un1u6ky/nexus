@@ -12,25 +12,80 @@ struct DevicesScreen: View {
     var blockTrusted: (UUID) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Confirm a device here before using it from the other pages.")
-                    .foregroundStyle(.secondary)
-                if let statusMessage {
-                    Text(statusMessage)
-                        .font(.callout)
+        Form {
+            if let statusMessage {
+                Section {
+                    Label(statusMessage, systemImage: "info.circle")
                         .foregroundStyle(.secondary)
                 }
-                sectionTitle("Waiting")
-                waiting
-                sectionTitle("Confirmed")
-                confirmed
-                sectionTitle("Blocked")
-                blocked
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            Section {
+                if waitingDevices.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.title2)
+                            .foregroundStyle(.green)
+                            .symbolEffect(.variableColor.iterative.reversing)
+                        Text("Looking for new devices on this network…")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                } else {
+                    ForEach(waitingDevices) { device in
+                        DeviceLine(platform: device.platform, name: device.deviceName, detail: presence(device), online: device.online) {
+                            if device.canSendFiles {
+                                Button(trusting == device.deviceId ? "Waiting…" : "Confirm") {
+                                    trust(device.deviceId)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(trusting != nil)
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Waiting")
+            } footer: {
+                Text("Confirm a device here before using it from the other pages.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section("Confirmed") {
+                if confirmedRecords.isEmpty {
+                    Text("Confirmed devices can be used from the other pages.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(confirmedRecords) { record in
+                        DeviceLine(platform: record.platform, name: record.deviceName, detail: record.platform.label, online: isOnline(record.deviceId)) {
+                            Menu {
+                                Button("Remove") { removeTrusted(record.deviceId) }
+                                Button("Block", role: .destructive) { blockTrusted(record.deviceId) }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Remove or block")
+                        }
+                    }
+                }
+            }
+
+            Section("Blocked") {
+                if blockedRecords.isEmpty {
+                    Text("Blocked devices stay off the other pages.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(blockedRecords) { record in
+                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? "Blocked device" : record.deviceName, detail: record.platform.label, online: nil) {
+                            Button("Unblock") { removeTrusted(record.deviceId) }
+                        }
+                    }
+                }
+            }
         }
+        .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -46,93 +101,8 @@ struct DevicesScreen: View {
         trusted.filter { $0.state == .blocked }
     }
 
-    private var waiting: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if waitingDevices.isEmpty {
-                Text("Devices on this network that still need confirmation show up here.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(waitingDevices) { device in
-                    HStack(alignment: .center, spacing: 14) {
-                        PlatformMark(device.platform)
-                            .frame(width: 28, height: 28)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(device.deviceName)
-                                .font(.headline)
-                            Text(presence(device))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        if device.canSendFiles {
-                            Button(trusting == device.deviceId ? "Waiting" : "Confirm") {
-                                trust(device.deviceId)
-                            }
-                            .disabled(trusting != nil)
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
-        }
-    }
-
-    private var confirmed: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if confirmedRecords.isEmpty {
-                Text("Confirmed devices can be used from the other pages.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(confirmedRecords) { record in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(record.deviceName)
-                            .font(.headline)
-                        Text(record.platform.label)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button("Remove") { removeTrusted(record.deviceId) }
-                            Button("Block") { blockTrusted(record.deviceId) }
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
-        }
-    }
-
-    private var blocked: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if blockedRecords.isEmpty {
-                Text("Blocked devices stay off the other pages.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(blockedRecords) { record in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(record.deviceName.isEmpty ? "Blocked device" : record.deviceName)
-                            .font(.headline)
-                        Text(record.platform.label)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Button("Unblock") { removeTrusted(record.deviceId) }
-                            .buttonStyle(.borderless)
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
-        }
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.title3.bold())
+    private func isOnline(_ id: UUID) -> Bool {
+        devices.contains { $0.deviceId == id && $0.online }
     }
 
     private func presence(_ device: NearbyDevice) -> String {
@@ -146,5 +116,38 @@ struct DevicesScreen: View {
         }
         let state = device.online ? "Online" : "Offline"
         return "\(device.platform.label) · \(link) · \(state)"
+    }
+}
+
+/// One device in the Confirm devices list: icon, name, a short line, and its buttons.
+private struct DeviceLine<Actions: View>: View {
+    let platform: DevicePlatform
+    let name: String
+    let detail: String
+    let online: Bool?
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 12) {
+            PlatformMark(platform)
+                .frame(width: 22, height: 22)
+                .foregroundStyle(.tint)
+                .overlay(alignment: .bottomTrailing) {
+                    if let online {
+                        StatusDot(online: online)
+                            .offset(x: 3, y: 3)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .fontWeight(.medium)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            actions()
+        }
+        .padding(.vertical, 2)
     }
 }

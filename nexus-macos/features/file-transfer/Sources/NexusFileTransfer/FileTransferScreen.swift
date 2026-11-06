@@ -47,8 +47,6 @@ public struct FileTransferScreen: View {
     @Binding var selectedID: UUID?
     var logs: [String]
     @Binding var verbose: Bool
-    @Binding var nameDraft: String
-    var rename: (String) -> Void
     var startupError: String?
     var selected: NearbyDevice?
     var transfers: [TransferSnapshot]
@@ -68,8 +66,6 @@ public struct FileTransferScreen: View {
         selectedID: Binding<UUID?>,
         logs: [String],
         verbose: Binding<Bool>,
-        nameDraft: Binding<String>,
-        rename: @escaping (String) -> Void,
         startupError: String?,
         selected: NearbyDevice?,
         transfers: [TransferSnapshot],
@@ -88,8 +84,6 @@ public struct FileTransferScreen: View {
         _selectedID = selectedID
         self.logs = logs
         _verbose = verbose
-        _nameDraft = nameDraft
-        self.rename = rename
         self.startupError = startupError
         self.selected = selected
         self.transfers = transfers
@@ -105,128 +99,154 @@ public struct FileTransferScreen: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 300)
-                .frame(maxHeight: .infinity, alignment: .top)
-            Divider()
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .onAppear { watchPaste(true) }
-        .onDisappear { watchPaste(false) }
-    }
-
-    private var sidebar: some View {
         VStack(spacing: 0) {
+            // Send and Log sit on the page, not in the toolbar: next to Settings and
+            // Refresh there the hover highlights ran into each other.
             Picker("Section", selection: $section) {
                 ForEach(SidebarSection.allCases) { section in
                     Text(section.rawValue).tag(section)
                 }
             }
             .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
-            HStack {
-                Spacer()
-                Button("Refresh", action: refresh)
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 4)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.top, 14)
+            .padding(.bottom, 2)
             Group {
                 switch section {
                 case .nearby:
-                    deviceList
+                    sendPage
                 case .log:
                     DebugLogView(verbose: $verbose, logs: logs)
+                        .padding(.top, 12)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            thisMac
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var deviceList: some View {
-        List(selection: $selectedID) {
-            let sendable = devices.filter { $0.trust == .trusted }
-            if sendable.isEmpty {
-                ContentUnavailableView(
-                    "No confirmed devices",
-                    systemImage: "checkmark.shield",
-                    description: Text("Confirm a device on the Confirm devices page. It shows up here when it is nearby.")
-                )
-            } else {
-                ForEach(sendable) { device in
-                    Button {
-                        selectedID = device.deviceId
-                    } label: {
-                        DeviceRow(device: device)
-                    }
-                    .buttonStyle(.plain)
-                    .tag(device.deviceId)
-                }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
+                    .help("Look for devices again")
             }
         }
+        .onAppear { watchPaste(true) }
+        .onDisappear { watchPaste(false) }
     }
 
-    private var thisMac: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("This Mac")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("Name", text: $nameDraft)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { rename(nameDraft) }
-            Button("Save name") { rename(nameDraft) }
-                .disabled(nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(12)
+    private var sendable: [NearbyDevice] {
+        devices.filter { $0.trust == .trusted }
     }
 
     @ViewBuilder
-    private var detail: some View {
+    private var sendPage: some View {
         if let startupError {
             ContentUnavailableView("Nexus could not start", systemImage: "exclamationmark.triangle", description: Text(startupError))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let selected {
-            DeviceDetailView(
-                device: selected,
-                transfers: transfers,
-                dropTargeted: $dropTargeted,
-                statusMessage: statusMessage,
-                send: send,
-                paste: paste,
-                cancel: cancel,
-                dismiss: dismiss,
-                drop: drop
-            )
+        } else if sendable.isEmpty {
+            ContentUnavailableView {
+                Label("No confirmed devices", systemImage: "antenna.radiowaves.left.and.right")
+                    .symbolEffect(.variableColor.iterative.reversing)
+            } description: {
+                Text("Confirm a device on the Confirm devices page. It shows up here when it is nearby.")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ContentUnavailableView("Nexus", systemImage: "laptopcomputer", description: Text("Select a computer to send files."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 16)], alignment: .leading, spacing: 16) {
+                        ForEach(sendable) { device in
+                            DeviceTile(
+                                device: device,
+                                selected: device.deviceId == selectedID,
+                                select: { selectedID = device.deviceId },
+                                drop: { urls in
+                                    selectedID = device.deviceId
+                                    drop(urls)
+                                }
+                            )
+                        }
+                    }
+                    if let selected {
+                        DeviceDetailView(
+                            device: selected,
+                            transfers: transfers,
+                            dropTargeted: $dropTargeted,
+                            statusMessage: statusMessage,
+                            send: send,
+                            paste: paste,
+                            cancel: cancel,
+                            dismiss: dismiss,
+                            drop: drop
+                        )
+                    } else {
+                        Label("Select a device, or drop files straight on it.", systemImage: "hand.point.up.left")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: 900, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
         }
     }
 }
 
-/// The device icon for a platform. Linux has no SF Symbol, so it is drawn.
-public struct PlatformMark: View {
-    let platform: DevicePlatform
+/// A device as a large tile, as in AirDrop. Files dropped on it go to that device.
+struct DeviceTile: View {
+    let device: NearbyDevice
+    let selected: Bool
+    let select: () -> Void
+    let drop: ([URL]) -> Void
+    @State private var targeted = false
 
-    public init(_ platform: DevicePlatform) {
-        self.platform = platform
-    }
-
-    public var body: some View {
-        if let symbol = platform.symbol {
-            Image(systemName: symbol)
-        } else {
-            LinuxComputerMark()
-                .fill(style: FillStyle(eoFill: true))
-                .accessibilityLabel("Linux")
+    var body: some View {
+        let lit = selected || targeted
+        Button(action: select) {
+            VStack(spacing: 10) {
+                Circle()
+                    .fill(device.online ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(Color.gray.opacity(0.5).gradient))
+                    .frame(width: 64, height: 64)
+                    .overlay {
+                        PlatformMark(device.platform)
+                            .frame(width: 28, height: 28)
+                            .foregroundStyle(.white)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        StatusDot(online: device.online)
+                            .scaleEffect(1.5)
+                            .offset(x: -4, y: -4)
+                    }
+                    .shadow(color: device.online ? Color.accentColor.opacity(0.35) : .clear, radius: 8, y: 3)
+                VStack(spacing: 2) {
+                    Text(device.deviceName)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Text(device.online ? device.platform.label : "Offline")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 16)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .background(
+                lit ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(lit ? Color.accentColor : Color.clear, lineWidth: 2)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .scaleEffect(targeted ? 1.05 : 1)
+        .animation(.spring(duration: 0.25), value: targeted)
+        .onDrop(of: [.fileURL, .folder], isTargeted: $targeted) { providers in
+            guard device.canSendFiles else { return false }
+            return loadDroppedFiles(providers, deliver: drop)
+        }
+        .help(device.canSendFiles ? "Drop files to send them to \(device.deviceName)" : device.deviceName)
     }
 }
 
@@ -241,8 +261,14 @@ public struct DeviceRow: View {
         HStack(spacing: 10) {
             PlatformMark(device.platform)
                 .frame(width: 22, height: 22)
+                .foregroundStyle(device.online ? Color.accentColor : Color.secondary)
+                .overlay(alignment: .bottomTrailing) {
+                    StatusDot(online: device.online)
+                        .offset(x: 3, y: 3)
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.deviceName)
+                    .fontWeight(.medium)
                 Text(DeviceLink.summary(
                     platform: device.platform.label,
                     lan: device.transports.contains(.localNetwork),
@@ -259,6 +285,23 @@ public struct DeviceRow: View {
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+}
+
+/// Green when the device answers on the network, grey when it is away.
+public struct StatusDot: View {
+    let online: Bool
+
+    public init(online: Bool) {
+        self.online = online
+    }
+
+    public var body: some View {
+        Circle()
+            .fill(online ? Color.green : Color.secondary.opacity(0.6))
+            .frame(width: 8, height: 8)
+            .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
+            .accessibilityLabel(online ? "Online" : "Offline")
     }
 }
 
@@ -296,97 +339,115 @@ public struct DeviceDetailView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(device.deviceName)
-                        .font(.largeTitle.bold())
-                    Text(DeviceLink.line(
-                        lan: device.transports.contains(.localNetwork),
-                        host: device.lanService?.host,
-                        port: device.lanService?.port,
-                        online: device.online
-                    ))
-                        .foregroundStyle(.secondary)
-                }
-                if device.canSendFiles {
-                    dropZone
-                    HStack {
-                        Button("Send files", action: send)
-                            .keyboardShortcut("o", modifiers: .command)
-                        Button("Paste", action: paste)
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Send to \(device.deviceName)")
+                        .font(.title2.bold())
+                    HStack(spacing: 6) {
+                        StatusDot(online: device.online)
+                        Text(DeviceLink.line(
+                            lan: device.transports.contains(.localNetwork),
+                            host: device.lanService?.host,
+                            port: device.lanService?.port,
+                            online: device.online
+                        ))
                     }
-                } else if !device.online {
-                    Text("Offline")
-                        .foregroundStyle(.secondary)
-                } else if device.trust == .blocked {
-                    Text("This device is blocked.")
-                } else {
-                    Text("Nexus can see this computer over Bluetooth, but it has not shared an address yet.")
-                        .foregroundStyle(.secondary)
-                }
-                if let statusMessage {
-                    Text(statusMessage)
-                        .foregroundStyle(.red)
-                }
-                ForEach(transfers) { transfer in
-                    TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
+                    .foregroundStyle(.secondary)
                 }
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if device.canSendFiles {
+                dropZone
+                HStack {
+                    Button("Send Files…", systemImage: "square.and.arrow.up", action: send)
+                        .keyboardShortcut("o", modifiers: .command)
+                        .buttonStyle(.borderedProminent)
+                    Button("Paste", systemImage: "doc.on.clipboard", action: paste)
+                }
+                .controlSize(.large)
+            } else if !device.online {
+                Text("Files can be sent when \(device.deviceName) is back on the network.")
+                    .foregroundStyle(.secondary)
+            } else if device.trust == .blocked {
+                Text("This device is blocked.")
+            } else {
+                Text("Nexus can see this computer over Bluetooth, but it has not shared an address yet.")
+                    .foregroundStyle(.secondary)
+            }
+            if let statusMessage {
+                Text(statusMessage)
+                    .foregroundStyle(.red)
+            }
+            ForEach(transfers) { transfer in
+                TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var dropZone: some View {
-        RoundedRectangle(cornerRadius: 12)
-            .strokeBorder(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [6]))
-            .background(dropTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
-            .frame(height: 120)
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+            .background(
+                (dropTargeted ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.03)),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .frame(height: 160)
             .overlay {
-                VStack(spacing: 6) {
-                    Image(systemName: "arrow.down.doc")
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.down.doc.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary)
                     Text("Drop files or a folder")
+                        .font(.headline)
+                    Text("They go to \(device.deviceName) right away.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(.secondary)
             }
+            .animation(.easeOut(duration: 0.15), value: dropTargeted)
             .onDrop(of: [.fileURL, .folder], isTargeted: $dropTargeted) { providers in
                 load(providers)
             }
     }
 
     private func load(_ providers: [NSItemProvider]) -> Bool {
-        var accepted = false
-        for provider in providers {
-            let type: String?
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                type = UTType.fileURL.identifier
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.folder.identifier) {
-                type = UTType.folder.identifier
+        loadDroppedFiles(providers, deliver: drop)
+    }
+}
+
+/// Reads file URLs out of a drop and hands each one over on the main queue.
+func loadDroppedFiles(_ providers: [NSItemProvider], deliver: @escaping ([URL]) -> Void) -> Bool {
+    var accepted = false
+    for provider in providers {
+        let type: String?
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            type = UTType.fileURL.identifier
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.folder.identifier) {
+            type = UTType.folder.identifier
+        } else {
+            type = nil
+        }
+        guard let type else { continue }
+        accepted = true
+        provider.loadItem(forTypeIdentifier: type) { item, _ in
+            let url: URL?
+            if let urlItem = item as? URL {
+                url = urlItem
+            } else if let data = item as? Data {
+                url = URL(dataRepresentation: data, relativeTo: nil)
             } else {
-                type = nil
+                url = nil
             }
-            guard let type else { continue }
-            accepted = true
-            provider.loadItem(forTypeIdentifier: type) { item, _ in
-                let url: URL?
-                if let urlItem = item as? URL {
-                    url = urlItem
-                } else if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else {
-                    url = nil
-                }
-                if let url {
-                    DispatchQueue.main.async {
-                        drop([url])
-                    }
+            if let url {
+                DispatchQueue.main.async {
+                    deliver([url])
                 }
             }
         }
-        return accepted
     }
+    return accepted
 }
 
 public struct TransferProgressView: View {
@@ -440,7 +501,7 @@ public struct TransferProgressView: View {
             }
         }
         .padding(16)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -523,155 +584,5 @@ struct DebugLogView: View {
                 }
             }
         }
-    }
-}
-
-private struct LinuxComputerMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: point(19.62, 22.07, in: rect))
-        path.addLine(to: point(20.46, 22.07, in: rect))
-        path.addLine(to: point(21.23, 21.79, in: rect))
-        path.addLine(to: point(21.89, 21.15, in: rect))
-        path.addLine(to: point(22.28, 20.23, in: rect))
-        path.addLine(to: point(22.28, 7.21, in: rect))
-        path.addLine(to: point(22.02, 6.51, in: rect))
-        path.addLine(to: point(21.54, 5.89, in: rect))
-        path.addLine(to: point(21.12, 5.59, in: rect))
-        path.addLine(to: point(20.62, 5.40, in: rect))
-        path.addLine(to: point(14.73, 5.37, in: rect))
-        path.addLine(to: point(14.73, 3.90, in: rect))
-        path.addLine(to: point(15.00, 3.87, in: rect))
-        path.addLine(to: point(15.31, 3.65, in: rect))
-        path.addLine(to: point(15.58, 3.07, in: rect))
-        path.addLine(to: point(15.45, 2.36, in: rect))
-        path.addLine(to: point(15.21, 2.09, in: rect))
-        path.addLine(to: point(14.86, 1.93, in: rect))
-        path.addLine(to: point(8.98, 1.96, in: rect))
-        path.addLine(to: point(8.53, 2.36, in: rect))
-        path.addLine(to: point(8.40, 3.07, in: rect))
-        path.addLine(to: point(8.69, 3.68, in: rect))
-        path.addLine(to: point(9.24, 3.90, in: rect))
-        path.addLine(to: point(9.24, 5.37, in: rect))
-        path.addLine(to: point(3.51, 5.37, in: rect))
-        path.addLine(to: point(2.69, 5.68, in: rect))
-        path.addLine(to: point(2.09, 6.29, in: rect))
-        path.addLine(to: point(1.74, 7.00, in: rect))
-        path.addLine(to: point(1.64, 7.58, in: rect))
-        path.addLine(to: point(1.64, 19.86, in: rect))
-        path.addLine(to: point(1.72, 20.32, in: rect))
-        path.addLine(to: point(2.06, 21.12, in: rect))
-        path.addLine(to: point(2.43, 21.54, in: rect))
-        path.addLine(to: point(2.90, 21.88, in: rect))
-        path.addLine(to: point(3.51, 22.07, in: rect))
-        path.addLine(to: point(19.59, 22.07, in: rect))
-        path.closeSubpath()
-        path.move(to: point(14.36, 16.33, in: rect))
-        path.addLine(to: point(14.63, 15.35, in: rect))
-        path.addLine(to: point(14.68, 13.23, in: rect))
-        path.addLine(to: point(14.89, 11.36, in: rect))
-        path.addLine(to: point(15.10, 10.56, in: rect))
-        path.addLine(to: point(15.52, 9.82, in: rect))
-        path.addLine(to: point(13.76, 9.82, in: rect))
-        path.addLine(to: point(13.25, 11.26, in: rect))
-        path.addLine(to: point(13.52, 11.82, in: rect))
-        path.addLine(to: point(13.60, 12.31, in: rect))
-        path.addLine(to: point(13.41, 12.86, in: rect))
-        path.addLine(to: point(13.10, 13.14, in: rect))
-        path.addLine(to: point(13.23, 13.72, in: rect))
-        path.addLine(to: point(13.20, 14.30, in: rect))
-        path.addLine(to: point(13.04, 14.73, in: rect))
-        path.addLine(to: point(12.51, 15.16, in: rect))
-        path.addLine(to: point(12.09, 15.16, in: rect))
-        path.addLine(to: point(11.78, 15.01, in: rect))
-        path.addLine(to: point(11.46, 14.52, in: rect))
-        path.addLine(to: point(11.38, 13.96, in: rect))
-        path.addLine(to: point(10.64, 13.96, in: rect))
-        path.addLine(to: point(10.46, 14.70, in: rect))
-        path.addLine(to: point(9.98, 15.07, in: rect))
-        path.addLine(to: point(9.61, 15.04, in: rect))
-        path.addLine(to: point(9.29, 14.76, in: rect))
-        path.addLine(to: point(9.14, 14.03, in: rect))
-        path.addLine(to: point(9.24, 13.50, in: rect))
-        path.addLine(to: point(9.50, 12.98, in: rect))
-        path.addLine(to: point(9.19, 12.52, in: rect))
-        path.addLine(to: point(9.14, 11.94, in: rect))
-        path.addLine(to: point(9.50, 11.20, in: rect))
-        path.addLine(to: point(9.50, 10.43, in: rect))
-        path.addLine(to: point(9.29, 9.82, in: rect))
-        path.addLine(to: point(8.45, 9.82, in: rect))
-        path.addLine(to: point(8.77, 10.22, in: rect))
-        path.addLine(to: point(8.92, 10.86, in: rect))
-        path.addLine(to: point(8.92, 11.91, in: rect))
-        path.addLine(to: point(8.69, 14.15, in: rect))
-        path.addLine(to: point(8.77, 15.44, in: rect))
-        path.addLine(to: point(9.16, 16.73, in: rect))
-        path.addLine(to: point(9.72, 17.49, in: rect))
-        path.addLine(to: point(10.30, 17.89, in: rect))
-        path.addLine(to: point(10.98, 18.11, in: rect))
-        path.addLine(to: point(11.88, 18.14, in: rect))
-        path.addLine(to: point(12.59, 18.02, in: rect))
-        path.addLine(to: point(13.15, 17.80, in: rect))
-        path.addLine(to: point(13.70, 17.40, in: rect))
-        path.addLine(to: point(14.13, 16.88, in: rect))
-        path.addLine(to: point(14.36, 16.36, in: rect))
-        path.closeSubpath()
-        path.move(to: point(10.67, 11.29, in: rect))
-        path.addLine(to: point(10.98, 11.20, in: rect))
-        path.addLine(to: point(11.41, 11.26, in: rect))
-        path.addLine(to: point(11.91, 11.54, in: rect))
-        path.addLine(to: point(12.65, 12.21, in: rect))
-        path.addLine(to: point(11.85, 11.79, in: rect))
-        path.addLine(to: point(11.17, 11.57, in: rect))
-        path.addLine(to: point(10.64, 11.63, in: rect))
-        path.addLine(to: point(9.90, 12.00, in: rect))
-        path.addLine(to: point(10.22, 11.60, in: rect))
-        path.addLine(to: point(10.67, 11.32, in: rect))
-        path.closeSubpath()
-        path.move(to: point(3.33, 10.99, in: rect))
-        path.addLine(to: point(3.33, 7.70, in: rect))
-        path.addLine(to: point(3.64, 7.34, in: rect))
-        path.addLine(to: point(20.33, 7.34, in: rect))
-        path.addLine(to: point(20.65, 7.70, in: rect))
-        path.addLine(to: point(20.65, 19.73, in: rect))
-        path.addLine(to: point(20.33, 20.10, in: rect))
-        path.addLine(to: point(3.56, 20.07, in: rect))
-        path.addLine(to: point(3.33, 19.73, in: rect))
-        path.addLine(to: point(3.33, 11.02, in: rect))
-        path.closeSubpath()
-        path.move(to: point(11.78, 13.69, in: rect))
-        path.addLine(to: point(11.85, 14.06, in: rect))
-        path.addLine(to: point(12.09, 14.24, in: rect))
-        path.addLine(to: point(12.38, 14.18, in: rect))
-        path.addLine(to: point(12.57, 13.90, in: rect))
-        path.addLine(to: point(12.54, 13.29, in: rect))
-        path.addLine(to: point(12.28, 12.95, in: rect))
-        path.addLine(to: point(12.78, 12.77, in: rect))
-        path.addLine(to: point(13.04, 12.34, in: rect))
-        path.addLine(to: point(12.96, 12.03, in: rect))
-        path.addLine(to: point(12.62, 11.66, in: rect))
-        path.addLine(to: point(11.56, 10.86, in: rect))
-        path.addLine(to: point(10.96, 10.71, in: rect))
-        path.addLine(to: point(10.43, 11.02, in: rect))
-        path.addLine(to: point(9.77, 11.75, in: rect))
-        path.addLine(to: point(9.66, 12.00, in: rect))
-        path.addLine(to: point(9.72, 12.46, in: rect))
-        path.addLine(to: point(10.19, 12.92, in: rect))
-        path.addLine(to: point(9.74, 13.53, in: rect))
-        path.addLine(to: point(9.74, 13.90, in: rect))
-        path.addLine(to: point(9.93, 14.21, in: rect))
-        path.addLine(to: point(10.17, 14.24, in: rect))
-        path.addLine(to: point(10.40, 14.09, in: rect))
-        path.addLine(to: point(10.51, 13.23, in: rect))
-        path.addLine(to: point(10.88, 13.41, in: rect))
-        path.addLine(to: point(11.25, 13.41, in: rect))
-        path.addLine(to: point(11.85, 13.17, in: rect))
-        path.addLine(to: point(11.78, 13.66, in: rect))
-        path.closeSubpath()
-        return path
-    }
-
-    private func point(_ x: CGFloat, _ y: CGFloat, in rect: CGRect) -> CGPoint {
-        CGPoint(x: rect.minX + x / 24 * rect.width, y: rect.minY + (24 - y) / 24 * rect.height)
     }
 }

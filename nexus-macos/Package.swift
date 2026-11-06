@@ -63,6 +63,7 @@ let package = Package(
         ),
         .target(
             name: "NexusClipboardSync",
+            dependencies: ["NexusCore"],
             path: "features/clipboard-sync/Sources/NexusClipboardSync",
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("AppKit")]
@@ -70,6 +71,7 @@ let package = Package(
         .target(name: "NexusActivityHandoff", dependencies: ["NexusCore"], path: "features/activity-handoff/Sources/NexusActivityHandoff", swiftSettings: settings),
         .target(
             name: "NexusRemoteCamera",
+            dependencies: ["NexusCore"],
             path: "features/remote-camera/Sources/NexusRemoteCamera",
             swiftSettings: settings,
             linkerSettings: [
@@ -84,6 +86,7 @@ let package = Package(
         ),
         .target(
             name: "NexusRemoteAudio",
+            dependencies: ["NexusCore"],
             path: "features/remote-audio/Sources/NexusRemoteAudio",
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("AVFoundation")]
@@ -95,7 +98,7 @@ let package = Package(
         .target(name: "NexusMessages", dependencies: ["NexusCore"], path: "features/messages/Sources/NexusMessages", swiftSettings: settings),
         .target(
             name: "NexusDeviceContext",
-            dependencies: ["NexusBattery"],
+            dependencies: ["NexusBattery", "NexusCore"],
             path: "features/device-context/Sources/NexusDeviceContext",
             swiftSettings: settings
         ),
@@ -129,6 +132,7 @@ let package = Package(
         ),
         .target(
             name: "NexusSharedPointer",
+            dependencies: ["NexusCore"],
             path: "features/shared-pointer/Sources/NexusSharedPointer",
             swiftSettings: settings,
             linkerSettings: [

@@ -11,13 +11,13 @@ public struct RemoteDesktopView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 300)
-                .frame(maxHeight: .infinity, alignment: .top)
-            Divider()
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        detail
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button("Refresh", systemImage: "arrow.clockwise") { desktop.refreshList() }
+                    .help("Look for shared screens again")
+            }
         }
         .task {
             desktop.onHostStopped = { DesktopWindow.presentHostStopped() }
@@ -25,6 +25,7 @@ public struct RemoteDesktopView: View {
             desktop.onConnected = { DesktopWindow.show(controller: desktop) }
             desktop.browse(selfID: identity()?.id)
         }
+        .onAppear { desktop.refreshDisplays() }
         .sheet(item: $desktop.incoming, onDismiss: { desktop.incomingDismissed() }) { request in
             VStack(alignment: .leading, spacing: 16) {
                 Text("\(request.name) wants to view this screen")
@@ -43,124 +44,105 @@ public struct RemoteDesktopView: View {
         }
     }
 
-    private var sidebar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button("Refresh") { desktop.refreshList() }
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
-            List(selection: $desktop.selectedPeer) {
+    private var detail: some View {
+        Form {
+            Section {
                 if desktop.peers.isEmpty {
-                    ContentUnavailableView(
-                        "No screens yet",
-                        systemImage: "display",
-                        description: Text("A Mac that is sharing its screen on this network shows up here.")
-                    )
+                    HStack(spacing: 12) {
+                        Image(systemName: "display")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                            .symbolEffect(.pulse)
+                        Text("Looking for computers that share their screen on this network…")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
                 } else {
                     ForEach(desktop.peers) { peer in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(peer.name)
-                            Text(peer.host)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Image(systemName: "display")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(peer.name)
+                                    .fontWeight(.medium)
+                                Text("On the local network · \(peer.host)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("View", systemImage: "play.fill") { desktop.view(peer) }
+                                .buttonStyle(.borderedProminent)
                         }
-                        .tag(peer.id)
                     }
                 }
+            } header: {
+                Text("View another computer")
             }
-            thisMac
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
 
-    private var thisMac: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("This Mac")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(desktop.status)
-                .font(.callout)
-            Text("Frame rate")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Picker("Frame rate", selection: Binding(
-                get: { desktop.framesPerSecond },
-                set: { desktop.setFrameRate($0) }
-            )) {
-                Text("60 fps").tag(60)
-                Text("120 fps").tag(120)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if !desktop.displays.isEmpty {
-                Text("Monitor")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker("Monitor", selection: Binding(
-                    get: { desktop.displayID },
-                    set: { desktop.setDisplay($0) }
+            Section {
+                LabeledContent("Status") {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(desktop.sharing ? Color.green : Color.secondary.opacity(0.6))
+                            .frame(width: 8, height: 8)
+                        Text(desktop.status)
+                    }
+                }
+                Picker("Frame rate", selection: Binding(
+                    get: { desktop.framesPerSecond },
+                    set: { desktop.setFrameRate($0) }
                 )) {
-                    ForEach(desktop.displays) { display in
-                        Text(display.name).tag(display.id)
+                    Text("60 fps").tag(60)
+                    Text("120 fps").tag(120)
+                }
+                .pickerStyle(.segmented)
+                if !desktop.displays.isEmpty {
+                    Picker("Monitor", selection: Binding(
+                        get: { desktop.displayID },
+                        set: { desktop.setDisplay($0) }
+                    )) {
+                        ForEach(desktop.displays) { display in
+                            Text(display.name).tag(display.id)
+                        }
                     }
                 }
-                .labelsHidden()
-            }
-            if !desktop.resolutions.isEmpty {
-                Text("Resolution")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker("Resolution", selection: Binding(
-                    get: { desktop.resolutionID },
-                    set: { desktop.setResolution($0) }
-                )) {
-                    ForEach(desktop.resolutions) { size in
-                        Text(size.label).tag(size.id)
+                if !desktop.resolutions.isEmpty {
+                    Picker("Resolution", selection: Binding(
+                        get: { desktop.resolutionID },
+                        set: { desktop.setResolution($0) }
+                    )) {
+                        ForEach(desktop.resolutions) { size in
+                            Text(size.label).tag(size.id)
+                        }
                     }
                 }
-                .labelsHidden()
-            }
-            if desktop.sharing {
-                Button("Stop sharing") { desktop.stopSharing() }
-            } else {
-                Button("Share screen") {
-                    guard let identity = identity() else { return }
-                    desktop.share(id: identity.id, name: identity.name)
-                }
-            }
-            Button("Show this screen") {
-                DesktopWindow.show(controller: desktop, title: "This screen")
-                desktop.preview(excluding: DesktopWindow.screenWindowID)
-            }
-        }
-        .padding(12)
-        .onAppear { desktop.refreshDisplays() }
-    }
-
-    private var detail: some View {
-        Group {
-            if let peer = desktop.peers.first(where: { $0.id == desktop.selectedPeer }) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(peer.name)
-                        .font(.largeTitle.bold())
-                    Text("On the local network · \(peer.host)")
-                        .foregroundStyle(.secondary)
-                    Button("View desktop") {
-                        desktop.view(peer)
+                HStack {
+                    Button("Preview This Screen") {
+                        DesktopWindow.show(controller: desktop, title: "This screen")
+                        desktop.preview(excluding: DesktopWindow.screenWindowID)
                     }
-                    .keyboardShortcut(.defaultAction)
                     Spacer()
+                    if desktop.sharing {
+                        Button("Stop Sharing", role: .destructive) { desktop.stopSharing() }
+                    } else {
+                        Button("Share Screen") {
+                            guard let identity = identity() else { return }
+                            desktop.share(id: identity.id, name: identity.name)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 }
-                .padding(28)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                ContentUnavailableView("Remote desktop", systemImage: "display", description: Text("Select a Mac that is sharing its screen."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } header: {
+                Text("Share this Mac")
+            } footer: {
+                Text("A confirmed computer can view this screen and control the pointer.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .formStyle(.grouped)
     }
 }
 

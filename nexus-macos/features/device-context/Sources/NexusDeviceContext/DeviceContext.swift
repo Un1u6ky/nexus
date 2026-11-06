@@ -1,5 +1,6 @@
 import Darwin
 import NexusBattery
+import NexusCore
 import SwiftUI
 
 public struct DeviceDetails: Equatable {
@@ -91,6 +92,13 @@ public struct DeviceDetailRow: Identifiable, Equatable {
 }
 
 public enum DeviceFacts {
+    /// A Linux computer reports its distribution as the system, for example "Ubuntu 24.04.3 LTS".
+    public static func isLinux(system: String) -> Bool {
+        let text = system.lowercased()
+        let names = ["linux", "ubuntu", "debian", "fedora", "manjaro", "opensuse", "suse", "centos", "red hat", "rhel", "pop!_os", "elementary", "kali", "gentoo", "nixos", "zorin", "endeavouros"]
+        return !text.contains("android") && names.contains { text.contains($0) }
+    }
+
     public static func current() -> (model: String, system: String, percent: Int?, state: String) {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let system = "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
@@ -244,8 +252,6 @@ public struct DeviceScreen: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Device info")
-                    .font(.title2.bold())
                 Text("Model, system, and battery of this Mac and of paired devices nearby.")
                     .foregroundStyle(.secondary)
                 DeviceCard(name: localName, caption: caption, details: local)
@@ -265,7 +271,8 @@ public struct DeviceScreen: View {
                 }
             }
             .padding(24)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: 720, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -277,7 +284,7 @@ public struct DeviceScreen: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -289,8 +296,7 @@ private struct DeviceCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 14) {
-                Image(systemName: symbol)
-                    .font(.title2)
+                icon
                     .frame(width: 44, height: 44)
                     .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 2) {
@@ -311,7 +317,7 @@ private struct DeviceCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var headline: String {
@@ -326,6 +332,19 @@ private struct DeviceCard: View {
         if !name.isEmpty, name != headline, name != details.model { return name }
         if !details.model.isEmpty, details.model != headline, !DeviceFacts.productCode(details.model) { return details.model }
         return ""
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if DeviceFacts.isLinux(system: details.system) {
+            LinuxComputerMark()
+                .fill(style: FillStyle(eoFill: true))
+                .frame(width: 24, height: 24)
+                .accessibilityLabel("Linux")
+        } else {
+            Image(systemName: symbol)
+                .font(.title2)
+        }
     }
 
     private var symbol: String {

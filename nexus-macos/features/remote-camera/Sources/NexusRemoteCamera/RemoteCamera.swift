@@ -1,3 +1,4 @@
+import NexusCore
 import CoreVideo
 import Metal
 import MetalKit
@@ -6,10 +7,12 @@ import SwiftUI
 public struct CameraPhone: Identifiable, Equatable {
     public let id: UUID
     public let name: String
+    public let platform: DevicePlatform
 
-    public init(id: UUID, name: String) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .ios) {
         self.id = id
         self.name = name
+        self.platform = platform
     }
 }
 
@@ -53,57 +56,72 @@ public struct RemoteCameraView: View {
 
     public var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                if phones.isEmpty {
-                    Text("No trusted phone is on this network.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(phones) { phone in
-                        Button {
-                            select(phone.id)
-                        } label: {
-                            HStack {
+            Form {
+                Section("Phone") {
+                    if phones.isEmpty {
+                        Label("No trusted phone is on this network.", systemImage: "iphone.slash")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(phones) { phone in
+                            Button {
+                                select(phone.id)
+                            } label: {
+                                HStack {
+                                    Label {
                                 Text(phone.name)
-                                Spacer()
-                                if selection == phone.id {
-                                    Image(systemName: "checkmark")
-                                }
+                            } icon: {
+                                PlatformMark(phone.platform)
+                                    .frame(width: 18, height: 18)
+                                    .foregroundStyle(.tint)
                             }
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
+                                    Spacer()
+                                    if selection == phone.id {
+                                        Image(systemName: "checkmark")
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(.tint)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-                HStack(spacing: 8) {
-                    Button("Start", action: start)
-                        .disabled(!canStart)
-                    Button("Stop", action: stop)
+                Section {
+                    LabeledContent("Connection", value: connection)
+                    LabeledContent("Camera", value: camera)
+                    Toggle("Preview", isOn: $preview)
                         .disabled(!canStop)
+                    HStack {
+                        Spacer()
+                        Button("Stop", action: stop)
+                            .disabled(!canStop)
+                        Button("Start", systemImage: "video.fill", action: start)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canStart)
+                    }
+                } header: {
+                    Text("Camera")
+                } footer: {
+                    Text("OBS source: Nexus Camera, 1920×1080, 60 fps")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Button(preview ? "Hide preview" : "Show preview") {
-                    preview.toggle()
-                }
-                .disabled(!canStop)
-                Text("Connection: \(connection)")
-                Text("Camera: \(camera)")
-                Text("OBS source: Nexus Camera, 1920×1080, 60 fps")
-                    .foregroundStyle(.secondary)
-                Spacer()
             }
-            .padding(20)
-            .frame(width: 280, alignment: .topLeading)
+            .formStyle(.grouped)
+            .frame(width: 320)
             Divider()
             if preview && canStop {
                 CameraPicture(playback: picture)
                     .background(Color.black)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text(canStop ? "Preview is off. Apps that use Nexus Camera still get the picture." : "Start the camera to see a preview.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView {
+                    Label(canStop ? "Preview is off" : "Camera is off", systemImage: canStop ? "eye.slash" : "video.slash")
+                        .symbolEffect(.pulse, isActive: !canStop)
+                } description: {
+                    Text(canStop ? "Apps that use Nexus Camera still get the picture." : "Pick a phone and press Start to see a preview.")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }

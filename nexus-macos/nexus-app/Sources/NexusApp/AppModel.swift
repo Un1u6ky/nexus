@@ -81,7 +81,6 @@ final class AppModel: ObservableObject {
             syncClipboardWatch()
         }
     }
-    @Published var menuOpen = false
     @Published var cameraSelection: UUID?
     @Published var audioSelection: UUID?
     @Published var cameraConnection = "Not connected"
@@ -98,7 +97,6 @@ final class AppModel: ObservableObject {
     private var audioWanted = false
     private var mediaHost: String?
     private var mediaPort: UInt16 = 0
-    @Published var settingsOpen = false
     @Published var launchAtLogin = true
     @Published var launchAtLoginNote: String?
     @Published var importing = false
@@ -304,7 +302,7 @@ final class AppModel: ObservableObject {
 
     var findPeers: [FindPeer] {
         devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }.map {
-            FindPeer(id: $0.deviceId, name: $0.deviceName)
+            FindPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform)
         }
     }
 
@@ -349,11 +347,11 @@ final class AppModel: ObservableObject {
     }
 
     var cameraPhones: [CameraPhone] {
-        trustedPhones.map { CameraPhone(id: $0.deviceId, name: $0.deviceName) }
+        trustedPhones.map { CameraPhone(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) }
     }
 
     var audioPhones: [AudioPhone] {
-        reachableMedia([.ios, .android]).map { AudioPhone(id: $0.deviceId, name: $0.deviceName) }
+        reachableMedia([.ios, .android]).map { AudioPhone(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) }
     }
 
     var canStartCamera: Bool {

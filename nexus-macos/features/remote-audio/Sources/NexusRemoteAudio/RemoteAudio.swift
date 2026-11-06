@@ -1,12 +1,15 @@
+import NexusCore
 import SwiftUI
 
 public struct AudioPhone: Identifiable, Equatable {
     public let id: UUID
     public let name: String
+    public let platform: DevicePlatform
 
-    public init(id: UUID, name: String) {
+    public init(id: UUID, name: String, platform: DevicePlatform = .ios) {
         self.id = id
         self.name = name
+        self.platform = platform
     }
 }
 
@@ -47,45 +50,74 @@ public struct RemoteAudioView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if phones.isEmpty {
-                Text("No trusted phone is on this network.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(phones) { phone in
-                    Button {
-                        select(phone.id)
-                    } label: {
-                        HStack {
-                            Text(phone.name)
-                            Spacer()
-                            if selection == phone.id {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+        Form {
+            Section {
+                if phones.isEmpty {
+                    Label("No trusted phone is on this network.", systemImage: "iphone.slash")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(phones) { phone in
+                        PhoneChoice(name: phone.name, platform: phone.platform, selected: selection == phone.id) { select(phone.id) }
                     }
-                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("Phone")
+            }
+
+            Section {
+                LabeledContent("Connection", value: connection)
+                LabeledContent("Microphone", value: microphone)
+                LabeledContent("Level") {
+                    LevelMeter(level: level)
+                        .frame(width: 220, height: 8)
+                }
+                HStack {
+                    Spacer()
+                    Button("Stop", action: stop)
+                        .disabled(!canStop)
+                    Button("Start", systemImage: "mic.fill", action: start)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canStart)
+                }
+            } header: {
+                Text("Microphone")
+            } footer: {
+                Text("Other apps pick the phone as the Nexus Microphone input. This Mac does not play it through the speakers.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// A phone row with a checkmark.
+private struct PhoneChoice: View {
+    let name: String
+    let platform: DevicePlatform
+    let selected: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack {
+                Label {
+                    Text(name)
+                } icon: {
+                    PlatformMark(platform)
+                        .frame(width: 18, height: 18)
+                        .foregroundStyle(.tint)
+                }
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.tint)
                 }
             }
-            HStack(spacing: 8) {
-                Button("Start", action: start)
-                    .disabled(!canStart)
-                Button("Stop", action: stop)
-                    .disabled(!canStop)
-            }
-            Text("Connection: \(connection)")
-            Text("Microphone: \(microphone)")
-            Text("System input: Nexus Microphone")
-                .foregroundStyle(.secondary)
-            LevelMeter(level: level)
-                .frame(height: 18)
-                .frame(maxWidth: 360, alignment: .leading)
-            Spacer()
+            .contentShape(Rectangle())
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .buttonStyle(.plain)
     }
 }
 
@@ -97,8 +129,12 @@ private struct LevelMeter: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.quaternary)
                 Capsule()
-                    .fill(level > 0.85 ? Color.red : Color.green)
-                    .frame(width: max(4, geo.size.width * min(1, max(0, level))))
+                    .fill(LinearGradient(colors: [.green, .yellow, .red], startPoint: .leading, endPoint: .trailing))
+                    .mask(alignment: .leading) {
+                        Capsule()
+                            .frame(width: max(4, geo.size.width * min(1, max(0, level))))
+                    }
+                    .animation(.easeOut(duration: 0.08), value: level)
             }
         }
         .accessibilityLabel("Microphone level")

@@ -16,11 +16,16 @@ struct NexusMain: App {
     var body: some Scene {
         WindowGroup("Nexus", id: "main") {
             ContentView(model: model, desktop: desktop)
-                .frame(minWidth: 820, minHeight: 520)
+                .frame(minWidth: 960, minHeight: 560)
                 .background(WindowOpenBridge())
                 .background(WindowCloseGuard())
         }
-        .defaultSize(width: 920, height: 600)
+        .defaultSize(width: 1120, height: 680)
+        .windowToolbarStyle(.unified)
+
+        Settings {
+            SettingsView(model: model)
+        }
 
         Window("Nexus", id: "send") {
             SendOfferView(
@@ -319,6 +324,9 @@ private struct MenuBarMenu: View {
 
     var body: some View {
         Button("Open Nexus") { MainWindow.show() }
+        SettingsLink {
+            Text("Settings…")
+        }
         Divider()
         if model.devices.isEmpty {
             Text("No devices nearby")
