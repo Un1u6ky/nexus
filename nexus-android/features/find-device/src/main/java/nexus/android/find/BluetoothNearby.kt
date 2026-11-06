@@ -51,6 +51,7 @@ class BluetoothNearby(private val context: Context) {
     private val adapter = manager?.adapter
     private var server: BluetoothGattServer? = null
     private var scanning = false
+    private var background = false
     private var deviceId = UUID(0, 0)
     private var deviceName = "Nexus"
     private var listenPort = 0
@@ -100,6 +101,15 @@ class BluetoothNearby(private val context: Context) {
 
     fun resume() {
         scanning = true
+        drive()
+    }
+
+    /** In the background the radio saves the battery and scans only for Nexus devices. */
+    fun setBackground(on: Boolean) {
+        if (background == on) return
+        background = on
+        if (!scanning) return
+        stopRadio()
         drive()
     }
 
@@ -252,10 +262,15 @@ class BluetoothNearby(private val context: Context) {
             scheduleRetry()
             return
         }
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        val settings = ScanSettings.Builder().setScanMode(RadioModes.scanMode(background)).build()
+        val filters = if (RadioModes.filtered(background)) {
+            listOf(android.bluetooth.le.ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build())
+        } else {
+            null
+        }
         runCatching { scanner.stopScan(scanCallback) }
         try {
-            scanner.startScan(null, settings, scanCallback)
+            scanner.startScan(filters, settings, scanCallback)
         } catch (error: SecurityException) {
             blocked("No Bluetooth permission")
         } catch (error: Exception) {
@@ -508,7 +523,7 @@ class BluetoothNearby(private val context: Context) {
             return
         }
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setAdvertiseMode(RadioModes.advertiseMode(background))
             .setConnectable(true)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .build()
@@ -540,7 +555,7 @@ class BluetoothNearby(private val context: Context) {
         fallback = true
         runCatching { advertiser.stopAdvertising(advertiseCallback) }
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setAdvertiseMode(RadioModes.advertiseMode(background))
             .setConnectable(true)
             .build()
         val data = AdvertiseData.Builder()

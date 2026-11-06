@@ -12,7 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
 
 class MainActivity : ComponentActivity() {
-    private val model by lazy { androidx.lifecycle.ViewModelProvider(this)[AppModel::class.java] }
+    private val model by lazy { nexus }
     private var asked = false
 
     private val approval = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -52,6 +52,13 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         model.setActive(false)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        // The model outlives this window when Nexus runs in the background. Do not keep the old window in it.
+        model.requestApproval = null
+        model.keepAwake = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

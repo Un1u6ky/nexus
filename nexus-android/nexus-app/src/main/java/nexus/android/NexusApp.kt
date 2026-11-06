@@ -46,6 +46,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -163,6 +166,7 @@ fun NexusApp(model: AppModel) {
                     Text(model.saveFolderLabel)
                     TextButton(onClick = { folder.launch(model.downloadsLocation()) }) { Text("Choose folder") }
                     Text("Incoming files are saved here.")
+                    BackgroundSettings(model)
                 }
             },
             confirmButton = {
@@ -268,11 +272,34 @@ private fun areaIcon(name: String): ImageVector = when (name) {
     else -> Icons.Filled.Smartphone
 }
 
+@Composable
+private fun BackgroundSettings(model: AppModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Keep running in the background", modifier = Modifier.weight(1f))
+        Switch(checked = model.background, onCheckedChange = { model.changeBackground(it) })
+    }
+    Text(
+        if (model.background) {
+            "Files, the clipboard from computers, and Find device keep working off screen. A notification stays in the shade, with Send clipboard."
+        } else {
+            "Off screen, Nexus stops five minutes after you leave it."
+        },
+    )
+    if (model.background && !BackgroundWork.unrestricted(context)) {
+        TextButton(onClick = { BackgroundWork.askUnrestricted(context) }) { Text("Allow background work") }
+    }
+    if (model.background && BackgroundWork.xiaomi()) {
+        Text("On Xiaomi, Redmi, and POCO also turn on Autostart and set Battery saver to No restrictions for Nexus.")
+        TextButton(onClick = { BackgroundWork.openAppSettings(context) }) { Text("Open app settings") }
+    }
+}
+
 private fun clipboardFooter(model: AppModel): String {
     if (!model.clipboardEnabled) return "Clipboard sync is off."
     val peers = model.clipboardPeers
     if (peers.isNotEmpty()) {
-        return "Android does not read the clipboard in the background. Tap Paste to send what you copied to ${peers.joinToString(", ")}."
+        return "Android does not read the clipboard in the background. Tap Paste, or Send clipboard in the Nexus notification, to send what you copied to ${peers.joinToString(", ")}."
     }
     return if (model.devices.any { it.trust == TRUST_TRUSTED }) {
         "No trusted computer is on this network."

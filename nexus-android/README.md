@@ -13,10 +13,11 @@
 ### Что умеет
 
 - **Устройства.** Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается отпечатком, лицом или паролем экрана блокировки.
-- **Файлы** в обе стороны. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
-- **Буфер обмена** с компьютерами и iPhone: текст и фото. С телефона буфер уходит кнопкой Paste: Android не даёт читать буфер в фоне.
+- **Работа в фоне.** Включается в настройках: «Keep running in the background», по умолчанию выключено. Тогда Nexus работает и когда закрыт: в шторке висит уведомление, а ядро, сеть и Bluetooth не засыпают, в том числе после перезагрузки телефона.
+- **Файлы** в обе стороны, в том числе когда Nexus закрыт. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
+- **Буфер обмена** с компьютерами и iPhone: текст и фото. С компьютера на телефон он приходит всегда, сам. С телефона уходит кнопкой Paste в приложении или кнопкой Send clipboard прямо в уведомлении Nexus: читать буфер в фоне Android не даёт никому, поэтому нужно одно касание.
 - **Камера и микрофон для компьютера.** Телефон снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
-- **Найти устройство.** Телефон пищит по команде с другого устройства, пока Nexus на экране, и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
+- **Найти устройство.** Телефон пищит по команде с другого устройства в любой момент, пока включена работа в фоне, и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого телефона и доверенных устройств рядом.
 
 ### Что нужно
@@ -94,11 +95,15 @@ adb install -r app/Nexus.apk
 
 ### Первый запуск
 
-Разрешите камеру, микрофон, устройства поблизости и Bluetooth. Без них не будет камеры, микрофона и «найти устройство».
+Разрешите камеру, микрофон, устройства поблизости, Bluetooth и уведомления. Без них не будет камеры, микрофона, «найти устройство» и работы в фоне.
+
+Если включили работу в фоне, в настройках Nexus нажмите «Allow background work»: Android перестанет усыплять сеть Nexus. На Xiaomi, Redmi и POCO ещё нажмите «Open app settings», включите «Автозапуск» и в «Контроле активности» выберите «Нет ограничений», иначе MIUI всё равно закроет Nexus.
 
 ### Полезно знать
 
-- Уход из приложения останавливает камеру, микрофон и радио: звук «найти устройство» играет, только пока Nexus на экране.
+- Камера и микрофон работают только на экране: Android не даёт включать их из фона.
+- В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
+- Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с телефона на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
 ## English
@@ -112,10 +117,11 @@ The window sources live in `nexus-app`, the JNI calls into the core in `core`, a
 ### What it does
 
 - **Devices.** The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with a fingerprint, face, or the lock-screen passcode.
-- **Files** both ways. From the system Share sheet, Nexus takes a file and asks which computer should get it.
-- **Clipboard** with computers and an iPhone: text and photos. From the phone the clipboard leaves with the Paste button: Android does not let an app read the clipboard in the background.
+- **Background work.** Turned on in Settings: Keep running in the background, off by default. Nexus then keeps working when it is closed: a notification stays in the shade, and the core, the network, and Bluetooth stay awake, also after the phone restarts.
+- **Files** both ways, also while Nexus is closed. From the system Share sheet, Nexus takes a file and asks which computer should get it.
+- **Clipboard** with computers and an iPhone: text and photos. From a computer it always arrives on the phone by itself. From the phone it leaves with Paste in the app or with Send clipboard right in the Nexus notification: Android lets no app read the clipboard in the background, so it takes one tap.
 - **Camera and microphone for a computer.** The phone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
-- **Find device.** The phone beeps on another device's command while Nexus is on screen, and rings other devices. The command goes over Bluetooth and over the network.
+- **Find device.** The phone beeps on another device's command at any time while background work is on, and rings other devices. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this phone and of trusted devices nearby.
 
 ### Requirements
@@ -193,9 +199,13 @@ Each feature's tests live in `features/<name>/src/test`:
 
 ### First launch
 
-Allow the camera, microphone, nearby devices, and Bluetooth. Without them there is no camera, microphone, or Find device.
+Allow the camera, microphone, nearby devices, Bluetooth, and notifications. Without them there is no camera, microphone, Find device, or background work.
+
+With background work on, tap Allow background work in Nexus Settings: Android then stops putting the Nexus network to sleep. On Xiaomi, Redmi, and POCO also tap Open app settings, turn on Autostart, and set Battery saver to No restrictions, or MIUI still closes Nexus.
 
 ### Good to know
 
-- Leaving the app stops the camera, the microphone, and the radio: the Find device sound plays only while Nexus is on screen.
+- The camera and the microphone work only on screen: Android does not let an app start them from the background.
+- In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.
+- With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The phone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

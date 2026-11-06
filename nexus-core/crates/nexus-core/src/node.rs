@@ -137,6 +137,8 @@ struct Inner {
     nearby: Mutex<HashMap<Uuid, NearbyRecord>>,
     status_connect: Mutex<HashSet<Uuid>>,
     seen_finds: Mutex<Vec<([u8; 32], std::time::Instant)>>,
+    /// Answers LAN probes every second, whether or not the app asks for the device list.
+    probe_ticker: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Inner {
@@ -238,6 +240,7 @@ impl NexusNode {
                 nearby: Mutex::new(HashMap::new()),
                 status_connect: Mutex::new(HashSet::new()),
                 seen_finds: Mutex::new(Vec::new()),
+                probe_ticker: Mutex::new(None),
                 config,
             }),
         })
@@ -313,6 +316,20 @@ impl NexusNode {
                 .advertise(&id, port, &txt)
                 .map_err(|e| NexusError::Io(e.to_string()))?;
             *self.inner.discovery.lock().expect("discovery") = Some(discovery);
+            let inner = Arc::clone(&self.inner);
+            let ticker = self.runtime.spawn(async move {
+                let mut every = tokio::time::interval(Duration::from_secs(1));
+                every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    every.tick().await;
+                    if let Some(discovery) = inner.discovery.lock().expect("discovery").as_mut() {
+                        discovery.tick();
+                    }
+                }
+            });
+            if let Some(old) = self.inner.probe_ticker.lock().expect("ticker").replace(ticker) {
+                old.abort();
+            }
         }
         Ok(port)
     }
@@ -320,6 +337,9 @@ impl NexusNode {
     pub fn stop(&self) {
         if let Some(handle) = self.inner.accept.lock().expect("accept").take() {
             handle.abort();
+        }
+        if let Some(ticker) = self.inner.probe_ticker.lock().expect("ticker").take() {
+            ticker.abort();
         }
         let links: Vec<_> = self.inner.links.lock().expect("links").drain().map(|(_, tx)| tx).collect();
         for tx in links {

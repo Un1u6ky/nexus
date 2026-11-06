@@ -27,7 +27,7 @@ flowchart TD
 | `nexus-protocol` | Кадры `NXS1`, JSON-тела, канонические подписи |
 | `nexus-core` | Identity, capabilities, events, permissions, pairing, сессия, фичи |
 | `nexus-transport` | Trait `Transport`. Реализован TCP + TLS 1.3. Bluetooth и P2P возвращают `Unsupported` |
-| `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`. BLE — тот же trait без реализации |
+| `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`, UDP-пробы присутствия. Ядро само раз в секунду отвечает на пробы и шлёт свои, даже если приложение не спрашивает список: иначе телефон в фоне через несколько секунд выглядел бы офлайн. BLE — тот же trait без реализации |
 | `nexus-transfer` | Поток файла: хеш, прогресс, санитизация имени, частичный файл |
 | `nexus-ffi` | Стабильный C ABI. Там же формула общего курсора, без пикселей и ввода |
 | `nexus-cli` | Команды `nexus` для проверки ядра без GUI |

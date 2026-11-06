@@ -193,6 +193,13 @@ impl LocalNetworkDiscovery {
         Ok(())
     }
 
+    /// Answers the probes that arrived and sends this device's own, without listing peers.
+    /// The core calls it on its own: a phone in the background has no window asking for the list,
+    /// and a peer that hears no answer for a few seconds shows this device as offline.
+    pub fn tick(&mut self) {
+        self.exchange_probe();
+    }
+
     fn exchange_probe(&mut self) {
         let mut incoming = Vec::new();
         let mut dead = self.probe.is_none();

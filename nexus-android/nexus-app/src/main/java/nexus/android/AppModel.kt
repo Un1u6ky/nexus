@@ -63,6 +63,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var section by mutableStateOf("Send")
     var trusting by mutableStateOf<UUID?>(null)
     var settingsOpen by mutableStateOf(false)
+
+    /** Keep the core, the network, and Bluetooth running while Nexus is off screen, behind a notification. */
+    var background by mutableStateOf(
+        app.getSharedPreferences("nexus", Context.MODE_PRIVATE).getBoolean(BACKGROUND_KEY, false),
+    )
+        private set
     var nameDraft by mutableStateOf("")
     var deviceName by mutableStateOf("Nexus")
     var devices by mutableStateOf(listOf<NexusDevice>())
@@ -237,6 +243,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (next) {
             main.removeCallbacks(releaseRadioTask)
             radioHeld = false
+            radio?.setBackground(false)
             radio?.resume()
             main.removeCallbacks(poll)
             main.post(poll)
@@ -245,8 +252,38 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             refreshForeground()
         } else {
             main.removeCallbacks(poll)
-            holdRadio()
+            if (background) keepRunning() else holdRadio()
         }
+    }
+
+    /** Off screen with background work on: the radio saves the battery and the notification keeps Nexus alive. */
+    private fun keepRunning() {
+        main.removeCallbacks(releaseRadioTask)
+        radioHeld = true
+        radio?.setBackground(true)
+        radio?.resume()
+        refreshForeground()
+    }
+
+    fun changeBackground(on: Boolean) {
+        background = on
+        getApplication<Application>().getSharedPreferences("nexus", Context.MODE_PRIVATE).edit().putBoolean(BACKGROUND_KEY, on).apply()
+        if (active || !started) return
+        if (on) keepRunning() else holdRadio()
+    }
+
+    /** Started by the system without the window: after a reboot, or when the service was brought back. */
+    fun startInBackground() {
+        start()
+        if (!active) applyActive()
+        if (!active && background) keepRunning()
+    }
+
+    /** The Send clipboard action in the notification. A short invisible window reads the clipboard for it. */
+    fun sendClipboardFromNotification(): String {
+        status = null
+        pasteClipboard()
+        return status ?: "Clipboard sent"
     }
 
     private fun holdRadio() {
@@ -258,6 +295,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun releaseHeldRadio() {
+        if (background && !active) return
         if (tone.isPlaying()) {
             main.postDelayed(releaseRadioTask, 25_000)
             return
@@ -727,7 +765,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun beginFind() {
         pendingFind = false
-        if (!active) holdRadio()
+        if (!active && !background) holdRadio()
         findPlaying = tone.play()
     }
 
@@ -1190,3 +1228,6 @@ fun downloadRelative(root: File, file: File): String {
     val folder = if (parent.isNullOrEmpty()) Environment.DIRECTORY_DOWNLOADS else "${Environment.DIRECTORY_DOWNLOADS}/$parent"
     return if (folder.endsWith("/")) folder else "$folder/"
 }
+
+/** Shared preference for background work. */
+const val BACKGROUND_KEY = "background"

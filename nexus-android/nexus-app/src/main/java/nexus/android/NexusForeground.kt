@@ -3,6 +3,7 @@ package nexus.android
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -14,8 +15,9 @@ class NexusForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A null intent is Android bringing the service back after it stopped the process.
         val camera = intent?.getBooleanExtra(EXTRA_CAMERA, false) == true
-        val nearby = intent?.getBooleanExtra(EXTRA_NEARBY, false) == true
+        val nearby = intent == null || intent.getBooleanExtra(EXTRA_NEARBY, false)
         if (!camera && !nearby) {
             NexusForeground.failed()
             stopSelf()
@@ -34,8 +36,10 @@ class NexusForegroundService : Service() {
         } catch (_: Exception) {
             NexusForeground.failed()
             stopSelf()
+            return START_NOT_STICKY
         }
-        return START_NOT_STICKY
+        if (intent == null) nexus.startInBackground()
+        return if (nexus.background) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -115,16 +119,26 @@ object NexusForeground {
                 NotificationChannel(CHANNEL, "Nexus", NotificationManager.IMPORTANCE_LOW),
             )
         }
-        val text = if (camera) "Nexus использует камеру" else "Nexus is nearby"
+        val text = if (camera) "Nexus is using the camera" else "Nexus is running in the background"
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(context, CHANNEL)
         } else {
             Notification.Builder(context)
         }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), flags)
+        val send = PendingIntent.getActivity(
+            context,
+            1,
+            Intent(context, ClipboardSendActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            flags,
+        )
         return builder
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(android.R.drawable.ic_menu_upload)
             .setContentTitle("Nexus")
             .setContentText(text)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Send clipboard", send).build())
             .setOngoing(true)
             .build()
     }
