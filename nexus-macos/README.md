@@ -11,7 +11,7 @@
 ### Что умеет
 
 - **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается Touch ID или паролем Mac.
-- **Файлы.** Один или несколько файлов и папка, в обе стороны. Приём в «Загрузки» или в выбранную папку. Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`.
+- **Файлы.** Один или несколько файлов и папка, в обе стороны. Приём в «Загрузки» или в выбранную папку. Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`. У полученного файла кнопка Show in Finder открывает Finder с ним.
 - **Буфер обмена** с доверенным компьютером, iPhone и Android: текст и фото.
 - **Удалённый стол** с ПК на Windows в обе стороны: Mac показывает свой экран или смотрит экран ПК. Картинка в HEVC, управление мышью и клавиатурой.
 - **Общий курсор** с ПК на Windows: мышь и клавиатура уходят за край экрана. Файл или папку можно перетащить курсором на другой компьютер и бросить в любое приложение под курсором. Можно и забрать файл с экрана ПК к себе.
@@ -93,7 +93,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 ### What it does
 
 - **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with Touch ID or the Mac password.
-- **Files.** One or more files and a folder, both ways. Saves to Downloads or a chosen folder. Size and SHA-256 checks, cancel, and rejection of names such as `../../file`.
+- **Files.** One or more files and a folder, both ways. Saves to Downloads or a chosen folder. Size and SHA-256 checks, cancel, and rejection of names such as `../../file`. A received file has Show in Finder, which opens Finder on it.
 - **Clipboard** with a trusted computer, an iPhone, and an Android phone: text and photos.
 - **Remote desktop** with a Windows PC both ways: the Mac shares its screen or views the PC. HEVC picture, mouse and keyboard control.
 - **Shared pointer** with a Windows PC: the mouse and keyboard move past the screen edge. A file or folder can be dragged to the other computer with the pointer and dropped into any app under it. A file on the PC's screen can be brought back too.

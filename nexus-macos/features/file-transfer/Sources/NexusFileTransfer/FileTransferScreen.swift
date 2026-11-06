@@ -426,6 +426,10 @@ public struct TransferProgressView: View {
                 Button("Cancel", action: cancel)
                     .buttonStyle(.bordered)
             }
+            if snapshot.canReveal {
+                Button("Show in Finder") { SavedFiles.reveal(snapshot.savedPaths) }
+                    .buttonStyle(.bordered)
+            }
         }
         .padding(16)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))

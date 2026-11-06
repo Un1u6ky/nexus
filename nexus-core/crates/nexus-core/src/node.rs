@@ -1354,6 +1354,44 @@ mod tests {
     }
 
     #[test]
+    fn a_received_transfer_reports_where_it_was_saved() {
+        let server = temp_node("saved-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("saved-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("note.txt");
+        std::fs::write(&file, b"one").unwrap();
+        let folder = client.inner.config.data_dir.join("album");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), b"a").unwrap();
+        client.send_file(id, &file).unwrap();
+        client.send_file(id, &file).unwrap();
+        client.send_file(id, &folder).unwrap();
+        let save = &server.inner.config.save_dir;
+        let wanted = vec![
+            vec![save.join("note.txt").to_string_lossy().into_owned()],
+            vec![save.join("note (2).txt").to_string_lossy().into_owned()],
+            vec![save.join("album").to_string_lossy().into_owned()],
+        ];
+        let mut saved = Vec::new();
+        for _ in 0..100 {
+            saved = server.inner.history.lock().expect("history").iter().filter_map(|event| match event {
+                NexusEvent::TransferCompleted { paths, .. } => Some(paths.clone()),
+                _ => None,
+            }).collect::<Vec<_>>();
+            if saved.len() == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(saved, wanted);
+        let sent = client.inner.history.lock().expect("history").iter().any(|event| matches!(event, NexusEvent::TransferCompleted { paths, .. } if !paths.is_empty()));
+        assert!(!sent, "a sent transfer has no saved path");
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
     fn a_session_is_not_a_lan_address() {
         let server = temp_node("sess-s", true);
         let port = server.start().unwrap();

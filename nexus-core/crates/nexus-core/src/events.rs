@@ -57,6 +57,8 @@ pub enum NexusEvent {
     TransferCompleted {
         transfer_id: Uuid,
         sha256: String,
+        /// Where a received transfer was saved: one path per top-level file or folder. Empty for a sent one.
+        paths: Vec<String>,
     },
     TransferFailed {
         transfer_id: Uuid,

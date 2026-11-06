@@ -144,6 +144,7 @@ fun NexusApp(model: AppModel) {
                             },
                             onCancel = model::cancel,
                             onDismiss = model::dismiss,
+                            onOpen = model::openSaved,
                         )
                     }
                 }

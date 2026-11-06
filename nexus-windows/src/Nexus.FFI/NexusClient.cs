@@ -50,7 +50,8 @@ public abstract record NexusEvent
     public sealed record TrustChanged(Guid Id, string State) : NexusEvent;
     public sealed record TransferRequested(Guid PeerId, Guid TransferId, string FileName, ulong Bytes) : NexusEvent;
     public sealed record Progress(NexusTransfer Transfer) : NexusEvent;
-    public sealed record Completed(Guid TransferId, string Sha256) : NexusEvent;
+    /// Paths is where a received transfer was saved, one per top-level file or folder. Empty for a sent one.
+    public sealed record Completed(Guid TransferId, string Sha256, string[] Paths) : NexusEvent;
     public sealed record Failed(Guid TransferId, string Message) : NexusEvent;
     public sealed record Cancelled(Guid TransferId) : NexusEvent;
     public sealed record Error(string Message) : NexusEvent;
@@ -461,7 +462,7 @@ public sealed class NexusClient : IDisposable
                 SpeedBytesPerSecond = native.speed_bytes_per_second,
                 EtaMilliseconds = native.eta_ms,
             }),
-            3 => new NexusEvent.Completed(transfer, sha),
+            3 => new NexusEvent.Completed(transfer, sha, message.Split('\n', StringSplitOptions.RemoveEmptyEntries)),
             4 => new NexusEvent.Failed(transfer, CleanMessage(message)),
             5 => new NexusEvent.PairingRequested(device, name, platform, fingerprint),
             6 => new NexusEvent.Error(CleanMessage(message)),

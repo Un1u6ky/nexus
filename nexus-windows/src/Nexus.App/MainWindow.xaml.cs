@@ -390,7 +390,7 @@ public sealed partial class MainWindow : Window
         {
             if (!progressRows.TryGetValue(transfer.Id, out var row))
             {
-                row = ProgressRow.Create(transfer.Id, CancelOne, DismissOne);
+                row = ProgressRow.Create(transfer.Id, CancelOne, DismissOne, RevealOne);
                 progressRows[transfer.Id] = row;
                 ProgressPanel.Children.Add(row.Panel);
             }
@@ -403,6 +403,7 @@ public sealed partial class MainWindow : Window
             var finished = transfer.Phase.IsTerminal();
             row.Cancel.Visibility = finished ? Visibility.Collapsed : Visibility.Visible;
             row.Dismiss.Visibility = finished ? Visibility.Visible : Visibility.Collapsed;
+            row.Reveal.Visibility = transfer.CanReveal ? Visibility.Visible : Visibility.Collapsed;
         }
 
         var showProgress = mode == "files" && section == "nearby" && model.Transfers.Count > 0;
@@ -419,8 +420,9 @@ public sealed partial class MainWindow : Window
         public required TextBlock Status { get; init; }
         public required Button Cancel { get; init; }
         public required Button Dismiss { get; init; }
+        public required Button Reveal { get; init; }
 
-        public static ProgressRow Create(Guid id, RoutedEventHandler cancel, RoutedEventHandler dismiss)
+        public static ProgressRow Create(Guid id, RoutedEventHandler cancel, RoutedEventHandler dismiss, RoutedEventHandler reveal)
         {
             var name = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords };
             var bar = new ProgressBar { Maximum = 100 };
@@ -444,8 +446,12 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(speed);
             panel.Children.Add(status);
             panel.Children.Add(button);
+            var show = new Button { Content = "Show in Explorer", Tag = id, Visibility = Visibility.Collapsed };
+            show.Click += reveal;
+            panel.Children.Add(show);
             return new ProgressRow
             {
+                Reveal = show,
                 Panel = panel,
                 Name = name,
                 Bar = bar,
@@ -687,6 +693,14 @@ public sealed partial class MainWindow : Window
         if (sender is Button { Tag: Guid id })
         {
             model.CancelTransfer(id);
+        }
+    }
+
+    private void RevealOne(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid id } && model.Transfers.FirstOrDefault(item => item.Id == id) is { CanReveal: true } transfer)
+        {
+            SavedFiles.Reveal(transfer.SavedPaths);
         }
     }
 

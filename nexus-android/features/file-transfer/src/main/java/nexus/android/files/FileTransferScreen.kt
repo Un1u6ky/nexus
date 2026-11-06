@@ -62,6 +62,8 @@ data class TransferRow(
     val total: Long,
     val speed: Long,
     val state: String,
+    /** The button that leads to the saved copy: Open for a file, Show folder for a folder. Null while there is none. */
+    val opens: String? = null,
 )
 
 @Composable
@@ -80,6 +82,7 @@ fun FileTransferScreen(
     onSendPhotos: () -> Unit,
     onCancel: (UUID) -> Unit,
     onDismiss: (UUID) -> Unit,
+    onOpen: (UUID) -> Unit = {},
 ) {
     val sections = listOf("Send", "Log")
     Column(
@@ -127,6 +130,7 @@ fun FileTransferScreen(
                         }
                     }
                     Row {
+                        row.opens?.let { label -> TextButton(onClick = { onOpen(row.id) }) { Text(label) } }
                         TextButton(onClick = { onCancel(row.id) }) { Text("Cancel") }
                         TextButton(onClick = { onDismiss(row.id) }) { Text("Dismiss") }
                     }

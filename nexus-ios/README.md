@@ -11,7 +11,7 @@
 ### Что умеет
 
 - **Устройства.** Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается Face ID, Touch ID или паролем iPhone.
-- **Файлы** в обе стороны. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
+- **Файлы** в обе стороны. Полученные файлы лежат в папке Nexus, её видно в «Файлах»: «На iPhone → Nexus». Кнопка Show in Files у полученного файла открывает «Файлы» прямо на нём. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
 - **Буфер обмена** с компьютерами и Android: текст и фото. С iPhone буфер уходит кнопкой Paste: в фоне iOS останавливает приложение, и само оно копирование не видит.
 - **Камера и микрофон для компьютера.** iPhone снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
 - **Найти устройство.** iPhone пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети. Свёрнутый или заблокированный iPhone тоже пищит, если его вызывает Mac или другой iPhone: iOS прячет объявление в фоновую область, которую видят только устройства Apple. Windows и Android находят iPhone, только пока Nexus на экране. После смахивания из списка приложений команда не дойдёт, пока Nexus снова не откроют. iOS приостанавливает свёрнутые приложения, поэтому в фоне эта функция работает в узких рамках: чтобы найти iPhone вдали от компьютера или после смахивания Nexus, надёжнее «Локатор» (Find My).
@@ -70,7 +70,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 ### What it does
 
 - **Devices.** The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with Face ID, Touch ID, or the iPhone passcode.
-- **Files** both ways. From the system Share sheet, Nexus takes a file and asks which computer should get it.
+- **Files** both ways. Received files go to the Nexus folder, which the Files app lists under On My iPhone › Nexus. Show in Files on a received file opens Files right on it. From the system Share sheet, Nexus takes a file and asks which computer should get it.
 - **Clipboard** with computers and Android: text and photos. From the iPhone the clipboard leaves with the Paste button: iOS stops the app in the background, so it cannot see copies on its own.
 - **Camera and microphone for a computer.** The iPhone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
 - **Find device.** The iPhone beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network. A backgrounded or locked iPhone beeps too when a Mac or another iPhone rings it: iOS moves the advertisement into a background area that only Apple devices see. Windows and Android find the iPhone only while Nexus is on screen. After a swipe away from the app switcher the command does not arrive until Nexus is opened again. iOS suspends apps in the background, so this feature works within narrow limits there: to find an iPhone away from the computer, or after Nexus was swiped away, Find My is the more reliable choice.

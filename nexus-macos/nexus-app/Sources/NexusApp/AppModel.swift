@@ -1304,9 +1304,15 @@ final class AppModel: ObservableObject {
                 let verb = direction == .incoming ? "Receiving" : "Sending"
                 record("[TRANSFER] \(verb) \(file) · \(ByteFormat.format(Int64(progress.bytesDone))) / \(ByteFormat.format(Int64(progress.bytesTotal)))")
             }
-        case .transferCompleted(let id, _):
+        case .transferCompleted(let id, _, let paths):
             if stoppedTransfers.contains(id) { return }
             record("[TRANSFER] completed \(fileNames[id] ?? "file")")
+            // Only a received transfer has saved paths. A trusted device sends without asking, so the
+            // transfer may not have been marked incoming yet.
+            if !paths.isEmpty {
+                transfers[id]?.direction = .incoming
+                transfers[id]?.savedPaths = paths
+            }
             let incoming = transfers[id]?.direction == .incoming
             update(id, phase: .completed, status: "Completed")
             if incoming {

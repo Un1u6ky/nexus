@@ -29,6 +29,8 @@
 		BB0000000000000000000111 /* Binary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000211 /* Binary.swift */; };
 		BB0000000000000000000112 /* IncomingOffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000212 /* IncomingOffer.swift */; };
 		BB0000000000000000000113 /* TransferStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000213 /* TransferStateMachine.swift */; };
+		BB0000000000000000000199 /* SavedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000299 /* SavedFiles.swift */; };
+		BB000000000000000000059A /* SavedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000299 /* SavedFiles.swift */; };
 		BB0000000000000000000114 /* ClipboardBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000214 /* ClipboardBoard.swift */; };
 		BB0000000000000000000122 /* Battery.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000222 /* Battery.swift */; };
 		BB0000000000000000000123 /* DeviceContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000223 /* DeviceContext.swift */; };
@@ -72,6 +74,7 @@
 		BB0000000000000000000211 /* Binary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Binary.swift; sourceTree = "<group>"; };
 		BB0000000000000000000212 /* IncomingOffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomingOffer.swift; sourceTree = "<group>"; };
 		BB0000000000000000000213 /* TransferStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferStateMachine.swift; sourceTree = "<group>"; };
+		BB0000000000000000000299 /* SavedFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedFiles.swift; sourceTree = "<group>"; };
 		BB0000000000000000000214 /* ClipboardBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardBoard.swift; sourceTree = "<group>"; };
 		BB0000000000000000000222 /* Battery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Battery.swift; sourceTree = "<group>"; };
 		BB0000000000000000000223 /* DeviceContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceContext.swift; sourceTree = "<group>"; };
@@ -231,6 +234,7 @@
 			children = (
 				BB0000000000000000000212 /* IncomingOffer.swift */,
 				BB0000000000000000000213 /* TransferStateMachine.swift */,
+				BB0000000000000000000299 /* SavedFiles.swift */,
 				BB0000000000000000000221 /* TransferChime.swift */,
 				BB0000000000000000000226 /* FileTransferScreen.swift */,
 			);
@@ -457,6 +461,7 @@
 				BB0000000000000000000111 /* Binary.swift in Sources */,
 				BB0000000000000000000112 /* IncomingOffer.swift in Sources */,
 				BB0000000000000000000113 /* TransferStateMachine.swift in Sources */,
+				BB0000000000000000000199 /* SavedFiles.swift in Sources */,
 				BB0000000000000000000114 /* ClipboardBoard.swift in Sources */,
 				BB0000000000000000000122 /* Battery.swift in Sources */,
 				BB0000000000000000000123 /* DeviceContext.swift in Sources */,
@@ -475,6 +480,7 @@
 				BB000000000000000000050A /* FindDevice.swift in Sources */,
 				BB000000000000000000050B /* IncomingOffer.swift in Sources */,
 				BB000000000000000000050C /* TransferStateMachine.swift in Sources */,
+				BB000000000000000000059A /* SavedFiles.swift in Sources */,
 				BB000000000000000000050D /* ClipboardBoard.swift in Sources */,
 				BB000000000000000000050E /* CameraStatus.swift in Sources */,
 				BB000000000000000000050F /* TransferChime.swift in Sources */,

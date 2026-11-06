@@ -71,4 +71,19 @@ check(TransferCue.accepts(previous: nil, now: now), "the first chime plays")
 check(!TransferCue.accepts(previous: now, now: now.addingTimeInterval(0.2)), "a repeat inside a third of a second is dropped")
 check(TransferCue.accepts(previous: now, now: now.addingTimeInterval(0.35)), "a later chime plays")
 
+var received = TransferSnapshot(id: UUID(), peerName: "PC", direction: .incoming, fileName: "a.txt", bytesDone: 1, bytesTotal: 1, phase: .completed, speedBytesPerSecond: 0, etaSeconds: nil, statusText: "Completed")
+check(!received.canReveal, "a transfer without a saved path has nothing to show")
+received.savedPaths = ["/tmp/a.txt"]
+check(received.canReveal, "a finished incoming transfer can be shown in Finder")
+var sent = received
+sent.direction = .outgoing
+check(!sent.canReveal, "a sent transfer is not shown in Finder")
+var running = received
+running.phase = .transferring
+check(!running.canReveal, "an unfinished transfer is not shown yet")
+let kept = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-saved-\(UUID().uuidString).txt")
+FileManager.default.createFile(atPath: kept.path, contents: Data("x".utf8))
+check(SavedFiles.existing([kept.path, "/nonexistent/nexus/gone.txt"]).map(\.path) == [kept.path], "a moved or deleted file is left out")
+try? FileManager.default.removeItem(at: kept)
+
 print("file transfer tests passed")

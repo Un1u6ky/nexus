@@ -46,7 +46,7 @@ struct NexusCLI {
                 switch event {
                 case .transferProgress(let progress):
                     emit("[TRANSFER] \(progress.bytesDone)/\(progress.bytesTotal)")
-                case .transferCompleted(let id, let sha):
+                case .transferCompleted(let id, let sha, _):
                     emit("[TRANSFER] completed \(id) \(sha)")
                 case .transferFailed(_, let message):
                     emit("[TRANSFER] failed \(message)")

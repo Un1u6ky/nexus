@@ -47,7 +47,8 @@ sealed class NexusEvent {
     data class TrustChanged(val id: UUID, val message: String) : NexusEvent()
     data class TransferRequested(val device: UUID, val transfer: UUID, val name: String, val bytes: Long) : NexusEvent()
     data class TransferProgress(val transfer: UUID, val device: UUID, val name: String, val done: Long, val total: Long, val speed: Long, val eta: Long) : NexusEvent()
-    data class TransferCompleted(val transfer: UUID, val sha: String) : NexusEvent()
+    /** paths is where a received transfer was saved inside Nexus, one per top-level file or folder. Empty for a sent one. */
+    data class TransferCompleted(val transfer: UUID, val sha: String, val paths: List<String> = emptyList()) : NexusEvent()
     data class TransferFailed(val transfer: UUID, val message: String) : NexusEvent()
     data class TransferCancelled(val transfer: UUID) : NexusEvent()
     data class Clipboard(val device: UUID, val text: String) : NexusEvent()

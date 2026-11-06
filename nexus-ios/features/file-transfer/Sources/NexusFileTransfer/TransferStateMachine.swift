@@ -38,6 +38,8 @@ public struct TransferSnapshot: Identifiable, Equatable, Sendable {
     public var speedBytesPerSecond: Double
     public var etaSeconds: Double?
     public var statusText: String
+    /// Where a received transfer was saved: the top-level files and folders.
+    public var savedPaths: [String] = []
 
     public init(
         id: UUID,
@@ -61,6 +63,11 @@ public struct TransferSnapshot: Identifiable, Equatable, Sendable {
         self.speedBytesPerSecond = speedBytesPerSecond
         self.etaSeconds = etaSeconds
         self.statusText = statusText
+    }
+
+    /// A finished incoming transfer can be shown in Files.
+    public var canReveal: Bool {
+        direction == .incoming && phase == .completed && !savedPaths.isEmpty
     }
 
     public var fraction: Double {

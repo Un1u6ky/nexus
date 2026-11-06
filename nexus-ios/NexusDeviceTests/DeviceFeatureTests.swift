@@ -44,6 +44,16 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertLessThan(abs(details.updated.timeIntervalSinceNow), 5)
     }
 
+    func testAReceivedFileCanBeShownInFiles() {
+        var received = TransferSnapshot(id: UUID(), peerName: "Mac", direction: .incoming, fileName: "a b.txt", bytesDone: 1, bytesTotal: 1, phase: .completed, speedBytesPerSecond: 0, etaSeconds: nil, statusText: "Completed")
+        XCTAssertFalse(received.canReveal, "nothing to show without a saved path")
+        received.savedPaths = ["/var/mobile/Documents/a b.txt"]
+        XCTAssertTrue(received.canReveal)
+        received.direction = .outgoing
+        XCTAssertFalse(received.canReveal, "a sent file is not shown in Files")
+        XCTAssertEqual(SavedFiles.filesLink("/var/mobile/Documents/a b.txt")?.absoluteString, "shareddocuments:///var/mobile/Documents/a%20b.txt")
+    }
+
     func testFindTone() {
         let samples = FindTone.samples
         XCTAssertEqual(samples.count, 48_000 * 20)

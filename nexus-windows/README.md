@@ -11,7 +11,7 @@
 ### Что умеет
 
 - **Устройства.** Поиск через mDNS `_nexus._tcp` в ядре и по Bluetooth LE. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Файлы, удалённый стол и курсор работают только с подтверждёнными. Новое сопряжение подтверждается Windows Hello: PIN, отпечатком или лицом.
-- **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой.
+- **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой. У полученного файла кнопка Show in Explorer открывает Проводник с ним.
 - **Буфер обмена** с Mac, iPhone и Android: текст и фото.
 - **Удалённый стол** с Mac в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
 - **Общий курсор** с Mac. Файл или папку можно перетащить курсором на Mac и бросить в любое приложение. Можно и забрать файл с экрана Mac к себе.
@@ -96,7 +96,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 ### What it does
 
 - **Devices.** Discovery over mDNS `_nexus._tcp` in the core and over Bluetooth LE. The Confirm devices page trusts, blocks, or removes a device. Files, remote desktop, and the pointer work only with confirmed devices. A new pairing is confirmed with Windows Hello: a PIN, fingerprint, or face.
-- **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel.
+- **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel. A received file has Show in Explorer, which opens Explorer on it.
 - **Clipboard** with a Mac, an iPhone, and an Android phone: text and photos.
 - **Remote desktop** with a Mac both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.
 - **Shared pointer** with a Mac. A file or folder can be dragged to the Mac with the pointer and dropped into any app. A file on the Mac's screen can be brought back too.

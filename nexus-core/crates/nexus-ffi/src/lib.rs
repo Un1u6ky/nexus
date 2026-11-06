@@ -251,8 +251,8 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::TransferProgress { transfer_id, name, bytes_done, bytes_total, speed_bps, eta_ms } => {
             (Uuid::nil(), *transfer_id, name.clone(), String::new(), String::new(), String::new(), String::new(), *bytes_done, *bytes_total, *speed_bps, *eta_ms)
         }
-        NexusEvent::TransferCompleted { transfer_id, sha256 } => {
-            (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), sha256.clone(), String::new(), 0, 0, 0, -1)
+        NexusEvent::TransferCompleted { transfer_id, sha256, paths } => {
+            (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), sha256.clone(), paths.join("\n"), 0, 0, 0, -1)
         }
         NexusEvent::TransferFailed { transfer_id, message } => {
             (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), message.clone(), 0, 0, 0, -1)

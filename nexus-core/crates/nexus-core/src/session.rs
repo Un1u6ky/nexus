@@ -1769,6 +1769,7 @@ async fn finish_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, s
                 (shared.emit)(NexusEvent::TransferCompleted {
                     transfer_id: sending.transfer_id,
                     sha256: sending.seal.clone(),
+                    paths: Vec::new(),
                 });
                 return Ok(sending.seal.clone());
             }
@@ -2144,6 +2145,8 @@ async fn receive_one(
                     (shared.emit)(NexusEvent::TransferCompleted {
                         transfer_id: request.transfer_id,
                         sha256: hex,
+                        // A pointer drag waits in pointer-drop until it is dropped: nothing to show there.
+                        paths: if request.drag_id.is_some() { Vec::new() } else { saved_roots(&save_dir, &published, &metas) },
                     });
                     if let Some(drag_id) = request.drag_id {
                         (shared.emit)(NexusEvent::DragFilesReady {
@@ -2252,6 +2255,25 @@ fn dragged_roots(dir: &Path, metas: &[FileMetadataBody]) -> Vec<String> {
                 roots.push(path);
             }
         }
+    }
+    roots
+}
+
+/// Where a received transfer landed: the top-level file or folder of each saved file, once each, in order.
+/// A name taken already gets a suffix such as `name (2).ext`, so the paths come from the saved files.
+fn saved_roots(dir: &Path, published: &[PathBuf], metas: &[FileMetadataBody]) -> Vec<String> {
+    let mut roots: Vec<String> = Vec::new();
+    for path in published {
+        let Ok(relative) = path.strip_prefix(dir) else { continue };
+        let Some(first) = relative.components().next() else { continue };
+        let root = dir.join(first.as_os_str()).to_string_lossy().into_owned();
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    if roots.is_empty() {
+        // Only empty folders came: they have no saved file to point at.
+        return dragged_roots(dir, metas);
     }
     roots
 }

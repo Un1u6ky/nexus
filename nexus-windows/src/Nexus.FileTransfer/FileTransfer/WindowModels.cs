@@ -30,7 +30,7 @@ public sealed class TransferSnapshot
 {
     public required Guid Id { get; init; }
     public required string PeerName { get; init; }
-    public required TransferDirection Direction { get; init; }
+    public required TransferDirection Direction { get; set; }
     public required string FileName { get; set; }
     public long BytesDone { get; set; }
     public long BytesTotal { get; init; }
@@ -38,6 +38,12 @@ public sealed class TransferSnapshot
     public double SpeedBytesPerSecond { get; set; }
     public double? EtaSeconds { get; set; }
     public string StatusText { get; set; } = "";
+
+    /// Where a received transfer was saved: the top-level files and folders.
+    public IReadOnlyList<string> SavedPaths { get; set; } = Array.Empty<string>();
+
+    /// A finished incoming transfer can be shown in Explorer.
+    public bool CanReveal => Direction == TransferDirection.Incoming && Phase == TransferPhase.Completed && SavedPaths.Count > 0;
 
     public double Fraction
     {

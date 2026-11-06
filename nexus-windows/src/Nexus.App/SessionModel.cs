@@ -728,7 +728,18 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.Completed completed:
                 Note("[TRANSFER] completed");
-                dispatcher.TryEnqueue(() => Finish(completed.TransferId, TransferPhase.Completed, "Completed"));
+                dispatcher.TryEnqueue(() =>
+                {
+                    // Only a received transfer has saved paths. A trusted device sends without asking,
+                    // so the transfer may not have been marked incoming yet.
+                    if (completed.Paths.Length > 0 && transfers.TryGetValue(completed.TransferId, out var saved))
+                    {
+                        saved.Direction = TransferDirection.Incoming;
+                        saved.SavedPaths = completed.Paths;
+                    }
+
+                    Finish(completed.TransferId, TransferPhase.Completed, "Completed");
+                });
                 break;
             case NexusEvent.Failed failed:
                 if (cancelRequested.Contains(failed.TransferId))

@@ -68,7 +68,8 @@ public enum NexusEventModel: Sendable, Equatable {
     case trustChanged(UUID, String)
     case transferRequested(UUID, UUID, String, UInt64)
     case transferProgress(NexusTransfer)
-    case transferCompleted(UUID, String)
+    /// The transfer, its seal, and where a received transfer was saved (empty for a sent one).
+    case transferCompleted(UUID, String, [String])
     case transferFailed(UUID, String)
     case transferCancelled(UUID)
     case error(String)
@@ -574,7 +575,7 @@ public final class NexusClient: @unchecked Sendable {
             }
             return .other
         case NEXUS_EVENT_TRANSFER_COMPLETED:
-            return .transferCompleted(transfer, sha)
+            return .transferCompleted(transfer, sha, message.split(separator: "\n").map(String.init))
         case NEXUS_EVENT_TRANSFER_FAILED:
             return .transferFailed(transfer, sanitized(message, fallback: "The transfer failed."))
         case NEXUS_EVENT_TRANSFER_CANCELLED:

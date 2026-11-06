@@ -15,6 +15,8 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import nexus.android.files.SavedCopy
+import nexus.android.files.SavedItem
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -583,7 +585,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val row = transfers[event.transfer]
                 if (row != null) {
                     transfers = transfers + (event.transfer to row.copy(done = row.total, state = "Completed"))
-                    copyIntoFolder(row.file)
+                    // A sent transfer has no saved paths: there is nothing to copy.
+                    if (event.paths.isNotEmpty()) copyIntoFolder(event.transfer, event.paths.map(::File))
                 }
                 log("Transfer completed")
             }
@@ -874,52 +877,61 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return "Internal storage/${path.substringAfterLast('/')}"
     }
 
-    private fun copyIntoFolder(name: String) {
+    /** Where a received transfer ended up after the copy out of Nexus, for the Open or Show folder button. */
+    private val savedCopies = HashMap<UUID, SavedCopy>()
+
+    private fun copyIntoFolder(id: UUID, received: List<File>) {
         val tree = treeUri
         val label = saveFolderLabel
         io.execute {
-            val sources = receivedFiles(name)
+            val sources = received.filter { it.exists() }
             if (sources.isEmpty()) return@execute
-            val saved = sources.all { source ->
-                val ok = runCatching {
-                    if (tree != null) writeTree(tree, source) else publishDownloads(source)
-                }.getOrDefault(false)
-                if (ok) source.deleteRecursively()
-                ok
+            val copies = sources.map { source ->
+                val copy = runCatching { if (tree != null) writeTree(tree, source) else publishDownloads(source) }.getOrNull()
+                if (copy != null) source.deleteRecursively()
+                copy
             }
+            val saved = copies.all { it != null }
+            val target = SavedCopy.of(copies.filterNotNull(), tree, "Download/Nexus/")
             main.post {
                 if (saved) log("Saved to $label") else status = "The file was received, but it could not be saved to $label."
+                if (target != null) {
+                    savedCopies[id] = target
+                    transfers[id]?.let { row -> transfers = transfers + (id to row.copy(opens = target.label)) }
+                }
             }
         }
     }
 
-    private fun receivedFiles(name: String): List<File> {
-        val root = File(savePath)
-        val named = File(root, name)
-        if (named.exists()) return listOf(named)
-        val cutoff = System.currentTimeMillis() - 2 * 60 * 1000
-        return root.walkTopDown().filter { file ->
-            file.isFile && !file.name.startsWith(".") && !file.name.endsWith(".nexuspart") && file.lastModified() >= cutoff
-        }.toList()
+    /** Opens the saved file, or the folder it went to. */
+    fun openSaved(id: UUID) {
+        val target = savedCopies[id] ?: return
+        val context = getApplication<Application>()
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val opened = runCatching { context.startActivity(target.intent().addFlags(flags)) }.isSuccess ||
+            runCatching { context.startActivity(SavedCopy.downloads().addFlags(flags)) }.isSuccess
+        if (!opened) status = "No app here can open it. It is in $saveFolderLabel."
     }
 
-    private fun writeTree(uri: Uri, source: File): Boolean {
+    private fun writeTree(uri: Uri, source: File): SavedItem? {
         val context = getApplication<Application>()
-        val tree = DocumentFile.fromTreeUri(context, uri) ?: return false
+        val tree = DocumentFile.fromTreeUri(context, uri) ?: return null
         return writeInto(context, tree, source)
     }
 
-    private fun writeInto(context: Context, dir: DocumentFile, source: File): Boolean {
+    private fun writeInto(context: Context, dir: DocumentFile, source: File): SavedItem? {
         if (source.isDirectory) {
-            val child = dir.findFile(source.name)?.takeIf { it.isDirectory } ?: dir.createDirectory(source.name) ?: return false
-            return source.listFiles()?.all { writeInto(context, child, it) } ?: true
+            val child = dir.findFile(source.name)?.takeIf { it.isDirectory } ?: dir.createDirectory(source.name) ?: return null
+            val ok = source.listFiles()?.all { writeInto(context, child, it) != null } ?: true
+            return if (ok) SavedItem(child.uri, DocumentsContract.Document.MIME_TYPE_DIR, folder = true) else null
         }
         val mime = URLConnection.guessContentTypeFromName(source.name) ?: "application/octet-stream"
         dir.findFile(source.name)?.delete()
-        val dest = dir.createFile(mime, source.name) ?: return false
-        return context.contentResolver.openOutputStream(dest.uri)?.use { output ->
+        val dest = dir.createFile(mime, source.name) ?: return null
+        val written = context.contentResolver.openOutputStream(dest.uri)?.use { output ->
             source.inputStream().use { input -> input.copyTo(output) }
         } != null
+        return if (written) SavedItem(dest.uri, mime, folder = false) else null
     }
 
     private fun publishStaged() {
@@ -928,21 +940,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (staged.isEmpty()) return
         io.execute {
             staged.forEach { file ->
-                if (runCatching { publishDownloads(file) }.getOrDefault(false)) file.deleteRecursively()
+                if (runCatching { publishDownloads(file) }.getOrNull() != null) file.deleteRecursively()
             }
         }
     }
 
-    private fun publishDownloads(source: File): Boolean {
+    /** Copies into Downloads/Nexus. A file gives its own item; a folder gives no single item to open. */
+    private fun publishDownloads(source: File): SavedItem? {
         val root = File(savePath)
         val files = if (source.isDirectory) source.walkTopDown().filter { it.isFile }.toList() else listOf(source)
-        if (files.isEmpty()) return false
-        return files.all { file ->
-            runCatching { insertDownload(file, downloadRelative(root, file)) }.isSuccess
-        }
+        if (files.isEmpty()) return null
+        val items = files.map { file -> runCatching { insertDownload(file, downloadRelative(root, file)) } }
+        if (items.any { it.isFailure }) return null
+        if (source.isDirectory) return SavedItem(null, DocumentsContract.Document.MIME_TYPE_DIR, folder = true)
+        return SavedItem(items.first().getOrNull(), contentType(source, mediaKind(source)), folder = false)
     }
 
-    private fun insertDownload(file: File, relative: String) {
+    private fun insertDownload(file: File, relative: String): Uri? {
         val context = getApplication<Application>()
         val kind = mediaKind(file)
         val nested = relative.removePrefix("${Environment.DIRECTORY_DOWNLOADS}/").removePrefix("Download/").trim('/')
@@ -954,7 +968,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val dest = File(destDir, file.name)
             file.copyTo(dest, overwrite = true)
             MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
-            return
+            return null
         }
         val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val collections = when (kind) {
@@ -965,8 +979,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         var saved: Exception? = null
         for (collection in collections) {
             try {
-                writeMedia(collection, file, folder, mime)
-                return
+                return writeMedia(collection, file, folder, mime)
             } catch (error: Exception) {
                 saved = error
             }
@@ -974,7 +987,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         throw saved ?: IllegalStateException("Downloads did not accept the file")
     }
 
-    private fun writeMedia(collection: Uri, file: File, folder: String, mime: String) {
+    private fun writeMedia(collection: Uri, file: File, folder: String, mime: String): Uri {
         val context = getApplication<Application>()
         val resolver = context.contentResolver
         val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
@@ -1010,6 +1023,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (!path.isNullOrEmpty()) {
             MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf(mime), null)
         }
+        return uri
     }
 
     private fun sendUris(uris: List<Uri>, id: UUID) {

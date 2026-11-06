@@ -279,6 +279,9 @@ struct TransferProgressView: View {
             if !snapshot.phase.isTerminal {
                 Button("Cancel", action: cancel)
             }
+            if snapshot.canReveal {
+                Button("Show in Files") { SavedFiles.reveal(snapshot.savedPaths) }
+            }
         }
         .padding(.vertical, 4)
     }

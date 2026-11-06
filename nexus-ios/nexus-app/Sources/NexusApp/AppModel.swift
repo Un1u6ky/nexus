@@ -1078,10 +1078,11 @@ final class AppModel: ObservableObject {
                 return url
             }
         }
-        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("Downloads", isDirectory: true)
-        try? FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
-        return downloads
+        // Documents is shared with the Files app, so received files can be found there.
+        SavedFiles.moveOldDownloads()
+        let documents = SavedFiles.documents
+        try? FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        return documents
     }
 
     private func apply(_ event: NexusEventModel) {
@@ -1150,9 +1151,15 @@ final class AppModel: ObservableObject {
             for key in stale {
                 transfers.removeValue(forKey: key)
             }
-        case .transferCompleted(let id, _):
+        case .transferCompleted(let id, _, let paths):
             if stoppedTransfers.contains(id) { return }
             record("[TRANSFER] completed \(fileNames[id] ?? "file")")
+            // Only a received transfer has saved paths. A trusted device sends without asking, so the
+            // transfer may not have been marked incoming yet.
+            if !paths.isEmpty {
+                transfers[id]?.direction = .incoming
+                transfers[id]?.savedPaths = paths
+            }
             let incoming = transfers[id]?.direction == .incoming
             update(id, phase: .completed, status: "Completed")
             if incoming {
