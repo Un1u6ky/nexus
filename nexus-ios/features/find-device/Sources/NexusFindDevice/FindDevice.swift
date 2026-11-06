@@ -62,7 +62,13 @@ final class FindAlarm {
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
         } catch {
-            return false
+            // In the background iOS does not let this app interrupt other audio. Mixed with it, the sound may start.
+            do {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true)
+            } catch {
+                return false
+            }
         }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(FindTone.samples.count)) else { return false }
         buffer.frameLength = buffer.frameCapacity

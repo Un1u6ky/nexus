@@ -151,15 +151,11 @@ final class AppModel: ObservableObject {
     }
 
     private func beginFind() {
-        guard active else {
-            pendingFind = true
-            findAlarm.stop()
-            findPlaying = false
-            return
-        }
-        pendingFind = false
+        // A Bluetooth write wakes the app in the background for a few seconds. Start the sound right then;
+        // the audio background mode keeps it playing. If iOS still refuses, play it when Nexus opens.
         let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
         findPlaying = findAlarm.play()
+        pendingFind = !findPlaying && !active
         if task != .invalid {
             DispatchQueue.main.asyncAfter(deadline: .now() + 21) {
                 UIApplication.shared.endBackgroundTask(task)
