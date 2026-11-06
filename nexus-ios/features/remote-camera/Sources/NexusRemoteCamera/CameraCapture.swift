@@ -186,6 +186,18 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         frameIndex = 0
     }
 
+    /// iOS can take the hardware encoder away while the app is in the background, for example under Notification
+    /// Center. Drop it, so the next frame builds a new one and starts with a keyframe.
+    func restartEncoder() {
+        state.lock()
+        let encoder = compression
+        compression = nil
+        state.unlock()
+        if let encoder {
+            VTCompressionSessionInvalidate(encoder)
+        }
+    }
+
     /// The next frame is encoded as a keyframe so the picture starts again after the core dropped stale video.
     func requestKeyframe() {
         state.lock()
@@ -237,6 +249,10 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         var flags = VTEncodeInfoFlags()
         let status = VTCompressionSessionEncodeFrame(encoder, imageBuffer: pixel, presentationTimeStamp: pts, duration: .invalid, frameProperties: props, infoFlagsOut: &flags) { [weak self] status, _, buffer in
+            if status == kVTInvalidSessionErr {
+                self?.restartEncoder()
+                return
+            }
             guard status == noErr, let self, let buffer else { return }
             self.state.lock()
             let live = self.generation == token
@@ -246,8 +262,13 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
             let when = self.timestamp(pts)
             self.send?(keyframe ? 1 : 0, when, payload)
         }
-        if status != noErr, tier == .high {
+        if status == kVTInvalidSessionErr {
+            // Taken away in the background, not too slow: build it again at the same quality.
+            restartEncoder()
+        } else if status != noErr, tier == .high {
             control.async { self.fallBack() }
+        } else if status != noErr {
+            restartEncoder()
         }
     }
 

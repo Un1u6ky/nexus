@@ -255,18 +255,44 @@ final class AppModel: ObservableObject {
     /// opened again only after a real background, so a notification shade does
     /// not tear the session down.
     private var wasBackground = false
+    /// Background handling that waits while the camera or microphone runs. Notification Center comes as
+    /// .background too, so a short look at it must not end the capture.
+    private var pendingBackground: DispatchWorkItem?
+    private static let captureGrace: TimeInterval = 20
 
     func sceneChanged(to phase: ScenePhase) {
         switch phase {
         case .background:
-            wasBackground = true
-            leaveForeground()
-            browser?.stop()
-            advertiser?.stop()
-            bridge?.suspend()
+            pendingBackground?.cancel()
+            let goBackground = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pendingBackground = nil
+                self.wasBackground = true
+                self.leaveForeground()
+                self.browser?.stop()
+                self.advertiser?.stop()
+                self.bridge?.suspend()
+            }
+            if cameraCapture != nil || audioCapture != nil {
+                // The microphone keeps running under the audio background mode; iOS pauses the camera until the
+                // app is back. Stop both only if the app stays away.
+                pendingBackground = goBackground
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureGrace, execute: goBackground)
+            } else {
+                goBackground.perform()
+            }
         case .inactive:
-            leaveForeground()
+            // Notification Center, Control Center, and an incoming call banner make the app inactive while it stays
+            // on screen, and the camera and microphone keep running there. Leaving the screen comes as .background.
+            break
         case .active:
+            if let pending = pendingBackground {
+                // Back before the grace ran out: nothing was stopped. The camera encoder may be gone, though.
+                pending.cancel()
+                pendingBackground = nil
+                cameraCapture?.restartEncoder()
+                return
+            }
             guard started else { return }
             let suspended = wasBackground
             wasBackground = false
