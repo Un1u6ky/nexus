@@ -14,6 +14,8 @@
 
 На iPhone вместо меню — вкладки внизу экрана: Devices (подтверждение устройств и Device info), Files, Clipboard, Camera & Mic и Find. У Devices на значке вкладки стоит число устройств, ждущих подтверждения. Подтверждённое устройство убирается или блокируется свайпом влево. Настройки — шестерёнка справа вверху на каждой вкладке.
 
+На Android то же самое: вкладки внизу экрана (Devices, Files, Clipboard, Media, Find), крупный сворачивающийся заголовок, на Devices — число ждущих устройств и кнопка Device info. Настройки выезжают снизу. Приложение рисуется под системными панелями, следует тёмному режиму и на Android 12 и новее берёт цвета из обоев.
+
 
 | Фича                    | Статус               | Возможность            | Разрешение               | Транспорт                      | macOS                | Windows           | iOS                  | Android              | Linux                |
 | ----------------------- | -------------------- | ---------------------- | ------------------------ | ------------------------------ | -------------------- | ----------------- | -------------------- | -------------------- | -------------------- |
@@ -81,6 +83,8 @@ The platform asks for permission. The core then returns `PermissionRequired`.
 The Mac window is built on a sidebar: the pages sit in the Devices, Share, and Phone groups, and Confirm devices shows how many devices wait for confirmation. Stubs sit in the collapsed Coming later group, without a "not working" label. Each page has a coloured icon. There are no nested columns: the pages are grouped forms, and Refresh is in the window toolbar. File transfer shows devices as tiles, as in AirDrop: files dropped on a tile go to that device. Send and Log switch above the tiles. Clipboard sync can search its history. The Mac name, launch at login, and the save folder are in the Settings window: the gear in the toolbar, ⌘, or the menu-bar icon menu.
 
 On iPhone, tabs at the bottom of the screen replace the menu: Devices (device confirmation and Device info), Files, Clipboard, Camera & Mic, and Find. The Devices tab icon shows how many devices wait for confirmation. A confirmed device is removed or blocked with a swipe to the left. Settings is the gear at the top right of every tab.
+
+Android does the same: tabs at the bottom (Devices, Files, Clipboard, Media, Find), a large title that collapses on scroll, and on Devices a count of waiting devices and a Device info button. Settings slides up from the bottom. The app draws under the system bars, follows the system dark mode, and on Android 12 and newer takes its colours from the wallpaper.
 
 
 | Feature                 | Status           | Capability       | Permission           | Transport                        | macOS            | Windows     | iOS              | Android          | Linux            |

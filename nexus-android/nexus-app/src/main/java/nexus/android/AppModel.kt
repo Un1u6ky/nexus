@@ -1123,7 +1123,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return if (devices.any { it.trust == TRUST_TRUSTED }) {
             "No trusted computer is on this network."
         } else {
-            "Confirm a device on the Confirm devices page first."
+            "Confirm a device on the Devices tab first."
         }
     }
 

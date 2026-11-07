@@ -204,7 +204,7 @@ private fun NearbyList(
     val nearby = devices.filter { it.trust == TRUST_TRUSTED }
     if (nearby.isEmpty()) {
         if (bluetoothNote == null) {
-            Text("Confirm a device on the Confirm devices page. It shows up here when it is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Confirm a device on the Devices tab. It shows up here when it is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -240,7 +240,7 @@ private fun NearbyList(
 private fun TrustedList(trusted: List<TrustedDevice>, onRemove: (UUID) -> Unit, onBlock: (UUID) -> Unit) {
     val rows = trusted.filter { it.trust == TRUST_TRUSTED }
     if (rows.isEmpty()) {
-        Text("Confirmed devices can be used from the other pages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Confirmed devices can be used from the other tabs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     rows.forEach { device ->
@@ -261,7 +261,7 @@ private fun TrustedList(trusted: List<TrustedDevice>, onRemove: (UUID) -> Unit, 
 private fun BlockedList(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
     val rows = trusted.filter { it.trust == TRUST_BLOCKED }
     if (rows.isEmpty()) {
-        Text("Blocked devices stay off the other pages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Blocked devices stay off the other tabs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     rows.forEach { device ->
@@ -293,7 +293,7 @@ fun DevicesScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
-            "Confirm a device here before using it from the other pages.",
+            "Confirm a device here before using it from the other tabs.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (status != null) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)

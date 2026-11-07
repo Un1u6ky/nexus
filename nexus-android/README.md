@@ -12,7 +12,7 @@
 
 ### Что умеет
 
-- **Устройства.** Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается отпечатком, лицом или паролем экрана блокировки.
+- **Устройства.** Вкладка Devices: подтвердить, заблокировать или убрать устройство. Кнопка ⓘ вверху открывает Device info. Новое сопряжение подтверждается отпечатком, лицом или паролем экрана блокировки.
 - **Работа в фоне.** Включается в настройках: «Keep running in the background», по умолчанию выключено. Тогда Nexus работает и когда закрыт: в шторке висит уведомление, а ядро, сеть и Bluetooth не засыпают, в том числе после перезагрузки телефона.
 - **Файлы** в обе стороны, в том числе когда Nexus закрыт. Полученный файл сохраняется в «Загрузки/Nexus» или в выбранную папку, а кнопка Show in folder открывает эту папку в «Файлах». Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
 - **Буфер обмена** с компьютерами и iPhone: текст и фото. С компьютера на телефон он приходит всегда, сам. С телефона уходит кнопкой Paste в приложении или кнопкой Send clipboard прямо в уведомлении Nexus: читать буфер в фоне Android не даёт никому, поэтому нужно одно касание.
@@ -101,6 +101,7 @@ adb install -r app/Nexus.apk
 
 ### Полезно знать
 
+- Разделы — вкладки внизу экрана: Devices, Files, Clipboard, Media (камера и микрофон) и Find. Настройки — шестерёнка справа вверху, они выезжают снизу. Тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
 - Камера и микрофон работают только на экране: Android не даёт включать их из фона.
 - В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
 - Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия.
@@ -116,7 +117,7 @@ The window sources live in `nexus-app`, the JNI calls into the core in `core`, a
 
 ### What it does
 
-- **Devices.** The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with a fingerprint, face, or the lock-screen passcode.
+- **Devices.** The Devices tab trusts, blocks, or removes a device. The ⓘ button at the top opens Device info. A new pairing is confirmed with a fingerprint, face, or the lock-screen passcode.
 - **Background work.** Turned on in Settings: Keep running in the background, off by default. Nexus then keeps working when it is closed: a notification stays in the shade, and the core, the network, and Bluetooth stay awake, also after the phone restarts.
 - **Files** both ways, also while Nexus is closed. A received file is saved to Download/Nexus or a chosen folder, and Show in folder opens that folder in the Files app. From the system Share sheet, Nexus takes a file and asks which computer should get it.
 - **Clipboard** with computers and an iPhone: text and photos. From a computer it always arrives on the phone by itself. From the phone it leaves with Paste in the app or with Send clipboard right in the Nexus notification: Android lets no app read the clipboard in the background, so it takes one tap.
@@ -205,6 +206,7 @@ With background work on, tap Allow background work in Nexus Settings: Android th
 
 ### Good to know
 
+- The sections are tabs at the bottom of the screen: Devices, Files, Clipboard, Media (camera and microphone), and Find. Settings is the gear at the top right and slides up from the bottom. The theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
 - The camera and the microphone work only on screen: Android does not let an app start them from the background.
 - In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.
 - With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again.
