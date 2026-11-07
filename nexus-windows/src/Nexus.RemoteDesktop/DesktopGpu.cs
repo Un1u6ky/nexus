@@ -524,42 +524,6 @@ public sealed class DesktopCapture : IDisposable
         composed.CloseAnchor();
     }
 
-    void PumpCursor()
-    {
-        if (duplication == IntPtr.Zero)
-        {
-            return;
-        }
-
-        var info = Marshal.AllocHGlobal(128);
-        try
-        {
-            var hr = Com.Acquire(duplication, 0, info, out var resource);
-            if (hr < 0)
-            {
-                return;
-            }
-
-            try
-            {
-                cursor.Read(duplication, info);
-            }
-            finally
-            {
-                if (resource != IntPtr.Zero)
-                {
-                    Com.Release(resource);
-                }
-
-                Com.ReleaseFrame(duplication);
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(info);
-        }
-    }
-
     public void PlacePointer(int x, int y) => cursor.Place(x, y);
 
     public void ExpectChange()
@@ -2613,15 +2577,6 @@ public sealed class DesktopPicture : IDisposable
     public bool Presented { get; private set; }
     public bool HasWindow => hwnd != IntPtr.Zero;
 
-    public static void RequireDecoder()
-    {
-        Mf.Startup();
-        if (!Mf.CanDecodeHevc())
-        {
-            throw new DesktopException("This PC has no hardware HEVC decoder.");
-        }
-    }
-
     public void Attach(IntPtr window)
     {
         if (device != IntPtr.Zero)
@@ -3437,7 +3392,6 @@ static class Mf
     public static readonly Guid Factory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
     public static readonly Guid Factory2 = new("50c83a1c-e072-4c48-87b0-3630fa36a6d0");
     public static readonly Guid SwapChain = new("310d36a0-d2e7-4c0a-aa04-6a9d23b8886a");
-    public static readonly Guid SwapChain2 = new("a8be2ac4-199f-4946-b331-79599fb98de7");
     public static readonly Guid Device = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
     public static readonly Guid CodecApi = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
     public static readonly Guid RateMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
@@ -3482,17 +3436,6 @@ static class Mf
     public static readonly Guid HevcMain = new("5b11d51b-2f4c-4452-bcc3-09f2a1160cc0");
     public static readonly Guid HevcMain10 = new("107af0e0-ef1a-4d19-aba8-67a163073d13");
 
-    public static bool CanDecodeHevc()
-    {
-        Startup();
-        if (HasHardware(DecoderCategory, Hevc, Nv12) || HasHardware(DecoderCategory, Hevc, Guid.Empty))
-        {
-            return true;
-        }
-
-        return HasDxvaHevc() && HasListed(DecoderCategory, Hevc, Nv12, 0x3F);
-    }
-
     public static IntPtr OpenHevcDecoder()
     {
         var hardware = ActivateFirst(DecoderCategory, Hevc, Nv12) ?? ActivateFirst(DecoderCategory, Hevc, Guid.Empty);
@@ -3520,22 +3463,6 @@ static class Mf
         {
             Com.Release(adapter);
         }
-    }
-
-    public static bool HasHardware(Guid category, Guid input, Guid output)
-    {
-        var activates = Enumerate(category, input, output, out var count);
-        for (var index = 0; index < count; index++)
-        {
-            Com.Release(Marshal.ReadIntPtr(activates, index * IntPtr.Size));
-        }
-
-        if (activates != IntPtr.Zero)
-        {
-            Marshal.FreeCoTaskMem(activates);
-        }
-
-        return count > 0;
     }
 
     public static IntPtr? ActivateFirst(Guid category, Guid input, Guid output, uint flags = 0x44)
@@ -3656,22 +3583,6 @@ static class Mf
 
         Com.Release(context);
         return device;
-    }
-
-    static bool HasListed(Guid category, Guid input, Guid output, uint flags)
-    {
-        var activates = Enumerate(category, input, output, out var count, flags);
-        for (var index = 0; index < count; index++)
-        {
-            Com.Release(Marshal.ReadIntPtr(activates, index * IntPtr.Size));
-        }
-
-        if (activates != IntPtr.Zero)
-        {
-            Marshal.FreeCoTaskMem(activates);
-        }
-
-        return count > 0;
     }
 
     static bool HasDxvaHevc() => FindHevcAdapter() is var adapter && ReleaseFound(adapter);
@@ -4228,8 +4139,6 @@ static class Com
 
     public static int ProcessInput(IntPtr transform, IntPtr sample) => Fn<ProcessIn>(transform, 24)(transform, 0, sample, 0);
 
-    public static IntPtr ProcessOutput(IntPtr transform) => ReadOutput(transform, out _);
-
     public static IntPtr ProcessDecoderOutput(IntPtr transform)
     {
         var sample = ReadOutput(transform, out var hr);
@@ -4500,46 +4409,8 @@ static class Com
 
     public static bool TryPresent(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 0, 0x200) >= 0;
 
-    public static IntPtr FrameWait(IntPtr chain)
-    {
-        var newer = Query(chain, Mf.SwapChain2);
-        if (newer == IntPtr.Zero)
-        {
-            return IntPtr.Zero;
-        }
-
-        try
-        {
-            Fn<SetLatencyFn>(newer, 31)(newer, 1);
-            return Fn<GetWaitFn>(newer, 33)(newer);
-        }
-        finally
-        {
-            Release(newer);
-        }
-    }
-
-    public static void PresentNow(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 0, 0);
-
     /// Present with sync interval 1: the picture waits for the next refresh and is never replaced before it is shown.
     public static void PresentOnRefresh(IntPtr chain) => Fn<PresentFn>(chain, 8)(chain, 1, 0);
-
-    public static bool WaitForVBlank(IntPtr chain)
-    {
-        if (Fn<GetOutputFn>(chain, 15)(chain, out var output) < 0 || output == IntPtr.Zero)
-        {
-            return false;
-        }
-
-        try
-        {
-            return Fn<Hr0>(output, 10)(output) >= 0;
-        }
-        finally
-        {
-            Release(output);
-        }
-    }
 
     public static void Resize(IntPtr chain, uint width, uint height) => Resize(chain, width, height, 0x800);
 
@@ -4626,9 +4497,6 @@ static class Com
     delegate int CreateComposition(IntPtr self, IntPtr device, IntPtr desc, IntPtr output, out IntPtr chain);
     delegate int GetBufferFn(IntPtr self, uint index, ref Guid iid, out IntPtr texture);
     delegate int PresentFn(IntPtr self, uint sync, uint flags);
-    delegate int SetLatencyFn(IntPtr self, uint latency);
-    delegate IntPtr GetWaitFn(IntPtr self);
-    delegate int GetOutputFn(IntPtr self, out IntPtr output);
     delegate int ResizeFn(IntPtr self, uint count, uint width, uint height, uint format, uint flags);
     delegate int SetValueFn(IntPtr self, ref Guid key, IntPtr variant);
 
@@ -4668,18 +4536,11 @@ static class Com
 
 static class NvBoost
 {
-    static bool held;
-
     public static int Limit { get; private set; }
-
-    public static int Raise() => Apply(0);
-
-    public static int Maintain() => Apply(0);
 
     public static void Release()
     {
         Apply(16);
-        held = false;
     }
 
     static int Apply(uint pstate)
@@ -4736,7 +4597,6 @@ static class NvBoost
                 }
             }
 
-            held = pstate == 0;
             return 0;
         }
         catch (DllNotFoundException)
