@@ -59,30 +59,6 @@ public static class LanAddress
         return fallback;
     }
 
-    public static uint? InterfaceIndex()
-    {
-        var selected = Select();
-        if (selected is null)
-        {
-            return null;
-        }
-
-        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
-        {
-            var match = adapter.GetIPProperties().UnicastAddresses
-                .Any(address => address.Address.Equals(selected));
-            if (!match)
-            {
-                continue;
-            }
-
-            var ipv4 = adapter.GetIPProperties().GetIPv4Properties();
-            return ipv4 is null ? null : (uint)ipv4.Index;
-        }
-
-        return null;
-    }
-
     public static bool IsVirtual(string description)
     {
         var text = description.ToLowerInvariant();

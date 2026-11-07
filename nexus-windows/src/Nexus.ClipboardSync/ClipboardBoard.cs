@@ -109,27 +109,6 @@ public sealed class ClipboardBoard : IDisposable
         }
     }
 
-    public void CatchUp()
-    {
-        lock (gate)
-        {
-            sequence = GetClipboardSequenceNumber();
-            suppress = null;
-            suppressImage = null;
-        }
-    }
-
-    public void NoteClipboardWrite(Action write)
-    {
-        lock (gate)
-        {
-            write();
-            sequence = GetClipboardSequenceNumber();
-            suppress = null;
-            suppressImage = null;
-        }
-    }
-
     void Poll()
     {
         try
