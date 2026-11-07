@@ -52,7 +52,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Приложение | Собирается на | Чем | Как |
 | --- | --- | --- | --- |
 | macOS | Mac | Swift из Command Line Tools, Xcode не обязателен | [nexus-macos/README.md](nexus-macos/README.md) |
-| Windows | Windows | .NET SDK 8 | [nexus-windows/README.md](nexus-windows/README.md) |
+| Windows | Windows | .NET SDK 10 | [nexus-windows/README.md](nexus-windows/README.md) |
 | iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows или Linux | Gradle из терминала, Android Studio не обязательна | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6 и пакеты из `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
@@ -124,7 +124,7 @@ Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus
 | App | Builds on | With | How |
 | --- | --- | --- | --- |
 | macOS | Mac | Swift from the Command Line Tools; Xcode is optional | [nexus-macos/README.md](nexus-macos/README.md) |
-| Windows | Windows | .NET SDK 8 | [nexus-windows/README.md](nexus-windows/README.md) |
+| Windows | Windows | .NET SDK 10 | [nexus-windows/README.md](nexus-windows/README.md) |
 | iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows, or Linux | Gradle from a terminal; Android Studio is optional | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6, and the packages from `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |

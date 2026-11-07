@@ -24,7 +24,7 @@
 ### Что нужно
 
 - Windows 11 x64.
-- .NET SDK 8. Окно использует установленный Windows App Runtime.
+- .NET SDK 10. Окно использует установленный Windows App Runtime.
 - Rust ([rustup](https://rustup.rs)) с инструментами сборки MSVC: только для `nexus_ffi.dll`. ПК, где окно лишь запускают, Rust не нужен.
 - Для микрофона телефона в других программах: виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/).
 
@@ -112,7 +112,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 ### Requirements
 
 - Windows 11 x64.
-- .NET SDK 8. The window uses the installed Windows App Runtime.
+- .NET SDK 10. The window uses the installed Windows App Runtime.
 - Rust ([rustup](https://rustup.rs)) with the MSVC build tools, only for `nexus_ffi.dll`. A PC that only runs the window does not need Rust.
 - For the phone microphone in other apps: a virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/).
 
