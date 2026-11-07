@@ -79,7 +79,7 @@ stub!(ActivityHandoff, "activity-handoff", Handoff, "user-activity", Stub, NotIm
 stub!(RemoteCamera, "remote-camera", Camera, "camera", PlatformSpecific, Unsupported);
 stub!(RemoteAudio, "remote-audio", RemoteAudio, "microphone", PlatformSpecific, Unsupported);
 stub!(RemoteInput, "remote-input", RemoteInput, "input-monitoring", PlatformSpecific, Unsupported);
-stub!(VirtualDisplay, "virtual-display", Display, "screen-capture", Stub, NotImplemented);
+stub!(VirtualDisplay, "virtual-display", Display, "screen-capture", PlatformSpecific, Unsupported);
 stub!(ScreenMirror, "screen-mirror", ScreenMirroring, "screen-capture", PlatformSpecific, Unsupported);
 stub!(MediaStreaming, "media-streaming", MediaStreaming, "media-playback", Stub, NotImplemented);
 stub!(NotificationMirror, "notifications", Notifications, "notifications", Stub, NotImplemented);
@@ -226,7 +226,7 @@ pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
         ("remote-camera", FeatureStatus::PlatformSpecific, "camera"),
         ("remote-audio", FeatureStatus::PlatformSpecific, "microphone"),
         ("remote-input", FeatureStatus::PlatformSpecific, "input-monitoring"),
-        ("virtual-display", FeatureStatus::Stub, "screen-capture"),
+        ("virtual-display", FeatureStatus::PlatformSpecific, "screen-capture"),
         ("screen-mirror", FeatureStatus::PlatformSpecific, "screen-capture"),
         ("media-streaming", FeatureStatus::Stub, "media-playback"),
         ("notifications", FeatureStatus::Stub, "notifications"),

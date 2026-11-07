@@ -10,12 +10,10 @@ import NexusMessages
 import NexusNotifications
 import NexusPhotoLibrary
 import NexusPresence
-import NexusVirtualDisplay
 
 public extension PlannedFeature {
     static let all: [PlannedFeature] = [
         .activityHandoff,
-        .virtualDisplay,
         .mediaStreaming,
         .notifications,
         .calls,

@@ -36,11 +36,25 @@ public final class DesktopController: ObservableObject {
     public var onHostStopped: (() -> Void)?
     public var onViewerDismissed: (() -> Void)?
     public var onConnected: (() -> Void)?
+    /// True for the virtual display page: it offers a new monitor instead of an existing screen,
+    /// and lists only computers that offer one.
+    public let displayMode: Bool
+    /// Display mode only. Makes the virtual monitor: width and height in pixels, frame rate. Returns its display ID.
+    public var displayProvider: ((Int, Int, Int) async throws -> UInt32)?
+    /// Display mode only. The viewer left or sharing stopped, so the virtual monitor can go.
+    public var onDisplayReleased: (() -> Void)?
+    /// Called right before this controller starts listening for viewers.
+    public var onWillShare: (() -> Void)?
 
     private var viewingMissingSince: ContinuousClock.Instant?
     private var viewingWatch: Timer?
 
-    public init() {
+    public init(displayMode: Bool = false) {
+        self.displayMode = displayMode
+        if displayMode {
+            status = "Not offered as a display."
+            framesPerSecond = 120
+        }
         browser.onPeers = { [weak self] peers in
             guard let self else { return }
             self.discovered = peers
@@ -83,7 +97,8 @@ public final class DesktopController: ObservableObject {
     }
 
     private func publishPeers() {
-        let merged = DesktopTarget.visible(discovered: discovered, computers: computers)
+        let wanted = displayMode ? "display" : ""
+        let merged = DesktopTarget.visible(discovered: discovered, computers: computers).filter { $0.mode == wanted }
         peers = merged
         host?.setPeers(merged)
         guard let id = viewingPeer, viewing else { return }
@@ -147,6 +162,12 @@ public final class DesktopController: ObservableObject {
 
     public func share(id: UUID, name: String) {
         guard !sharing else { return }
+        // Both pages listen on the same port, so the other one stops first.
+        onWillShare?()
+        if displayMode {
+            offerDisplay(id: id, name: name)
+            return
+        }
         sharing = true
         shareToken += 1
         let token = shareToken
@@ -205,10 +226,89 @@ public final class DesktopController: ObservableObject {
         }
     }
 
+    private func offerDisplay(id: UUID, name: String) {
+        sharing = true
+        shareToken += 1
+        let token = shareToken
+        status = "Starting…"
+        selfID = id
+        shareName = name
+        browser.selfID = id
+        Task { [self] in
+            let socket: DesktopSocket
+            do {
+                socket = try DesktopSocket()
+            } catch {
+                status = error.localizedDescription
+                sharing = false
+                return
+            }
+            let session = DesktopHost(socket: socket)
+            session.setIdentity(publicKey: localPublic, agree: agree)
+            session.setFrameRate(framesPerSecond)
+            session.setPeers(peers)
+            let provider = displayProvider
+            session.displayProvider = { width, height, rate in
+                guard let provider else { throw DesktopError.noDisplay }
+                return try await provider(width, height, rate)
+            }
+            session.onHello = { [weak self] name in
+                guard let self, self.incoming == nil else { return }
+                self.incoming = DesktopRequest(name: name)
+            }
+            session.onViewerLeft = { [weak self] in
+                guard let self, self.host === session else { return }
+                self.status = "Waiting for a computer to use as a display."
+                self.onDisplayReleased?()
+            }
+            session.onAccepted = { [weak self] name in
+                guard let self, self.host === session else { return }
+                self.status = "\(name) is this Mac's display."
+            }
+            session.onDisplayFailed = { [weak self] text in
+                guard let self, self.host === session else { return }
+                self.status = text
+                self.onDisplayReleased?()
+            }
+            host = session
+            hostSocket = socket
+            do {
+                let port = try await session.start()
+                guard token == shareToken else {
+                    session.stop()
+                    return
+                }
+                advertiser.publish(name: name, id: id, port: Int(port), mode: "display")
+                if DesktopControl.isTrusted {
+                    status = "Waiting for a computer to use as a display."
+                } else {
+                    DesktopControl.prompt()
+                    status = "Waiting for a computer. Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard."
+                }
+            } catch {
+                status = error.localizedDescription
+                stopSharing()
+            }
+        }
+    }
+
     public func setFrameRate(_ rate: Int) {
         let next = rate >= 120 ? 120 : 60
+        guard next != framesPerSecond else { return }
         framesPerSecond = next
+        if displayMode {
+            // The monitor itself runs at this rate, so it is made again.
+            restartOffer()
+            return
+        }
         host?.setFrameRate(next)
+    }
+
+    private func restartOffer() {
+        guard sharing, let selfID else { return }
+        let name = shareName
+        stopSharing()
+        share(id: selfID, name: name)
     }
 
     public func stopSharing() {
@@ -219,13 +319,16 @@ public final class DesktopController: ObservableObject {
         hostSocket = nil
         incoming = nil
         sharing = false
-        status = "Screen sharing is off."
+        status = displayMode ? "Not offered as a display." : "Screen sharing is off."
+        if displayMode {
+            onDisplayReleased?()
+        }
     }
 
     public func allow() {
         host?.allow()
         incoming = nil
-        status = "A Mac is viewing this screen."
+        status = displayMode ? "Adding the display…" : "A Mac is viewing this screen."
     }
 
     public func reject() {
@@ -237,7 +340,8 @@ public final class DesktopController: ObservableObject {
         host?.promptClosed()
     }
 
-    public func view(_ peer: DesktopPeer) {
+    /// Display mode: `display` is this screen's size in pixels, sent so the other computer makes a monitor that fits it.
+    public func view(_ peer: DesktopPeer, display: (width: Int, height: Int)? = nil) {
         mirror.stop()
         mirroring = false
         viewer.close()
@@ -252,7 +356,7 @@ public final class DesktopController: ObservableObject {
         }
         do {
             viewer.setIdentity(publicKey: localPublic, agree: agree)
-            try viewer.open(host: peer.host, port: peer.port, remoteID: peer.id)
+            try viewer.open(host: peer.host, port: peer.port, remoteID: peer.id, display: display)
         } catch {
             status = error.localizedDescription
             viewing = false

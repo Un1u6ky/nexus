@@ -31,9 +31,27 @@ public sealed class DesktopController : IDisposable
     public IReadOnlyList<DesktopPeer> Peers { get; private set; } = Array.Empty<DesktopPeer>();
     public event Action? Changed;
     public event Action<string>? Hello;
+    /// Called right before this controller starts listening for viewers. Screen sharing and the virtual display share one port.
+    public event Action? WillShare;
+    /// Display mode only. The viewer left or sharing stopped, so the virtual monitor can go.
+    public event Action? DisplayReleased;
 
-    public DesktopController()
+    /// True for the virtual display page: it offers a new monitor instead of an existing screen,
+    /// and lists only computers that offer one.
+    public bool DisplayMode { get; }
+
+    /// Display mode only. Makes the virtual monitor: width and height in pixels, frame rate. Returns where it is on the desktop.
+    public Func<int, int, int, DesktopDisplay>? DisplayProvider { get; set; }
+
+    public DesktopController(bool displayMode = false)
     {
+        DisplayMode = displayMode;
+        if (displayMode)
+        {
+            FramesPerSecond = 120;
+            Status = "Not offered as a display.";
+        }
+
         viewingWatch = new Timer(_ => WatchViewing(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         browser.PeersChanged += found =>
         {
@@ -50,7 +68,8 @@ public sealed class DesktopController : IDisposable
 
     void PublishPeers()
     {
-        var merged = DesktopTarget.Visible(discovered, computers);
+        var wanted = DisplayMode ? "display" : "";
+        var merged = DesktopTarget.Visible(discovered, computers).Where(peer => peer.Mode == wanted).ToList();
         if (SamePeers(Peers, merged))
         {
             return;
@@ -85,7 +104,7 @@ public sealed class DesktopController : IDisposable
 
         for (var index = 0; index < left.Count; index++)
         {
-            if (left[index].Id != right[index].Id || left[index].Name != right[index].Name || left[index].Host != right[index].Host || left[index].Port != right[index].Port)
+            if (left[index].Id != right[index].Id || left[index].Name != right[index].Name || left[index].Host != right[index].Host || left[index].Port != right[index].Port || left[index].Mode != right[index].Mode)
             {
                 return false;
             }
@@ -117,6 +136,17 @@ public sealed class DesktopController : IDisposable
 
     public void Share(Guid id, string name)
     {
+        if (!Sharing)
+        {
+            WillShare?.Invoke();
+        }
+
+        if (DisplayMode)
+        {
+            OfferDisplay(id, name);
+            return;
+        }
+
         int token;
         lock (gate)
         {
@@ -205,6 +235,113 @@ public sealed class DesktopController : IDisposable
         });
     }
 
+    void OfferDisplay(Guid id, string name)
+    {
+        int token;
+        lock (gate)
+        {
+            if (Sharing)
+            {
+                return;
+            }
+
+            Sharing = true;
+            token = ++shareToken;
+        }
+
+        Status = "Starting…";
+        Changed?.Invoke();
+        selfId = id;
+        sharedId = id;
+        sharedName = name;
+        browser.SelfId = id;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            DesktopHost? session = null;
+            try
+            {
+                var provider = DisplayProvider ?? throw new DesktopException("This PC cannot add a virtual display.");
+                session = new DesktopHost { DisplayRequested = provider };
+                session.SetIdentity(localPublic, agree);
+                session.SetPeers(Peers);
+                var current = session;
+                session.Hello += peerName => Hello?.Invoke(peerName);
+                session.ViewerAccepted += peerName =>
+                {
+                    if (!ReferenceEquals(host, current))
+                    {
+                        return;
+                    }
+
+                    Status = peerName + " is this PC's display.";
+                    Changed?.Invoke();
+                };
+                session.ViewerLeft += () =>
+                {
+                    if (!ReferenceEquals(host, current))
+                    {
+                        return;
+                    }
+
+                    Status = "Waiting for a computer to use as a display.";
+                    DisplayReleased?.Invoke();
+                    Changed?.Invoke();
+                };
+                session.DisplayFailed += text =>
+                {
+                    if (!ReferenceEquals(host, current))
+                    {
+                        return;
+                    }
+
+                    Status = text;
+                    DisplayReleased?.Invoke();
+                    Changed?.Invoke();
+                };
+                var port = session.Start(FramesPerSecond);
+                var live = false;
+                lock (gate)
+                {
+                    live = token == shareToken;
+                    if (live)
+                    {
+                        host = session;
+                    }
+                }
+
+                if (!live)
+                {
+                    session.Dispose();
+                    return;
+                }
+
+                advertiser.Publish(name, id, port, "display");
+                Status = "Waiting for a computer to use as a display.";
+            }
+            catch (Exception exception)
+            {
+                session?.Dispose();
+                Status = exception is DesktopException desktop ? desktop.Message : "The virtual display could not start.";
+                lock (gate)
+                {
+                    if (token != shareToken)
+                    {
+                        return;
+                    }
+
+                    if (ReferenceEquals(host, session))
+                    {
+                        host = null;
+                    }
+
+                    Sharing = false;
+                }
+            }
+
+            Changed?.Invoke();
+        });
+    }
+
     public void StopSharing()
     {
         DesktopHost? session;
@@ -232,13 +369,32 @@ public sealed class DesktopController : IDisposable
         {
         }
 
-        Status = "Screen sharing is off.";
+        Status = DisplayMode ? "Not offered as a display." : "Screen sharing is off.";
+        if (DisplayMode)
+        {
+            DisplayReleased?.Invoke();
+        }
+
         Changed?.Invoke();
     }
 
     public void SetFrameRate(int rate)
     {
-        FramesPerSecond = rate >= 120 ? 120 : 60;
+        var next = rate >= 120 ? 120 : 60;
+        if (DisplayMode)
+        {
+            if (next == FramesPerSecond)
+            {
+                return;
+            }
+
+            // The monitor itself runs at this rate, so it is made again.
+            FramesPerSecond = next;
+            RestartSharing();
+            return;
+        }
+
+        FramesPerSecond = next;
         host?.SetFrameRate(FramesPerSecond);
     }
 
@@ -339,7 +495,7 @@ public sealed class DesktopController : IDisposable
     public void Allow()
     {
         host?.Allow();
-        Status = "A computer is viewing this screen.";
+        Status = DisplayMode ? "Adding the display…" : "A computer is viewing this screen.";
         Changed?.Invoke();
     }
 
@@ -371,7 +527,8 @@ public sealed class DesktopController : IDisposable
         Changed?.Invoke();
     }
 
-    public void View(DesktopPeer peer)
+    /// Display mode: shows the other computer's new monitor full screen on `screen`, sized to it.
+    public void View(DesktopPeer peer, DesktopDisplay? screen = null)
     {
         if (Interlocked.Exchange(ref opening, 1) == 1)
         {
@@ -380,7 +537,7 @@ public sealed class DesktopController : IDisposable
 
         try
         {
-            Open(peer);
+            Open(peer, screen);
         }
         finally
         {
@@ -388,7 +545,7 @@ public sealed class DesktopController : IDisposable
         }
     }
 
-    void Open(DesktopPeer peer)
+    void Open(DesktopPeer peer, DesktopDisplay? screen)
     {
         viewer?.Close();
         var opened = new DesktopViewer();
@@ -411,8 +568,17 @@ public sealed class DesktopController : IDisposable
         Changed?.Invoke();
         try
         {
-            opened.Open(peer.Host, peer.Port, selfId, peer.Id);
-            DesktopWindow.Show(opened, "Remote Desktop");
+            if (screen is { Width: > 0, Height: > 0 } target)
+            {
+                var size = DisplaySize.Fit(target.Width, target.Height);
+                opened.Open(peer.Host, peer.Port, selfId, peer.Id, size);
+                DesktopWindow.Show(opened, "Display for " + peer.Name, target);
+            }
+            else
+            {
+                opened.Open(peer.Host, peer.Port, selfId, peer.Id);
+                DesktopWindow.Show(opened, "Remote Desktop");
+            }
         }
         catch (Exception exception)
         {

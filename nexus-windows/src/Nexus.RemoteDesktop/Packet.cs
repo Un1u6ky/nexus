@@ -30,6 +30,8 @@ public sealed class DesktopPacket
     public const ushort KeyframeFlag = 1;
     public const ushort PictureFlag = 2;
     public const ushort NaturalScrollFlag = 4;
+    /// On a hello: the viewer asks the host for a new virtual monitor. Width and Height carry the viewer's screen in pixels.
+    public const ushort VirtualDisplayFlag = 8;
     public const ushort CursorPositionFlag = 1;
     public const ushort CursorShapeFlag = 2;
     public const ushort CursorVisibleFlag = 4;

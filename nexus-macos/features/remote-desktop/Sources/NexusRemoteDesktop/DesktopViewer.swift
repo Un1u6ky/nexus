@@ -80,7 +80,8 @@ final class DesktopViewer {
         lock.unlock()
     }
 
-    func open(host: String, port: UInt16, remoteID: UUID? = nil) throws {
+    /// `display` asks the host for a new virtual monitor of that many pixels instead of an existing screen.
+    func open(host: String, port: UInt16, remoteID: UUID? = nil, display: (width: Int, height: Int)? = nil) throws {
         let socket = try DesktopSocket()
         _ = try socket.bind()
         guard let address = DesktopSocket.address(host: host, port: port) else {
@@ -96,7 +97,17 @@ final class DesktopViewer {
         self.remoteID = remoteID
         var payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
         if let localPublic, localPublic.count == 65 { payload.append(localPublic) }
-        socket.send(DesktopPacket(kind: .hello, payload: payload), to: address)
+        if let display {
+            socket.send(DesktopPacket(
+                kind: .hello,
+                flags: DesktopPacket.virtualDisplayFlag,
+                width: UInt16(clamping: display.width),
+                height: UInt16(clamping: display.height),
+                payload: payload
+            ), to: address)
+        } else {
+            socket.send(DesktopPacket(kind: .hello, payload: payload), to: address)
+        }
         let thread = Thread { [weak self] in
             while let self, self.isSession(token) {
                 guard let (packet, _) = socket.receive() else {
@@ -111,6 +122,10 @@ final class DesktopViewer {
     }
 
     func close() {
+        // Tell the host this viewer is gone, so a virtual monitor made for it is removed.
+        if let socket, let host {
+            socket.send(DesktopPacket(kind: .reject), to: host)
+        }
         lock.lock()
         generation &+= 1
         lastTraffic = nil

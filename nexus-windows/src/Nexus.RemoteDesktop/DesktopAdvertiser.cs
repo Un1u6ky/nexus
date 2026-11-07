@@ -8,7 +8,7 @@ public sealed class DesktopAdvertiser : IDisposable
     Registration? active;
     static readonly RegisterCallback CompleteCallback = OnComplete;
 
-    public void Publish(string name, Guid id, ushort port)
+    public void Publish(string name, Guid id, ushort port, string mode = "")
     {
         lock (gate)
         {
@@ -24,7 +24,7 @@ public sealed class DesktopAdvertiser : IDisposable
 
                 try
                 {
-                    active = Register(name, id, port);
+                    active = Register(name, id, port, mode);
                     return;
                 }
                 catch (DesktopException exception)
@@ -48,19 +48,19 @@ public sealed class DesktopAdvertiser : IDisposable
 
     public void Dispose() => Stop();
 
-    static Registration Register(string name, Guid id, ushort port)
+    static Registration Register(string name, Guid id, ushort port, string mode)
     {
         var label = Sanitize(name);
         var serviceName = $"{label}._nexusrd._udp.local";
         var host = $"{label}.local";
-        var keys = new[] { "id", "name" };
-        var values = new[] { id.ToString(), name };
+        var keys = string.IsNullOrEmpty(mode) ? new[] { "id", "name" } : new[] { "id", "name", "mode" };
+        var values = string.IsNullOrEmpty(mode) ? new[] { id.ToString(), name } : new[] { id.ToString(), name, mode };
         var keyPointers = AllocStrings(keys);
         var valuePointers = AllocStrings(values);
         var registration = new Registration();
         try
         {
-            registration.Instance = DnsServiceConstructInstance(serviceName, host, IntPtr.Zero, IntPtr.Zero, port, 0, 0, 2, keyPointers, valuePointers);
+            registration.Instance = DnsServiceConstructInstance(serviceName, host, IntPtr.Zero, IntPtr.Zero, port, 0, 0, (uint)keys.Length, keyPointers, valuePointers);
         }
         finally
         {

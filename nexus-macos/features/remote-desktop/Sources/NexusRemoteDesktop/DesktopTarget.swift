@@ -56,7 +56,7 @@ public enum DesktopTarget {
             let host = computer.online
                 ? (choose(sessionHost: computer.host, mdnsHost: peer.host, online: true, computer: true) ?? peer.host)
                 : peer.host
-            return DesktopPeer(id: peer.id, name: name, host: host, port: peer.port == 0 ? port : peer.port)
+            return DesktopPeer(id: peer.id, name: name, host: host, port: peer.port == 0 ? port : peer.port, mode: peer.mode)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

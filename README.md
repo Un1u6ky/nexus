@@ -26,6 +26,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Передача файлов и папок | да | да | да | да | да |
 | Буфер обмена: текст и фото | да | да | да | да | да |
 | Удалённый стол: экран и управление | да | да | — | — | да |
+| Виртуальный монитор: экран другого компьютера как второй монитор, 60 или 120 Гц | да | да, с Virtual Display Driver | — | — | — |
 | Общий курсор и клавиатура | да | да | — | — | да |
 | Перенос файлов курсором между компьютерами | да | да | — | — | с Linux; на Linux — в загрузки |
 | Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | да |
@@ -97,6 +98,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Files and folders | yes | yes | yes | yes | yes |
 | Clipboard: text and photos | yes | yes | yes | yes | yes |
 | Remote desktop: screen and control | yes | yes | — | — | yes |
+| Virtual display: another computer's screen as a second monitor, 60 or 120 Hz | yes | yes, with Virtual Display Driver | — | — | — |
 | Shared pointer and keyboard | yes | yes | — | — | yes |
 | Dragging files across computers with the pointer | yes | yes | — | — | from Linux; into Linux they go to Downloads |
 | Phone camera on a computer | in OBS | yes | sends | sends | yes |

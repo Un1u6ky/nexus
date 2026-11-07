@@ -32,10 +32,23 @@ public sealed class DesktopHost : IDisposable
     Func<Guid, byte[], byte[]?>? agree;
 
     public event Action<string>? Hello;
+    /// The viewer that holds the screen closed it. For a virtual display the monitor can go.
+    public event Action? ViewerLeft;
+    public event Action<string>? DisplayFailed;
+    public event Action<string>? ViewerAccepted;
+
+    /// Set for a virtual display host. Called with the viewer's screen in pixels and the frame rate,
+    /// returns the new monitor. Capture starts only after it returns.
+    public Func<int, int, int, DesktopDisplay>? DisplayRequested { get; set; }
+    (int Width, int Height)? pendingSize;
+    int hostRate = 60;
+    int preparing;
+    readonly List<DesktopCapture> retired = new();
 
     public ushort Start(int framesPerSecond = 60, DesktopDisplay? display = null, int outputWidth = 0, int outputHeight = 0)
     {
-        capture = new DesktopCapture(framesPerSecond, display, outputWidth, outputHeight);
+        hostRate = framesPerSecond >= 120 ? 120 : 60;
+        capture = DisplayRequested is null ? new DesktopCapture(framesPerSecond, display, outputWidth, outputHeight) : null;
         var port = socket.Bind(DesktopTarget.Port);
         sessionId = (uint)Random.Shared.Next(1, int.MaxValue);
         running = true;
@@ -71,10 +84,114 @@ public sealed class DesktopHost : IDisposable
 
     public void Allow()
     {
+        var provider = DisplayRequested;
+        if (provider is null)
+        {
+            CompleteAllow();
+            return;
+        }
+
+        (int Width, int Height) size;
+        IPEndPoint? asking;
+        lock (gate)
+        {
+            if (pendingSize is not { } wanted || pending is null)
+            {
+                return;
+            }
+
+            size = wanted;
+            asking = pending;
+        }
+
+        if (Interlocked.Exchange(ref preparing, 1) == 1)
+        {
+            return;
+        }
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                var current = capture;
+                if (current is null || current.Width != size.Width || current.Height != size.Height)
+                {
+                    RetireCapture();
+                    var display = provider(size.Width, size.Height, hostRate);
+                    capture = new DesktopCapture(hostRate, display, size.Width, size.Height);
+                }
+
+                preparing = 0;
+                CompleteAllow();
+            }
+            catch (Exception exception)
+            {
+                uint session;
+                lock (gate)
+                {
+                    pending = null;
+                    pendingId = null;
+                    session = sessionId;
+                }
+
+                preparing = 0;
+                try
+                {
+                    socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, asking);
+                }
+                catch (Exception)
+                {
+                }
+
+                DisplayFailed?.Invoke(exception is DesktopException desktop ? desktop.Message : exception.Message);
+            }
+        });
+    }
+
+    /// The capture threads may still hold the old capture for a moment, so it is closed a little later.
+    void RetireCapture()
+    {
+        var old = capture;
+        capture = null;
+        if (old is null)
+        {
+            return;
+        }
+
+        old.Wake();
+        lock (gate)
+        {
+            retired.Add(old);
+        }
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Thread.Sleep(2000);
+            lock (gate)
+            {
+                if (!retired.Remove(old))
+                {
+                    return;
+                }
+            }
+
+            try
+            {
+                old.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+        });
+    }
+
+    void CompleteAllow()
+    {
         IPEndPoint? address;
         Guid? id;
         uint session;
         byte[] key;
+        string name;
         lock (gate)
         {
             address = pending;
@@ -84,6 +201,7 @@ public sealed class DesktopHost : IDisposable
             pendingId = null;
             session = sessionId;
             key = localPublic ?? Array.Empty<byte>();
+            name = pendingName;
         }
 
         if (address is not null)
@@ -95,6 +213,7 @@ public sealed class DesktopHost : IDisposable
         if (address is not null)
         {
             socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session, Payload = key }, address);
+            ViewerAccepted?.Invoke(name);
         }
     }
 
@@ -168,6 +287,23 @@ public sealed class DesktopHost : IDisposable
             }
 
             capture = null;
+            List<DesktopCapture> old;
+            lock (gate)
+            {
+                old = retired.ToList();
+                retired.Clear();
+            }
+
+            foreach (var item in old)
+            {
+                try
+                {
+                    item.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+            }
         }
     }
 
@@ -175,6 +311,13 @@ public sealed class DesktopHost : IDisposable
     {
         while (running)
         {
+            if (capture is null)
+            {
+                // A virtual display host has nothing to capture until a viewer asks for the monitor.
+                Thread.Sleep(20);
+                continue;
+            }
+
             bool sending;
             lock (gate)
             {
@@ -224,6 +367,12 @@ public sealed class DesktopHost : IDisposable
         while (running)
         {
             EncodedFrame? encoded;
+            if (capture is null)
+            {
+                Thread.Sleep(20);
+                continue;
+            }
+
             try
             {
                 encoded = capture?.EncodeNext();
@@ -353,8 +502,18 @@ public sealed class DesktopHost : IDisposable
                     }
                 }
 
+                // A virtual display host takes only a hello that asks for a monitor and says how large.
+                var wantsDisplay = (packet.Flags & DesktopPacket.VirtualDisplayFlag) != 0 && packet.Width >= 640 && packet.Height >= 480;
+                if (DisplayRequested is not null && wantsDisplay)
+                {
+                    lock (gate)
+                    {
+                        pendingSize = (packet.Width & ~1, packet.Height & ~1);
+                    }
+                }
+
                 // Only a trusted computer has a device key this PC agrees with. Anyone else is turned away without a prompt.
-                if (!trusted)
+                if (!trusted || (DisplayRequested is not null && !wantsDisplay))
                 {
                     lock (gate)
                     {
@@ -397,6 +556,25 @@ public sealed class DesktopHost : IDisposable
                 else
                 {
                     Hello?.Invoke(name);
+                }
+
+                break;
+            case DesktopPacketKind.Reject:
+                // The viewer closed. Only the viewer that holds the screen can end it.
+                if (!Accepted(remote))
+                {
+                    break;
+                }
+
+                lock (gate)
+                {
+                    destination = null;
+                }
+
+                if (DisplayRequested is not null)
+                {
+                    RetireCapture();
+                    ViewerLeft?.Invoke();
                 }
 
                 break;

@@ -35,6 +35,7 @@ let package = Package(
         .executable(name: "nexus-device-context-tests", targets: ["nexus-device-context-tests"]),
         .executable(name: "nexus-approval-tests", targets: ["nexus-approval-tests"]),
         .executable(name: "nexus-find-tests", targets: ["nexus-find-tests"]),
+        .executable(name: "nexus-vd-tests", targets: ["nexus-vd-tests"]),
     ],
     targets: [
         .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
@@ -91,7 +92,19 @@ let package = Package(
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("AVFoundation")]
         ),
-        .target(name: "NexusVirtualDisplay", dependencies: ["NexusCore"], path: "features/virtual-display/Sources/NexusVirtualDisplay", swiftSettings: settings),
+        .target(
+            name: "CVirtualDisplay",
+            path: "features/virtual-display/Sources/CVirtualDisplay",
+            cSettings: [.unsafeFlags(["-fobjc-arc"])],
+            linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]
+        ),
+        .target(
+            name: "NexusVirtualDisplay",
+            dependencies: ["CVirtualDisplay", "NexusRemoteDesktop"],
+            path: "features/virtual-display/Sources/NexusVirtualDisplay",
+            swiftSettings: settings,
+            linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("AppKit")]
+        ),
         .target(name: "NexusMediaStreaming", dependencies: ["NexusCore"], path: "features/media-streaming/Sources/NexusMediaStreaming", swiftSettings: settings),
         .target(name: "NexusNotifications", dependencies: ["NexusCore"], path: "features/notifications/Sources/NexusNotifications", swiftSettings: settings),
         .target(name: "NexusCalls", dependencies: ["NexusCore"], path: "features/calls/Sources/NexusCalls", swiftSettings: settings),
@@ -148,7 +161,6 @@ let package = Package(
                 "NexusActivityHandoff",
                 "NexusRemoteCamera",
                 "NexusRemoteAudio",
-                "NexusVirtualDisplay",
                 "NexusMediaStreaming",
                 "NexusNotifications",
                 "NexusCalls",
@@ -181,7 +193,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [
@@ -262,6 +274,12 @@ let package = Package(
             path: "features/secure-approval/Tests/ApprovalTests",
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("LocalAuthentication")]
+        ),
+        .executableTarget(
+            name: "nexus-vd-tests",
+            dependencies: ["NexusVirtualDisplay", "NexusRemoteDesktop"],
+            path: "features/virtual-display/Tests/VirtualDisplayTests",
+            swiftSettings: settings
         ),
         .executableTarget(
             name: "nexus-find-tests",

@@ -113,11 +113,32 @@ public static class DesktopTarget
                 Name = name,
                 Host = host,
                 Port = peer.Port == 0 ? Port : peer.Port,
+                Mode = peer.Mode,
             });
         }
 
         listed.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
         return listed;
+    }
+}
+
+/// The viewer's screen for a virtual display, fitted to 4K and to even numbers for the encoder.
+public static class DisplaySize
+{
+    public const int MaxWidth = 3840;
+    public const int MaxHeight = 2160;
+
+    public static (int Width, int Height) Fit(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return (1920, 1080);
+        }
+
+        var scale = Math.Min(1.0, Math.Min(MaxWidth / (double)width, MaxHeight / (double)height));
+        var fittedWidth = Math.Max(640, (int)Math.Round(width * scale) & ~1);
+        var fittedHeight = Math.Max(480, (int)Math.Round(height * scale) & ~1);
+        return (fittedWidth, fittedHeight);
     }
 }
 

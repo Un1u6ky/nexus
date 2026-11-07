@@ -6,12 +6,15 @@ public struct DesktopPeer: Identifiable, Equatable {
     public var name: String
     public var host: String
     public var port: UInt16
+    /// "display" when the computer offers itself for a virtual display. Empty for a shared screen.
+    public var mode: String
 
-    public init(id: UUID, name: String, host: String, port: UInt16) {
+    public init(id: UUID, name: String, host: String, port: UInt16, mode: String = "") {
         self.id = id
         self.name = name
         self.host = host
         self.port = port
+        self.mode = mode
     }
 }
 
@@ -94,7 +97,8 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         let id = idText.flatMap(UUID.init(uuidString:)) ?? UUID()
         if !includeSelf, id == selfID { return }
         let name = record["name"].flatMap { String(data: $0, encoding: .utf8) } ?? sender.name
-        peers[sender.name] = (DesktopPeer(id: id, name: name, host: data.host, port: data.port), wave)
+        let mode = record["mode"].flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        peers[sender.name] = (DesktopPeer(id: id, name: name, host: data.host, port: data.port, mode: mode), wave)
         publish()
     }
 
@@ -117,15 +121,15 @@ private func ipv4(_ data: Data) -> (host: String, port: UInt16)? {
 
 final class DesktopAdvertiser: NSObject, NetServiceDelegate {
     private var service: NetService?
-    private var pending: (name: String, id: UUID, port: Int)?
+    private var pending: (name: String, id: UUID, port: Int, mode: String)?
     private var token = 0
     private var attempts = 0
     private var retry: DispatchWorkItem?
 
-    func publish(name: String, id: UUID, port: Int) {
+    func publish(name: String, id: UUID, port: Int, mode: String = "") {
         token += 1
         attempts = 0
-        pending = (name, id, port)
+        pending = (name, id, port, mode)
         retry?.cancel()
         let current = token
         if service != nil {
@@ -146,10 +150,13 @@ final class DesktopAdvertiser: NSObject, NetServiceDelegate {
     private func begin(_ current: Int) {
         guard current == token, let pending else { return }
         let service = NetService(domain: "local.", type: "_nexusrd._udp.", name: pending.name, port: Int32(pending.port))
-        let record: [String: Data] = [
+        var record: [String: Data] = [
             "id": Data(pending.id.uuidString.utf8),
             "name": Data(pending.name.utf8),
         ]
+        if !pending.mode.isEmpty {
+            record["mode"] = Data(pending.mode.utf8)
+        }
         service.setTXTRecord(NetService.data(fromTXTRecord: record))
         service.delegate = self
         service.schedule(in: .main, forMode: .common)

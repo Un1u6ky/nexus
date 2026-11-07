@@ -160,6 +160,8 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var baseTitle = "Remote desktop"
     private weak var controller: DesktopController?
+    private var fullScreen = false
+    private var exitMonitor: Any?
 
     public static var screenWindowID: UInt32? {
         guard let number = shared.window?.windowNumber, number > 0 else { return nil }
@@ -167,7 +169,25 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
     }
 
     public static func show(controller: DesktopController, title: String = "Remote desktop") {
-        shared.open(controller, title: title)
+        shared.open(controller, title: title, fullScreen: false)
+    }
+
+    /// Opens the picture full screen on `screen`, like a monitor plugged into this Mac.
+    /// Control-Option-Shift-D closes it. That key is not sent to the other computer.
+    public static func showFullScreen(controller: DesktopController, title: String, on screen: NSScreen?) {
+        shared.open(controller, title: title, fullScreen: true, screen: screen)
+    }
+
+    /// The Mac screen the picture would fill and its size in pixels.
+    public static func pixelSize(of screen: NSScreen?) -> (width: Int, height: Int)? {
+        guard let screen,
+              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+        let id = CGDirectDisplayID(number.uint32Value)
+        if let mode = CGDisplayCopyDisplayMode(id), mode.pixelWidth > 0, mode.pixelHeight > 0 {
+            return (mode.pixelWidth, mode.pixelHeight)
+        }
+        let scale = screen.backingScaleFactor
+        return (Int(screen.frame.width * scale), Int(screen.frame.height * scale))
     }
 
     public static func showFrameRate(_ fps: Int) {
@@ -175,9 +195,11 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         window.title = "\(shared.baseTitle) · \(fps) fps"
     }
 
-    private func open(_ controller: DesktopController, title: String) {
+    private func open(_ controller: DesktopController, title: String, fullScreen: Bool, screen: NSScreen? = nil) {
         self.controller = controller
         baseTitle = title
+        removeExitMonitor()
+        self.fullScreen = fullScreen
         if let existing = window {
             existing.delegate = nil
             window = nil
@@ -194,16 +216,51 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         window.contentView = host
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.center()
+        if fullScreen {
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            if let screen {
+                window.setFrame(screen.visibleFrame, display: false)
+            }
+        } else {
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.window = window
+        if fullScreen {
+            window.toggleFullScreen(nil)
+            exitMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let wanted: NSEvent.ModifierFlags = [.control, .option, .shift]
+                let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+                guard flags == wanted, event.charactersIgnoringModifiers?.lowercased() == "d",
+                      let window = self?.window, event.window === window else { return event }
+                // Control, Option and Shift already went to the other computer. Let them go there before closing.
+                for code: UInt16 in [0x3B, 0x3A, 0x38] {
+                    self?.controller?.key(code, down: false)
+                }
+                window.close()
+                return nil
+            }
+        }
+    }
+
+    private func removeExitMonitor() {
+        if let exitMonitor {
+            NSEvent.removeMonitor(exitMonitor)
+        }
+        exitMonitor = nil
+    }
+
+    public func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
+        // A display has no menu bar or Dock sliding in at the edges.
+        fullScreen ? [.fullScreen, .hideDock, .hideMenuBar] : proposedOptions
     }
 
     public static func closeQuietly() {
         DispatchQueue.main.async {
             let window = shared.window
             shared.window = nil
+            shared.removeExitMonitor()
             window?.delegate = nil
             window?.close()
         }
@@ -213,6 +270,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             let window = shared.window
             shared.window = nil
+            shared.removeExitMonitor()
             window?.delegate = nil
             window?.close()
             MainActor.assumeIsolated {
@@ -230,6 +288,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
     }
 
     public func windowWillClose(_ notification: Notification) {
+        removeExitMonitor()
         controller?.closeView()
         window = nil
     }

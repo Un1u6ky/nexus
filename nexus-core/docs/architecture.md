@@ -52,6 +52,10 @@ flowchart TD
 
 Курсор не идёт через NXS1. Это UDP-пакет `NXSP` на порту 47621 и запись mDNS `_nexusptr._udp`. Формула перехода за край и сборка пакета живут в `nexus-ffi` (`nexus_pointer_step`, `nexus_pointer_encode`, `nexus_pointer_decode`). Захват мыши и постановка курсора остаются в Swift, C# и C++ (на Linux — портал InputCapture и libei для захвата, Mutter RemoteDesktop для ввода). Пока переключатель включён, каждая сторона читает `_nexusptr._udp` и шлёт приветствие на адрес из этой записи. Файлы, перетащенные через край, идут обычной передачей NXS1 с полем `dragId` (`nexus_send_drag`). Rust кладёт их в `pointer-drop/<dragId>/` и сообщает пути, а системное перетаскивание под курсором (AppKit, OLE) начинает платформа. Linux такие файлы кладёт в папку загрузок и открывает на них Files: GNOME на Wayland не забирает файл у перетаскивания, начатого чужим курсором через Xwayland.
 
+## Виртуальный монитор
+
+Виртуальный монитор не идёт через ядро. Это тот же канал NXRD, что у удалённого стола, только хост сначала создаёт новый монитор размером с экран зрителя, а потом захватывает его. На Mac монитор делает `CGVirtualDisplay` (`nexus-macos/features/virtual-display`, цель `CVirtualDisplay` находит частные классы по имени во время работы). На Windows монитор добавляет Virtual Display Driver, а `src/Nexus.VirtualDisplay` пишет его `vdd_settings.xml`, шлёт команду в канал `MTTVirtualDisplayPipe` и ищет новый выход через `EnumDisplayDevices`. Захват, HEVC, полноэкранное окно и ввод — те же классы remote desktop, со своим `DesktopController` в режиме дисплея.
+
 ## Что ядро умеет сейчас
 
 Реализованы сессия, обнаружение по LAN, pairing, trust, передача файлов и буфер между Mac, Windows, Linux, iPhone и Android, а также вторая TLS-сессия камеры и микрофона с iPhone и Android на Mac, Windows и Linux. Формула общего курсора тоже в ядре, пиксели и ввод — нет. Декодирование кадра и запись в Nexus Microphone — тоже не в ядре. Остальные фичи из каталога — trait, состояние и `NotImplemented` или `Unsupported`. Успех не подделывается.

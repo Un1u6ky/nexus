@@ -10,12 +10,14 @@ import NexusFileTransfer
 import NexusRemoteAudio
 import NexusRemoteCamera
 import NexusSharedPointer
+import NexusVirtualDisplay
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var desktop: DesktopController
+    let virtualDisplay: VirtualDisplayController
 
     @State private var plannedExpanded = false
 
@@ -39,8 +41,13 @@ struct ContentView: View {
         .onAppear {
             model.bindDesktop { key, agree in
                 desktop.setIdentity(publicKey: key, agree: agree)
+                virtualDisplay.desktop.setIdentity(publicKey: key, agree: agree)
             }
             desktop.setComputers(desktopComputers)
+            virtualDisplay.desktop.setComputers(desktopComputers)
+            // Screen sharing and the virtual display listen on the same port.
+            desktop.onWillShare = { [virtualDisplay] in virtualDisplay.stop() }
+            virtualDisplay.desktop.onWillShare = { [desktop] in desktop.stopSharing() }
             model.bindPointerInput { code, down, modifiers in
                 if code == KeyModifiers.language {
                     if down { DesktopControl.selectNextLanguage() }
@@ -56,6 +63,7 @@ struct ContentView: View {
         }
         .onChange(of: model.devices) { _, _ in
             desktop.setComputers(desktopComputers)
+            virtualDisplay.desktop.setComputers(desktopComputers)
         }
         .task { model.start() }
         .sheet(item: $model.pairingPrompt) { prompt in
@@ -116,6 +124,7 @@ struct ContentView: View {
                 areaRow(.fileTransfer)
                 areaRow(.clipboardSync)
                 areaRow(.remoteDesktop)
+                areaRow(.virtualDisplay)
                 areaRow(.sharedPointer)
             }
             Section("Phone") {
@@ -191,6 +200,8 @@ struct ContentView: View {
                 )
             case .remoteDesktop:
                 RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() })
+            case .virtualDisplay:
+                VirtualDisplayView(model: virtualDisplay, identity: { model.localIdentity() })
             case .clipboardSync:
                 ClipboardSyncView(
                     peers: model.devices.filter { $0.trust == .trusted }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
@@ -263,6 +274,7 @@ struct ContentView: View {
         case .fileTransfer: return .blue
         case .clipboardSync: return .teal
         case .remoteDesktop: return .indigo
+        case .virtualDisplay: return .teal
         case .sharedPointer: return .purple
         case .remoteCamera: return .pink
         case .remoteAudio: return .red
@@ -277,6 +289,8 @@ struct ContentView: View {
             return "arrow.left.arrow.right"
         case .remoteDesktop:
             return "display"
+        case .virtualDisplay:
+            return "rectangle.on.rectangle"
         case .clipboardSync:
             return "doc.on.clipboard.fill"
         case .sharedPointer:

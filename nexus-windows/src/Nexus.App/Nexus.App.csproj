@@ -65,6 +65,7 @@
     <ProjectReference Include="..\Nexus.DeviceContext\Nexus.DeviceContext.csproj" />
     <ProjectReference Include="..\Nexus.SecureApproval\Nexus.SecureApproval.csproj" />
     <ProjectReference Include="..\Nexus.FindDevice\Nexus.FindDevice.csproj" />
+    <ProjectReference Include="..\Nexus.VirtualDisplay\Nexus.VirtualDisplay.csproj" />
     <ProjectReference Include="..\Nexus.Shell\Nexus.Shell.csproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>

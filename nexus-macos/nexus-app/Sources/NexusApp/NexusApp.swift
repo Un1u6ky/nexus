@@ -4,6 +4,7 @@ import NexusFileTransfer
 import NexusRemoteAudio
 import NexusRemoteCamera
 import NexusRemoteDesktop
+import NexusVirtualDisplay
 import SwiftUI
 import SystemExtensions
 
@@ -12,10 +13,11 @@ struct NexusMain: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let model = AppModel()
     private let desktop = DesktopController()
+    private let virtualDisplay = VirtualDisplayController()
 
     var body: some Scene {
         WindowGroup("Nexus", id: "main") {
-            ContentView(model: model, desktop: desktop)
+            ContentView(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
                 .frame(minWidth: 960, minHeight: 560)
                 .background(WindowOpenBridge())
                 .background(WindowCloseGuard())

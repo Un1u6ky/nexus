@@ -7,6 +7,15 @@ import VideoToolbox
 final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     let socket: DesktopSocket
     var onHello: ((String) -> Void)?
+    /// Set for a virtual display host. Called with the viewer's screen in pixels and the frame rate,
+    /// returns the new monitor. Capture starts only after it returns.
+    var displayProvider: ((Int, Int, Int) async throws -> UInt32)?
+    /// The viewer that used the virtual monitor left. The monitor can go.
+    var onViewerLeft: (() -> Void)?
+    var onDisplayFailed: ((String) -> Void)?
+    var onAccepted: ((String) -> Void)?
+    private var pendingSize: (width: Int, height: Int)?
+    private var preparing = false
     private let lock = NSLock()
     private var destination: sockaddr_in?
     private var pending: sockaddr_in?
@@ -95,7 +104,11 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         thread.name = "nexus-desktop-host"
         thread.start()
         receiveThread = thread
-        try await startCapture()
+        if displayProvider == nil {
+            try await startCapture()
+        } else if sessionID == 0 {
+            sessionID = UInt32.random(in: 1...UInt32.max)
+        }
         return port
     }
 
@@ -130,6 +143,64 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func allow() {
+        guard let provider = displayProvider else {
+            completeAllow()
+            return
+        }
+        lock.lock()
+        guard !preparing, let address = pending, let size = pendingSize else {
+            lock.unlock()
+            return
+        }
+        preparing = true
+        let rate = Int(framesPerSecond)
+        let same = stream != nil && captureWidth == size.width && captureHeight == size.height
+        lock.unlock()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                if !same {
+                    self.stopCapture()
+                    let id = try await provider(size.width, size.height, rate)
+                    self.displayID = id
+                    self.outputWidth = size.width
+                    self.outputHeight = size.height
+                    try await self.startCapture()
+                }
+                self.endPreparing()
+                self.completeAllow()
+            } catch {
+                let session = self.failPreparing()
+                self.socket.send(DesktopPacket(kind: .reject, session: session), to: address)
+                let text = error.localizedDescription
+                DispatchQueue.main.async { [weak self] in self?.onDisplayFailed?(text) }
+            }
+        }
+    }
+
+    private func endPreparing() {
+        lock.lock()
+        preparing = false
+        lock.unlock()
+    }
+
+    private func failPreparing() -> UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
+        preparing = false
+        pending = nil
+        pendingID = nil
+        prompted = nil
+        return sessionID
+    }
+
+    private func stopCapture() {
+        let active = stream
+        stream = nil
+        active?.stopCapture { _ in }
+    }
+
+    private func completeAllow() {
         lock.lock()
         let address = pending
         let id = pendingID
@@ -150,6 +221,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
         if let address {
             socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: key), to: address)
+            let name = pendingName
+            DispatchQueue.main.async { [weak self] in self?.onAccepted?(name) }
         }
         scheduleEncode(becauseNewFrame: false)
     }
@@ -348,6 +421,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private func startCapture() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let requested = displayID == 0 ? CGMainDisplayID() : displayID
+        if displayProvider != nil, !content.displays.contains(where: { $0.displayID == requested }) {
+            // Never fall back to a real screen for a virtual display.
+            throw DesktopError.noDisplay
+        }
         guard let display = content.displays.first(where: { $0.displayID == requested })
             ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() })
             ?? content.displays.first else {
@@ -617,6 +694,17 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
                 return
             }
+            if displayProvider != nil {
+                let width = Int(packet.width) & ~1
+                let height = Int(packet.height) & ~1
+                guard packet.flags & DesktopPacket.virtualDisplayFlag != 0, width >= 640, height >= 480 else {
+                    let session = sessionID
+                    lock.unlock()
+                    socket.send(DesktopPacket(kind: .reject, session: session), to: address)
+                    return
+                }
+                pendingSize = (width, height)
+            }
             let known = allowed.known(caller, host: host)
             let busy = destination != nil
             if busy, !known {
@@ -641,6 +729,18 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
             } else {
                 lock.unlock()
+            }
+        case .reject:
+            // The viewer closed. Only the viewer that holds the screen can end it.
+            guard controls(address) else { return }
+            lock.lock()
+            destination = nil
+            paceArmed = false
+            let virtual = displayProvider != nil
+            lock.unlock()
+            if virtual {
+                stopCapture()
+                DispatchQueue.main.async { [weak self] in self?.onViewerLeft?() }
             }
         case .requestKeyframe:
             let now = Date()

@@ -9,6 +9,8 @@ public sealed class DesktopPeer
     public required string Name { get; init; }
     public required string Host { get; init; }
     public required ushort Port { get; init; }
+    /// "display" when the computer offers itself for a virtual display. Empty for a shared screen.
+    public string Mode { get; init; } = "";
 }
 
 sealed class TrackedPeer
@@ -737,6 +739,7 @@ public sealed class DesktopBrowser : IDisposable
         var values = Marshal.ReadIntPtr(instance, 56);
         string? idText = null;
         string? name = null;
+        var mode = "";
         var count = Math.Clamp(properties, 0, 16);
         for (var index = 0; index < count; index++)
         {
@@ -749,6 +752,10 @@ public sealed class DesktopBrowser : IDisposable
             else if (key == "name")
             {
                 name = value;
+            }
+            else if (key == "mode")
+            {
+                mode = value;
             }
         }
 
@@ -773,7 +780,7 @@ public sealed class DesktopBrowser : IDisposable
 
         var id = Guid.TryParse(idText, out var parsed) ? parsed : Guid.NewGuid();
         name ??= Marshal.PtrToStringUni(Marshal.ReadIntPtr(instance)) ?? host;
-        return new DesktopPeer { Id = id, Name = name, Host = host, Port = port };
+        return new DesktopPeer { Id = id, Name = name, Host = host, Port = port, Mode = mode };
     }
 
     void Publish()

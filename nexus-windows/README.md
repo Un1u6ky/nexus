@@ -14,6 +14,7 @@
 - **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой. У полученного файла кнопка Show in Explorer открывает Проводник с ним.
 - **Буфер обмена** с Mac, Linux, iPhone и Android: текст и фото.
 - **Удалённый стол** с Mac и Linux в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
+- **Виртуальный монитор** с Mac в обе стороны. ПК получает ещё один монитор, который Mac показывает на весь экран, или сам становится монитором Mac. Монитор добавляет бесплатный подписанный [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver): кнопка Install driver на странице Virtual display ставит его через winget после одного запроса администратора. Размер — как экран зрителя, частота 60 или 120 Гц. Выйти из полного экрана: Ctrl+Alt+Shift+D.
 - **Общий курсор** с Mac и Linux. Файл или папку можно перетащить курсором на Mac и бросить в любое приложение. Можно и забрать файл с экрана Mac к себе.
 - **Камера телефона.** Картинка с iPhone или Android в окне Nexus. Пока Nexus запущен, те же кадры видны другим программам как камера Nexus Camera, без драйвера ядра. Превью в окне выключено, пока его не включат кнопкой Show preview.
 - **Микрофон телефона.** Звук телефона уходит в уже установленный виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/): другие программы выбирают его запись как микрофон. Своего драйвера микрофона на Windows у Nexus нет: Windows ставит звуковой драйвер, только если он подписан через платную подписку (EV-сертификат и подпись Microsoft). Без виртуального микрофона звук играет в динамики.
@@ -70,7 +71,7 @@ dotnet test Nexus.sln
 ### Первый запуск
 
 - Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
-- Права администратора не нужны: в `app.manifest` указан `asInvoker`.
+- Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка Virtual Display Driver для виртуального монитора: Windows один раз спросит администратора. Заодно Nexus получает право менять `C:\VirtualDisplayDriver\vdd_settings.xml`.
 - Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
 
 ### Полезно знать
@@ -86,6 +87,7 @@ dotnet test Nexus.sln
 - Bluetooth на ПК сканирует коротко, раз в минуту. Пока он сканирует, его служба Bluetooth не отвечает, поэтому звук «найти устройство» с телефона и Mac доходит примерно за секунду, а не сразу во время сканирования.
 - Перетаскиваемые курсором файлы ждут в `%LOCALAPPDATA%\Nexus\pointer-drop` и удаляются через час.
 - Приватные ключи в журнал не пишутся.
+- Виртуальный монитор появляется, когда Mac начинает его показывать, и пропадает, когда окно на Mac закрыто. Если winget нет, Install driver открывает страницу релизов драйвера.
 
 ## English
 
@@ -99,6 +101,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel. A received file has Show in Explorer, which opens Explorer on it.
 - **Clipboard** with a Mac, Linux, an iPhone, and an Android phone: text and photos.
 - **Remote desktop** with a Mac and Linux both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.
+- **Virtual display** with a Mac both ways. The PC gets one more monitor that the Mac shows full screen, or the PC becomes the Mac's monitor. The free signed [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) adds the monitor: Install driver on the Virtual display page installs it through winget after one administrator prompt. It has the viewer's screen size and runs at 60 or 120 Hz. Press Ctrl+Alt+Shift+D to leave full screen.
 - **Shared pointer** with a Mac and Linux. A file or folder can be dragged to the Mac with the pointer and dropped into any app. A file on the Mac's screen can be brought back too.
 - **Phone camera.** The picture from an iPhone or Android phone shows in the Nexus window. While Nexus runs, other apps see the same frames as the Nexus Camera, with no kernel driver. The preview in the window stays off until Show preview turns it on.
 - **Phone microphone.** The phone sound goes to an already installed virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/), so other apps can pick its recording side as a microphone. Nexus has no microphone driver of its own on Windows: Windows installs an audio driver only when it is signed through a paid subscription (an EV certificate and Microsoft signing). Without a virtual microphone, the sound plays through the speakers.
@@ -155,7 +158,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 ### First launch
 
 - Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
-- Administrator rights are not needed: `app.manifest` requests `asInvoker`.
+- Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing Virtual Display Driver for the virtual display: Windows asks for an administrator once. That step also lets Nexus change `C:\VirtualDisplayDriver\vdd_settings.xml`.
 - Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
 
 ### Good to know
@@ -171,3 +174,4 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - Bluetooth on the PC scans briefly once a minute. While it scans, its Bluetooth service does not answer, so a Find device sound from a phone or a Mac arrives in about a second rather than instantly during a scan.
 - Files dragged with the pointer wait in `%LOCALAPPDATA%\Nexus\pointer-drop` and are removed after an hour.
 - Private keys are never written to the log.
+- The virtual monitor appears when the Mac starts showing it and goes away when the Mac window closes. Without winget, Install driver opens the driver's releases page.

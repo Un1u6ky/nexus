@@ -64,6 +64,7 @@
             <ListView x:Name="DeviceList" Grid.Row="2" SelectionChanged="DeviceSelected" />
             <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" SelectionMode="None" />
             <ListView x:Name="DesktopList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DesktopSelected" />
+            <ListView x:Name="DisplayList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" SelectionChanged="DisplaySelected" />
             <ListView x:Name="ClipboardList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" />
             <ListView x:Name="PointerList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" SelectionChanged="PointerSelected" />
             <ListView x:Name="CameraList" Grid.Row="2" Visibility="Collapsed" DisplayMemberPath="Name" SelectionChanged="CameraSelected" />
@@ -106,6 +107,29 @@
                     MinWidth="0">
                     <SymbolIcon Symbol="Refresh" />
                 </Button>
+            </StackPanel>
+            <StackPanel x:Name="DisplayNav" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                <Button
+                    Click="RefreshDisplay"
+                    ToolTipService.ToolTip="Refresh"
+                    AutomationProperties.Name="Refresh"
+                    Padding="10,6"
+                    MinWidth="0">
+                    <SymbolIcon Symbol="Refresh" />
+                </Button>
+            </StackPanel>
+            <StackPanel x:Name="DisplayLocal" Grid.Row="3" Spacing="8" Visibility="Collapsed">
+                <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="DisplayStatus" TextWrapping="WrapWholeWords" />
+                <TextBlock Text="Refresh rate" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="DisplayRateBox" HorizontalAlignment="Stretch" SelectedIndex="1" SelectionChanged="DisplayRateChanged">
+                    <ComboBoxItem Content="60 Hz" />
+                    <ComboBoxItem Content="120 Hz" />
+                </ComboBox>
+                <TextBlock x:Name="DisplayDriverHint" Text="A virtual display needs the free Virtual Display Driver. Windows asks for an administrator once." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button x:Name="DisplayInstallButton" Content="Install driver" Click="InstallDisplayDriver" />
+                <Button x:Name="DisplayOfferButton" Content="Add display" Click="OfferDisplay" />
+                <Button x:Name="DisplayStopButton" Content="Stop" Click="StopDisplay" Visibility="Collapsed" />
             </StackPanel>
             <StackPanel x:Name="DesktopLocal" Grid.Row="3" Spacing="8" Visibility="Collapsed">
                 <TextBlock Text="This PC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -318,6 +342,18 @@
                     </StackPanel>
                 </StackPanel>
             </Grid>
+            <Grid x:Name="DisplayDetail" Visibility="Collapsed">
+                <StackPanel x:Name="DisplayEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                    <TextBlock Text="Virtual display" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Select a computer that wants an extra display, or add a display to this PC." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+                <StackPanel x:Name="DisplayPeerPanel" Visibility="Collapsed" Spacing="12">
+                    <TextBlock x:Name="DisplayPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                    <TextBlock x:Name="DisplayPeerHost" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
+                    <TextBlock Text="This screen fills with the other computer's new display. Press Ctrl+Alt+Shift+D to leave." TextWrapping="WrapWholeWords" />
+                    <Button x:Name="UseDisplayButton" Content="Use as display" Click="UseDisplay" Style="{StaticResource AccentButtonStyle}" />
+                </StackPanel>
+            </Grid>
             <Grid x:Name="DesktopDetail" Visibility="Collapsed">
                 <StackPanel x:Name="DesktopEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
                     <TextBlock Text="Remote desktop" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
@@ -420,6 +456,19 @@
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <SymbolIcon Symbol="View" />
                             <TextBlock x:Name="DesktopMenuLabel" Text="Remote desktop" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="DisplayMenuButton"
+                        Click="ShowDisplay"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        Padding="20,14"
+                        Background="Transparent"
+                        BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <SymbolIcon Symbol="NewWindow" />
+                            <TextBlock x:Name="DisplayMenuLabel" Text="Virtual display" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button

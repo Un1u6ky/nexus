@@ -46,9 +46,13 @@ public sealed class DesktopViewer : IDisposable
         }
     }
 
-    public void Open(string hostAddress, ushort port, Guid? caller = null, Guid? remoteId = null)
+    (int Width, int Height)? display;
+
+    /// `requestDisplay` asks the host for a new virtual monitor of that many pixels instead of an existing screen.
+    public void Open(string hostAddress, ushort port, Guid? caller = null, Guid? remoteId = null, (int Width, int Height)? requestDisplay = null)
     {
         Close();
+        display = requestDisplay;
         if (!IPAddress.TryParse(hostAddress, out var address))
         {
             throw new DesktopException("The computer address could not be used.");
@@ -239,6 +243,18 @@ public sealed class DesktopViewer : IDisposable
     public void Close()
     {
         running = false;
+        // Tell the host this viewer is gone, so a virtual monitor made for it is removed.
+        if (socket is not null && host is not null)
+        {
+            try
+            {
+                socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject }, host);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
         socket?.Dispose();
         socket = null;
         host = null;
@@ -379,6 +395,18 @@ public sealed class DesktopViewer : IDisposable
         if (localPublic is { Length: 65 })
         {
             payload.AddRange(localPublic);
+        }
+
+        if (display is { } size)
+        {
+            return new DesktopPacket
+            {
+                Kind = DesktopPacketKind.Hello,
+                Flags = DesktopPacket.VirtualDisplayFlag,
+                Width = (ushort)Math.Clamp(size.Width, 0, ushort.MaxValue),
+                Height = (ushort)Math.Clamp(size.Height, 0, ushort.MaxValue),
+                Payload = payload.ToArray(),
+            };
         }
 
         return new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = payload.ToArray() };

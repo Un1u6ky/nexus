@@ -19,6 +19,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case devices = "Confirm devices"
     case fileTransfer = "File transfer"
     case remoteDesktop = "Remote desktop"
+    case virtualDisplay = "Virtual display"
     case clipboardSync = "Clipboard sync"
     case sharedPointer = "Shared pointer"
     case remoteCamera = "Remote camera"

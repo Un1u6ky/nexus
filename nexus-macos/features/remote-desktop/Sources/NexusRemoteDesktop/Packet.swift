@@ -28,6 +28,8 @@ public struct DesktopPacket {
     public static let keyframeFlag: UInt16 = 1
     public static let pictureFlag: UInt16 = 2
     public static let naturalScrollFlag: UInt16 = 4
+    /// On a hello: the viewer asks the host for a new virtual monitor. Width and height carry the viewer's screen in pixels.
+    public static let virtualDisplayFlag: UInt16 = 8
 
     public var kind: DesktopPacketKind
     public var flags: UInt16

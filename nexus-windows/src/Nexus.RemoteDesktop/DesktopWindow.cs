@@ -27,6 +27,7 @@ public static class DesktopWindow
     static DesktopViewer? active;
     static ScreenMirror? local;
     static readonly HashSet<ushort> SwallowUp = new();
+    static DesktopDisplay? fullScreen;
 
     public static void ShowLocal(ScreenMirror session, string title)
     {
@@ -41,8 +42,11 @@ public static class DesktopWindow
         ready.Wait(TimeSpan.FromSeconds(2));
     }
 
-    public static void Show(DesktopViewer viewer, string title)
+    /// With `fullScreenOn` the picture covers that monitor with no frame, like a screen plugged into this PC.
+    /// Ctrl+Alt+Shift+D closes it. That key is not sent to the other computer.
+    public static void Show(DesktopViewer viewer, string title, DesktopDisplay? fullScreenOn = null)
     {
+        fullScreen = fullScreenOn is { Width: > 0, Height: > 0 } ? fullScreenOn : null;
         var ready = new ManualResetEventSlim(false);
         var thread = new Thread(() => Run(viewer, title, ready))
         {
@@ -286,7 +290,10 @@ public static class DesktopWindow
         var windowName = Marshal.StringToHGlobalUni(string.IsNullOrWhiteSpace(title) ? "Remote Desktop" : title);
         try
         {
-            var hwnd = CreateWindowEx(0, className, windowName, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+            var hwnd = fullScreen is { } screen
+                // WS_POPUP on the whole monitor, topmost so the taskbar stays under it.
+                ? CreateWindowEx(0x00000008, className, windowName, 0x80000000, screen.X, screen.Y, screen.Width, screen.Height, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero)
+                : CreateWindowEx(0, className, windowName, 0x00CF0000, 80, 80, 1280, 720, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
             if (hwnd != IntPtr.Zero)
             {
                 SetWindowText(hwnd, windowName);
@@ -385,6 +392,19 @@ public static class DesktopWindow
             case WmSysKeyUp:
                 var down = message is WmKeyDown or WmSysKeyDown;
                 var repeat = (lParam.ToInt64() & (1L << 30)) != 0;
+                if (fullScreen is not null && IsExitKey((ushort)(wParam.ToInt64() & 0xFFFF)))
+                {
+                    if (down)
+                    {
+                        // Ctrl, Alt and Shift already went to the other computer. Let them go there before closing.
+                        ReleaseGesture(viewer, CurrentModifiers());
+                        viewer.ReleasePicture();
+                        DestroyWindow(hwnd);
+                    }
+
+                    return IntPtr.Zero;
+                }
+
                 TypeKey(viewer, SpecificKey((ushort)(wParam.ToInt64() & 0xFFFF), lParam), down, repeat);
                 return IntPtr.Zero;
             case WmSize:
@@ -400,6 +420,12 @@ public static class DesktopWindow
         }
 
         return DefWindowProc(hwnd, message, wParam, lParam);
+    }
+
+    static bool IsExitKey(ushort virtualKey)
+    {
+        const byte wanted = MacKeys.Shift | MacKeys.Control | MacKeys.Option;
+        return virtualKey == 0x44 && (CurrentModifiers() & (wanted | MacKeys.Command)) == wanted;
     }
 
     static void TypeKey(DesktopViewer viewer, ushort virtualKey, bool down, bool repeat)

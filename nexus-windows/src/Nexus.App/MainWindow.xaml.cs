@@ -26,6 +26,7 @@ using Nexus.Protocol;
 using Nexus.RemoteAudio;
 using Nexus.RemoteCamera;
 using Nexus.RemoteDesktop;
+using Nexus.VirtualDisplay;
 using WinRT;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -48,6 +49,12 @@ public sealed partial class MainWindow : Window
     private readonly SessionModel model;
     private readonly PhoneMedia phone;
     private readonly DesktopController desktop = new();
+    private readonly VirtualDisplayController display = new();
+    private readonly ObservableCollection<DesktopPeer> displayPeers = new();
+    private Guid? selectedDisplay;
+    private bool displayHelloOpen;
+    private bool syncingDisplay;
+    private bool displayDriverChecked;
     bool fillingMonitors;
     bool fillingResolutions;
     bool monitorsFilled;
@@ -117,6 +124,7 @@ public sealed partial class MainWindow : Window
         {
             tray?.Dispose();
             desktop.Dispose();
+            display.Dispose();
             clipboard.Dispose();
             pointer.Dispose();
             phone.Dispose();
@@ -134,6 +142,14 @@ public sealed partial class MainWindow : Window
         model.IncomingAsync = ShowIncomingAsync;
         desktop.Changed += () => DispatcherQueue.TryEnqueue(Render);
         desktop.Hello += name => DispatcherQueue.TryEnqueue(() => _ = ShowDesktopHelloAsync(name));
+        display.Changed += () => DispatcherQueue.TryEnqueue(Render);
+        display.Desktop.Changed += () => DispatcherQueue.TryEnqueue(Render);
+        display.Desktop.Hello += name => DispatcherQueue.TryEnqueue(() => _ = ShowDisplayHelloAsync(name));
+        // Screen sharing and the virtual display listen on the same port.
+        desktop.WillShare += () => display.Stop();
+        display.Desktop.WillShare += () => desktop.StopSharing();
+        DisplayList.ItemsSource = displayPeers;
+        DisplayRateBox.SelectedIndex = display.FramesPerSecond >= 120 ? 1 : 0;
         DeviceList.ItemTemplate = DeviceTemplate();
         DesktopList.ItemTemplate = DesktopTemplate();
         DesktopList.ItemsSource = desktopPeers;
@@ -256,6 +272,7 @@ public sealed partial class MainWindow : Window
     {
         await model.StartAsync();
         desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
+        display.Desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
         Render();
     }
 
@@ -296,6 +313,7 @@ public sealed partial class MainWindow : Window
         var files = mode == "files";
         var devicesMode = mode == "devices";
         var desktopMode = mode == "desktop";
+        var displayMode = mode == "display";
         var clipboardMode = mode == "clipboard";
         var pointerMode = mode == "pointer";
         var cameraMode = mode == "camera";
@@ -340,6 +358,15 @@ public sealed partial class MainWindow : Window
             monitorsFilled = false;
         }
         DesktopDetail.Visibility = !settingsOpen && desktopMode ? Visibility.Visible : Visibility.Collapsed;
+        DisplayNav.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
+        DisplayList.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
+        DisplayLocal.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
+        DisplayDetail.Visibility = !settingsOpen && displayMode ? Visibility.Visible : Visibility.Collapsed;
+        if (displayMode && !displayDriverChecked)
+        {
+            displayDriverChecked = true;
+            ThreadPool.QueueUserWorkItem(_ => display.CheckDriver());
+        }
         ClipboardDetail.Visibility = !settingsOpen && clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         PointerDetail.Visibility = !settingsOpen && pointerMode ? Visibility.Visible : Visibility.Collapsed;
         CameraList.Visibility = cameraMode ? Visibility.Visible : Visibility.Collapsed;
@@ -857,6 +884,7 @@ public sealed partial class MainWindow : Window
         SectionCaption.Text = mode switch
         {
             "desktop" => "Remote desktop",
+            "display" => "Virtual display",
             "clipboard" => "Clipboard sync",
             "pointer" => "Shared pointer",
             "camera" => "Remote camera",
@@ -892,8 +920,171 @@ public sealed partial class MainWindow : Window
             ViewButton.IsEnabled = !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
         }
 
+        RenderDisplay();
         SyncClipboard();
         SyncPointer();
+    }
+
+    private void RenderDisplay()
+    {
+        SyncDisplayPeers();
+        var host = display.Desktop;
+        DisplayStatus.Text = host.Status;
+        DisplayInstallButton.Content = display.Installing ? "Installing…" : "Install driver";
+        DisplayInstallButton.IsEnabled = !display.Installing;
+        DisplayInstallButton.Visibility = display.DriverInstalled ? Visibility.Collapsed : Visibility.Visible;
+        DisplayDriverHint.Visibility = display.DriverInstalled ? Visibility.Collapsed : Visibility.Visible;
+        DisplayOfferButton.Visibility = host.Sharing ? Visibility.Collapsed : Visibility.Visible;
+        DisplayOfferButton.IsEnabled = display.DriverInstalled;
+        DisplayStopButton.Visibility = host.Sharing ? Visibility.Visible : Visibility.Collapsed;
+        var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
+        DisplayEmpty.Visibility = mode == "display" && peer is null ? Visibility.Visible : Visibility.Collapsed;
+        DisplayPeerPanel.Visibility = mode == "display" && peer is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (peer is not null)
+        {
+            DisplayPeerName.Text = peer.Name;
+            DisplayPeerHost.Text = $"On the local network · {peer.Host}";
+            UseDisplayButton.IsEnabled = !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
+        }
+    }
+
+    private void SyncDisplayPeers()
+    {
+        display.Desktop.SetComputers(model.Devices
+            .Where(device => device.Trust == TrustState.Trusted)
+            .Select(device => new DesktopComputer
+            {
+                Id = device.DeviceId,
+                Name = device.DeviceName,
+                Host = device.Lan?.Host ?? "",
+                Online = device.Online,
+                Phone = device.Platform is DevicePlatform.Ios or DevicePlatform.Android,
+            })
+            .ToArray());
+        var incoming = display.Desktop.Peers;
+        if (incoming.Count == displayPeers.Count && incoming.Zip(displayPeers).All(pair => pair.First.Id == pair.Second.Id && pair.First.Host == pair.Second.Host && pair.First.Name == pair.Second.Name))
+        {
+            return;
+        }
+
+        syncingDisplay = true;
+        try
+        {
+            displayPeers.Clear();
+            foreach (var item in incoming)
+            {
+                displayPeers.Add(item);
+            }
+
+            if (selectedDisplay is Guid selected && displayPeers.All(item => item.Id != selected))
+            {
+                selectedDisplay = null;
+            }
+
+            DisplayList.SelectedItem = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
+        }
+        finally
+        {
+            syncingDisplay = false;
+        }
+    }
+
+    private void ShowDisplay(object sender, RoutedEventArgs e)
+    {
+        mode = "display";
+        settingsOpen = false;
+        HideMenu();
+        Render();
+    }
+
+    private void DisplaySelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingDisplay)
+        {
+            return;
+        }
+
+        if (DisplayList.SelectedItem is DesktopPeer peer)
+        {
+            selectedDisplay = peer.Id;
+        }
+
+        Render();
+    }
+
+    private void RefreshDisplay(object sender, RoutedEventArgs e)
+    {
+        display.Desktop.Refresh();
+        ThreadPool.QueueUserWorkItem(_ => display.CheckDriver());
+    }
+
+    private void DisplayRateChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DisplayRateBox is null)
+        {
+            return;
+        }
+
+        display.SetFrameRate(DisplayRateBox.SelectedIndex == 0 ? 60 : 120);
+    }
+
+    private void InstallDisplayDriver(object sender, RoutedEventArgs e) => _ = display.InstallDriverAsync();
+
+    private void OfferDisplay(object sender, RoutedEventArgs e)
+    {
+        var name = string.IsNullOrWhiteSpace(model.DeviceName) ? Environment.MachineName : model.DeviceName;
+        display.Offer(model.LocalId, name);
+    }
+
+    private void StopDisplay(object sender, RoutedEventArgs e) => display.Stop();
+
+    private void UseDisplay(object sender, RoutedEventArgs e)
+    {
+        var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
+        if (peer is null || string.IsNullOrWhiteSpace(peer.Host) || peer.Port == 0)
+        {
+            return;
+        }
+
+        // The monitor this window is on, in pixels.
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
+        var bounds = area.OuterBounds;
+        display.Use(peer, new DesktopDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, area.IsPrimary, "This screen"));
+    }
+
+    private async Task ShowDisplayHelloAsync(string name)
+    {
+        if (displayHelloOpen || Content.XamlRoot is null)
+        {
+            return;
+        }
+
+        displayHelloOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = $"{name} wants to be a display of this PC",
+                Content = "Allow this only if you recognize the computer. It will show a new display of this PC and control the pointer. This computer can connect again without asking.",
+                PrimaryButtonText = "Allow",
+                CloseButtonText = "Reject",
+                XamlRoot = Content.XamlRoot,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                display.Desktop.Allow();
+            }
+            else
+            {
+                display.Desktop.Reject();
+            }
+        }
+        finally
+        {
+            displayHelloOpen = false;
+        }
     }
 
     private void OpenMenu(object sender, RoutedEventArgs e)
@@ -906,6 +1097,7 @@ public sealed partial class MainWindow : Window
         DevicesMenuButton.Background = mode == "devices" ? mark : clear;
         FileMenuLabel.Foreground = mode == "files" ? accent : plain;
         DesktopMenuLabel.Foreground = mode == "desktop" ? accent : plain;
+        DisplayMenuLabel.Foreground = mode == "display" ? accent : plain;
         ClipboardMenuLabel.Foreground = mode == "clipboard" ? accent : plain;
         PointerMenuLabel.Foreground = mode == "pointer" ? accent : plain;
         CameraMenuLabel.Foreground = mode == "camera" ? accent : plain;
@@ -914,6 +1106,7 @@ public sealed partial class MainWindow : Window
         FindMenuLabel.Foreground = mode == "find" ? accent : plain;
         FileMenuButton.Background = mode == "files" ? mark : clear;
         DesktopMenuButton.Background = mode == "desktop" ? mark : clear;
+        DisplayMenuButton.Background = mode == "display" ? mark : clear;
         ClipboardMenuButton.Background = mode == "clipboard" ? mark : clear;
         PointerMenuButton.Background = mode == "pointer" ? mark : clear;
         CameraMenuButton.Background = mode == "camera" ? mark : clear;
@@ -1606,6 +1799,7 @@ public sealed partial class MainWindow : Window
         if (deviceKey is { Length: 65 })
         {
             desktop.SetIdentity(deviceKey, model.AgreeUdp);
+            display.Desktop.SetIdentity(deviceKey, model.AgreeUdp);
             pointer.SetCipher(deviceKey, model.AgreeUdp);
         }
         pointer.SetHosts(model.Devices
