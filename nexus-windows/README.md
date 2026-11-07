@@ -76,6 +76,7 @@ dotnet test Nexus.sln
 
 ### Полезно знать
 
+- Разделы — в панели слева, сгруппированы как на Mac: Devices, Share и Phone, с цветными иконками. У Confirm devices стоит число устройств, ждущих подтверждения. Имя ПК, запуск с Windows и папка для файлов — в Settings внизу панели. Окно на Mica и следует теме системы.
 - Команда без окна, для проверки с Mac:
 
   ```powershell
@@ -163,6 +164,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 
 ### Good to know
 
+- The pages are in the pane on the left, grouped as on the Mac into Devices, Share, and Phone, with coloured icons. Confirm devices shows how many devices wait for confirmation. The PC name, Start with Windows, and the save folder are in Settings at the bottom of the pane. The window uses Mica and follows the system theme.
 - A command without the window, for a check with a Mac:
 
   ```powershell

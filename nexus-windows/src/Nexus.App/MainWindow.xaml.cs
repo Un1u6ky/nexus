@@ -85,8 +85,9 @@ public sealed partial class MainWindow : Window
     private bool cameraLive;
     private bool cameraPreview;
     private bool settingsOpen;
-    private int menuMotion;
-    private bool menuClosing;
+    private bool syncingNav;
+    private bool syncingTabs;
+    private double sideWidth = 320;
     private Guid? selectedPointer;
     private bool pointerAway;
     private bool syncingPointer;
@@ -100,6 +101,16 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
+        {
+            if (item.Tag is string page && item.Content is string title)
+            {
+                DressNavItem(item, title, page);
+            }
+        }
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1120, 760));
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "Nexus.ico");
         if (File.Exists(icon))
@@ -148,6 +159,12 @@ public sealed partial class MainWindow : Window
         // Screen sharing and the virtual display listen on the same port.
         desktop.WillShare += () => display.Stop();
         display.Desktop.WillShare += () => desktop.StopSharing();
+        DisplayList.ItemTemplate = RowTemplate(ComputerGlyph);
+        ClipboardList.ItemTemplate = RowTemplate(ComputerGlyph);
+        PointerList.ItemTemplate = RowTemplate(ComputerGlyph);
+        FindList.ItemTemplate = RowTemplate(DeviceGlyph);
+        CameraList.ItemTemplate = RowTemplate(PhoneGlyph);
+        MicrophoneList.ItemTemplate = RowTemplate(PhoneGlyph);
         DisplayList.ItemsSource = displayPeers;
         DisplayRateBox.SelectedIndex = display.FramesPerSecond >= 120 ? 1 : 0;
         DeviceList.ItemTemplate = DeviceTemplate();
@@ -329,7 +346,6 @@ public sealed partial class MainWindow : Window
             : "Select a computer to send files.";
         DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
         DevicesDetail.Visibility = !settingsOpen && devicesMode ? Visibility.Visible : Visibility.Collapsed;
-        DevicesHint.Visibility = devicesMode ? Visibility.Visible : Visibility.Collapsed;
         LogDetail.Visibility = !settingsOpen && files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
         SettingsDetail.Visibility = settingsOpen ? Visibility.Visible : Visibility.Collapsed;
         if (settingsOpen)
@@ -338,12 +354,7 @@ public sealed partial class MainWindow : Window
         }
         DeviceList.Visibility = files && section == "nearby" ? Visibility.Visible : Visibility.Collapsed;
         LogList.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsHint.Visibility = files && section == "settings" ? Visibility.Visible : Visibility.Collapsed;
-        FileNav.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
-        DesktopNav.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardNav.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
-        PointerNav.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
-        FileLocal.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+        FileTabs.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
         DesktopList.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
         ClipboardList.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
         PointerList.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
@@ -358,7 +369,6 @@ public sealed partial class MainWindow : Window
             monitorsFilled = false;
         }
         DesktopDetail.Visibility = !settingsOpen && desktopMode ? Visibility.Visible : Visibility.Collapsed;
-        DisplayNav.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
         DisplayList.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
         DisplayLocal.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
         DisplayDetail.Visibility = !settingsOpen && displayMode ? Visibility.Visible : Visibility.Collapsed;
@@ -376,7 +386,15 @@ public sealed partial class MainWindow : Window
         DeviceDetail.Visibility = !settingsOpen && deviceMode ? Visibility.Visible : Visibility.Collapsed;
         FindDetail.Visibility = !settingsOpen && findMode ? Visibility.Visible : Visibility.Collapsed;
         FindList.Visibility = findMode ? Visibility.Visible : Visibility.Collapsed;
-        DeviceHint.Visibility = deviceMode ? Visibility.Visible : Visibility.Collapsed;
+        // Settings, Confirm devices, and Device info use the whole width.
+        var sideList = !settingsOpen && !devicesMode && !deviceMode;
+        SidePane.Visibility = sideList ? Visibility.Visible : Visibility.Collapsed;
+        Splitter.Visibility = SidePane.Visibility;
+        SideColumn.Width = new GridLength(sideList ? sideWidth : 0);
+        SyncNav();
+        var waiting = model.Devices.Count(item => item.Trust == TrustState.Unknown);
+        WaitingBadge.Value = waiting;
+        WaitingBadge.Visibility = waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!ReferenceEquals(FindList.ItemsSource, model.FindPeers))
         {
             FindList.ItemsSource = model.FindPeers;
@@ -520,22 +538,149 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void ShowNearby(object sender, RoutedEventArgs e) => Show("nearby");
-    private void ShowLog(object sender, RoutedEventArgs e) => Show("log");
+    private void FileTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (syncingTabs || !windowReady)
+        {
+            return;
+        }
+
+        Show(ReferenceEquals(sender.SelectedItem, LogTab) ? "log" : "nearby");
+    }
 
     private void Show(string next)
     {
         section = next;
         DeviceList.Visibility = next == "nearby" ? Visibility.Visible : Visibility.Collapsed;
         LogList.Visibility = next == "log" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsHint.Visibility = next == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        syncingTabs = true;
+        FileTabs.SelectedItem = next == "log" ? LogTab : NearbyTab;
+        syncingTabs = false;
         Render();
     }
 
-    private void ShowSettings(object sender, RoutedEventArgs e)
+    private void NavSelected(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        settingsOpen = !settingsOpen;
+        if (syncingNav || !windowReady)
+        {
+            return;
+        }
+
+        if (args.IsSettingsSelected)
+        {
+            settingsOpen = true;
+            Render();
+            return;
+        }
+
+        if (args.SelectedItem is not NavigationViewItem { Tag: string next })
+        {
+            return;
+        }
+
+        mode = next;
+        settingsOpen = false;
         Render();
+        if (next is "devices" or "device")
+        {
+            model.Refresh();
+        }
+    }
+
+    /// Colour and Segoe glyph of each page tile. The colours are the Mac sidebar's, so both apps look alike.
+    static (Windows.UI.Color Color, string Glyph) NavTile(string page) => page switch
+    {
+        "devices" => (Rgb(52, 199, 89), "\uEA18"),
+        "device" => (Rgb(142, 142, 147), "\uE946"),
+        "find" => (Rgb(255, 149, 0), "\uE767"),
+        "files" => (Rgb(0, 122, 255), "\uE8AB"),
+        "clipboard" => (Rgb(48, 176, 199), "\uE77F"),
+        "desktop" => (Rgb(88, 86, 214), "\uE7F4"),
+        "display" => (Rgb(48, 176, 199), "\uE8A7"),
+        "pointer" => (Rgb(175, 82, 222), "\uE7C9"),
+        "camera" => (Rgb(255, 45, 85), "\uE722"),
+        "microphone" => (Rgb(255, 59, 48), "\uE720"),
+        _ => (Rgb(142, 142, 147), "\uE713"),
+    };
+
+    static Windows.UI.Color Rgb(byte r, byte g, byte b) => Windows.UI.Color.FromArgb(255, r, g, b);
+
+    /// A white glyph on a small coloured tile, then the page name, as in the Mac sidebar.
+    static void DressNavItem(NavigationViewItem item, string title, string page)
+    {
+        var (color, glyph) = NavTile(page);
+        var light = Windows.UI.Color.FromArgb(255, (byte)(color.R + (255 - color.R) / 5), (byte)(color.G + (255 - color.G) / 5), (byte)(color.B + (255 - color.B) / 5));
+        var fill = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
+        fill.GradientStops.Add(new GradientStop { Color = light, Offset = 0 });
+        fill.GradientStops.Add(new GradientStop { Color = color, Offset = 1 });
+        var tile = new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(6),
+            Background = fill,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 13,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(label, 1);
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(tile);
+        row.Children.Add(label);
+        item.Icon = null;
+        item.Content = row;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, title);
+    }
+
+    /// The Settings item exists only once the pane is built.
+    private void NavLoaded(object sender, RoutedEventArgs e)
+    {
+        if (Nav.SettingsItem is NavigationViewItem settings)
+        {
+            DressNavItem(settings, "Settings", "settings");
+        }
+    }
+
+    /// Keeps the highlighted page in step when the code switches pages, for example on an incoming file.
+    private void SyncNav()
+    {
+        object? want = settingsOpen
+            ? Nav.SettingsItem
+            : Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == mode);
+        if (want is null || ReferenceEquals(Nav.SelectedItem, want))
+        {
+            return;
+        }
+
+        syncingNav = true;
+        Nav.SelectedItem = want;
+        syncingNav = false;
+    }
+
+    private void RefreshCurrent(object sender, RoutedEventArgs e)
+    {
+        switch (mode)
+        {
+            case "desktop":
+                desktop.Refresh();
+                break;
+            case "display":
+                display.Desktop.Refresh();
+                ThreadPool.QueueUserWorkItem(_ => display.CheckDriver());
+                break;
+            default:
+                model.Refresh();
+                break;
+        }
     }
 
     private void DeviceSelected(object sender, SelectionChangedEventArgs e)
@@ -590,10 +735,6 @@ public sealed partial class MainWindow : Window
         await model.SendAsync(files.Select(file => file.Path).ToArray());
     }
 
-    private void RefreshDevices(object sender, RoutedEventArgs e) => model.Refresh();
-
-    private void RefreshDesktop(object sender, RoutedEventArgs e) => desktop.Refresh();
-
     private bool splitting;
 
     private void SplitterPressed(object sender, PointerRoutedEventArgs e)
@@ -609,8 +750,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var width = e.GetCurrentPoint(Root).Position.X;
-        SideColumn.Width = new GridLength(Math.Clamp(width, 240, 640));
+        sideWidth = Math.Clamp(e.GetCurrentPoint(Body).Position.X, 240, 640);
+        SideColumn.Width = new GridLength(sideWidth);
     }
 
     private void SplitterReleased(object sender, PointerRoutedEventArgs e)
@@ -869,10 +1010,17 @@ public sealed partial class MainWindow : Window
     {
         var xaml = """
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <StackPanel Padding="4">
-                    <TextBlock Text="{Binding DeviceName}" TextWrapping="WrapWholeWords" />
-                    <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="WrapWholeWords" />
-                </StackPanel>
+                <Grid Padding="0,8" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="{Binding Glyph}" FontSize="20" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Summary}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
             </DataTemplate>
             """;
         return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
@@ -989,14 +1137,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowDisplay(object sender, RoutedEventArgs e)
-    {
-        mode = "display";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-    }
-
     private void DisplaySelected(object sender, SelectionChangedEventArgs e)
     {
         if (syncingDisplay)
@@ -1010,12 +1150,6 @@ public sealed partial class MainWindow : Window
         }
 
         Render();
-    }
-
-    private void RefreshDisplay(object sender, RoutedEventArgs e)
-    {
-        display.Desktop.Refresh();
-        ThreadPool.QueueUserWorkItem(_ => display.CheckDriver());
     }
 
     private void DisplayRateChanged(object sender, SelectionChangedEventArgs e)
@@ -1085,107 +1219,6 @@ public sealed partial class MainWindow : Window
         {
             displayHelloOpen = false;
         }
-    }
-
-    private void OpenMenu(object sender, RoutedEventArgs e)
-    {
-        var accent = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
-        var plain = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-        var mark = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
-        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        DevicesMenuLabel.Foreground = mode == "devices" ? accent : plain;
-        DevicesMenuButton.Background = mode == "devices" ? mark : clear;
-        FileMenuLabel.Foreground = mode == "files" ? accent : plain;
-        DesktopMenuLabel.Foreground = mode == "desktop" ? accent : plain;
-        DisplayMenuLabel.Foreground = mode == "display" ? accent : plain;
-        ClipboardMenuLabel.Foreground = mode == "clipboard" ? accent : plain;
-        PointerMenuLabel.Foreground = mode == "pointer" ? accent : plain;
-        CameraMenuLabel.Foreground = mode == "camera" ? accent : plain;
-        MicrophoneMenuLabel.Foreground = mode == "microphone" ? accent : plain;
-        DeviceMenuLabel.Foreground = mode == "device" ? accent : plain;
-        FindMenuLabel.Foreground = mode == "find" ? accent : plain;
-        FileMenuButton.Background = mode == "files" ? mark : clear;
-        DesktopMenuButton.Background = mode == "desktop" ? mark : clear;
-        DisplayMenuButton.Background = mode == "display" ? mark : clear;
-        ClipboardMenuButton.Background = mode == "clipboard" ? mark : clear;
-        PointerMenuButton.Background = mode == "pointer" ? mark : clear;
-        CameraMenuButton.Background = mode == "camera" ? mark : clear;
-        MicrophoneMenuButton.Background = mode == "microphone" ? mark : clear;
-        DeviceMenuButton.Background = mode == "device" ? mark : clear;
-        FindMenuButton.Background = mode == "find" ? mark : clear;
-        menuClosing = false;
-        SlideMenu(true);
-    }
-
-    private void CloseMenu(object sender, RoutedEventArgs e)
-    {
-        HideMenu();
-    }
-
-    private void ShowDevices(object sender, RoutedEventArgs e)
-    {
-        mode = "devices";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-        model.Refresh();
-    }
-
-    private void ShowFiles(object sender, RoutedEventArgs e)
-    {
-        mode = "files";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-    }
-
-    private void ShowDesktop(object sender, RoutedEventArgs e)
-    {
-        mode = "desktop";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-    }
-
-    private void ShowClipboard(object sender, RoutedEventArgs e)
-    {
-        mode = "clipboard";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-    }
-
-    private void ShowCamera(object sender, RoutedEventArgs e)
-    {
-        mode = "camera";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-    }
-
-    private void ShowMicrophone(object sender, RoutedEventArgs e)
-    {
-        mode = "microphone";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-    }
-
-    private void ShowDevice(object sender, RoutedEventArgs e)
-    {
-        mode = "device";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-        model.Refresh();
-    }
-
-    private void ShowFind(object sender, RoutedEventArgs e)
-    {
-        mode = "find";
-        settingsOpen = false;
-        HideMenu();
-        Render();
     }
 
     private void FindSelected(object sender, SelectionChangedEventArgs e) => Render();
@@ -1401,78 +1434,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowPointer(object sender, RoutedEventArgs e)
-    {
-        mode = "pointer";
-        settingsOpen = false;
-        HideMenu();
-        Render();
-    }
-
-    private void HideMenu()
-    {
-        if (MenuLayer.Visibility != Visibility.Visible || menuClosing)
-        {
-            return;
-        }
-
-        menuClosing = true;
-        SlideMenu(false);
-    }
-
-    private void SlideMenu(bool open)
-    {
-        var generation = ++menuMotion;
-        var hidden = MenuLayer.Visibility != Visibility.Visible;
-        if (hidden)
-        {
-            MenuLayer.Visibility = Visibility.Visible;
-        }
-
-        ElementCompositionPreview.SetIsTranslationEnabled(MenuPanel, true);
-        var panel = ElementCompositionPreview.GetElementVisual(MenuPanel);
-        var scrim = ElementCompositionPreview.GetElementVisual(MenuScrim);
-        var width = (float)(MenuPanel.ActualWidth > 0 ? MenuPanel.ActualWidth : MenuPanel.Width);
-        var current = Vector3.Zero;
-        panel.Properties.TryGetVector3("Translation", out current);
-
-        var start = open ? (hidden ? -width : current.X) : current.X;
-        var end = open ? 0f : -width;
-        var compositor = panel.Compositor;
-        var slide = compositor.CreateScalarKeyFrameAnimation();
-        slide.Duration = TimeSpan.FromMilliseconds(220);
-        slide.InsertKeyFrame(0f, start);
-        slide.InsertKeyFrame(1f, end);
-        var fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.Duration = slide.Duration;
-        fade.InsertKeyFrame(0f, open ? (hidden ? 0f : scrim.Opacity) : scrim.Opacity);
-        fade.InsertKeyFrame(1f, open ? 1f : 0f);
-        panel.Properties.InsertVector3("Translation", new Vector3(start, 0, 0));
-        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        panel.StartAnimation("Translation.X", slide);
-        scrim.StartAnimation("Opacity", fade);
-        batch.End();
-        batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (generation != menuMotion)
-            {
-                return;
-            }
-
-            if (open)
-            {
-                return;
-            }
-
-            menuClosing = false;
-            panel.StopAnimation("Translation.X");
-            scrim.StopAnimation("Opacity");
-            panel.Properties.InsertVector3("Translation", new Vector3(-width, 0, 0));
-            scrim.Opacity = 1;
-            MenuLayer.Visibility = Visibility.Collapsed;
-        });
-    }
-
     private void RenderPhone()
     {
         SyncPhones(cameraPhones, CameraList, phone.CameraSelection);
@@ -1643,7 +1604,6 @@ public sealed partial class MainWindow : Window
             : Microsoft.UI.Colors.Green);
     }
 
-    private void RefreshPointer(object sender, RoutedEventArgs e) => model.Refresh();
 
     private void PointerEnabledChanged(object sender, RoutedEventArgs e)
     {
@@ -1839,7 +1799,6 @@ public sealed partial class MainWindow : Window
         PointerHint.Text = PointerStatus.Text(peer.Name, pointerFound.Contains(peer.Id), pointerSeen.Contains(peer.Id));
     }
 
-    private void RefreshClipboard(object sender, RoutedEventArgs e) => model.Refresh();
 
     private void ClipboardEnabledChanged(object sender, RoutedEventArgs e)
     {
@@ -2574,14 +2533,43 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    const string ComputerGlyph = "&#xE977;";
+    const string PhoneGlyph = "&#xE8EA;";
+    const string DeviceGlyph = "&#xE772;";
+
+    /// One row with an icon and the item's Name, for the lists that only show a name.
+    private static DataTemplate RowTemplate(string glyph)
+    {
+        var xaml = $$"""
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                <Grid Padding="0,10" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="{{glyph}}" FontSize="20" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </Grid>
+            </DataTemplate>
+            """;
+        return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
+    }
+
     private static DataTemplate DesktopTemplate()
     {
         var xaml = """
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <StackPanel Padding="4">
-                    <TextBlock Text="{Binding Name}" TextWrapping="WrapWholeWords" />
-                    <TextBlock Text="{Binding Host}" Opacity="0.7" TextWrapping="WrapWholeWords" />
-                </StackPanel>
+                <Grid Padding="0,8" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE7F4;" FontSize="20" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Host}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
             </DataTemplate>
             """;
         return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);

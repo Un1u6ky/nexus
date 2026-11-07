@@ -28,6 +28,14 @@ public sealed class NearbyDevice
     public required DateTimeOffset LastSeen { get; init; }
     public bool Online { get; init; } = true;
 
+    /// Segoe icon for the device row: a laptop for a Mac, a PC for Windows and Linux, a phone otherwise.
+    public string Glyph => Platform switch
+    {
+        DevicePlatform.Macos => "",
+        DevicePlatform.Windows or DevicePlatform.Linux => "",
+        _ => "",
+    };
+
     public string Summary
     {
         get

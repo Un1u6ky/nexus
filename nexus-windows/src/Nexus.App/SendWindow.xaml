@@ -4,6 +4,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Nexus">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
     <Grid Padding="20" ColumnSpacing="24">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="240" />

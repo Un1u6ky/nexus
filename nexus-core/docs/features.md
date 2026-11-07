@@ -14,6 +14,8 @@
 
 На iPhone вместо меню — вкладки внизу экрана: Devices (подтверждение устройств и Device info), Files, Clipboard, Camera & Mic и Find. У Devices на значке вкладки стоит число устройств, ждущих подтверждения. Подтверждённое устройство убирается или блокируется свайпом влево. Настройки — шестерёнка справа вверху на каждой вкладке.
 
+Окно Windows построено на системной навигации WinUI (`NavigationView`), разделы — как на Mac: группы Devices (Confirm devices, Device info, Find device), Share (File transfer, Clipboard sync, Remote desktop, Virtual display, Shared pointer) и Phone (Remote camera, Remote audio), у каждой страницы цветная плитка с белым значком тех же цветов, что на Mac, у Confirm devices — число устройств, ждущих подтверждения. Панель всегда раскрыта. Фон окна — Mica, шапка своя, с логотипом. Confirm devices, Device info и Settings занимают всю ширину, у остальных страниц слева список устройств с иконкой платформы и одной кнопкой Refresh, справа — подробности. В File transfer переключатель Devices / Log над списком. Имя ПК, запуск с Windows и папка для файлов — в Settings, карточками.
+
 На Android то же самое: вкладки внизу экрана (Devices, Files, Clipboard, Media, Find), крупный сворачивающийся заголовок, на Devices — число ждущих устройств и кнопка Device info. Настройки выезжают снизу. Приложение рисуется под системными панелями, следует тёмному режиму и на Android 12 и новее берёт цвета из обоев.
 
 
