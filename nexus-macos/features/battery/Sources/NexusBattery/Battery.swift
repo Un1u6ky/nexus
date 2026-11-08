@@ -28,15 +28,15 @@ public enum MacBattery {
         switch state {
         case "charging":
             if let percent { return "\(percent)%, charging" }
-            return "Charging"
+            return String(localized: "Charging")
         case "full":
             if let percent { return "\(percent)%, full" }
-            return "Full"
+            return String(localized: "Full")
         case "unplugged":
             if let percent { return "\(percent)%" }
-            return "On battery"
+            return String(localized: "On battery")
         default:
-            return "No battery"
+            return String(localized: "No battery")
         }
     }
 

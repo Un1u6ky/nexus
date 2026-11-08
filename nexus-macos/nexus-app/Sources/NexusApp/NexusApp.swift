@@ -1,3 +1,5 @@
+import NexusActivityHandoff
+import NexusCore
 import AppKit
 import CoreServices
 import NexusFileTransfer
@@ -150,7 +152,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             paths = names
         }
         guard !paths.isEmpty else {
-            error.pointee = "Nexus could not read the selected files." as NSString
+            error.pointee = String(localized: "Nexus could not read the selected files.") as NSString
             return
         }
         offerSend(paths)
@@ -158,6 +160,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
         guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: text) else { return }
+        if ["tel", "sms"].contains(url.scheme?.lowercased() ?? "") {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { FeatureLinks.open(url) }
+            }
+            return
+        }
         offerSend(SendOfferText.paths(from: url))
     }
 
@@ -341,6 +349,21 @@ private struct MenuBarMenu: View {
                 }
             }
         }
+        let handoffPeers = model.features.peers(FeatureName.handoff)
+        if !handoffPeers.isEmpty {
+            Menu("Open Browser Tab On") {
+                ForEach(handoffPeers) { peer in
+                    Button(peer.name) {
+                        guard let tab = HandoffModel.browserTab(), let message = HandoffRule.message(for: tab) else {
+                            model.features.handoff.status = String(localized: "Open a page in Safari or Chrome first.")
+                            return
+                        }
+                        model.features.send(message, to: peer.id)
+                        model.features.handoff.sent(message, to: peer.name)
+                    }
+                }
+            }
+        }
         Divider()
         Button("Quit Nexus") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
@@ -371,5 +394,26 @@ private final class CameraExtensionCenter: NSObject, OSSystemExtensionRequestDel
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
         NSLog("Nexus Camera extension failed: \(error.localizedDescription)")
+    }
+}
+
+/// tel: and sms: links. A link that arrives before Nexus has started waits for it.
+@MainActor
+enum FeatureLinks {
+    static var handler: ((URL) -> Bool)? {
+        didSet {
+            let waiting = pending
+            pending = []
+            waiting.forEach { open($0) }
+        }
+    }
+    private static var pending: [URL] = []
+
+    static func open(_ url: URL) {
+        guard let handler else {
+            pending.append(url)
+            return
+        }
+        _ = handler(url)
     }
 }

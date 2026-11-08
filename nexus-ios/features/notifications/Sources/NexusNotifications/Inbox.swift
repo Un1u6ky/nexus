@@ -1,0 +1,212 @@
+import Foundation
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// Something a computer handed to this iPhone: a notification, a call to place, a message to write, or a link.
+struct InboxItem: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case notification(app: String, title: String, body: String)
+        case call(number: String, name: String?)
+        case message(MessageCompose)
+        case link(URL)
+        case text(String)
+    }
+
+    var id = UUID()
+    var remoteId: String?
+    var peerName: String
+    var kind: Kind
+    var date = Date()
+    var done = false
+
+    var symbol: String {
+        switch kind {
+        case .notification: return "bell.fill"
+        case .call: return "phone.fill"
+        case .message: return "message.fill"
+        case .link: return "safari.fill"
+        case .text: return "doc.on.clipboard.fill"
+        }
+    }
+
+    var color: Color {
+        switch kind {
+        case .notification: return .red
+        case .call, .message: return .green
+        case .link: return .blue
+        case .text: return .teal
+        }
+    }
+
+    var title: String {
+        switch kind {
+        case .notification(let app, let title, _): return app.isEmpty || app == "Nexus" ? title : "\(app): \(title)"
+        case .call(let number, let name): return String(localized: "Call \(name ?? number)")
+        case .message(let compose): return compose.recipients.isEmpty ? String(localized: "Write a message") : "Message \(compose.recipients.joined(separator: ", "))"
+        case .link(let url): return url.host ?? url.absoluteString
+        case .text: return String(localized: "Text on the clipboard")
+        }
+    }
+
+    var detail: String {
+        switch kind {
+        case .notification(_, _, let body): return body
+        case .call(let number, let name): return name == nil ? "" : number
+        case .message(let compose): return compose.body
+        case .link(let url): return url.absoluteString
+        case .text(let text): return text
+        }
+    }
+}
+
+/// The Inbox tab: what computers sent here. Items that need a tap stay until they are done.
+@MainActor
+final class InboxStore: ObservableObject {
+    @Published private(set) var items: [InboxItem] = []
+    @Published var unread = 0
+
+    func add(_ item: InboxItem) {
+        if let remote = item.remoteId {
+            items.removeAll { $0.remoteId == remote }
+        }
+        items.insert(item, at: 0)
+        if items.count > 100 { items.removeLast(items.count - 100) }
+        unread += 1
+    }
+
+    func dismiss(remoteId: String) {
+        items.removeAll { $0.remoteId == remoteId }
+    }
+
+    func markDone(_ id: UUID) {
+        if let index = items.firstIndex(where: { $0.id == id }) { items[index].done = true }
+    }
+
+    func remove(_ id: UUID) {
+        items.removeAll { $0.id == id }
+    }
+
+    func clear() {
+        items.removeAll()
+        unread = 0
+    }
+
+    func seen() {
+        unread = 0
+    }
+
+    func item(_ id: UUID) -> InboxItem? {
+        items.first { $0.id == id }
+    }
+}
+
+/// Local notifications for what arrives while Nexus is in the background, and the tap that comes back.
+final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = LocalAlerts()
+    /// The inbox item a tapped notification belongs to.
+    var onOpen: ((UUID) -> Void)?
+
+    func prepare() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func post(_ item: InboxItem, subtitle: String) {
+        let content = UNMutableNotificationContent()
+        content.title = item.title
+        content.subtitle = subtitle
+        content.body = item.detail
+        content.sound = .default
+        content.userInfo = ["inbox": item.id.uuidString]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: item.id.uuidString, content: content, trigger: nil))
+    }
+
+    func remove(_ id: UUID) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id.uuidString])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let raw = response.notification.request.content.userInfo["inbox"] as? String, let id = UUID(uuidString: raw) else { return }
+        await MainActor.run { onOpen?(id) }
+    }
+}
+
+struct InboxView: View {
+    @ObservedObject var store: InboxStore
+    var act: (InboxItem) -> Void
+
+    var body: some View {
+        List {
+            if store.items.isEmpty {
+                Section {
+                    Label("Nothing from your computers yet.", systemImage: "tray")
+                        .foregroundStyle(.secondary)
+                } footer: {
+                    Text("A computer can send a notification, a link, a number to call, or a message to write. A call or a message waits here for your tap: iOS lets no app call or send by itself.")
+                }
+            } else {
+                Section {
+                    ForEach(store.items) { item in
+                        Button {
+                            act(item)
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                TileIcon(symbol: item.symbol, color: item.done ? .gray : item.color)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .fontWeight(.medium)
+                                        .foregroundStyle(.primary)
+                                    if !item.detail.isEmpty {
+                                        Text(item.detail)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(3)
+                                    }
+                                    Text("\(item.peerName) · \(item.date.formatted(date: .omitted, time: .shortened))")
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Spacer(minLength: 0)
+                                if let action = actionTitle(item) {
+                                    Text(action)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                        .swipeActions {
+                            Button("Delete", role: .destructive) { store.remove(item.id) }
+                        }
+                    }
+                } footer: {
+                    Text("Tap a call, a message, or a link to open it. Swipe left to delete.")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .toolbar {
+            if !store.items.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Clear", action: store.clear)
+                }
+            }
+        }
+        .onAppear(perform: store.seen)
+    }
+
+    private func actionTitle(_ item: InboxItem) -> String? {
+        switch item.kind {
+        case .call: return String(localized: "Call")
+        case .message: return String(localized: "Write")
+        case .link: return String(localized: "Open")
+        case .text: return String(localized: "Copy")
+        case .notification: return nil
+        }
+    }
+}

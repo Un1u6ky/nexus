@@ -48,12 +48,12 @@ public struct ClipboardSyncView: View {
                 Toggle("Sync clipboard", isOn: $enabled)
             } footer: {
                 Text(ClipboardCopy.explanation(enabled: enabled, peerNames: peers.map(\.name)))
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let status, !status.isEmpty {
                 Section {
-                    Label(status, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                    StatusBanner(status)
                 }
             }
             Section("Synced with") {
@@ -118,7 +118,7 @@ public struct ClipboardSyncView: View {
             }
         }
         .formStyle(.grouped)
-        .searchable(text: $query, placement: .toolbar, prompt: "Search history")
+        .searchable(text: $query, placement: .toolbar, prompt: String(localized: "Search history"))
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
@@ -134,8 +134,8 @@ public struct ClipboardSyncView: View {
     }
 
     private var emptyHistoryText: String {
-        if !query.isEmpty { return "Nothing matches “\(query)”." }
-        if enabled && !peers.isEmpty { return "Nothing copied yet." }
-        return "Copied text and photos show up here."
+        if !query.isEmpty { return String(localized: "Nothing matches “\(query)”.") }
+        if enabled && !peers.isEmpty { return String(localized: "Nothing copied yet.") }
+        return String(localized: "Copied text and photos show up here.")
     }
 }

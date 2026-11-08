@@ -121,7 +121,7 @@ public struct RemoteDesktopView: View {
                 }
                 HStack {
                     Button("Preview This Screen") {
-                        DesktopWindow.show(controller: desktop, title: "This screen")
+                        DesktopWindow.show(controller: desktop, title: String(localized: "This screen"))
                         desktop.preview(excluding: DesktopWindow.screenWindowID)
                     }
                     Spacer()
@@ -139,6 +139,7 @@ public struct RemoteDesktopView: View {
                 Text("Share this Mac")
             } footer: {
                 Text("A confirmed computer can view this screen and control the pointer.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -158,7 +159,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
     public static let shared = DesktopWindow()
     public static var showMain: () -> Void = {}
     private var window: NSWindow?
-    private var baseTitle = "Remote desktop"
+    private var baseTitle = String(localized: "Remote desktop")
     private weak var controller: DesktopController?
     private var fullScreen = false
     private var exitMonitor: Any?
@@ -168,7 +169,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         return UInt32(number)
     }
 
-    public static func show(controller: DesktopController, title: String = "Remote desktop") {
+    public static func show(controller: DesktopController, title: String = String(localized: "Remote desktop")) {
         shared.open(controller, title: title, fullScreen: false)
     }
 
@@ -277,8 +278,8 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
                 showMain()
             }
             let alert = NSAlert()
-            alert.messageText = "The other computer stopped sharing."
-            alert.informativeText = "The remote desktop closed."
+            alert.messageText = String(localized: "The other computer stopped sharing.")
+            alert.informativeText = String(localized: "The remote desktop closed.")
             if let host = NSApp.mainWindow, host !== window {
                 alert.beginSheetModal(for: host)
             } else {

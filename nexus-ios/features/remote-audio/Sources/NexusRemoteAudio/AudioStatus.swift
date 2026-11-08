@@ -23,7 +23,7 @@ struct AudioStatusView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Text(microphoneOn ? "On" : "Off")
+                Text(microphoneOn ? String(localized: "On") : String(localized: "Off"))
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
@@ -31,7 +31,7 @@ struct AudioStatusView: View {
                     .background((microphoneOn ? Color.red : Color.secondary).opacity(0.15), in: Capsule())
             }
             HStack {
-                Label(connected ? "Connected" : "Not connected", systemImage: connected ? "link" : "link.badge.plus")
+                Label(connected ? String(localized: "Connected") : String(localized: "Not connected"), systemImage: connected ? "link" : "link.badge.plus")
                     .font(.subheadline)
                     .foregroundStyle(connected ? Color.primary : Color.secondary)
                 Spacer()

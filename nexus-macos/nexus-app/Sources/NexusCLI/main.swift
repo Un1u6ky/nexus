@@ -94,7 +94,7 @@ struct NexusCLI {
                 exit(2)
             }
         } catch {
-            let message = (error as? NexusError)?.userMessage ?? "Nexus could not complete that."
+            let message = (error as? NexusError)?.userMessage ?? String(localized: "Nexus could not complete that.")
             print("[ERROR] \(message)")
             exit(1)
         }

@@ -61,6 +61,7 @@ public struct SharedPointerView: View {
                 }
             } footer: {
                 Text(statusLine)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if enabled, away, let peer = activePeer {
@@ -121,14 +122,14 @@ public struct SharedPointerView: View {
 
     private var statusLine: String {
         if !enabled {
-            return "Shared pointer is off. The pointer stays on this Mac."
+            return String(localized: "Shared pointer is off. The pointer stays on this Mac.")
         }
         if peers.isEmpty {
-            return "Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen."
+            return String(localized: "Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen.")
         }
         if let peer = activePeer {
             return PointerStatus.text(name: peer.name, announced: announced.contains(peer.id), heard: neighborIDs.contains(peer.id))
         }
-        return "Select the computer that sits to the right of this screen."
+        return String(localized: "Select the computer that sits to the right of this screen.")
     }
 }

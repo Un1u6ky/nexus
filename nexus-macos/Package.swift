@@ -36,6 +36,17 @@ let package = Package(
         .executable(name: "nexus-approval-tests", targets: ["nexus-approval-tests"]),
         .executable(name: "nexus-find-tests", targets: ["nexus-find-tests"]),
         .executable(name: "nexus-vd-tests", targets: ["nexus-vd-tests"]),
+        .executable(name: "nexus-handoff-tests", targets: ["nexus-handoff-tests"]),
+        .executable(name: "nexus-notifications-tests", targets: ["nexus-notifications-tests"]),
+        .executable(name: "nexus-calls-tests", targets: ["nexus-calls-tests"]),
+        .executable(name: "nexus-messages-tests", targets: ["nexus-messages-tests"]),
+        .executable(name: "nexus-device-control-tests", targets: ["nexus-device-control-tests"]),
+        .executable(name: "nexus-media-control-tests", targets: ["nexus-media-control-tests"]),
+        .executable(name: "nexus-presence-tests", targets: ["nexus-presence-tests"]),
+        .executable(name: "nexus-photos-tests", targets: ["nexus-photos-tests"]),
+        .executable(name: "nexus-contacts-tests", targets: ["nexus-contacts-tests"]),
+        .executable(name: "nexus-calendar-tests", targets: ["nexus-calendar-tests"]),
+        .executable(name: "nexus-streaming-tests", targets: ["nexus-streaming-tests"]),
     ],
     targets: [
         .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
@@ -69,7 +80,7 @@ let package = Package(
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("AppKit")]
         ),
-        .target(name: "NexusActivityHandoff", dependencies: ["NexusCore"], path: "features/activity-handoff/Sources/NexusActivityHandoff", swiftSettings: settings),
+        .target(name: "NexusActivityHandoff", dependencies: ["NexusCore"], path: "features/activity-handoff/Sources/NexusActivityHandoff", swiftSettings: settings, linkerSettings: [.linkedFramework("AppKit")]),
         .target(
             name: "NexusRemoteCamera",
             dependencies: ["NexusCore"],
@@ -105,8 +116,8 @@ let package = Package(
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("AppKit")]
         ),
-        .target(name: "NexusMediaStreaming", dependencies: ["NexusCore"], path: "features/media-streaming/Sources/NexusMediaStreaming", swiftSettings: settings),
-        .target(name: "NexusNotifications", dependencies: ["NexusCore"], path: "features/notifications/Sources/NexusNotifications", swiftSettings: settings),
+        .target(name: "NexusMediaStreaming", dependencies: ["NexusCore", "NexusDeviceControl"], path: "features/media-streaming/Sources/NexusMediaStreaming", swiftSettings: settings, linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("CoreMedia"), .linkedFramework("AVFoundation")]),
+        .target(name: "NexusNotifications", dependencies: ["NexusCore"], path: "features/notifications/Sources/NexusNotifications", swiftSettings: settings, linkerSettings: [.linkedFramework("UserNotifications")]),
         .target(name: "NexusCalls", dependencies: ["NexusCore"], path: "features/calls/Sources/NexusCalls", swiftSettings: settings),
         .target(name: "NexusMessages", dependencies: ["NexusCore"], path: "features/messages/Sources/NexusMessages", swiftSettings: settings),
         .target(
@@ -121,18 +132,18 @@ let package = Package(
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("LocalAuthentication")]
         ),
-        .target(name: "NexusDeviceControl", dependencies: ["NexusCore"], path: "features/device-control/Sources/NexusDeviceControl", swiftSettings: settings),
-        .target(name: "NexusPresence", dependencies: ["NexusCore"], path: "features/presence/Sources/NexusPresence", swiftSettings: settings),
+        .target(name: "NexusDeviceControl", dependencies: ["NexusCore"], path: "features/device-control/Sources/NexusDeviceControl", swiftSettings: settings, linkerSettings: [.linkedFramework("CoreAudio"), .linkedFramework("AudioToolbox"), .linkedFramework("ApplicationServices"), .linkedFramework("AppKit")]),
+        .target(name: "NexusPresence", dependencies: ["NexusCore"], path: "features/presence/Sources/NexusPresence", swiftSettings: settings, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("CoreGraphics")]),
         .target(
             name: "NexusBattery",
             path: "features/battery/Sources/NexusBattery",
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("IOKit")]
         ),
-        .target(name: "NexusPhotoLibrary", dependencies: ["NexusCore"], path: "features/photo-library/Sources/NexusPhotoLibrary", swiftSettings: settings),
+        .target(name: "NexusPhotoLibrary", dependencies: ["NexusCore"], path: "features/photo-library/Sources/NexusPhotoLibrary", swiftSettings: settings, linkerSettings: [.linkedFramework("AppKit")]),
         .target(name: "NexusContacts", dependencies: ["NexusCore"], path: "features/contacts/Sources/NexusContacts", swiftSettings: settings),
         .target(name: "NexusCalendar", dependencies: ["NexusCore"], path: "features/calendar/Sources/NexusCalendar", swiftSettings: settings),
-        .target(name: "NexusMediaControl", dependencies: ["NexusCore"], path: "features/media-control/Sources/NexusMediaControl", swiftSettings: settings),
+        .target(name: "NexusMediaControl", dependencies: ["NexusCore"], path: "features/media-control/Sources/NexusMediaControl", swiftSettings: settings, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices")]),
         .target(
             name: "NexusFindDevice",
             dependencies: ["NexusCore"],
@@ -156,23 +167,7 @@ let package = Package(
         ),
         .target(
             name: "NexusFeatureMenu",
-            dependencies: [
-                "NexusCore",
-                "NexusActivityHandoff",
-                "NexusRemoteCamera",
-                "NexusRemoteAudio",
-                "NexusMediaStreaming",
-                "NexusNotifications",
-                "NexusCalls",
-                "NexusMessages",
-                "NexusDeviceControl",
-                "NexusPresence",
-                "NexusPhotoLibrary",
-                "NexusContacts",
-                "NexusCalendar",
-                "NexusMediaControl",
-                "NexusFindDevice",
-            ],
+            dependencies: ["NexusCore"],
             path: "nexus-app/Sources/NexusFeatureMenu",
             swiftSettings: settings
         ),
@@ -193,7 +188,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay"],
+            dependencies: ["NexusCore", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [
@@ -285,6 +280,72 @@ let package = Package(
             name: "nexus-find-tests",
             dependencies: ["NexusFindDevice"],
             path: "features/find-device/Tests/FindDeviceTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-handoff-tests",
+            dependencies: ["NexusActivityHandoff", "NexusCore"],
+            path: "features/activity-handoff/Tests/HandoffTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-notifications-tests",
+            dependencies: ["NexusNotifications", "NexusCore"],
+            path: "features/notifications/Tests/NotificationsTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-calls-tests",
+            dependencies: ["NexusCalls", "NexusCore"],
+            path: "features/calls/Tests/CallsTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-messages-tests",
+            dependencies: ["NexusMessages", "NexusCore"],
+            path: "features/messages/Tests/MessagesTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-device-control-tests",
+            dependencies: ["NexusDeviceControl", "NexusCore"],
+            path: "features/device-control/Tests/DeviceControlTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-media-control-tests",
+            dependencies: ["NexusMediaControl", "NexusCore"],
+            path: "features/media-control/Tests/MediaControlTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-presence-tests",
+            dependencies: ["NexusPresence", "NexusCore"],
+            path: "features/presence/Tests/PresenceTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-photos-tests",
+            dependencies: ["NexusPhotoLibrary", "NexusCore"],
+            path: "features/photo-library/Tests/PhotoLibraryTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-contacts-tests",
+            dependencies: ["NexusContacts", "NexusCore"],
+            path: "features/contacts/Tests/ContactsTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-calendar-tests",
+            dependencies: ["NexusCalendar", "NexusCore"],
+            path: "features/calendar/Tests/CalendarTests",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-streaming-tests",
+            dependencies: ["NexusMediaStreaming", "NexusCore"],
+            path: "features/media-streaming/Tests/MediaStreamingTests",
             swiftSettings: settings
         ),
     ]

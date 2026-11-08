@@ -21,7 +21,7 @@ use nexus_transport::{read_frame, TlsLink, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::capability::{bits_of_names, capability_names, intersection, Capability};
+use crate::capability::{capability_names, intersection, signed_bits_of_names, Capability};
 use crate::error::NexusError;
 use crate::events::NexusEvent;
 use crate::identity::Identity;
@@ -59,6 +59,18 @@ pub struct Shared {
     pub media: Arc<Mutex<Option<MediaSlot>>>,
     pub media_emit: Arc<dyn Fn(MediaNotice) + Send + Sync>,
     pub media_generation: Arc<AtomicU64>,
+    /// The sound stream from a computer to a phone, on either end. One per process.
+    pub stream: Arc<Mutex<Option<StreamSlot>>>,
+    pub stream_generation: Arc<AtomicU64>,
+}
+
+pub struct StreamSlot {
+    pub tx: mpsc::UnboundedSender<StreamOut>,
+}
+
+pub enum StreamOut {
+    Audio { timestamp_us: u64, data: Vec<u8> },
+    Stop { reason: String },
 }
 
 pub struct MediaSlot {
@@ -80,6 +92,11 @@ pub enum MediaNotice {
     Stopped { reason: String },
     /// The phone dropped stale video and needs a keyframe from its encoder to start the picture again.
     KeyframeWanted,
+    /// A computer started playing its sound on this device.
+    StreamOpened { device_id: Uuid, sample_rate: u32, channels: u32 },
+    StreamAudio { timestamp_us: u64, bytes: Vec<u8> },
+    /// The sound stream ended, on either end.
+    StreamStopped { reason: String },
 }
 
 struct MediaPaceSlots {
@@ -182,6 +199,10 @@ pub enum Command {
         packet: Vec<u8>,
         ack: oneshot::Sender<Result<(), NexusError>>,
     },
+    SendFeature {
+        json: Vec<u8>,
+        ack: oneshot::Sender<Result<(), NexusError>>,
+    },
     ReplyDeviceStatus {
         model: String,
         system: String,
@@ -251,6 +272,12 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
                 unpublish_link(&shared, peer.info.device_id, &cmd_tx);
             }
             media_server(&mut link, &shared, &peer, open).await;
+        }
+        Ok(Some(ProtocolMessage::StreamOpen(open))) => {
+            if published {
+                unpublish_link(&shared, peer.info.device_id, &cmd_tx);
+            }
+            stream_server(&mut link, &shared, &peer, open).await;
         }
         Ok(Some(message)) => {
             if !published {
@@ -510,6 +537,156 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
     }
 }
 
+pub(crate) fn install_stream(shared: &Shared, tx: mpsc::UnboundedSender<StreamOut>) {
+    let mut slot = shared.stream.lock().expect("stream");
+    if let Some(old) = slot.replace(StreamSlot { tx }) {
+        let _ = old.tx.send(StreamOut::Stop { reason: "replaced".into() });
+    }
+}
+
+fn clear_stream(shared: &Shared, tx: &mpsc::UnboundedSender<StreamOut>) -> bool {
+    let mut slot = shared.stream.lock().expect("stream");
+    if slot.as_ref().is_some_and(|current| current.tx.same_channel(tx)) {
+        *slot = None;
+        true
+    } else {
+        false
+    }
+}
+
+fn stream_accepts(open: &nexus_protocol::StreamOpenBody) -> bool {
+    open.version == 1 && matches!(open.sample_rate, 44_100 | 48_000) && (1..=2).contains(&open.channels)
+}
+
+/// The computer end: it plays its own sound on a phone that announced `media-streaming`.
+/// The slot was installed by the node before connecting, so samples queue while the handshake runs.
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_client_session(
+    mut link: TlsLink,
+    tls_fp: [u8; 32],
+    shared: Arc<Shared>,
+    host: String,
+    port: u16,
+    open: nexus_protocol::StreamOpenBody,
+    generation: u64,
+    tx: mpsc::UnboundedSender<StreamOut>,
+    mut rx: mpsc::UnboundedReceiver<StreamOut>,
+) {
+    link.low_latency();
+    let current = |shared: &Shared| shared.stream_generation.load(Ordering::SeqCst) == generation;
+    let peer = match handshake(&mut link, tls_fp, &shared, true).await {
+        Ok(peer) => peer,
+        Err(err) => {
+            if clear_stream(&shared, &tx) && current(&shared) {
+                (shared.media_emit)(MediaNotice::StreamStopped { reason: err.to_string() });
+            }
+            return;
+        }
+    };
+    remember(&shared, &peer, &host, port);
+    retain(&shared, peer.info.device_id);
+    if !feature_shared(&shared, &peer, "media-streaming") {
+        release(&shared, peer.info.device_id);
+        if clear_stream(&shared, &tx) && current(&shared) {
+            (shared.media_emit)(MediaNotice::StreamStopped { reason: "This device does not play sound from computers.".into() });
+        }
+        return;
+    }
+    let mut reason = String::from("stop");
+    if send_msg(&mut link, ProtocolMessage::StreamOpen(open)).await.is_err() {
+        reason = "The device did not answer.".into();
+    } else {
+        loop {
+            tokio::select! {
+                out = rx.recv() => match out {
+                    Some(StreamOut::Audio { timestamp_us, data }) => {
+                        let Ok(parts) = MediaSample::split(timestamp_us, 0, &data) else { continue };
+                        let mut failed = false;
+                        for part in parts {
+                            if send_msg(&mut link, ProtocolMessage::StreamAudio(part)).await.is_err() {
+                                failed = true;
+                                break;
+                            }
+                        }
+                        if failed {
+                            reason = "The device went away.".into();
+                            break;
+                        }
+                    }
+                    Some(StreamOut::Stop { reason: why }) => {
+                        let _ = send_msg(&mut link, ProtocolMessage::StreamStop(MediaStopBody { reason: why.clone() })).await;
+                        reason = why;
+                        break;
+                    }
+                    None => break,
+                },
+                incoming = recv(&mut link) => match incoming {
+                    Ok(ProtocolMessage::StreamStop(body)) => {
+                        reason = body.reason;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        reason = "The device went away.".into();
+                        break;
+                    }
+                },
+            }
+        }
+    }
+    release(&shared, peer.info.device_id);
+    if clear_stream(&shared, &tx) && current(&shared) {
+        (shared.media_emit)(MediaNotice::StreamStopped { reason });
+    }
+}
+
+/// The phone end: a trusted computer plays its sound here. Samples go to the app as `StreamAudio`.
+async fn stream_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, open: nexus_protocol::StreamOpenBody) {
+    link.low_latency();
+    let trusted = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
+    if !trusted || !feature_shared(shared, peer, "media-streaming") || !stream_accepts(&open) {
+        let _ = send_msg(link, ProtocolMessage::StreamStop(MediaStopBody { reason: "This device does not play this sound.".into() })).await;
+        return;
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    install_stream(shared, tx.clone());
+    (shared.media_emit)(MediaNotice::StreamOpened { device_id: peer.info.device_id, sample_rate: open.sample_rate, channels: open.channels as u32 });
+    let mut assembler = MediaAssembler::default();
+    let mut reason = String::from("stop");
+    loop {
+        tokio::select! {
+            out = rx.recv() => match out {
+                Some(StreamOut::Stop { reason: why }) => {
+                    let _ = send_msg(link, ProtocolMessage::StreamStop(MediaStopBody { reason: why.clone() })).await;
+                    reason = why;
+                    break;
+                }
+                Some(StreamOut::Audio { .. }) => {}
+                None => break,
+            },
+            incoming = recv(link) => match incoming {
+                Ok(ProtocolMessage::StreamAudio(sample)) => {
+                    if let Some((timestamp_us, _, bytes)) = assembler.push(sample) {
+                        (shared.media_emit)(MediaNotice::StreamAudio { timestamp_us, bytes });
+                    }
+                }
+                Ok(ProtocolMessage::StreamStop(body)) => {
+                    reason = body.reason;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    reason = "The computer went away.".into();
+                    break;
+                }
+            },
+        }
+    }
+    if clear_stream(shared, &tx) {
+        (shared.media_emit)(MediaNotice::StreamStopped { reason });
+    }
+}
+
 /// A video frame that waited this long behind a stalled link is old news to the viewer.
 const STALE_VIDEO: Duration = Duration::from_millis(500);
 
@@ -628,7 +805,7 @@ impl Lane {
         let index = self.waiting.iter().position(|command| match command {
             Command::SendClipboardImage { .. } => self.image.is_none(),
             Command::SendFile { .. } => self.file.is_none(),
-            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::SendFind { .. } | Command::Close => true,
+            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::SendFind { .. } | Command::SendFeature { .. } | Command::Close => true,
         })?;
         self.waiting.remove(index)
     }
@@ -659,7 +836,7 @@ fn fail_command(command: Command, err: NexusError) {
         Command::SendClipboardImage { ack, .. } => {
             let _ = ack.send(Err(err));
         }
-        Command::Ping { ack } | Command::RequestDeviceStatus { ack } | Command::ReplyDeviceStatus { ack, .. } | Command::SendFind { ack, .. } => {
+        Command::Ping { ack } | Command::RequestDeviceStatus { ack } | Command::ReplyDeviceStatus { ack, .. } | Command::SendFind { ack, .. } | Command::SendFeature { ack, .. } => {
             let _ = ack.send(Err(err));
         }
         Command::Close => {}
@@ -841,6 +1018,12 @@ async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer
         }
         Command::SendFind { packet, ack } => {
             let result = push_find(link, peer, packet).await;
+            let broken = result.as_ref().err().is_some_and(link_closed);
+            let _ = ack.send(result);
+            broken
+        }
+        Command::SendFeature { json, ack } => {
+            let result = push_feature(link, shared, peer, json).await;
             let broken = result.as_ref().err().is_some_and(link_closed);
             let _ = ack.send(result);
             broken
@@ -1335,7 +1518,7 @@ fn hello(shared: &Shared) -> Result<HelloBody, NexusError> {
     let identity = &shared.identity;
     let nonce: [u8; 16] = random_bytes();
     let names = capability_names(&shared.advertised.lock().expect("caps"));
-    let bits = bits_of_names(&names);
+    let bits = signed_bits_of_names(&names);
     let display_name = shared.display_name.lock().expect("name").clone();
     let message = canonical_hello(
         identity.device_id,
@@ -1385,7 +1568,7 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
         return Err(NexusError::Protocol("certificate fingerprint mismatch".into()));
     }
     let platform = crate::identity::Platform::parse(&body.platform);
-    let bits = bits_of_names(&body.capabilities);
+    let bits = signed_bits_of_names(&body.capabilities);
     let message = canonical_hello(
         body.device_id,
         &body.device_name,
@@ -1445,6 +1628,21 @@ async fn push_find(link: &mut TlsLink, peer: &VerifiedPeer, packet: Vec<u8>) -> 
         return Err(NexusError::Unsupported);
     }
     send_msg(link, ProtocolMessage::Find(packet)).await
+}
+
+/// Whether this side and the peer both announced `feature`, so the peer's core knows the frame.
+fn feature_shared(shared: &Shared, peer: &VerifiedPeer, feature: &str) -> bool {
+    let local = shared.advertised.lock().expect("caps").iter().any(|cap| cap.wire_name() == feature);
+    local && peer.info.capabilities.iter().any(|item| item == feature)
+}
+
+/// Sends one feature message. A peer that did not announce the feature would not know the frame.
+async fn push_feature(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, json: Vec<u8>) -> Result<(), NexusError> {
+    let envelope = nexus_protocol::check_feature(&json).map_err(|_| NexusError::InvalidArgument("feature message does not fit its schema".into()))?;
+    if !feature_shared(shared, peer, &envelope.feature) {
+        return Err(NexusError::Unsupported);
+    }
+    send_msg(link, ProtocolMessage::Feature(json)).await
 }
 
 fn device_status_allowed(shared: &Shared, peer: &VerifiedPeer) -> bool {
@@ -1514,6 +1712,18 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
             }
             Ok(())
         }
+        ProtocolMessage::Feature(bytes) => {
+            // Only a trusted device that announced the feature, to a device that announced it too.
+            if let Ok(envelope) = nexus_protocol::check_feature(&bytes) {
+                let trusted = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
+                if trusted && feature_shared(shared, peer, &envelope.feature) {
+                    if let Ok(json) = String::from_utf8(bytes) {
+                        (shared.emit)(NexusEvent::FeatureReceived { device_id: peer.info.device_id, feature: envelope.feature, json });
+                    }
+                }
+            }
+            Ok(())
+        }
         ProtocolMessage::DeviceStatusRequest(_) => {
             if device_status_allowed(shared, peer) {
                 (shared.emit)(NexusEvent::DeviceStatusRequested { device_id: peer.info.device_id });
@@ -1553,6 +1763,7 @@ async fn handle_server_message(
             | ProtocolMessage::DeviceStatusRequest(_)
             | ProtocolMessage::DeviceStatus(_)
             | ProtocolMessage::Find(_)
+            | ProtocolMessage::Feature(_)
     ) {
         return handle_side(link, shared, peer, message).await;
     }
@@ -1800,7 +2011,7 @@ async fn drain_transfer_side(link: &mut TlsLink, shared: &Shared, peer: &Verifie
                 (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
                 return Ok(true);
             }
-            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_))) => {
+            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_))) => {
                 handle_side(link, shared, peer, message).await?;
             }
             Some(_) => return Err(NexusError::Protocol("unexpected transfer frame".into())),
@@ -1813,7 +2024,7 @@ async fn recv_skipping_side(link: &mut TlsLink, shared: &Shared, peer: &Verified
     loop {
         let message = recv(link).await?;
         match message {
-            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_)) => {
+            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_)) => {
                 handle_side(link, shared, peer, side).await?;
             }
             other => return Ok(other),
@@ -1867,6 +2078,12 @@ async fn side_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
             }
             Command::SendFind { packet, ack } => {
                 let result = push_find(link, peer, packet).await;
+                let broken = result.as_ref().err().is_some_and(link_closed);
+                let _ = ack.send(result);
+                Ok(broken)
+            }
+            Command::SendFeature { json, ack } => {
+                let result = push_feature(link, shared, peer, json).await;
                 let broken = result.as_ref().err().is_some_and(link_closed);
                 let _ = ack.send(result);
                 Ok(broken)
@@ -2169,7 +2386,7 @@ async fn receive_one(
                     (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
                     return Err(NexusError::Cancelled);
                 }
-                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_)) => {
+                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_)) => {
                     handle_side(link, shared, peer, side).await?;
                 }
                 _ => return Err(NexusError::Protocol("unexpected transfer frame".into())),

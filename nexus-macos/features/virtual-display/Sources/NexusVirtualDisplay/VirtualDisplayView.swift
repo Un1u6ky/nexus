@@ -50,6 +50,7 @@ public struct VirtualDisplayView: View {
                 Text("Be a display for another computer")
             } footer: {
                 Text("This screen fills with the other computer's new display. Press Control-Option-Shift-D to leave.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -86,6 +87,7 @@ public struct VirtualDisplayView: View {
                 Text("Extend this Mac")
             } footer: {
                 Text("Another computer's screen becomes a display of this Mac, sized to that screen. It stops screen sharing while it waits.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

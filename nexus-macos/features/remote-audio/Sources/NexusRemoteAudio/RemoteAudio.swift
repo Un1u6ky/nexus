@@ -83,6 +83,7 @@ public struct RemoteAudioView: View {
                 Text("Microphone")
             } footer: {
                 Text("Other apps pick the phone as the Nexus Microphone input. This Mac does not play it through the speakers.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

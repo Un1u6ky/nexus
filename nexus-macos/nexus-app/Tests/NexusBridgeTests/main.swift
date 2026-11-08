@@ -65,6 +65,9 @@ struct NexusBridgeTests {
         try payload.write(to: source)
         let peer = try sender.connect(host: "127.0.0.1", port: receiver.listeningPort)
         expect(peer == receiverID.id, "connect returns the receiver identity")
+        // The list shows devices seen on the network or over Bluetooth, and the apps report those sightings.
+        // With loopback only there is no mDNS, so the test reports the receiver the way the LAN browser does.
+        try sender.noteNearbyAt(id: receiverID.id, name: "Receiver", platform: "macos", fingerprint: receiverID.fingerprint, hosts: "127.0.0.1", listenPort: receiver.listeningPort, source: .lan)
         let listed = try sender.devices()
         expect(listed.contains { $0.id == receiverID.id && $0.online }, "device list comes from the core")
         expect(listed.contains { $0.capabilities.contains("file-transfer") }, "capabilities are advertised by the core")
@@ -99,10 +102,10 @@ struct NexusBridgeTests {
         expect(!leftovers.contains { $0.lastPathComponent.contains("partial") || $0.lastPathComponent == "big.bin" }, "a cancelled transfer leaves no partial file")
 
         do {
-            try sender.callFeature("clipboard-sync")
-            fail("a stub must not succeed")
+            try sender.callFeature("media-streaming")
+            fail("a feature that lives in the app must not succeed in the core")
         } catch let error as NexusError {
-            expect(error == .notImplemented, "stub error is not implemented")
+            expect(error == .unsupported, "the core says the app owns this feature")
             expect(!error.userMessage.lowercased().contains("panic"), "users do not see internal details")
         }
 

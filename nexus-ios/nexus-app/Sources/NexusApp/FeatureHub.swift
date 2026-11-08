@@ -1,0 +1,301 @@
+import Combine
+import SwiftUI
+import UIKit
+
+/// Feature messages on the iPhone: this phone is the remote and the source; computers are the targets.
+/// It answers photo, contact, and calendar requests, shows what computers hand over in the Inbox, and
+/// plays a computer's sound.
+@MainActor
+final class FeatureHub: ObservableObject {
+    let inbox = InboxStore()
+    let sound = MacSoundPlayer()
+    let lockScreen = LockScreenRemote()
+    private let photoSharing = PhotoSharing()
+    private let contactSharing = ContactSharing()
+    private let calendarSharing = CalendarSharing()
+    @Published var handoffHistory: [HandoffRecord] = []
+    @Published var remoteSelection: UUID?
+    @Published var remoteStates: [UUID: ControlState] = [:]
+    @Published var remoteError: String?
+    @Published var presence = PresenceBook()
+    @Published var composing: MessageCompose?
+    @Published var sharePhotos: Bool { didSet { UserDefaults.standard.set(sharePhotos, forKey: "Nexus.sharePhotos") } }
+    @Published var shareContacts: Bool { didSet { UserDefaults.standard.set(shareContacts, forKey: "Nexus.shareContacts") } }
+    @Published var shareCalendar: Bool { didSet { UserDefaults.standard.set(shareCalendar, forKey: "Nexus.shareCalendar") } }
+    /// Mute this iPhone while its sound goes to a computer, and bring the volume back afterwards.
+    @Published var muteWhileSending: Bool {
+        didSet { UserDefaults.standard.set(muteWhileSending, forKey: "Nexus.muteWhileSending") }
+    }
+    /// Whether the broadcast extension is sending now, as it last wrote to the app group.
+    @Published private(set) var sendingSound = false
+    /// The computer the iPhone's own sound goes to when the person broadcasts to Nexus.
+    @Published var soundTarget: UUID? {
+        didSet {
+            UserDefaults.standard.set(soundTarget?.uuidString, forKey: "Nexus.soundTarget")
+            updateSoundTarget()
+        }
+    }
+    private var soundSource: UUID?
+    private var forwards: [AnyCancellable] = []
+    private var presenceNow = PresenceState(state: .active)
+
+    static let capabilities = [
+        FeatureName.handoff, FeatureName.notifications, FeatureName.calls, FeatureName.messages,
+        FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence,
+        FeatureName.photos, FeatureName.contacts, FeatureName.calendar, FeatureName.mediaStreaming,
+    ]
+
+    var deliver: ((String, UUID) -> Void)?
+    var sendFile: ((URL, UUID) -> Void)?
+    var devices: () -> [NearbyDevice] = { [] }
+    var isActive: () -> Bool = { true }
+    var stopStream: (() -> Void)?
+
+    init() {
+        let defaults = UserDefaults.standard
+        sharePhotos = defaults.bool(forKey: "Nexus.sharePhotos")
+        shareContacts = defaults.bool(forKey: "Nexus.shareContacts")
+        shareCalendar = defaults.bool(forKey: "Nexus.shareCalendar")
+        soundTarget = defaults.string(forKey: "Nexus.soundTarget").flatMap(UUID.init(uuidString:))
+        muteWhileSending = defaults.bool(forKey: "Nexus.muteWhileSending")
+        let reply: (String, UUID) -> Void = { [weak self] json, id in self?.deliver?(json, id) }
+        photoSharing.reply = reply
+        photoSharing.sendFile = { [weak self] url, id in self?.sendFile?(url, id) }
+        contactSharing.reply = reply
+        calendarSharing.reply = reply
+        lockScreen.onAction = { [weak self] action in
+            guard let self, let source = self.soundSource else { return }
+            self.command(FeatureName.mediaControl, action, nil, to: source)
+        }
+        // The tab bar badge and the Media card read these stores through the app model.
+        forwards.append(inbox.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
+        forwards.append(sound.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
+        LocalAlerts.shared.onOpen = { [weak self] id in
+            guard let self, let item = self.inbox.item(id) else { return }
+            self.act(item)
+        }
+        HandoffIntentBridge.send = { [weak self] text in
+            guard let self else { return String(localized: "Nexus is not running.") }
+            guard let computer = self.computers(FeatureName.handoff).first else { return String(localized: "No trusted computer is nearby.") }
+            guard let message = HandoffDraft.message(for: text) else { return String(localized: "There is nothing to open.") }
+            self.sendHandoff(message, to: computer)
+            return String(localized: "Sent to \(computer.name).")
+        }
+    }
+
+    func start() {
+        LocalAlerts.shared.prepare()
+    }
+
+    // MARK: Peers
+
+    func computers(_ feature: String) -> [FeaturePeer] {
+        devices()
+            .filter { $0.trust == .trusted && $0.online && $0.capabilities.contains(Capability(rawValue: feature)) }
+            .filter { $0.platform != .ios && $0.platform != .android }
+            .map { FeaturePeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, online: $0.online) }
+    }
+
+    private func name(of id: UUID) -> String {
+        devices().first { $0.deviceId == id }?.deviceName ?? String(localized: "Computer")
+    }
+
+    private func send<T: Encodable>(_ message: T, to id: UUID) {
+        guard let json = FeatureWire.encode(message) else { return }
+        deliver?(json, id)
+    }
+
+    // MARK: Outgoing
+
+    func sendHandoff(_ message: HandoffOpen, to peer: FeaturePeer) {
+        send(message, to: peer.id)
+        remember(HandoffRecord(peerName: peer.name, incoming: false, shown: message.url ?? message.text ?? ""))
+    }
+
+    func command(_ feature: String, _ action: String, _ value: Double?, to id: UUID? = nil) {
+        guard let target = id ?? remoteSelection ?? computers(FeatureName.deviceControl).first?.id else { return }
+        remoteError = nil
+        send(ControlCommand(feature: feature, action: action, value: value), to: target)
+    }
+
+    func refreshRemote() {
+        guard let target = remoteSelection ?? computers(FeatureName.deviceControl).first?.id else { return }
+        send(ControlStateRequest(), to: target)
+    }
+
+    func presenceChanged(_ state: PresenceKind) {
+        guard state != presenceNow.state else { return }
+        presenceNow = PresenceState(state: state)
+        for computer in computers(FeatureName.presence) {
+            send(presenceNow, to: computer.id)
+        }
+    }
+
+    func greet(_ id: UUID) {
+        guard devices().contains(where: { $0.deviceId == id && $0.capabilities.contains(Capability(rawValue: FeatureName.presence)) }) else { return }
+        send(presenceNow, to: id)
+    }
+
+    private func remember(_ record: HandoffRecord) {
+        handoffHistory.insert(record, at: 0)
+        if handoffHistory.count > 50 { handoffHistory.removeLast(handoffHistory.count - 50) }
+    }
+
+    // MARK: The iPhone's sound on a computer
+
+    /// Tells the broadcast extension where to send: the chosen computer, or the first one that plays phone sound.
+    func updateSoundTarget() {
+        let candidates = devices().filter {
+            $0.trust == .trusted && $0.online && $0.platform != .ios && $0.platform != .android
+                && $0.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming))
+                && $0.lanService?.host != nil && $0.lanService?.port != nil
+        }
+        guard let device = candidates.first(where: { $0.deviceId == soundTarget }) ?? candidates.first,
+              let host = device.lanService?.host, let port = device.lanService?.port else { return }
+        let target = PhoneSoundShare.Target(id: device.deviceId, name: device.deviceName, host: host, port: port)
+        if PhoneSoundShare.target != target {
+            PhoneSoundShare.target = target
+        }
+    }
+
+    /// Runs every second while Nexus is on screen: follows the broadcast, mutes the phone when it starts,
+    /// and brings the volume back once it stops. A broadcast started from Control Center while Nexus was
+    /// closed is muted the next time Nexus is on screen.
+    func checkSending() {
+        let sending = PhoneSoundShare.sendingSince != nil
+        if sending != sendingSound { sendingSound = sending }
+        switch SendingMute.step(sending: sending, enabled: muteWhileSending, remembered: PhoneSoundShare.volumeBeforeMute, current: PhoneVolume.current) {
+        case .mute(let level):
+            if PhoneVolume.set(0) { PhoneSoundShare.volumeBeforeMute = level }
+        case .restore(let level):
+            if PhoneVolume.set(level) { PhoneSoundShare.volumeBeforeMute = nil }
+        case .none:
+            break
+        }
+    }
+
+    // MARK: Sound from a computer
+
+    func soundOpened(sampleRate: UInt32, channels: UInt32) {
+        let source = devices().first { $0.trust == .trusted && $0.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming)) && $0.platform != .ios && $0.platform != .android }
+        soundSource = source?.deviceId
+        let name = source?.deviceName ?? String(localized: "Computer")
+        sound.open(sampleRate: sampleRate, channels: channels, from: name)
+        lockScreen.show(title: String(localized: "Sound from \(name)"), source: "Nexus")
+    }
+
+    func soundStopped(_ reason: String) {
+        sound.stopped(reason)
+        lockScreen.hide()
+        soundSource = nil
+    }
+
+    func stopSound() {
+        stopStream?()
+    }
+
+    // MARK: Incoming
+
+    func receive(from id: UUID, feature: String, json: String) {
+        let sender = name(of: id)
+        let envelope = FeatureWire.envelope(json)
+        let kind = envelope?.kind ?? ""
+        switch feature {
+        case FeatureName.handoff:
+            guard let open = FeatureWire.decode(HandoffOpen.self, json) else { return }
+            if let raw = open.url, let url = URL(string: raw) {
+                remember(HandoffRecord(peerName: sender, incoming: true, shown: raw))
+                arrive(InboxItem(peerName: sender, kind: .link(url)), openNow: true)
+            } else if let text = open.text {
+                remember(HandoffRecord(peerName: sender, incoming: true, shown: text))
+                UIPasteboard.general.string = text
+                inbox.add(InboxItem(peerName: sender, kind: .text(text), done: true))
+            }
+        case FeatureName.notifications:
+            if kind == "dismiss", let dismiss = FeatureWire.decode(NotificationDismiss.self, json) {
+                inbox.dismiss(remoteId: dismiss.id)
+            } else if let post = FeatureWire.decode(NotificationPost.self, json) {
+                let item = InboxItem(remoteId: post.id, peerName: sender, kind: .notification(app: post.app, title: post.title, body: post.body))
+                inbox.add(item)
+                LocalAlerts.shared.post(item, subtitle: sender)
+            }
+        case FeatureName.calls:
+            guard let dial = FeatureWire.decode(CallDial.self, json) else { return }
+            arrive(InboxItem(peerName: sender, kind: .call(number: dial.number, name: dial.name)), openNow: true)
+        case FeatureName.messages:
+            guard let compose = FeatureWire.decode(MessageCompose.self, json) else { return }
+            arrive(InboxItem(peerName: sender, kind: .message(compose)), openNow: true)
+        case FeatureName.deviceControl, FeatureName.mediaControl:
+            if kind == "state", let state = FeatureWire.decode(ControlState.self, json) {
+                remoteStates[id] = state
+            } else if kind == "error", let error = FeatureWire.decode(FeatureError.self, json) {
+                remoteError = error.reason
+            } else if kind == "command" || kind == "state-request" {
+                send(FeatureError(feature: feature, requestId: nil, reason: String(localized: "An iPhone is the remote. It is not controlled from a computer.")), to: id)
+            }
+        case FeatureName.presence:
+            presence.receive(json, from: id)
+        case FeatureName.photos:
+            photoSharing.handle(json, kind: kind, from: id, enabled: sharePhotos)
+        case FeatureName.contacts:
+            if kind == "list" { contactSharing.handle(json, from: id, enabled: shareContacts) }
+        case FeatureName.calendar:
+            if kind == "list" { calendarSharing.handle(json, from: id, enabled: shareCalendar) }
+        default:
+            break
+        }
+    }
+
+    /// A call, a message, or a link: on screen it opens right away, in the background it waits for a tap.
+    private func arrive(_ item: InboxItem, openNow: Bool) {
+        inbox.add(item)
+        if openNow && isActive() {
+            act(item)
+        } else {
+            LocalAlerts.shared.post(item, subtitle: String(localized: "From \(item.peerName) · tap to open"))
+        }
+    }
+
+    /// Does what an inbox item asks. iOS shows its own prompt for a call and a ready message for Send.
+    func act(_ item: InboxItem) {
+        LocalAlerts.shared.remove(item.id)
+        switch item.kind {
+        case .call(let number, _):
+            if PhoneDial.call(number) { inbox.markDone(item.id) }
+        case .message(let compose):
+            if MessageComposer.available {
+                composing = compose
+            } else if let url = MessageLink.url(for: compose) {
+                UIApplication.shared.open(url)
+            }
+            inbox.markDone(item.id)
+        case .link(let url):
+            UIApplication.shared.open(url)
+            inbox.markDone(item.id)
+        case .text(let text):
+            UIPasteboard.general.string = text
+        case .notification:
+            break
+        }
+    }
+
+    // MARK: Sharing permissions
+
+    func setShare(_ feature: String, _ on: Bool) {
+        guard on else {
+            switch feature {
+            case FeatureName.photos: sharePhotos = false
+            case FeatureName.contacts: shareContacts = false
+            default: shareCalendar = false
+            }
+            return
+        }
+        Task {
+            switch feature {
+            case FeatureName.photos: sharePhotos = await PhotoSharing.requestAccess()
+            case FeatureName.contacts: shareContacts = await ContactSharing.requestAccess()
+            default: shareCalendar = await CalendarSharing.requestAccess()
+            }
+        }
+    }
+}

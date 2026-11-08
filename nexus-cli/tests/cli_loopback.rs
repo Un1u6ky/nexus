@@ -89,10 +89,11 @@ fn two_cli_processes_pair_transfer_and_reconnect() {
     back.wait();
     assert_eq!(fs::read(b_in.join("back.bin")).unwrap(), b"back");
 
-    let stub = Command::new(bin()).args(["--data-dir", a.to_str().unwrap(), "call", "clipboard-sync"]).output().unwrap();
+    // Features that live in the apps fail with a real error from the core, never a fake success.
+    let stub = Command::new(bin()).args(["--data-dir", a.to_str().unwrap(), "call", "media-streaming"]).output().unwrap();
     assert!(!stub.status.success());
     let err = String::from_utf8_lossy(&stub.stderr);
-    assert!(err.contains("not implemented"), "{err}");
+    assert!(err.contains("unsupported"), "{err}");
 
     let caps = Command::new(bin()).args(["--data-dir", a.to_str().unwrap(), "capabilities"]).output().unwrap();
     assert_eq!(String::from_utf8(caps.stdout).unwrap().trim(), "file-transfer");

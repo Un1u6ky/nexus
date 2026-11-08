@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ru</string>
+	</array>
+	<key>NexusAppGroup</key>
+	<string>group.$(NEXUS_BUNDLE_ID)</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Nexus uses Face ID to confirm a new pairing.</string>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -16,6 +23,17 @@
 	<string>Nexus uses the camera when a trusted Mac asks to watch this iPhone.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nexus uses the microphone when a trusted Mac asks to listen to this iPhone.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Nexus shows your photos on a trusted Mac when you turn on Photos under Share from this iPhone, and sends the ones you pick there.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Nexus shows your contacts on a trusted Mac when you turn on Contacts under Share from this iPhone.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Nexus shows your upcoming events on a trusted Mac when you turn on Calendar under Share from this iPhone.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+		<string>sms</string>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

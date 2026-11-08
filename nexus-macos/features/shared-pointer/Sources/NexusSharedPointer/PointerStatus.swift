@@ -6,8 +6,8 @@ public enum PointerStatus {
             return "Move the pointer off the left or right edge. It appears on the opposite side of \(name). The far edge holds it there. Come back through the same edge."
         }
         if announced {
-            return "\(name) is on. Waiting for its screen size."
+            return String(localized: "\(name) is on. Waiting for its screen size.")
         }
-        return "\(name) has shared pointer turned off."
+        return String(localized: "\(name) has shared pointer turned off.")
     }
 }

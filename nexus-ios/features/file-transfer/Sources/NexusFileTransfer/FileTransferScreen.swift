@@ -24,7 +24,7 @@ struct FileTransferView: View {
             Section {
                 Picker("Section", selection: $section) {
                     ForEach(SidebarSection.allCases) { section in
-                        Text(section.rawValue).tag(section)
+                        Text(LocalizedStringKey(section.rawValue)).tag(section)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -147,7 +147,7 @@ struct FileTransferView: View {
                 .controlSize(.large)
                 .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
             } else {
-                Label(device.online ? "This computer is not ready for a file yet." : "Offline. Files can be sent when it is back on the network.", systemImage: device.online ? "hourglass" : "wifi.slash")
+                Label(device.online ? String(localized: "This computer is not ready for a file yet.") : String(localized: "Offline. Files can be sent when it is back on the network."), systemImage: device.online ? "hourglass" : "wifi.slash")
                     .foregroundStyle(.secondary)
             }
             if let statusMessage {
@@ -238,7 +238,7 @@ struct StatusDot: View {
             .fill(online ? Color.green : Color.secondary.opacity(0.6))
             .frame(width: 9, height: 9)
             .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
-            .accessibilityLabel(online ? "Online" : "Offline")
+            .accessibilityLabel(online ? String(localized: "Online") : String(localized: "Offline"))
     }
 }
 
@@ -285,10 +285,10 @@ enum DeviceLink {
         var parts = [device.platform.rawValue]
         if device.transports.contains(.localNetwork) { parts.append("LAN") }
         if device.transports.contains(.bluetooth) { parts.append("BLE") }
-        parts.append(device.online ? "Online" : "Offline")
+        parts.append(device.online ? String(localized: "Online") : String(localized: "Offline"))
         switch device.trust {
-        case .trusted: parts.append("Trusted")
-        case .blocked: parts.append("Blocked")
+        case .trusted: parts.append(String(localized: "Trusted"))
+        case .blocked: parts.append(String(localized: "Blocked"))
         case .unknown: break
         }
         return parts.joined(separator: " · ")

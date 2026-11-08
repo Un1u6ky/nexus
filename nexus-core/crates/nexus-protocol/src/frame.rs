@@ -36,6 +36,12 @@ pub mod ty {
     pub const MEDIA_VIDEO: u16 = 0x0303;
     pub const MEDIA_AUDIO: u16 = 0x0304;
     pub const MEDIA_STOP: u16 = 0x0305;
+    /// One JSON message of a feature from the catalog. The body names the feature and the kind.
+    pub const FEATURE_MESSAGE: u16 = 0x0401;
+    /// Sound a computer plays on a phone, on its own TLS connection.
+    pub const STREAM_OPEN: u16 = 0x0501;
+    pub const STREAM_AUDIO: u16 = 0x0502;
+    pub const STREAM_STOP: u16 = 0x0503;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +57,7 @@ pub fn max_payload(message_type: u16) -> u32 {
         || message_type == ty::CLIPBOARD_IMAGE
         || message_type == ty::MEDIA_VIDEO
         || message_type == ty::MEDIA_AUDIO
+        || message_type == ty::STREAM_AUDIO
     {
         MAX_CHUNK_PAYLOAD
     } else {

@@ -19,6 +19,17 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     var onNearby: ((NearbyAdvertisement) -> Void)?
     var onFind: ((Data) -> Void)?
+    /// The signal strength of every advertisement from a known Nexus device, while `watchSignal` is on.
+    var onSignal: ((UUID, Int) -> Void)?
+    /// Scan with every advertisement reported, not only the first one, so the signal of a phone can be followed.
+    var watchSignal = false {
+        didSet {
+            guard watchSignal != oldValue, let central, central.state == .poweredOn else { return }
+            central.stopScan()
+            scan(central)
+        }
+    }
+    private var lastNearby: [UUID: Date] = [:]
 
     private var central: CBCentralManager?
     private var peripheralManager: CBPeripheralManager?
@@ -60,7 +71,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     private func scan(_ central: CBCentralManager) {
-        central.scanForPeripherals(withServices: [Self.service], options: nil)
+        central.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: watchSignal])
     }
 
     func start(id: UUID, name: String, listenPort: UInt16) {
@@ -91,8 +102,17 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
         let ours = manufacturer.map { Self.nexusManufacturer($0) } ?? false
-        if ours, let manufacturer, let sighting = Self.parse(manufacturer, fallbackName: fallback) {
+        let parsed = ours ? manufacturer.flatMap { Self.parse($0, fallbackName: fallback) } : nil
+        if let id = parsed?.id ?? nexusOf[peripheral.identifier], RSSI.intValue != 127, RSSI.intValue < 0 {
+            onSignal?(id, RSSI.intValue)
+        }
+        if let sighting = parsed {
             remember(peripheral, nexus: sighting.id)
+            if watchSignal, let last = lastNearby[sighting.id], Date().timeIntervalSince(last) < 2, pending[sighting.id] == nil {
+                // Every advertisement arrives while the signal is followed; the core needs the address only now and then.
+                return
+            }
+            lastNearby[sighting.id] = Date()
             if sighting.hosts.isEmpty {
                 if infoDue(sighting.id), seen[peripheral.identifier] == nil {
                     seen[peripheral.identifier] = peripheral

@@ -1,3 +1,5 @@
+import AppKit
+import NexusCore
 import SwiftUI
 
 /// The Settings window (Nexus → Settings…, ⌘,).
@@ -19,6 +21,7 @@ struct SettingsView: View {
                 Text("This Mac")
             } footer: {
                 Text("Other devices see this Mac under this name.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -35,8 +38,11 @@ struct SettingsView: View {
                 Text("General")
             } footer: {
                 Text("Nexus opens in the menu bar when you sign in to this Mac.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            LanguageSection()
 
             Section {
                 LabeledContent("Save folder") {
@@ -57,15 +63,11 @@ struct SettingsView: View {
                 Text("Files")
             } footer: {
                 Text("Incoming files are saved here.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Section {
-                Text("Devices are found on Wi-Fi, Ethernet, and mesh networks such as Tailscale.")
-                    .foregroundStyle(.secondary)
-            } header: {
-                Text("Network")
-            }
+            AwayLockSection(hub: model.features, phones: model.trusted.filter { $0.state == .trusted && ($0.platform == .ios || $0.platform == .android) })
         }
         .formStyle(.grouped)
         .frame(width: 480)
@@ -81,5 +83,115 @@ struct SettingsView: View {
     private var nameChanged: Bool {
         let draft = model.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         return !draft.isEmpty && draft != model.deviceName
+    }
+}
+
+/// Settings › Lock when away: the Mac locks when the chosen phone leaves, as Dynamic Lock does on Windows.
+private struct AwayLockSection: View {
+    @ObservedObject var hub: FeatureHub
+    var phones: [TrustedDeviceRecord]
+
+    private var chosen: UUID? {
+        phones.first { $0.deviceId == hub.awayPhone }?.deviceId ?? phones.first?.deviceId
+    }
+
+    /// The phone's signal while it is heard, and how long it has been quiet once it is not.
+    @ViewBuilder
+    private var signal: some View {
+        if let quiet = hub.awayQuiet, quiet >= 3 {
+            Text("Not heard for \(quiet) s")
+        } else if let level = hub.awaySignal {
+            Text(verbatim: "\(Int(level.rounded())) dBm")
+        } else {
+            Text("Not heard yet")
+        }
+    }
+
+    var body: some View {
+        Section {
+            Toggle("Lock this Mac when my phone goes away", isOn: Binding(
+                get: { hub.lockWhenAway },
+                set: { on in
+                    if on, hub.awayPhone == nil { hub.awayPhone = chosen }
+                    hub.lockWhenAway = on
+                }
+            ))
+            .disabled(phones.isEmpty)
+            if hub.lockWhenAway {
+                Picker("Phone", selection: Binding(get: { chosen }, set: { hub.awayPhone = $0 })) {
+                    ForEach(phones) { Text($0.deviceName).tag(Optional($0.deviceId)) }
+                }
+                LabeledContent("Signal") {
+                    signal
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+        } header: {
+            Text("Lock when away")
+        } footer: {
+            Text("This Mac follows the phone's Bluetooth signal. When the phone is gone or far for about half a minute and nobody has used the Mac for 30 seconds, the Mac locks. Nexus must stay open on the phone, in the background is fine: after it is swiped away, the Mac counts the phone as gone.")
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The language of Nexus on this Mac: the system's, English, or Russian. macOS reads it when an app starts,
+/// so a change takes effect after a restart.
+private struct LanguageSection: View {
+    enum Choice: String, CaseIterable, Identifiable {
+        case system, en, ru
+        var id: String { rawValue }
+    }
+
+    @State private var choice = LanguageSection.current
+    /// The language this run of Nexus started in. It is read once: the view is rebuilt after every change.
+    private static let started = LanguageSection.current
+    private var started: Choice { Self.started }
+
+    static var current: Choice {
+        let stored = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?["AppleLanguages"] as? [String]
+        switch stored?.first?.prefix(2) {
+        case "en": return .en
+        case "ru": return .ru
+        default: return .system
+        }
+    }
+
+    var body: some View {
+        Section {
+            Picker("Language", selection: $choice) {
+                Text("System").tag(Choice.system)
+                Text(verbatim: "English").tag(Choice.en)
+                Text(verbatim: "Русский").tag(Choice.ru)
+            }
+            .onChange(of: choice) { _, value in
+                if value == .system {
+                    UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+                } else {
+                    UserDefaults.standard.set([value.rawValue], forKey: "AppleLanguages")
+                }
+            }
+            if choice != started {
+                HStack {
+                    Text("Language changes after Nexus restarts.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Restart Nexus", action: Self.restart)
+                }
+            }
+        } header: {
+            Text("Language")
+        }
+    }
+
+    static func restart() {
+        let path = Bundle.main.bundlePath
+        let relaunch = Process()
+        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+        relaunch.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
+        try? relaunch.run()
+        NSApp.terminate(nil)
     }
 }

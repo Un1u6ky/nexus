@@ -122,7 +122,7 @@ enum DesktopError: LocalizedError {
         case .socket(let message), .capture(let message), .encoder(let message):
             return message
         case .noDisplay:
-            return "This Mac has no main display to share."
+            return String(localized: "This Mac has no main display to share.")
         }
     }
 }

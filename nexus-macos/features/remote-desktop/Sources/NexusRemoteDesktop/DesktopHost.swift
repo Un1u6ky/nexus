@@ -484,7 +484,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             refcon: nil,
             compressionSessionOut: &session
         )
-        guard status == noErr, let session else { throw DesktopError.encoder("The hardware encoder could not start.") }
+        guard status == noErr, let session else { throw DesktopError.encoder(String(localized: "The hardware encoder could not start.")) }
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         // A forced keyframe must be a closed IDR. With an open GOP VideoToolbox sends a CRA, and the

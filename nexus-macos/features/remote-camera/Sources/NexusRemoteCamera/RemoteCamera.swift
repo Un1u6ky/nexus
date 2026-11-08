@@ -104,6 +104,7 @@ public struct RemoteCameraView: View {
                     Text("Camera")
                 } footer: {
                     Text("OBS source: Nexus Camera, 1920×1080, 60 fps")
+                        .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -116,10 +117,10 @@ public struct RemoteCameraView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView {
-                    Label(canStop ? "Preview is off" : "Camera is off", systemImage: canStop ? "eye.slash" : "video.slash")
+                    Label(canStop ? String(localized: "Preview is off") : String(localized: "Camera is off"), systemImage: canStop ? "eye.slash" : "video.slash")
                         .symbolEffect(.pulse, isActive: !canStop)
                 } description: {
-                    Text(canStop ? "Apps that use Nexus Camera still get the picture." : "Pick a phone and press Start to see a preview.")
+                    Text(canStop ? String(localized: "Apps that use Nexus Camera still get the picture.") : String(localized: "Pick a phone and press Start to see a preview."))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

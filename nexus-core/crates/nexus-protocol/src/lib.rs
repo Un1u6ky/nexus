@@ -2,6 +2,7 @@
 
 mod audio;
 mod error;
+mod feature;
 mod find;
 mod frame;
 mod message;
@@ -9,13 +10,14 @@ mod sign;
 
 pub use audio::AudioQueue;
 pub use error::ProtocolError;
+pub use feature::{check_feature, FeatureEnvelope, FEATURE_NAMES};
 pub use find::{open_find, seal_find, FindPacket, FIND_PACKET_LEN, FIND_PLAY, FIND_STOP};
 pub use frame::{decode_frame, encode_frame, try_decode, Frame, FrameReader, HEADER_LEN, MAGIC, MAX_CHUNK_DATA, MAX_CONTROL, VERSION};
 pub use message::{
     decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, DeviceStatusBody,
     DeviceStatusRequestBody, ErrorBody, FileChunk, FileMetadataBody,
     FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MEDIA_KEYFRAME, MediaAssembler, MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody,
-    PairRequestBody, PairResponseBody, PingBody, ProtocolMessage, TrustRevokeBody,
+    PairRequestBody, PairResponseBody, PingBody, ProtocolMessage, StreamOpenBody, TrustRevokeBody,
 };
 pub use sign::{
     canonical_hello, canonical_pair_request, canonical_pair_response, fingerprint, public_key_of, random_bytes,

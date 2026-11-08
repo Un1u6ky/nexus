@@ -68,6 +68,7 @@ public struct FindDeviceScreen: View {
                 Text("Nearby devices")
             } footer: {
                 Text("Play a sound on a trusted device that is nearby. This Mac does not search for itself.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

@@ -20,6 +20,15 @@
 - **Камера телефона в OBS.** Источник Nexus Camera, 1920×1080, 60 кадров. Системной камеры для других программ нет: для неё нужен платный Apple Developer Program, поэтому пункт Remote camera в меню скрыт.
 - **Найти устройство.** Mac пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого Mac и доверенных устройств рядом.
+- **Activity handoff.** Ссылка или текст на другое устройство, в том числе адрес передней вкладки Safari, Chrome, Arc или Edge (страница Activity handoff и меню строки меню). Ссылка с iPhone открывается в браузере Mac, текст ложится в буфер.
+- **Remote control.** iPhone — пульт этого Mac: блокировка, сон, сон дисплея, громкость, Mute и медиаклавиши для любого плеера. Страница Remote control включает и выключает пульт.
+- **Фото, контакты и календарь iPhone.** Страницы Photos (миниатюры, Download присылает оригиналы), Contacts (поиск, Call и Message) и Calendar (14 дней). Работают, пока Nexus открыт на iPhone и там включён нужный раздел.
+- **Calls & Messages.** Номер или готовое сообщение уходят на iPhone, а Call и Send нажимают на телефоне. Nexus можно выбрать для ссылок `tel:` и `sms:`.
+- **Notifications.** Уведомления с телефона баннером и списком. Mac их только принимает.
+- **Блокировка при уходе.** Settings › Lock when away: Mac блокируется, когда выбранный телефон ушёл (по Bluetooth-сигналу), если Mac полминуты никто не трогал, как динамическая блокировка Windows.
+- **Язык.** Settings › Language: как в системе, English или русский. Меняется после перезапуска Nexus.
+- **Sound on phone.** Звук Mac играет на iPhone, в том числе в наушниках и с выключенным экраном. В обратную сторону звук iPhone (трансляция с вкладки Media на iPhone) играет на Mac.
+- **Присутствие.** Mac сообщает, активен ли он, простаивает или заблокирован; у подтверждённых устройств видно их состояние.
 
 ### Что нужно
 
@@ -69,6 +78,8 @@ swift run nexus-file-tests
 swift run nexus-pointer-tests
 swift run nexus-rd-tests
 swift run nexus-vd-tests        # виртуальный монитор
+swift run nexus-handoff-tests   # и так же notifications, calls, messages, device-control,
+                                # media-control, presence, photos, contacts, calendar, streaming
 ```
 
 Все цели тестов перечислены в `Package.swift`: `nexus-*-tests`.
@@ -77,12 +88,13 @@ swift run nexus-vd-tests        # виртуальный монитор
 
 - macOS спросит доступ к локальной сети и Bluetooth.
 - Связка ключей «Вход» может спросить пароль Mac: приложение читает свой ключ устройства. «Разрешать всегда» запоминает выбор.
-- Удалённый стол и виртуальный монитор на этом Mac требуют «Запись экрана», управление этим Mac и общий курсор требуют «Универсальный доступ».
+- Удалённый стол, виртуальный монитор и Sound on phone требуют «Запись экрана и системного звука», управление этим Mac, общий курсор и медиаклавиши с пульта iPhone требуют «Универсальный доступ».
+- Send Browser Tab один раз спрашивает разрешение управлять Safari или Chrome. Уведомления с других устройств спрашивают разрешение на уведомления.
 - Сборка без App Sandbox и с ad-hoc подписью: Bonjour и входящий TCP работают без платного профиля разработчика.
 
 ### Полезно знать
 
-- Окно: слева боковая панель со страницами по группам, будущие функции свёрнуты в Coming later. В File transfer файлы можно бросить прямо на плитку устройства. Имя Mac, запуск при входе и папка для файлов — в окне Settings: шестерёнка справа вверху окна, Nexus → Settings… (⌘,) или меню значка в строке меню.
+- Окно: слева боковая панель со страницами по группам Devices, Share и Phone. Группа Coming later появляется, только когда в ней есть заглушка. В File transfer файлы можно бросить прямо на плитку устройства. Имя Mac, запуск при входе и папка для файлов — в окне Settings: шестерёнка справа вверху окна, Nexus → Settings… (⌘,) или меню значка в строке меню.
 - При входе в систему окно не открывается, Nexus остаётся в строке меню.
 - Вторая сторона для проверки — ПК на Windows или команда `nexus` из корня ([README.md](../README.md#ядро-и-cli)). Без окна есть и своя проверка: `swift run nexus-cli listen --dir ~/Downloads` и `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Перетаскиваемые курсором файлы ждут в `~/Library/Application Support/Nexus/pointer-drop` и удаляются через час.
@@ -106,6 +118,15 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Phone camera in OBS.** The Nexus Camera source, 1920×1080 at 60 fps. There is no system camera for other apps: that needs a paid Apple Developer Program membership, so the Remote camera item is hidden in the menu.
 - **Find device.** The Mac beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this Mac and of trusted devices nearby.
+- **Activity handoff.** A link or text to another device, including the front tab of Safari, Chrome, Arc, or Edge (the Activity handoff page and the menu-bar menu). A link from the iPhone opens in the Mac's browser; text goes to the clipboard.
+- **Remote control.** The iPhone is this Mac's remote: lock, sleep, display sleep, volume, Mute, and media keys for any player. The Remote control page turns the remote on and off.
+- **iPhone photos, contacts, and calendar.** The Photos (thumbnails, Download brings the originals), Contacts (search, Call and Message), and Calendar (14 days) pages. They work while Nexus is open on the iPhone and the matching switch is on there.
+- **Calls & Messages.** A number or a ready message goes to the iPhone, and Call and Send are tapped on the phone. Nexus can be chosen for `tel:` and `sms:` links.
+- **Notifications.** A phone's notifications as banners and a list. The Mac only receives them.
+- **Lock when away.** Settings › Lock when away: the Mac locks when the chosen phone goes away (by its Bluetooth signal) and nobody has used the Mac for half a minute, as Dynamic Lock does on Windows.
+- **Language.** Settings › Language: the system's, English, or Russian. It changes after Nexus restarts.
+- **Sound on phone.** The Mac's sound plays on the iPhone, including headphones and with the screen off. The other way, the iPhone's sound (a broadcast from the iPhone's Media tab) plays on the Mac.
+- **Presence.** The Mac says whether it is active, idle, or locked; confirmed devices show theirs.
 
 ### Requirements
 
@@ -155,6 +176,8 @@ swift run nexus-file-tests
 swift run nexus-pointer-tests
 swift run nexus-rd-tests
 swift run nexus-vd-tests        # virtual display
+swift run nexus-handoff-tests   # and likewise notifications, calls, messages, device-control,
+                                # media-control, presence, photos, contacts, calendar, streaming
 ```
 
 `Package.swift` lists every test target: `nexus-*-tests`.
@@ -163,12 +186,13 @@ swift run nexus-vd-tests        # virtual display
 
 - macOS asks for Local Network and Bluetooth.
 - The login keychain may ask for the Mac password, because the app reads its own device key. "Always Allow" remembers the choice.
-- Remote desktop and the virtual display on this Mac need Screen Recording; controlling this Mac and the shared pointer need Accessibility.
+- Remote desktop, the virtual display, and Sound on phone need Screen & System Audio Recording; controlling this Mac, the shared pointer, and the media keys from the iPhone remote need Accessibility.
+- Send Browser Tab asks once to control Safari or Chrome. Notifications from other devices ask for notification permission.
 - The build is not sandboxed and is signed ad hoc: Bonjour and inbound TCP work without a paid developer profile.
 
 ### Good to know
 
-- The window has a sidebar with the pages in groups; future features are folded into Coming later. In File transfer, files can be dropped straight on a device tile. The Mac name, launch at login, and the save folder are in the Settings window: the gear at the top right of the window, Nexus → Settings… (⌘,), or the menu-bar icon menu.
+- The window has a sidebar with the pages in the Devices, Share, and Phone groups. The Coming later group shows only while it holds a stub. In File transfer, files can be dropped straight on a device tile. The Mac name, launch at login, and the save folder are in the Settings window: the gear at the top right of the window, Nexus → Settings… (⌘,), or the menu-bar icon menu.
 - A login launch does not open the window; Nexus stays in the menu bar.
 - The other side for a check can be a Windows PC or the `nexus` command from the root ([README.md](../README.md#core-and-cli)). There is also a check without the window: `swift run nexus-cli listen --dir ~/Downloads` and `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Files dragged with the pointer wait in `~/Library/Application Support/Nexus/pointer-drop` and are removed after an hour.

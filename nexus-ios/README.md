@@ -16,6 +16,14 @@
 - **Камера и микрофон для компьютера.** iPhone снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
 - **Найти устройство.** iPhone пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети. Свёрнутый или заблокированный iPhone тоже пищит, если его вызывает Mac или другой iPhone: iOS прячет объявление в фоновую область, которую видят только устройства Apple. Windows и Android находят iPhone, только пока Nexus на экране. После смахивания из списка приложений команда не дойдёт, пока Nexus снова не откроют. iOS приостанавливает свёрнутые приложения, поэтому в фоне эта функция работает в узких рамках: чтобы найти iPhone вдали от компьютера или после смахивания Nexus, надёжнее «Локатор» (Find My).
 - **Device info.** Модель, система и батарея этого iPhone и доверенных устройств рядом.
+- **Пульт для Mac.** Вкладка Remote: медиаклавиши (играет любой плеер на Mac), громкость, Mute, блокировка, сон Mac и его дисплея. Те же Play/Pause и перемотка есть на экране блокировки, пока iPhone играет звук Mac.
+- **Ссылки (handoff).** Share › Links открывает ссылку в браузере компьютера или кладёт текст в его буфер. В «Командах» есть действие Open on Computer. Ссылка с Mac открывается на iPhone.
+- **Inbox.** Что прислал компьютер: уведомления, номер для звонка, сообщение для отправки, ссылки. iOS не даёт приложению звонить и отправлять SMS само, поэтому iPhone показывает своё «Позвонить» или готовое сообщение, а нажимаете вы. Пока Nexus свёрнут, но жив, приходит уведомление; касание делает то же самое.
+- **Фото, контакты и календарь на Mac.** Settings › Share from this iPhone включает Photos, Contacts и Calendar. Mac видит их, пока Nexus открыт на iPhone; выбранные на Mac фото приходят туда оригиналами.
+- **Звук Mac на iPhone.** Mac играет свой звук через iPhone: динамик, наушники, AirPods, и с выключенным экраном тоже.
+- **Звук iPhone на Mac.** На вкладке Media выберите компьютер и нажмите кнопку трансляции (или Пункт управления → долгое нажатие на «Запись экрана» → Nexus). Звук приложений на экране играет на Mac. Пока идёт трансляция, вверху горит красный индикатор. Apple Music, Netflix и другой защищённый звук iOS не отдаёт. Переключатель «Глушить этот iPhone во время передачи» убирает громкость iPhone в ноль на время трансляции и возвращает её, когда трансляция остановлена и Nexus на экране.
+- **Присутствие.** iPhone сообщает компьютерам, на экране ли Nexus, в фоне или телефон заблокирован; у подтверждённых устройств видно их состояние.
+- **Чего нет, потому что iOS не даёт:** чтение чужих уведомлений, SMS и iMessage, звонок и отправка без касания, снятие звука iPhone без системной трансляции и защищённого звука (Apple Music, Netflix), работа в фоне после того, как iOS приостановила Nexus.
 
 ### Что нужно
 
@@ -41,7 +49,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 1. Один раз откройте Xcode, чтобы он докачал компоненты.
 2. Подключите iPhone кабелем и нажмите на телефоне «Доверять».
 3. Вверху Xcode вместо симулятора выберите свой iPhone.
-4. Цель Nexus → Signing & Capabilities: включите Automatically manage signing и выберите свою Apple ID в Team. Если Xcode скажет, что bundle id `local.nexus.ios` занят, допишите своё, например `local.nexus.ios.123`.
+4. Цели Nexus и NexusBroadcast → Signing & Capabilities: включите Automatically manage signing и выберите свою Apple ID в Team у обеих. Если Xcode скажет, что bundle id `local.nexus.ios` занят, поменяйте настройку `NEXUS_BUNDLE_ID` на уровне проекта (Build Settings → User-Defined), например на `local.nexus.ios.123`: из неё берутся id приложения, расширения (`.broadcast`) и App Group (`group.…`). Если Xcode не даёт App Group для бесплатной Apple ID, всё остальное работает, а вкладка Media пишет, что звук iPhone на компьютер не уходит.
 5. Нажмите Run. Если iPhone пишет, что разработчик не доверенный: «Настройки → Основные → VPN и управление устройством» → доверить своей Apple ID.
 
 С бесплатной Apple ID установка живёт около 7 дней, потом нажмите Run снова. Отдельный IPA для своего iPhone не нужен.
@@ -54,11 +62,13 @@ IPA для установки без кнопки Run: Product → Archive, за
 
 ### Первый запуск
 
-Разрешите локальную сеть, Bluetooth, камеру и микрофон. Без локальной сети iPhone не увидит компьютеры, без Bluetooth не будет «найти устройство».
+Разрешите локальную сеть, Bluetooth, камеру, микрофон и уведомления. Без локальной сети iPhone не увидит компьютеры, без Bluetooth не будет «найти устройство», без уведомлений Inbox не напомнит о звонке и ссылке в фоне. Фото, контакты и календарь iOS спрашивает, когда вы включаете их в Settings › Share from this iPhone.
 
 ### Полезно знать
 
-- Разделы — вкладки внизу экрана: Devices, Files, Clipboard, Camera & Mic, Find. Настройки (имя iPhone, папка для файлов) — шестерёнка справа вверху.
+- Язык: Settings › Language открывает Настройки iOS, где у Nexus свой язык (русский или английский).
+
+- Разделы — пять вкладок внизу экрана: Devices (с Device info и Find device), Share (Files, Clipboard, Links), Media (камера и микрофон для компьютера и звук Mac), Remote и Inbox. Настройки (имя iPhone, папка для файлов, Share from this iPhone) — шестерёнка справа вверху.
 - Уход приложения в фон останавливает и камеру, и микрофон. Пункт управления их не останавливает. Шторка уведомлений для iOS — уход в фон, поэтому Nexus ждёт 20 секунд: микрофон под шторкой работает, камера стоит на паузе, а после закрытия шторки всё продолжается. Если не вернуться за 20 секунд, захват останавливается.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с iPhone на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
@@ -76,6 +86,14 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **Camera and microphone for a computer.** The iPhone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
 - **Find device.** The iPhone beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network. A backgrounded or locked iPhone beeps too when a Mac or another iPhone rings it: iOS moves the advertisement into a background area that only Apple devices see. Windows and Android find the iPhone only while Nexus is on screen. After a swipe away from the app switcher the command does not arrive until Nexus is opened again. iOS suspends apps in the background, so this feature works within narrow limits there: to find an iPhone away from the computer, or after Nexus was swiped away, Find My is the more reliable choice.
 - **Device info.** Model, system, and battery of this iPhone and of trusted devices nearby.
+- **A remote for the Mac.** The Remote tab: media keys (any player on the Mac reacts), volume, Mute, lock, and sleep for the Mac and its display. The same Play/Pause and skip are on the lock screen while the iPhone plays the Mac's sound.
+- **Links (handoff).** Share › Links opens a link in the computer's browser or puts text on its clipboard. Shortcuts has an Open on Computer action. A link from the Mac opens on the iPhone.
+- **Inbox.** What a computer sent: notifications, a number to call, a message to send, links. iOS lets no app call or send an SMS by itself, so the iPhone shows its own Call prompt or a ready message and you tap. While Nexus is in the background but alive, a notification comes; a tap does the same.
+- **Photos, contacts, and calendar on the Mac.** Settings › Share from this iPhone turns on Photos, Contacts, and Calendar. The Mac sees them while Nexus is open on the iPhone; photos picked on the Mac arrive there as originals.
+- **Mac sound on the iPhone.** The Mac plays its sound through the iPhone: speaker, headphones, AirPods, with the screen off too.
+- **iPhone sound on the Mac.** On the Media tab pick a computer and tap the broadcast button (or Control Center → touch and hold Screen Recording → Nexus). The sound of the apps on screen plays on the Mac. A red indicator shows at the top while the broadcast runs. iOS keeps Apple Music, Netflix, and other protected sound out. Mute this iPhone while sending turns the iPhone's volume to zero for the broadcast and brings it back once the broadcast stopped and Nexus is on screen.
+- **Presence.** The iPhone tells computers whether Nexus is on screen, in the background, or the phone is locked; confirmed devices show theirs.
+- **Not there, because iOS does not allow it:** reading other apps' notifications, SMS, and iMessage; calling or sending without a tap; capturing the iPhone's sound without the system broadcast, or protected sound (Apple Music, Netflix); working in the background once iOS suspended Nexus.
 
 ### Requirements
 
@@ -101,7 +119,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 1. Open Xcode once so it downloads its components.
 2. Connect the iPhone with a cable and tap Trust on the phone.
 3. At the top of Xcode pick your iPhone instead of a simulator.
-4. Nexus target → Signing & Capabilities: turn on Automatically manage signing and pick your Apple ID as the Team. If Xcode says the bundle id `local.nexus.ios` is taken, add something of your own, such as `local.nexus.ios.123`.
+4. Nexus and NexusBroadcast targets → Signing & Capabilities: turn on Automatically manage signing and pick your Apple ID as the Team on both. If Xcode says the bundle id `local.nexus.ios` is taken, change the project-level `NEXUS_BUNDLE_ID` setting (Build Settings → User-Defined), for example to `local.nexus.ios.123`: the app id, the extension id (`.broadcast`), and the app group (`group.…`) all come from it. If Xcode gives no app group to a free Apple ID, everything else works, and the Media tab says that the iPhone's sound does not go to a computer.
 5. Press Run. If the iPhone says the developer is not trusted: Settings → General → VPN & Device Management → trust your Apple ID.
 
 With a free Apple ID the install lasts about 7 days; then press Run again. A separate IPA is not needed for your own iPhone.
@@ -114,10 +132,12 @@ The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a con
 
 ### First launch
 
-Allow Local Network, Bluetooth, the camera, and the microphone. Without Local Network the iPhone does not see the computers; without Bluetooth there is no Find device.
+Allow Local Network, Bluetooth, the camera, the microphone, and notifications. Without Local Network the iPhone does not see the computers, without Bluetooth there is no Find device, and without notifications Inbox cannot remind you of a call or a link in the background. iOS asks for Photos, Contacts, and Calendar when you turn them on in Settings › Share from this iPhone.
 
 ### Good to know
 
-- The sections are tabs at the bottom of the screen: Devices, Files, Clipboard, Camera & Mic, and Find. Settings (the iPhone name and the save folder) is the gear at the top right.
+- Language: Settings › Language opens iOS Settings, where Nexus has its own language (Russian or English).
+
+- The sections are five tabs at the bottom of the screen: Devices (with Device info and Find device), Share (Files, Clipboard, Links), Media (camera and microphone for a computer, and the Mac's sound), Remote, and Inbox. Settings (the iPhone name, the save folder, and Share from this iPhone) is the gear at the top right.
 - Sending the app to the background stops both the camera and the microphone. Control Center does not stop them. iOS treats Notification Center as leaving the app, so Nexus waits 20 seconds: the microphone keeps running under it, the camera pauses, and both go on once it is closed. If the app does not come back within 20 seconds, capture stops.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The iPhone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

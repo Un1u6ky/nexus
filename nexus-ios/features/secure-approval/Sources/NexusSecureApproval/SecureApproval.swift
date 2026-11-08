@@ -1,8 +1,8 @@
 import LocalAuthentication
 
 enum ApprovalDecision {
-    static let passcodeMessage = "Set a device passcode before pairing a new device."
-    static let rejectedMessage = "Pairing was not confirmed."
+    static let passcodeMessage = String(localized: "Set a device passcode before pairing a new device.")
+    static let rejectedMessage = String(localized: "Pairing was not confirmed.")
 
     static func cancelled(_ code: LAError.Code?) -> Bool {
         code == .userCancel || code == .appCancel || code == .systemCancel

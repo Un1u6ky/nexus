@@ -1,0 +1,463 @@
+import Foundation
+
+// Feature messages (NXS1 FEATURE_MESSAGE, 0x0401). The Rust core checks every message against the same
+// schema before it sends or delivers it, see nexus-core/docs/protocol.md. This file is the same on Mac
+// and iPhone: nexus-macos/nexus-app/Sources/NexusCore/Protocol and nexus-ios/nexus-app/Sources/NexusCore/Protocol.
+
+public enum FeatureName {
+    public static let handoff = "handoff"
+    public static let notifications = "notifications"
+    public static let calls = "calls"
+    public static let messages = "messages"
+    public static let deviceControl = "device-control"
+    public static let mediaControl = "media-control"
+    public static let presence = "presence"
+    public static let photos = "photos"
+    public static let contacts = "contacts"
+    public static let calendar = "calendar"
+    /// The sound stream from a computer to a phone. Its own TLS connection, not a feature message.
+    public static let mediaStreaming = "media-streaming"
+}
+
+public struct FeatureEnvelope: Codable, Equatable, Sendable {
+    public var feature: String
+    public var kind: String
+    public var requestId: String?
+
+    public init(feature: String, kind: String, requestId: String?) {
+        self.feature = feature
+        self.kind = kind
+        self.requestId = requestId
+    }
+}
+
+public enum FeatureWire {
+    public static func encode<T: Encodable>(_ value: T) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public static func decode<T: Decodable>(_ type: T.Type, _ json: String) -> T? {
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    public static func envelope(_ json: String) -> FeatureEnvelope? {
+        decode(FeatureEnvelope.self, json)
+    }
+
+    /// A short random id that ties a reply to its request.
+    public static func requestId() -> String {
+        String(UUID().uuidString.prefix(12)).lowercased()
+    }
+
+    public static func now() -> UInt64 {
+        UInt64(max(0, Date().timeIntervalSince1970))
+    }
+}
+
+// MARK: Activity handoff
+
+/// Opens a link, or shows a piece of text, on the other device. Only http, https, mailto, tel, and sms links.
+public struct HandoffOpen: Codable, Equatable, Sendable {
+    public var feature = FeatureName.handoff
+    public var kind = "open"
+    public var url: String?
+    public var text: String?
+
+    public init(url: String) { self.url = url }
+    public init(text: String) { self.text = text }
+
+    public static let schemes = ["http", "https", "mailto", "tel", "sms"]
+
+    /// A link the other side will open, or nil when the text is not one. A bare host gets https.
+    public static func link(from text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(" "), !trimmed.contains("\n"), trimmed.utf8.count <= 8192 else { return nil }
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {
+            return schemes.contains(scheme) && (url.host != nil || scheme == "mailto" || scheme == "tel" || scheme == "sms") ? url : nil
+        }
+        if trimmed.contains("."), let url = URL(string: "https://" + trimmed), url.host?.contains(".") == true {
+            return url
+        }
+        return nil
+    }
+}
+
+// MARK: Notifications
+
+public struct NotificationPost: Codable, Equatable, Sendable, Identifiable {
+    public var feature = FeatureName.notifications
+    public var kind = "post"
+    public var id: String
+    public var app: String
+    public var title: String
+    public var body: String
+    public var time: UInt64
+
+    public init(id: String = FeatureWire.requestId(), app: String, title: String, body: String, time: UInt64 = FeatureWire.now()) {
+        self.id = id
+        self.app = String(app.prefix(128))
+        self.title = String(title.prefix(256))
+        self.body = String(body.prefix(4096))
+        self.time = time
+    }
+}
+
+public struct NotificationDismiss: Codable, Equatable, Sendable {
+    public var feature = FeatureName.notifications
+    public var kind = "dismiss"
+    public var id: String
+
+    public init(id: String) { self.id = id }
+}
+
+// MARK: Calls and messages
+
+/// Asks a phone to show its own Call prompt for this number. The person taps Call on the phone.
+public struct CallDial: Codable, Equatable, Sendable {
+    public var feature = FeatureName.calls
+    public var kind = "dial"
+    public var number: String
+    public var name: String?
+
+    public init(number: String, name: String? = nil) {
+        self.number = number
+        self.name = name
+    }
+
+    /// Keeps the characters a phone dialer understands, or nil when no digit is left.
+    public static func clean(_ text: String) -> String? {
+        var raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["tel://", "tel:", "sms://", "sms:"] where raw.lowercased().hasPrefix(prefix) {
+            raw = String(raw.dropFirst(prefix.count))
+        }
+        raw = raw.removingPercentEncoding ?? raw
+        if let query = raw.firstIndex(of: "?") { raw = String(raw[..<query]) }
+        let kept = raw.filter { $0.isASCII && ($0.isNumber || " +-().*#,;".contains($0)) }
+        let trimmed = kept.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains(where: \.isNumber), trimmed.count <= 64 else { return nil }
+        return trimmed
+    }
+}
+
+/// Asks a phone to open its message composer with these recipients and this text. The person taps Send.
+public struct MessageCompose: Codable, Equatable, Sendable {
+    public var feature = FeatureName.messages
+    public var kind = "compose"
+    public var recipients: [String]
+    public var body: String
+
+    public init(recipients: [String], body: String) {
+        self.recipients = Array(recipients.prefix(20))
+        self.body = String(body.prefix(4096))
+    }
+}
+
+// MARK: Device control and media control
+
+/// A command from a phone used as a remote. `feature` is device-control or media-control.
+public struct ControlCommand: Codable, Equatable, Sendable {
+    public var feature: String
+    public var kind = "command"
+    public var action: String
+    public var value: Double?
+
+    public init(feature: String, action: String, value: Double? = nil) {
+        self.feature = feature
+        self.action = action
+        self.value = value
+    }
+
+    public static let deviceActions = ["lock", "sleep", "display-sleep", "volume-up", "volume-down", "mute", "set-volume"]
+    public static let mediaActions = ["play-pause", "next", "previous"]
+}
+
+public struct ControlStateRequest: Codable, Equatable, Sendable {
+    public var feature = FeatureName.deviceControl
+    public var kind = "state-request"
+
+    public init() {}
+}
+
+/// What the controlled computer can do now, and its volume from 0 to 1.
+public struct ControlState: Codable, Equatable, Sendable {
+    public var feature = FeatureName.deviceControl
+    public var kind = "state"
+    public var volume: Double?
+    public var muted: Bool?
+    public var actions: [String]
+
+    public init(volume: Double?, muted: Bool?, actions: [String]) {
+        self.volume = volume.map { min(1, max(0, $0)) }
+        self.muted = muted
+        self.actions = actions
+    }
+}
+
+// MARK: Presence
+
+public enum PresenceKind: String, Codable, Sendable, CaseIterable {
+    case active, idle, locked, background
+
+    public var label: String {
+        switch self {
+        case .active: return String(localized: "Active")
+        case .idle: return String(localized: "Idle")
+        case .locked: return String(localized: "Locked")
+        case .background: return String(localized: "In background")
+        }
+    }
+}
+
+public struct PresenceState: Codable, Equatable, Sendable {
+    public var feature = FeatureName.presence
+    public var kind = "state"
+    public var state: PresenceKind
+    public var since: UInt64
+
+    public init(state: PresenceKind, since: UInt64 = FeatureWire.now()) {
+        self.state = state
+        self.since = since
+    }
+}
+
+// MARK: Lists: photos and contacts
+
+public struct ListRequest: Codable, Equatable, Sendable {
+    public var feature: String
+    public var kind = "list"
+    public var requestId: String
+    public var offset: Int
+    public var limit: Int
+    public var query: String?
+
+    public init(feature: String, requestId: String = FeatureWire.requestId(), offset: Int, limit: Int, query: String? = nil) {
+        self.feature = feature
+        self.requestId = requestId
+        self.offset = max(0, offset)
+        self.limit = min(200, max(1, limit))
+        self.query = query
+    }
+}
+
+public struct PhotoItem: Codable, Equatable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var created: UInt64
+    /// photo, video, or live
+    public var kind: String
+    public var w: Int
+    public var h: Int
+    public var duration: Double?
+
+    public init(id: String, created: UInt64, kind: String, w: Int, h: Int, duration: Double? = nil) {
+        self.id = id
+        self.created = created
+        self.kind = kind
+        self.w = w
+        self.h = h
+        self.duration = duration
+    }
+}
+
+public struct PhotoItems: Codable, Equatable, Sendable {
+    public var feature = FeatureName.photos
+    public var kind = "items"
+    public var requestId: String
+    public var total: Int
+    public var offset: Int
+    public var items: [PhotoItem]
+
+    public init(requestId: String, total: Int, offset: Int, items: [PhotoItem]) {
+        self.requestId = requestId
+        self.total = total
+        self.offset = offset
+        self.items = items
+    }
+}
+
+/// Asks for thumbnails (`thumbs`) or the original files (`fetch`) of these photos.
+public struct PhotoIdsRequest: Codable, Equatable, Sendable {
+    public var feature = FeatureName.photos
+    public var kind: String
+    public var requestId: String
+    public var ids: [String]
+
+    public init(kind: String, requestId: String = FeatureWire.requestId(), ids: [String]) {
+        self.kind = kind
+        self.requestId = requestId
+        self.ids = Array(ids.prefix(60))
+    }
+}
+
+/// One thumbnail: a JPEG of at most 40 000 bytes, in base64.
+public struct PhotoThumb: Codable, Equatable, Sendable {
+    public var feature = FeatureName.photos
+    public var kind = "thumb"
+    public var requestId: String
+    public var id: String
+    public var jpeg: String
+
+    public init(requestId: String, id: String, jpeg: Data) {
+        self.requestId = requestId
+        self.id = id
+        self.jpeg = jpeg.base64EncodedString()
+    }
+
+    public static let maxBytes = 40_000
+}
+
+public struct Labelled: Codable, Equatable, Sendable, Hashable {
+    public var label: String
+    public var value: String
+
+    public init(label: String, value: String) {
+        self.label = String(label.prefix(64))
+        self.value = String(value.prefix(256))
+    }
+}
+
+public struct ContactItem: Codable, Equatable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var name: String
+    public var org: String?
+    public var phones: [Labelled]
+    public var emails: [Labelled]
+
+    public init(id: String, name: String, org: String?, phones: [Labelled], emails: [Labelled]) {
+        self.id = id
+        self.name = String(name.prefix(256))
+        self.org = org.map { String($0.prefix(256)) }
+        self.phones = Array(phones.prefix(16))
+        self.emails = Array(emails.prefix(16))
+    }
+}
+
+public struct ContactItems: Codable, Equatable, Sendable {
+    public var feature = FeatureName.contacts
+    public var kind = "items"
+    public var requestId: String
+    public var total: Int
+    public var offset: Int
+    public var items: [ContactItem]
+
+    public init(requestId: String, total: Int, offset: Int, items: [ContactItem]) {
+        self.requestId = requestId
+        self.total = total
+        self.offset = offset
+        self.items = items
+    }
+}
+
+// MARK: Calendar
+
+public struct CalendarRequest: Codable, Equatable, Sendable {
+    public var feature = FeatureName.calendar
+    public var kind = "list"
+    public var requestId: String
+    public var from: UInt64
+    public var to: UInt64
+
+    public init(requestId: String = FeatureWire.requestId(), from: Date, days: Int) {
+        self.requestId = requestId
+        self.from = UInt64(max(0, from.timeIntervalSince1970))
+        self.to = self.from + UInt64(min(62, max(1, days))) * 86_400
+    }
+}
+
+public struct CalendarEvent: Codable, Equatable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var title: String
+    public var start: UInt64
+    public var end: UInt64
+    public var allDay: Bool
+    public var location: String?
+    public var calendar: String?
+    /// The calendar colour as #RRGGBB.
+    public var color: String?
+
+    public init(id: String, title: String, start: UInt64, end: UInt64, allDay: Bool, location: String?, calendar: String?, color: String?) {
+        self.id = String(id.prefix(128))
+        self.title = String(title.prefix(512))
+        self.start = start
+        self.end = max(start, end)
+        self.allDay = allDay
+        self.location = location.map { String($0.prefix(256)) }
+        self.calendar = calendar.map { String($0.prefix(128)) }
+        self.color = color
+    }
+}
+
+public struct CalendarItems: Codable, Equatable, Sendable {
+    public var feature = FeatureName.calendar
+    public var kind = "items"
+    public var requestId: String
+    public var items: [CalendarEvent]
+    /// All events of the request. A busy range comes in several replies; the reader adds them up to this.
+    public var total: Int?
+
+    public init(requestId: String, items: [CalendarEvent], total: Int? = nil) {
+        self.requestId = requestId
+        self.items = Array(items.prefix(500))
+        self.total = total
+    }
+}
+
+// MARK: Errors
+
+/// The answer when a request cannot be served: the feature is off, the permission is missing, or this
+/// device does not share it.
+public struct FeatureError: Codable, Equatable, Sendable {
+    public var feature: String
+    public var kind = "error"
+    public var requestId: String?
+    public var reason: String
+
+    public init(feature: String, requestId: String?, reason: String) {
+        self.feature = feature
+        self.requestId = requestId
+        self.reason = String(reason.prefix(512))
+    }
+}
+
+/// Splits a list of encoded items into pages that each fit in one 64 KiB frame with room to spare.
+public enum FeaturePaging {
+    public static let frameBudget = 56_000
+
+    public static func pages<T: Encodable>(_ items: [T], limit: Int = 200) -> [[T]] {
+        var pages: [[T]] = []
+        var current: [T] = []
+        var size = 0
+        for item in items {
+            let bytes = FeatureWire.encode(item)?.utf8.count ?? 0
+            if !current.isEmpty && (size + bytes > frameBudget || current.count >= limit) {
+                pages.append(current)
+                current = []
+                size = 0
+            }
+            current.append(item)
+            size += bytes + 1
+        }
+        if !current.isEmpty || pages.isEmpty { pages.append(current) }
+        return pages
+    }
+}
+
+/// A trusted device a feature page can talk to.
+public struct FeaturePeer: Identifiable, Equatable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var platform: DevicePlatform
+    public var online: Bool
+
+    public init(id: UUID, name: String, platform: DevicePlatform, online: Bool = true) {
+        self.id = id
+        self.name = name
+        self.platform = platform
+        self.online = online
+    }
+
+    public var isPhone: Bool { platform == .ios || platform == .android }
+}

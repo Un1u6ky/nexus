@@ -9,6 +9,20 @@ pub enum Seal {
     Clear(Vec<u8>),
 }
 
+/// The keychain access group the device key goes into on iPhone: the app group the app shares with its
+/// extensions, so the broadcast extension that sends the phone's sound signs with the same device key.
+/// Empty or unset keeps the app's own group. Elsewhere it does nothing.
+static KEYCHAIN_GROUP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_keychain_group(group: Option<String>) {
+    *KEYCHAIN_GROUP.lock().expect("keychain group") = group.filter(|value| !value.trim().is_empty());
+}
+
+#[allow(dead_code)]
+fn keychain_group() -> Option<String> {
+    KEYCHAIN_GROUP.lock().expect("keychain group").clone()
+}
+
 pub fn protects() -> bool {
     cfg!(any(windows, target_os = "macos", target_os = "ios"))
 }
@@ -316,7 +330,7 @@ const SERVICE: &str = "Nexus.device-key";
 #[cfg(target_os = "ios")]
 fn store_keychain(account: &str, key: &[u8]) -> Result<(), NexusError> {
     let _ = delete_keychain(account);
-    let owned = ios_item(account, Some(key))?;
+    let owned = ios_dictionary(account, Some(key), false, keychain_group().as_deref())?;
     let status = unsafe { SecItemAdd(owned.dict, std::ptr::null_mut()) };
     owned.release();
     if status != 0 {
@@ -342,7 +356,21 @@ fn read_keychain(account: &str) -> Result<Vec<u8>, NexusError> {
     }
     let key = unsafe { std::slice::from_raw_parts(pointer, length as usize).to_vec() };
     unsafe { CFRelease(result) };
+    // A key from before the app group existed lives in the app's own group. Move it into the shared one.
+    if let Some(group) = keychain_group() {
+        if !ios_present_in(account, &group) {
+            let _ = store_keychain(account, &key);
+        }
+    }
     Ok(key)
+}
+
+#[cfg(target_os = "ios")]
+fn ios_present_in(account: &str, group: &str) -> bool {
+    let Ok(owned) = ios_dictionary(account, None, false, Some(group)) else { return false };
+    let status = unsafe { SecItemCopyMatching(owned.dict, std::ptr::null_mut()) };
+    owned.release();
+    status == 0
 }
 
 #[cfg(target_os = "ios")]
@@ -380,16 +408,16 @@ impl IosItem {
 
 #[cfg(target_os = "ios")]
 fn ios_query(account: &str) -> Result<IosItem, NexusError> {
-    ios_dictionary(account, None, false)
+    ios_dictionary(account, None, false, None)
 }
 
 #[cfg(target_os = "ios")]
 fn ios_item(account: &str, key: Option<&[u8]>) -> Result<IosItem, NexusError> {
-    ios_dictionary(account, key, key.is_none())
+    ios_dictionary(account, key, key.is_none(), None)
 }
 
 #[cfg(target_os = "ios")]
-fn ios_dictionary(account: &str, key: Option<&[u8]>, returning: bool) -> Result<IosItem, NexusError> {
+fn ios_dictionary(account: &str, key: Option<&[u8]>, returning: bool, group: Option<&str>) -> Result<IosItem, NexusError> {
     let service = cf_string(SERVICE)?;
     let account = cf_string(account)?;
     let mut keys = vec![
@@ -403,6 +431,18 @@ fn ios_dictionary(account: &str, key: Option<&[u8]>, returning: bool) -> Result<
         account,
     ];
     let mut owned = vec![service, account];
+    if let Some(group) = group {
+        let group = match cf_string(group) {
+            Ok(group) => group,
+            Err(err) => {
+                IosItem { dict: std::ptr::null(), owned }.release();
+                return Err(err);
+            }
+        };
+        keys.push(unsafe { kSecAttrAccessGroup as *const std::ffi::c_void });
+        values.push(group);
+        owned.push(group);
+    }
     if let Some(key) = key {
         let data = unsafe { CFDataCreate(std::ptr::null(), key.as_ptr(), key.len() as isize) };
         if data.is_null() {
@@ -476,6 +516,7 @@ extern "C" {
     static kSecClassGenericPassword: *const std::ffi::c_void;
     static kSecAttrService: *const std::ffi::c_void;
     static kSecAttrAccount: *const std::ffi::c_void;
+    static kSecAttrAccessGroup: *const std::ffi::c_void;
     static kSecValueData: *const std::ffi::c_void;
     static kSecReturnData: *const std::ffi::c_void;
     static kSecMatchLimit: *const std::ffi::c_void;

@@ -21,4 +21,5 @@ pub use node::{NodeConfig, NexusNode, PeerInfo, SightSource};
 pub use nexus_protocol::FIND_PACKET_LEN;
 pub use session::{note_media_worker, take_media_pace, MediaNotice, MediaPace};
 pub use permissions::{gate, PermissionRequirement};
+pub use secret::set_keychain_group;
 pub use trust::{TrustDecision, TrustState, TrustStore};

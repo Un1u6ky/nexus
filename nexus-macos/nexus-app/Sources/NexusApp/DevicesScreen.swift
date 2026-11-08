@@ -10,6 +10,8 @@ struct DevicesScreen: View {
     var trust: (UUID) -> Void
     var removeTrusted: (UUID) -> Void
     var blockTrusted: (UUID) -> Void
+    /// What each trusted device last said about itself: Active, Idle, Locked, In background.
+    var presenceLabels: [UUID: String] = [:]
 
     var body: some View {
         Form {
@@ -34,7 +36,7 @@ struct DevicesScreen: View {
                     ForEach(waitingDevices) { device in
                         DeviceLine(platform: device.platform, name: device.deviceName, detail: presence(device), online: device.online) {
                             if device.canSendFiles {
-                                Button(trusting == device.deviceId ? "Waiting…" : "Confirm") {
+                                Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
                                     trust(device.deviceId)
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -47,6 +49,7 @@ struct DevicesScreen: View {
                 Text("Waiting")
             } footer: {
                 Text("Confirm a device here before using it from the other pages.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -56,7 +59,7 @@ struct DevicesScreen: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(confirmedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName, detail: record.platform.label, online: isOnline(record.deviceId)) {
+                        DeviceLine(platform: record.platform, name: record.deviceName, detail: [record.platform.label, isOnline(record.deviceId) ? presenceLabels[record.deviceId] : nil].compactMap { $0 }.joined(separator: " · "), online: isOnline(record.deviceId)) {
                             Menu {
                                 Button("Remove") { removeTrusted(record.deviceId) }
                                 Button("Block", role: .destructive) { blockTrusted(record.deviceId) }
@@ -78,7 +81,7 @@ struct DevicesScreen: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(blockedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? "Blocked device" : record.deviceName, detail: record.platform.label, online: nil) {
+                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? String(localized: "Blocked device") : record.deviceName, detail: record.platform.label, online: nil) {
                             Button("Unblock") { removeTrusted(record.deviceId) }
                         }
                     }
@@ -108,13 +111,13 @@ struct DevicesScreen: View {
     private func presence(_ device: NearbyDevice) -> String {
         let link: String
         if device.transports.contains(.localNetwork) {
-            link = "On the local network"
+            link = String(localized: "On the local network")
         } else if device.transports.contains(.bluetooth) {
-            link = "Nearby via Bluetooth"
+            link = String(localized: "Nearby via Bluetooth")
         } else {
-            link = "Nearby"
+            link = String(localized: "Nearby")
         }
-        let state = device.online ? "Online" : "Offline"
+        let state = device.online ? String(localized: "Online") : String(localized: "Offline")
         return "\(device.platform.label) · \(link) · \(state)"
     }
 }

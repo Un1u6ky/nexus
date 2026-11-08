@@ -99,4 +99,10 @@ pub enum NexusEvent {
         battery_state: String,
         battery_percent: Option<u8>,
     },
+    /// A feature message from a trusted device that announced the feature. `json` already fits its schema.
+    FeatureReceived {
+        device_id: Uuid,
+        feature: String,
+        json: String,
+    },
 }

@@ -17,6 +17,9 @@ enum AppArea: String, CaseIterable, Identifiable {
     case remoteAudio = "Remote audio"
     case findDevice = "Find device"
     case device = "Device info"
+    case handoff = "Links"
+    case remote = "Remote"
+    case inbox = "Inbox"
 
     var id: String { rawValue }
 }
@@ -56,8 +59,8 @@ final class AppModel: ObservableObject {
     @Published var microphoneConnected = false
     @Published var cameraOn = false
     @Published var microphoneOn = false
-    @Published var cameraDetail = "Waiting for a PC."
-    @Published var audioDetail = "Waiting for a PC."
+    @Published var cameraDetail = String(localized: "Waiting for a PC.")
+    @Published var audioDetail = String(localized: "Waiting for a PC.")
     private var cameraCapture: RemoteCameraCapture?
     private var audioCapture: RemoteAudioCapture?
     private var expectVideo = false
@@ -75,6 +78,7 @@ final class AppModel: ObservableObject {
     private var loggedProgress: [UUID: Date] = [:]
     private let clipboardHistoryQueue = DispatchQueue(label: "nexus.clipboard.history")
     private var client: NexusClient?
+    let features = FeatureHub()
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     private var radio: BluetoothNearby?
@@ -106,7 +110,10 @@ final class AppModel: ObservableObject {
         findAlarm.onStop = { [weak self] in
             self?.findPlaying = false
         }
+        featureForward = features.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
+
+    private var featureForward: AnyCancellable?
 
     var findPeers: [NearbyDevice] {
         devices.filter { $0.trust == .trusted && $0.online && $0.deviceId != selfId }
@@ -167,7 +174,14 @@ final class AppModel: ObservableObject {
         started = true
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support")
-        let dataDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
+        let ownDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
+        // The broadcast extension that sends the iPhone's sound uses the same identity and trusted devices,
+        // so they live in the app group when it is signed. Without it the app keeps its own folder.
+        var dataDirectory = ownDirectory
+        if let group = PhoneSoundShare.group, let shared = PhoneSoundShare.adopt(from: ownDirectory) {
+            NexusClient.setKeychainGroup(group)
+            dataDirectory = shared
+        }
         self.dataDirectory = dataDirectory
         loadClipboardHistory()
         deviceDetails = DeviceDetailStore.read(from: deviceDetailFile)
@@ -180,7 +194,7 @@ final class AppModel: ObservableObject {
                 autoAcceptFiles: false,
                 loopbackOnly: false
             )
-            try client.setCapabilities("file-transfer,clipboard,device-context,battery,find-device")
+            try client.setCapabilities((["file-transfer", "clipboard", "device-context", "battery", "find-device"] + FeatureHub.capabilities).joined(separator: ","))
             UIDevice.current.isBatteryMonitoringEnabled = true
             client.deliverOnMain = true
             client.onEvent = { [weak self] event in
@@ -195,8 +209,10 @@ final class AppModel: ObservableObject {
             }
             try client.start()
             self.client = client
+            bindFeatures(client)
             let identity = try client.identity()
             selfId = identity.id
+            PhoneSoundShare.deviceName = identity.name
             deviceName = identity.name
             if nameDraft.isEmpty {
                 nameDraft = deviceName
@@ -245,7 +261,40 @@ final class AppModel: ObservableObject {
             refresh()
             beginPolling()
         } catch {
-            startupError = (error as? NexusError)?.userMessage ?? "Nexus could not start."
+            startupError = (error as? NexusError)?.userMessage ?? String(localized: "Nexus could not start.")
+        }
+    }
+
+    private func bindFeatures(_ client: NexusClient) {
+        features.devices = { [weak self] in self?.devices ?? [] }
+        features.isActive = { [weak self] in self?.active ?? false }
+        features.deliver = { [weak self, weak client] json, id in
+            do {
+                try client?.sendFeature(json, to: id)
+            } catch {
+                self?.record("[FEATURE] \((error as? NexusError)?.userMessage ?? "send failed")")
+            }
+        }
+        features.sendFile = { [weak client] url, id in
+            Task.detached {
+                guard let client else { return }
+                if let peer = try? client.connectDevice(id) {
+                    _ = try? client.sendFile(path: url.path, to: peer)
+                }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        features.stopStream = { [weak client] in client?.stopStream() }
+        features.start()
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.features.presenceChanged(.locked) }
+        }
+        center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.features.presenceChanged(self.active ? .active : .background)
+            }
         }
     }
 
@@ -260,6 +309,7 @@ final class AppModel: ObservableObject {
     private static let captureGrace: TimeInterval = 20
 
     func sceneChanged(to phase: ScenePhase) {
+        features.presenceChanged(PhonePresence.state(phase: phase, protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable))
         switch phase {
         case .background:
             pendingBackground?.cancel()
@@ -272,7 +322,11 @@ final class AppModel: ObservableObject {
                 self.advertiser?.stop()
                 self.bridge?.suspend()
             }
-            if cameraCapture != nil || audioCapture != nil {
+            if features.sound.playing {
+                // A computer's sound keeps playing under the audio background mode, and its connection
+                // must stay open for it. Go quiet only when the sound stops.
+                pendingBackground = goBackground
+            } else if cameraCapture != nil || audioCapture != nil {
                 // The microphone keeps running under the audio background mode; iOS pauses the camera until the
                 // app is back. Stop both only if the app stays away.
                 pendingBackground = goBackground
@@ -453,20 +507,30 @@ final class AppModel: ObservableObject {
             microphoneOn = false
             cameraConnected = false
             microphoneConnected = false
-            if cameraDetail == "Starting…" || cameraDetail == "Connected." {
-                cameraDetail = "Not connected."
+            if cameraDetail == String(localized: "Starting…") || cameraDetail == String(localized: "Connected.") {
+                cameraDetail = String(localized: "Not connected.")
             }
-            if audioDetail == "Starting…" || audioDetail == "Connected." {
-                audioDetail = "Not connected."
+            if audioDetail == String(localized: "Starting…") || audioDetail == String(localized: "Connected.") {
+                audioDetail = String(localized: "Not connected.")
             }
         case .keyframeWanted:
             cameraCapture?.requestKeyframe()
+        case .streamOpened(let sampleRate, let channels):
+            features.soundOpened(sampleRate: sampleRate, channels: channels)
+        case .streamAudio(_, let bytes):
+            features.sound.push(bytes)
+        case .streamStopped(let reason):
+            features.soundStopped(reason)
+            if let pending = pendingBackground, !active || UIApplication.shared.applicationState == .background {
+                pendingBackground = nil
+                pending.perform()
+            }
         default:
             break
         }
     }
 
-    func stopCamera(detail: String = "Stopped.") {
+    func stopCamera(detail: String = String(localized: "Stopped.")) {
         cameraCapture?.stop()
         cameraCapture = nil
         cameraOn = false
@@ -482,7 +546,7 @@ final class AppModel: ObservableObject {
         client?.stopMedia()
     }
 
-    func stopMicrophone(detail: String = "Stopped.") {
+    func stopMicrophone(detail: String = String(localized: "Stopped.")) {
         audioCapture?.stop()
         audioCapture = nil
         microphoneOn = false
@@ -498,7 +562,7 @@ final class AppModel: ObservableObject {
         client?.stopMedia()
     }
 
-    func stopPhoneMedia(detail: String = "Stopped.") {
+    func stopPhoneMedia(detail: String = String(localized: "Stopped.")) {
         let live = cameraCapture != nil || audioCapture != nil || cameraConnected || microphoneConnected
         releaseCaptures()
         cameraOn = false
@@ -529,14 +593,14 @@ final class AppModel: ObservableObject {
             cameraCapture = capture
             cameraConnected = true
             cameraOn = false
-            cameraDetail = "Starting…"
+            cameraDetail = String(localized: "Starting…")
             capture.start(maxWidth: maxWidth, maxHeight: maxHeight, maxFps: maxFps, send: { flags, timestamp, bytes in
                 try? client?.sendMedia(video: true, flags: flags, timestampUs: timestamp, bytes: bytes)
             }, ready: { [weak self] width, height, fps in
                 Task { @MainActor in
                     self?.pendingVideo = (width, height, fps)
                     self?.cameraOn = width > 0 && height > 0
-                    self?.cameraDetail = "Connected."
+                    self?.cameraDetail = String(localized: "Connected.")
                     self?.publishReady()
                 }
             }, failed: { [weak self] message in
@@ -550,14 +614,14 @@ final class AppModel: ObservableObject {
             audioCapture = capture
             microphoneConnected = true
             microphoneOn = false
-            audioDetail = "Starting…"
+            audioDetail = String(localized: "Starting…")
             capture.start(send: { timestamp, bytes in
                 try? client?.sendMedia(video: false, flags: 0, timestampUs: timestamp, bytes: bytes)
             }, ready: { [weak self] in
                 Task { @MainActor in
                     self?.pendingAudio = true
                     self?.microphoneOn = true
-                    self?.audioDetail = "Connected."
+                    self?.audioDetail = String(localized: "Connected.")
                     self?.publishReady()
                 }
             }, failed: { [weak self] message in
@@ -598,7 +662,7 @@ final class AppModel: ObservableObject {
 
     func pasteClipboard() {
         guard let payload = PasteboardAccess.paste() else {
-            statusMessage = "Copy text or a photo first, then paste."
+            statusMessage = String(localized: "Copy text or a photo first, then paste.")
             return
         }
         switch payload {
@@ -617,7 +681,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard !text.isEmpty, text.utf8.count <= 200 * 1024 * 1024 else {
-            statusMessage = "That text is too long to sync."
+            statusMessage = String(localized: "That text is too long to sync.")
             return
         }
         rememberClipboardText(text)
@@ -636,7 +700,7 @@ final class AppModel: ObservableObject {
                         try client.sendClipboard(text, to: peer)
                     }
                 } catch {
-                    let message = (error as? NexusError)?.userMessage ?? "The clipboard could not be sent."
+                    let message = (error as? NexusError)?.userMessage ?? String(localized: "The clipboard could not be sent.")
                     await MainActor.run { self.statusMessage = message }
                 }
             }
@@ -651,7 +715,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard !data.isEmpty, data.count <= 200 * 1024 * 1024 else {
-            statusMessage = "That photo is too large to sync."
+            statusMessage = String(localized: "That photo is too large to sync.")
             return
         }
         rememberClipboardImage(data)
@@ -671,7 +735,7 @@ final class AppModel: ObservableObject {
                         try client.sendClipboardImage(bytes, to: peer)
                     }
                 } catch {
-                    let message = (error as? NexusError)?.userMessage ?? "The photo could not be sent."
+                    let message = (error as? NexusError)?.userMessage ?? String(localized: "The photo could not be sent.")
                     await MainActor.run { self.statusMessage = message }
                 }
             }
@@ -719,13 +783,13 @@ final class AppModel: ObservableObject {
                 speed: 0,
                 eta: nil,
                 phase: .requested,
-                status: "Connecting"
+                status: String(localized: "Connecting")
             )
             let client = client
             Task.detached { [weak self] in
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
-                    guard let client else { throw NexusError.io("Nexus is not running.") }
+                    guard let client else { throw NexusError.io(String(localized: "Nexus is not running.")) }
                     let stored = Self.materialize(url)
                     await MainActor.run {
                         self?.pendingFileNames.append(fileName)
@@ -742,7 +806,7 @@ final class AppModel: ObservableObject {
                         self.refresh()
                     }
                 } catch {
-                    let message = (error as? NexusError)?.userMessage ?? "The file could not be sent."
+                    let message = (error as? NexusError)?.userMessage ?? String(localized: "The file could not be sent.")
                     await MainActor.run {
                         guard let self else { return }
                         if message == "cancelled" {
@@ -775,14 +839,14 @@ final class AppModel: ObservableObject {
             incomingOffer = nil
             try? client?.decideTransfer(id: transferId, accept: false)
         }
-        update(transferId, phase: .cancelled, status: "Cancelled")
+        update(transferId, phase: .cancelled, status: String(localized: "Cancelled"))
         record("[TRANSFER] cancelled")
     }
 
     func trustDevice(_ id: UUID) {
         guard trusting == nil else { return }
         trusting = id
-        statusMessage = "Waiting for the other device to allow this connection."
+        statusMessage = String(localized: "Waiting for the other device to allow this connection.")
         let client = client
         Task.detached {
             do {
@@ -796,7 +860,7 @@ final class AppModel: ObservableObject {
             } catch {
                 await MainActor.run {
                     self.trusting = nil
-                    self.statusMessage = (error as? NexusError)?.userMessage ?? "The device could not be trusted."
+                    self.statusMessage = (error as? NexusError)?.userMessage ?? String(localized: "The device could not be trusted.")
                 }
             }
         }
@@ -805,7 +869,7 @@ final class AppModel: ObservableObject {
     func allowPairing() {
         guard let id = pairingPrompt?.deviceId else { return }
         let name = pairingPrompt?.deviceName ?? "this device"
-        DeviceApproval.confirm(reason: "Allow \(name) to pair with this iPhone.") { [weak self] ok, message in
+        DeviceApproval.confirm(reason: String(localized: "Allow \(name) to pair with this iPhone.")) { [weak self] ok, message in
             guard let self else { return }
             if let message {
                 self.statusMessage = message
@@ -865,7 +929,7 @@ final class AppModel: ObservableObject {
             radio?.rename(trimmed)
             advertiser?.rename(trimmed)
         } catch {
-            statusMessage = (error as? NexusError)?.userMessage ?? "The name could not be saved."
+            statusMessage = (error as? NexusError)?.userMessage ?? String(localized: "The name could not be saved.")
         }
     }
 
@@ -926,6 +990,8 @@ final class AppModel: ObservableObject {
         }
         deliverSharedFiles()
         requestFreshDeviceDetails()
+        features.updateSoundTarget()
+        features.checkSending()
     }
 
     /// A file handed over from the system share sheet.
@@ -937,7 +1003,7 @@ final class AppModel: ObservableObject {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let stored = Self.materialize(url)
         guard FileManager.default.fileExists(atPath: stored.path) else {
-            statusMessage = "That file could not be opened."
+            statusMessage = String(localized: "That file could not be opened.")
             return
         }
         if !sharedFiles.contains(where: { $0.path == stored.path }) {
@@ -964,7 +1030,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard devices.contains(where: \.canSendFiles) else {
-            statusMessage = "Waiting for a computer that can receive this file."
+            statusMessage = String(localized: "Waiting for a computer that can receive this file.")
             return
         }
         statusMessage = nil
@@ -1070,7 +1136,7 @@ final class AppModel: ObservableObject {
         if devices.contains(where: { $0.trust == .trusted }) {
             return "No trusted computer is on this network."
         }
-        return "Confirm a device on the Confirm devices page first."
+        return String(localized: "Confirm a device on the Confirm devices page first.")
     }
 
     nonisolated private static func shouldReconnect(_ error: NexusError) -> Bool {
@@ -1111,9 +1177,10 @@ final class AppModel: ObservableObject {
 
     private func apply(_ event: NexusEventModel) {
         switch event {
-        case .deviceFound(_, let name, let platform):
+        case .deviceFound(let id, let name, let platform):
             record("[DISCOVERY] \(name) · \(platform)")
             refresh()
+            features.greet(id)
         case .deviceLost(let id):
             record("[DISCOVERY] \(peerNames[id] ?? "A device") left")
             refresh()
@@ -1128,16 +1195,16 @@ final class AppModel: ObservableObject {
             pairingPrompt = PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint)
         case .transferRequested(let peer, let transfer, let fileName, let bytes):
             fileNames[transfer] = fileName
-            peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? "Device"
+            peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? String(localized: "Device")
             record("[TRANSFER] incoming \(fileName)")
             TransferChime.receiving()
             incomingOffer = IncomingOffer(
                 transferId: transfer,
-                peerName: peerNames[peer] ?? "Device",
+                peerName: peerNames[peer] ?? String(localized: "Device"),
                 peerId: peer,
                 files: [IncomingFile(index: 0, filename: fileName, size: Int64(bytes), mimeType: "application/octet-stream")]
             )
-            transfers[transfer] = snapshot(id: transfer, peer: peerNames[peer] ?? "", file: fileName, done: 0, total: bytes, speed: 0, eta: nil, phase: .waitingForAcceptance, status: "Waiting", direction: .incoming)
+            transfers[transfer] = snapshot(id: transfer, peer: peerNames[peer] ?? "", file: fileName, done: 0, total: bytes, speed: 0, eta: nil, phase: .waitingForAcceptance, status: String(localized: "Waiting"), direction: .incoming)
         case .transferProgress(let progress):
             if stoppedTransfers.contains(progress.id) || transfers[progress.id]?.phase.isTerminal == true {
                 return
@@ -1153,7 +1220,7 @@ final class AppModel: ObservableObject {
                 file = pendingFileNames.removeFirst()
                 fileNames[progress.id] = file
             } else {
-                file = existing?.fileName ?? "File"
+                file = existing?.fileName ?? String(localized: "File")
             }
             let peer = peerNames[progress.peerID].flatMap { $0.isEmpty ? nil : $0 } ?? existing?.peerName ?? ""
             let direction = existing?.direction ?? .outgoing
@@ -1166,7 +1233,7 @@ final class AppModel: ObservableObject {
                 speed: Double(progress.speedBytesPerSecond),
                 eta: progress.etaMilliseconds >= 0 ? Double(progress.etaMilliseconds) / 1000 : nil,
                 phase: .transferring,
-                status: direction == .incoming ? "Receiving" : "Sending",
+                status: direction == .incoming ? String(localized: "Receiving") : String(localized: "Sending"),
                 direction: direction
             )
             let stale = transfers.compactMap { key, row in
@@ -1185,7 +1252,7 @@ final class AppModel: ObservableObject {
                 transfers[id]?.savedPaths = paths
             }
             let incoming = transfers[id]?.direction == .incoming
-            update(id, phase: .completed, status: "Completed")
+            update(id, phase: .completed, status: String(localized: "Completed"))
             if incoming {
                 TransferChime.received()
             } else {
@@ -1194,7 +1261,7 @@ final class AppModel: ObservableObject {
             refresh()
         case .transferFailed(let id, let message):
             if stoppedTransfers.contains(id) {
-                update(id, phase: .cancelled, status: "Cancelled")
+                update(id, phase: .cancelled, status: String(localized: "Cancelled"))
                 return
             }
             record("[ERROR] \(message)")
@@ -1203,7 +1270,7 @@ final class AppModel: ObservableObject {
         case .transferCancelled(let id):
             stoppedTransfers.insert(id)
             record("[TRANSFER] cancelled \(fileNames[id] ?? "file")")
-            update(id, phase: .cancelled, status: "Cancelled")
+            update(id, phase: .cancelled, status: String(localized: "Cancelled"))
         case .error(let message):
             if !message.isEmpty {
                 record("[ERROR] \(message)")
@@ -1228,6 +1295,8 @@ final class AppModel: ObservableObject {
             let value = percent == UInt64.max ? nil : Int(percent)
             deviceDetails[id] = DeviceDetails(model: DeviceFacts.present(model), system: system, percent: value, state: state, updated: Date())
             DeviceDetailStore.write(deviceDetails, to: deviceDetailFile)
+        case .feature(let id, let feature, let json):
+            features.receive(from: id, feature: feature, json: json)
         case .other:
             break
         }

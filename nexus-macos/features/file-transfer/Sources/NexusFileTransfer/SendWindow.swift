@@ -183,7 +183,7 @@ public struct SendOfferView: View {
 
     private func choose(_ device: NearbyDevice) {
         guard startupError == nil else {
-            bridge.status = startupError ?? "Nexus is still starting."
+            bridge.status = startupError ?? String(localized: "Nexus is still starting.")
             return
         }
         let urls = bridge.paths.map { URL(fileURLWithPath: $0) }
@@ -196,7 +196,7 @@ public struct SendOfferView: View {
     private func describe(_ path: String) -> String {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return "" }
-        if isDirectory.boolValue { return "Folder" }
+        if isDirectory.boolValue { return String(localized: "Folder") }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
         return SendOfferText.sizeLabel(bytes)
     }

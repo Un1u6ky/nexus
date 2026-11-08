@@ -170,3 +170,125 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(ApprovalDecision.passcodeMessage, "Set a device passcode before pairing a new device.")
     }
 }
+
+import AudioToolbox
+import Contacts
+import SwiftUI
+import UIKit
+
+/// The features that travel as feature messages: the same JSON the Rust core checks.
+final class FeatureMessageTests: XCTestCase {
+    func testEnvelopeShape() {
+        XCTAssertEqual(FeatureWire.encode(HandoffOpen(url: "https://example.com/a")), #"{"feature":"handoff","kind":"open","url":"https://example.com/a"}"#)
+        let json = FeatureWire.encode(ListRequest(feature: FeatureName.contacts, requestId: "r1", offset: 0, limit: 999)) ?? ""
+        XCTAssertEqual(FeatureWire.envelope(json), FeatureEnvelope(feature: "contacts", kind: "list", requestId: "r1"))
+        XCTAssertEqual(FeatureWire.decode(ListRequest.self, json)?.limit, 200)
+    }
+
+    func testHandoffDraft() {
+        XCTAssertEqual(HandoffDraft.message(for: "example.com/x")?.url, "https://example.com/x")
+        XCTAssertEqual(HandoffDraft.message(for: "a note")?.text, "a note")
+        XCTAssertNil(HandoffDraft.message(for: "  "))
+        XCTAssertNil(HandoffOpen.link(from: "file:///etc/hosts"))
+    }
+
+    func testCallsAndMessages() {
+        XCTAssertEqual(PhoneDial.url(for: "+31 (20) 555-0100")?.absoluteString, "tel:+31205550100")
+        XCTAssertNil(PhoneDial.url(for: "no number"))
+        let compose = MessageCompose(recipients: ["+3120555"], body: "On my way")
+        XCTAssertEqual(MessageLink.url(for: compose)?.absoluteString, "sms:+3120555&body=On%20my%20way")
+    }
+
+    func testPresence() {
+        XCTAssertEqual(PhonePresence.state(phase: .active, protectedDataAvailable: true), .active)
+        XCTAssertEqual(PhonePresence.state(phase: .background, protectedDataAvailable: true), .background)
+        XCTAssertEqual(PhonePresence.state(phase: .active, protectedDataAvailable: false), .locked)
+        var book = PresenceBook()
+        let id = UUID()
+        book.receive(FeatureWire.encode(PresenceState(state: .idle, since: 1)) ?? "", from: id)
+        XCTAssertEqual(book.label(for: id), "Idle")
+    }
+
+    func testSoundUnpackAndJitter() {
+        var data = Data()
+        for value: Int16 in [16384, -16384, 32767, 0] {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        let planes = PCMUnpack.planes(data, channels: 2)
+        XCTAssertEqual(planes.count, 2)
+        XCTAssertEqual(planes[0], [0.5, Float(32767) / 32768])
+        XCTAssertEqual(planes[1], [-0.5, 0])
+        XCTAssertFalse(JitterRule().shouldDrop(queued: 0.2))
+        XCTAssertTrue(JitterRule().shouldDrop(queued: 1))
+    }
+
+    func testPhotoThumbnailFitsFrame() {
+        let size = CGSize(width: 1200, height: 1200)
+        let noisy = UIGraphicsImageRenderer(size: size).image { context in
+            for x in stride(from: 0, to: 1200, by: 6) {
+                for y in stride(from: 0, to: 1200, by: 6) {
+                    UIColor(hue: CGFloat((x * 7 + y * 13) % 360) / 360, saturation: 1, brightness: 1, alpha: 1).setFill()
+                    context.fill(CGRect(x: x, y: y, width: 6, height: 6))
+                }
+            }
+        }
+        let jpeg = PhotoSharing.jpeg(noisy)
+        XCTAssertNotNil(jpeg)
+        XCTAssertLessThanOrEqual(jpeg?.count ?? .max, PhotoThumb.maxBytes)
+    }
+
+    func testContactItem() {
+        let contact = CNMutableContact()
+        contact.givenName = "Anna"
+        contact.familyName = "de Vries"
+        contact.phoneNumbers = [CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: "+31 6 1234 5678"))]
+        let item = ContactSharing.item(contact)
+        XCTAssertTrue(item.name.contains("Anna"))
+        XCTAssertEqual(item.phones.first?.value, "+31 6 1234 5678")
+        XCTAssertFalse(item.phones.first?.label.isEmpty ?? true)
+    }
+
+    func testCalendarColour() {
+        XCTAssertEqual(CalendarSharing.hex(UIColor(red: 1, green: 0, blue: 0, alpha: 1).cgColor), "#FF0000")
+        XCTAssertNil(CalendarSharing.hex(nil))
+        let events = (0..<300).map { CalendarEvent(id: "\($0)", title: String(repeating: "t", count: 300), start: 0, end: 1, allDay: false, location: nil, calendar: nil, color: nil) }
+        let pages = FeaturePaging.pages(events, limit: 500)
+        XCTAssertGreaterThan(pages.count, 1)
+        XCTAssertEqual(pages.reduce(0) { $0 + $1.count }, 300)
+        for page in pages {
+            XCTAssertLessThan(FeatureWire.encode(CalendarItems(requestId: "r", items: page, total: 300))?.utf8.count ?? .max, 64 * 1024)
+        }
+    }
+
+    func testPhoneSoundPacking() {
+        // Int16, big-endian, interleaved stereo, as ReplayKit often hands app sound over.
+        var big = AudioStreamBasicDescription(mSampleRate: 44_100, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsBigEndian, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
+        var data = Data()
+        for value: Int16 in [1000, -1000, 32767, 0] {
+            withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) }
+        }
+        let packed = PhoneSoundPack.pack([data], big)
+        let values = packed.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }.map { Int16(littleEndian: $0) }
+        XCTAssertEqual(values, [1000, -1000, 32767, 0])
+        XCTAssertEqual(PhoneSoundPack.format(big), PhoneSoundPack.Format(sampleRate: 44_100, channels: 2))
+
+        // Float32, non-interleaved planes.
+        let planar = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        let left = [Float(0.5), -1].withUnsafeBufferPointer { Data(buffer: $0) }
+        let right = [Float(0), 2].withUnsafeBufferPointer { Data(buffer: $0) }
+        let mixed = PhoneSoundPack.pack([left, right], planar).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        XCTAssertEqual(mixed, [16384, 0, -32767, 32767])
+
+        big.mSampleRate = 16_000
+        XCTAssertNil(PhoneSoundPack.format(big), "the stream takes 44.1 or 48 kHz only")
+    }
+
+    func testMuteWhileSending() {
+        XCTAssertEqual(SendingMute.step(sending: true, enabled: true, remembered: nil, current: 0.6), .mute(remember: 0.6))
+        XCTAssertEqual(SendingMute.step(sending: true, enabled: true, remembered: 0.6, current: 0), .none, "muted once, not again")
+        XCTAssertEqual(SendingMute.step(sending: false, enabled: true, remembered: 0.6, current: 0), .restore(0.6))
+        XCTAssertEqual(SendingMute.step(sending: false, enabled: false, remembered: 0.6, current: 0), .restore(0.6), "turning the toggle off still brings the volume back")
+        XCTAssertEqual(SendingMute.step(sending: true, enabled: false, remembered: nil, current: 0.6), .none)
+        XCTAssertEqual(SendingMute.step(sending: true, enabled: true, remembered: nil, current: 0), .none, "a silent phone has nothing to remember")
+    }
+}

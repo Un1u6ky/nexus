@@ -75,18 +75,24 @@ macro_rules! stub {
     };
 }
 
-stub!(ActivityHandoff, "activity-handoff", Handoff, "user-activity", Stub, NotImplemented);
+stub!(ActivityHandoff, "activity-handoff", Handoff, "user-activity", PlatformSpecific, Unsupported);
 stub!(RemoteCamera, "remote-camera", Camera, "camera", PlatformSpecific, Unsupported);
 stub!(RemoteAudio, "remote-audio", RemoteAudio, "microphone", PlatformSpecific, Unsupported);
 stub!(RemoteInput, "remote-input", RemoteInput, "input-monitoring", PlatformSpecific, Unsupported);
 stub!(VirtualDisplay, "virtual-display", Display, "screen-capture", PlatformSpecific, Unsupported);
 stub!(ScreenMirror, "screen-mirror", ScreenMirroring, "screen-capture", PlatformSpecific, Unsupported);
-stub!(MediaStreaming, "media-streaming", MediaStreaming, "media-playback", Stub, NotImplemented);
-stub!(NotificationMirror, "notifications", Notifications, "notifications", Stub, NotImplemented);
-stub!(Calls, "calls", Calls, "microphone", Stub, NotImplemented);
-stub!(Messages, "messages", Messages, "contacts", Stub, NotImplemented);
-stub!(DeviceControl, "device-control", DeviceControl, "device-admin", Stub, NotImplemented);
-stub!(Presence, "presence", Presence, "local-network", Stub, NotImplemented);
+// These features run in the apps. The core carries their FEATURE_MESSAGE frames and the sound stream,
+// checks the schema and the trust, and owns nothing platform-side, so calling them here is Unsupported.
+stub!(MediaStreaming, "media-streaming", MediaStreaming, "media-playback", PlatformSpecific, Unsupported);
+stub!(NotificationMirror, "notifications", Notifications, "notifications", PlatformSpecific, Unsupported);
+stub!(Calls, "calls", Calls, "user-action", PlatformSpecific, Unsupported);
+stub!(Messages, "messages", Messages, "user-action", PlatformSpecific, Unsupported);
+stub!(DeviceControl, "device-control", DeviceControl, "accessibility", PlatformSpecific, Unsupported);
+stub!(Presence, "presence", Presence, "local-network", PlatformSpecific, Unsupported);
+stub!(PhotoLibrary, "photo-library", Photos, "photos", PlatformSpecific, Unsupported);
+stub!(Contacts, "contacts", Contacts, "contacts", PlatformSpecific, Unsupported);
+stub!(CalendarFeature, "calendar", Calendar, "calendar", PlatformSpecific, Unsupported);
+stub!(MediaControl, "media-control", MediaControl, "accessibility", PlatformSpecific, Unsupported);
 
 pub struct DeviceContextFeature;
 
@@ -222,21 +228,25 @@ pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
     vec![
         ("file-transfer", FeatureStatus::Implemented, "filesystem.read"),
         ("clipboard-sync", FeatureStatus::Implemented, "clipboard.read"),
-        ("activity-handoff", FeatureStatus::Stub, "user-activity"),
+        ("activity-handoff", FeatureStatus::PlatformSpecific, "user-activity"),
         ("remote-camera", FeatureStatus::PlatformSpecific, "camera"),
         ("remote-audio", FeatureStatus::PlatformSpecific, "microphone"),
         ("remote-input", FeatureStatus::PlatformSpecific, "input-monitoring"),
         ("virtual-display", FeatureStatus::PlatformSpecific, "screen-capture"),
         ("screen-mirror", FeatureStatus::PlatformSpecific, "screen-capture"),
-        ("media-streaming", FeatureStatus::Stub, "media-playback"),
-        ("notifications", FeatureStatus::Stub, "notifications"),
-        ("calls", FeatureStatus::Stub, "microphone"),
-        ("messages", FeatureStatus::Stub, "contacts"),
+        ("media-streaming", FeatureStatus::PlatformSpecific, "media-playback"),
+        ("notifications", FeatureStatus::PlatformSpecific, "notifications"),
+        ("calls", FeatureStatus::PlatformSpecific, "user-action"),
+        ("messages", FeatureStatus::PlatformSpecific, "user-action"),
         ("device-context", FeatureStatus::Implemented, "device-info"),
         ("battery", FeatureStatus::Implemented, "device-info"),
         ("secure-approval", FeatureStatus::Implemented, "local-authentication"),
-        ("device-control", FeatureStatus::Stub, "device-admin"),
-        ("presence", FeatureStatus::Stub, "local-network"),
+        ("device-control", FeatureStatus::PlatformSpecific, "accessibility"),
+        ("presence", FeatureStatus::PlatformSpecific, "local-network"),
+        ("photo-library", FeatureStatus::PlatformSpecific, "photos"),
+        ("contacts", FeatureStatus::PlatformSpecific, "contacts"),
+        ("calendar", FeatureStatus::PlatformSpecific, "calendar"),
+        ("media-control", FeatureStatus::PlatformSpecific, "accessibility"),
     ]
 }
 
@@ -258,6 +268,10 @@ pub fn invoke_stub(name: &str) -> Result<(), NexusError> {
         }
         "device-control" => Box::new(DeviceControl::new()),
         "presence" => Box::new(Presence::new()),
+        "photo-library" => Box::new(PhotoLibrary::new()),
+        "contacts" => Box::new(Contacts::new()),
+        "calendar" => Box::new(CalendarFeature::new()),
+        "media-control" => Box::new(MediaControl::new()),
         "device-context" => {
             let mut feature = DeviceContextFeature;
             return feature.start();

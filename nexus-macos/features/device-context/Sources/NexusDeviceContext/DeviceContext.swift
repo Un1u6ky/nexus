@@ -263,9 +263,9 @@ public struct DeviceScreen: View {
                         if peer.shares, let details = peer.details {
                             DeviceCard(name: peer.name, caption: nil, details: details)
                         } else if peer.shares {
-                            waitingCard(peer.name, "Waiting for details.")
+                            waitingCard(peer.name, String(localized: "Waiting for details."))
                         } else {
-                            waitingCard(peer.name, "This device does not share its details.")
+                            waitingCard(peer.name, String(localized: "This device does not share its details."))
                         }
                     }
                 }

@@ -1,0 +1,129 @@
+import SwiftUI
+
+/// The Remote tab: this iPhone controls a trusted computer. Nothing here controls the iPhone itself.
+struct RemoteScreen: View {
+    var computers: [FeaturePeer]
+    @Binding var selection: UUID?
+    var state: ControlState?
+    var error: String?
+    var command: (String, String, Double?) -> Void
+    var refresh: () -> Void
+    @State private var volume = 0.5
+    @State private var editing = false
+
+    private var chosen: FeaturePeer? { computers.first { $0.id == selection } ?? computers.first }
+
+    private func can(_ action: String) -> Bool {
+        state?.actions.contains(action) ?? true
+    }
+
+    var body: some View {
+        List {
+            if computers.isEmpty {
+                Section {
+                    Label("No trusted computer with a remote is nearby.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                } footer: {
+                    Text("A Mac with Nexus open shows here. Turn on Remote control on the Mac first.")
+                }
+            } else {
+                Section {
+                    Picker("Computer", selection: Binding(get: { chosen?.id }, set: { selection = $0; refresh() })) {
+                        ForEach(computers) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.subheadline)
+                    }
+                }
+                Section("Media") {
+                    HStack(spacing: 0) {
+                        bigButton("backward.fill", label: String(localized: "Previous")) { command(FeatureName.mediaControl, "previous", nil) }
+                        bigButton("playpause.fill", label: String(localized: "Play or pause"), large: true) { command(FeatureName.mediaControl, "play-pause", nil) }
+                        bigButton("forward.fill", label: String(localized: "Next")) { command(FeatureName.mediaControl, "next", nil) }
+                    }
+                    .padding(.vertical, 8)
+                }
+                Section {
+                    HStack(spacing: 12) {
+                        Button {
+                            command(FeatureName.deviceControl, "volume-down", nil)
+                        } label: {
+                            Image(systemName: "speaker.minus.fill")
+                        }
+                        .accessibilityLabel("Volume down")
+                        Slider(value: $volume, in: 0...1) { moving in
+                            editing = moving
+                            if !moving { command(FeatureName.deviceControl, "set-volume", volume) }
+                        }
+                        .disabled(state?.volume == nil && state != nil)
+                        Button {
+                            command(FeatureName.deviceControl, "volume-up", nil)
+                        } label: {
+                            Image(systemName: "speaker.plus.fill")
+                        }
+                        .accessibilityLabel("Volume up")
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.title3)
+                    Button {
+                        command(FeatureName.deviceControl, "mute", nil)
+                    } label: {
+                        Label(state?.muted == true ? String(localized: "Unmute") : String(localized: "Mute"), systemImage: state?.muted == true ? "speaker.slash.fill" : "speaker.fill")
+                    }
+                } header: {
+                    Text("Volume")
+                } footer: {
+                    if let level = state?.volume {
+                        Text("\(Int((level * 100).rounded())) %\(state?.muted == true ? " · muted" : "")")
+                    }
+                }
+                Section {
+                    HStack(spacing: 0) {
+                        tile("lock.fill", String(localized: "Lock"), enabled: can("lock")) { command(FeatureName.deviceControl, "lock", nil) }
+                        tile("display", String(localized: "Display off"), enabled: can("display-sleep")) { command(FeatureName.deviceControl, "display-sleep", nil) }
+                        tile("moon.fill", String(localized: "Sleep"), enabled: can("sleep")) { command(FeatureName.deviceControl, "sleep", nil) }
+                    }
+                    .padding(.vertical, 6)
+                } header: {
+                    Text("Computer")
+                } footer: {
+                    Text("Media keys reach whatever app plays on the computer. The computer does not say what is playing.")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable { refresh() }
+        .onAppear(perform: refresh)
+        .onChange(of: state?.volume) { _, value in
+            if let value, !editing { volume = value }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: state)
+    }
+
+    private func bigButton(_ symbol: String, label: String, large: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(large ? .system(size: 38) : .system(size: 26))
+                .frame(maxWidth: .infinity, minHeight: 56)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(LocalizedStringKey(label))
+    }
+
+    private func tile(_ symbol: String, _ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.title2)
+                    .frame(width: 54, height: 54)
+                    .background(Color.accentColor.opacity(enabled ? 0.15 : 0.05), in: Circle())
+                Text(LocalizedStringKey(title)).font(.caption)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!enabled)
+    }
+}

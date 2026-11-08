@@ -34,7 +34,7 @@ final class RemoteAudioCapture {
             let expired = self.generation == token && !self.readySent
             self.state.unlock()
             guard expired else { return }
-            failed("The microphone took too long to start.")
+            failed(String(localized: "The microphone took too long to start."))
         }
         Task.detached { [weak self] in
             let allowed = await Self.allowed(.audio)
@@ -46,7 +46,7 @@ final class RemoteAudioCapture {
                 guard current else { return }
                 guard allowed else {
                     DispatchQueue.main.async {
-                        failed("Microphone access was denied.")
+                        failed(String(localized: "Microphone access was denied."))
                     }
                     return
                 }
@@ -65,7 +65,7 @@ final class RemoteAudioCapture {
                 } catch {
                     self.tearDown()
                     DispatchQueue.main.async {
-                        failed("The microphone could not start.")
+                        failed(String(localized: "The microphone could not start."))
                     }
                 }
             }

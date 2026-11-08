@@ -236,6 +236,15 @@ pub struct MediaStopBody {
     pub reason: String,
 }
 
+/// Opens a sound stream from a computer to a phone. PCM, Int16, little-endian, interleaved.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamOpenBody {
+    pub version: u8,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
 /// One piece of an encoded video access unit or a PCM block.
 /// Header is 14 bytes: timestamp, flags, part index, part count.
 pub const MEDIA_KEYFRAME: u16 = 1;
@@ -377,6 +386,11 @@ pub enum ProtocolMessage {
     MediaVideo(MediaSample),
     MediaAudio(MediaSample),
     MediaStop(MediaStopBody),
+    /// A feature message. The bytes are JSON already checked by [`crate::check_feature`].
+    Feature(Vec<u8>),
+    StreamOpen(StreamOpenBody),
+    StreamAudio(MediaSample),
+    StreamStop(MediaStopBody),
 }
 
 impl ProtocolMessage {
@@ -408,6 +422,10 @@ impl ProtocolMessage {
             Self::MediaVideo(_) => ty::MEDIA_VIDEO,
             Self::MediaAudio(_) => ty::MEDIA_AUDIO,
             Self::MediaStop(_) => ty::MEDIA_STOP,
+            Self::Feature(_) => ty::FEATURE_MESSAGE,
+            Self::StreamOpen(_) => ty::STREAM_OPEN,
+            Self::StreamAudio(_) => ty::STREAM_AUDIO,
+            Self::StreamStop(_) => ty::STREAM_STOP,
         }
     }
 }
@@ -437,6 +455,13 @@ pub fn encode_message(message: &ProtocolMessage) -> Result<Vec<u8>, ProtocolErro
         ProtocolMessage::MediaReady(b) => json(b)?,
         ProtocolMessage::MediaVideo(b) | ProtocolMessage::MediaAudio(b) => b.encode()?,
         ProtocolMessage::MediaStop(b) => json(b)?,
+        ProtocolMessage::Feature(b) => {
+            crate::feature::check_feature(b)?;
+            b.clone()
+        }
+        ProtocolMessage::StreamOpen(b) => json(b)?,
+        ProtocolMessage::StreamAudio(b) => b.encode()?,
+        ProtocolMessage::StreamStop(b) => json(b)?,
     };
     frame::encode_frame(&Frame {
         version: frame::VERSION,
@@ -475,6 +500,13 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
         ty::MEDIA_VIDEO => ProtocolMessage::MediaVideo(MediaSample::decode(p)?),
         ty::MEDIA_AUDIO => ProtocolMessage::MediaAudio(MediaSample::decode(p)?),
         ty::MEDIA_STOP => ProtocolMessage::MediaStop(from_json(p)?),
+        ty::FEATURE_MESSAGE => {
+            crate::feature::check_feature(p)?;
+            ProtocolMessage::Feature(p.to_vec())
+        }
+        ty::STREAM_OPEN => ProtocolMessage::StreamOpen(from_json(p)?),
+        ty::STREAM_AUDIO => ProtocolMessage::StreamAudio(MediaSample::decode(p)?),
+        ty::STREAM_STOP => ProtocolMessage::StreamStop(from_json(p)?),
         other => return Err(ProtocolError::UnknownType(other)),
     })
 }

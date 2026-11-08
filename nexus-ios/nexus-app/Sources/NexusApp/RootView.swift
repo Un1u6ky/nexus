@@ -2,27 +2,53 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The tabs at the bottom of the screen. Each one shows one or two pages.
+/// The tabs at the bottom of the screen. Each one shows one or a few pages.
 enum AppTab: Hashable {
-    case devices, files, clipboard, media, find
+    case devices, share, media, remote, inbox
 
     init(_ area: AppArea) {
         switch area {
-        case .devices, .device: self = .devices
-        case .fileTransfer: self = .files
-        case .clipboardSync: self = .clipboard
+        case .devices, .device, .findDevice: self = .devices
+        case .fileTransfer, .clipboardSync, .handoff: self = .share
         case .remoteCamera, .remoteAudio: self = .media
-        case .findDevice: self = .find
+        case .remote: self = .remote
+        case .inbox: self = .inbox
         }
     }
 
     var area: AppArea {
         switch self {
         case .devices: return .devices
+        case .share: return .fileTransfer
+        case .media: return .remoteCamera
+        case .remote: return .remote
+        case .inbox: return .inbox
+        }
+    }
+}
+
+/// The three pages of the Share tab, switched at the top.
+enum SharePage: String, CaseIterable, Identifiable {
+    case files = "Files"
+    case clipboard = "Clipboard"
+    case links = "Links"
+
+    var id: String { rawValue }
+
+    init?(_ area: AppArea) {
+        switch area {
+        case .fileTransfer: self = .files
+        case .clipboardSync: self = .clipboard
+        case .handoff: self = .links
+        default: return nil
+        }
+    }
+
+    var area: AppArea {
+        switch self {
         case .files: return .fileTransfer
         case .clipboard: return .clipboardSync
-        case .media: return .remoteCamera
-        case .find: return .findDevice
+        case .links: return .handoff
         }
     }
 }
@@ -30,26 +56,34 @@ enum AppTab: Hashable {
 struct RootView: View {
     @ObservedObject var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    /// The Share page on screen. It lives here, not in the app model, so a switch redraws only this tab.
+    @State private var shareShown: SharePage = .files
 
     var body: some View {
         TabView(selection: tab) {
-            page("Devices") { devicesPage }
+            page(String(localized: "Devices")) { devicesPage }
                 .tabItem { Label("Devices", systemImage: "checkmark.shield") }
                 .badge(waitingCount)
                 .tag(AppTab.devices)
-            page("Files") { filesPage }
-                .tabItem { Label("Files", systemImage: "arrow.up.arrow.down.circle") }
-                .tag(AppTab.files)
-            page("Clipboard") { clipboardPage }
-                .tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
-                .tag(AppTab.clipboard)
-            page("Camera & Mic") { mediaPage }
-                .tabItem { Label("Camera & Mic", systemImage: "video") }
+            page(String(localized: "Share")) { sharePage }
+                .tabItem { Label("Share", systemImage: "arrow.up.arrow.down.circle") }
+                .tag(AppTab.share)
+            page(String(localized: "Media")) { mediaPage }
+                .tabItem { Label("Media", systemImage: "play.rectangle.on.rectangle") }
                 .tag(AppTab.media)
-            page("Find") { findPage }
-                .tabItem { Label("Find", systemImage: "speaker.wave.3") }
-                .tag(AppTab.find)
+            page(String(localized: "Remote")) { remotePage }
+                .tabItem { Label("Remote", systemImage: "av.remote") }
+                .tag(AppTab.remote)
+            page(String(localized: "Inbox")) { InboxView(store: model.features.inbox, act: model.features.act) }
+                .tabItem { Label("Inbox", systemImage: "tray") }
+                .badge(model.features.inbox.unread)
+                .tag(AppTab.inbox)
         }
+        .sheet(item: composing) { compose in
+            MessageComposer(message: compose.message) { model.features.composing = nil }
+                .ignoresSafeArea()
+        }
+        .background(HiddenVolumeView().frame(width: 1, height: 1).accessibilityHidden(true))
         .task { model.start() }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(to: phase)
@@ -85,6 +119,13 @@ struct RootView: View {
         )
     }
 
+    private var composing: Binding<ComposeSheet?> {
+        Binding(
+            get: { model.features.composing.map(ComposeSheet.init) },
+            set: { if $0 == nil { model.features.composing = nil } }
+        )
+    }
+
     private var waitingCount: Int {
         model.devices.filter { $0.trust == .unknown }.count
     }
@@ -93,7 +134,7 @@ struct RootView: View {
     private func page<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             content()
-                .navigationTitle(title)
+                .navigationTitle(LocalizedStringKey(title))
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -116,9 +157,13 @@ struct RootView: View {
             trust: model.trustDevice,
             removeTrusted: model.removeTrusted,
             blockTrusted: model.blockTrusted,
-            refresh: model.refresh
+            refresh: model.refresh,
+            presenceLabels: presenceLabels,
+            findPlaying: model.findPlaying,
+            stopFind: model.stopLocalFind,
+            find: { findPage }
         ) {
-            DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: "This iPhone")
+            DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: String(localized: "This iPhone"))
                 .navigationTitle("Device info")
                 .navigationBarTitleDisplayMode(.inline)
                 .onAppear { model.selectArea(.device) }
@@ -126,6 +171,64 @@ struct RootView: View {
                     if model.area == .device { model.selectArea(.devices) }
                 }
         }
+    }
+
+    private var presenceLabels: [UUID: String] {
+        var labels: [UUID: String] = [:]
+        for record in model.trusted {
+            if let label = model.features.presence.label(for: record.deviceId) { labels[record.deviceId] = label }
+        }
+        return labels
+    }
+
+    private var sharePage: some View {
+        ZStack {
+            switch shareShown {
+            case .files: filesPage.transition(.opacity)
+            case .clipboard: clipboardPage.transition(.opacity)
+            case .links:
+                LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
+                    model.features.sendHandoff(message, to: peer)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: shareShown)
+        .navigationBarTitleDisplayMode(.inline)
+        // The bar stays clear: while one page fades into the next, iOS would otherwise flash its background.
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                // The system segmented control is Liquid Glass on iOS 26 and slides on its own, as Send and Log do.
+                Picker("Page", selection: $shareShown) {
+                    ForEach(SharePage.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+        }
+        .onAppear {
+            if let page = SharePage(model.area) { shareShown = page }
+        }
+        .onChange(of: shareShown) { _, page in
+            if SharePage(model.area) != page { model.selectArea(page.area) }
+        }
+        .onChange(of: model.area) { _, area in
+            if let page = SharePage(area), page != shareShown { shareShown = page }
+        }
+    }
+
+    private var remotePage: some View {
+        let computers = model.features.computers(FeatureName.deviceControl)
+        let selected = model.features.remoteSelection ?? computers.first?.id
+        return RemoteScreen(
+            computers: computers,
+            selection: Binding(get: { model.features.remoteSelection }, set: { model.features.remoteSelection = $0 }),
+            state: selected.flatMap { model.features.remoteStates[$0] },
+            error: model.features.remoteError,
+            command: { feature, action, value in model.features.command(feature, action, value) },
+            refresh: model.features.refreshRemote
+        )
     }
 
     private var filesPage: some View {
@@ -165,8 +268,30 @@ struct RootView: View {
             }
             Section {
                 AudioStatusView(detail: model.audioDetail, microphoneOn: model.microphoneOn, connected: model.microphoneConnected, stop: { model.stopMicrophone() })
+            } header: {
+                Text("Camera & Mic for a computer")
             } footer: {
                 Text("A Mac, a Windows PC, or a Linux computer turns these on. Keep Nexus open on this iPhone while they run.")
+            }
+            Section {
+                MacSoundView(player: model.features.sound, stop: model.features.stopSound)
+            } header: {
+                Text("Sound from a computer")
+            } footer: {
+                Text("A Mac plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the Mac.")
+            }
+            Section {
+                PhoneSoundView(
+                    computers: model.features.computers(FeatureName.mediaStreaming),
+                    target: Binding(get: { model.features.soundTarget }, set: { model.features.soundTarget = $0 }),
+                    sharedData: PhoneSoundShare.container != nil,
+                    sending: model.features.sendingSound,
+                    muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 })
+                )
+            } header: {
+                Text("iPhone sound on a computer")
+            } footer: {
+                Text("iOS sends the sound of the apps on screen through its own screen broadcast, so a red indicator shows while it runs. Mute this iPhone turns its volume to zero and brings it back when the broadcast stops and Nexus is on screen. You can also start it from Control Center: touch and hold Screen Recording, choose Nexus. iOS keeps Apple Music, Netflix, and other protected sound out of it, and Nexus does not use the picture.")
             }
         }
         .listStyle(.insetGrouped)
@@ -207,7 +332,7 @@ private struct ShareTargetSheet: View {
     }
 }
 
-private struct DevicesPage<Info: View>: View {
+private struct DevicesPage<Find: View, Info: View>: View {
     var devices: [NearbyDevice]
     var trusted: [TrustedDeviceRecord]
     var statusMessage: String?
@@ -216,10 +341,26 @@ private struct DevicesPage<Info: View>: View {
     var removeTrusted: (UUID) -> Void
     var blockTrusted: (UUID) -> Void
     var refresh: () -> Void
+    var presenceLabels: [UUID: String] = [:]
+    var findPlaying = false
+    var stopFind: () -> Void = {}
+    @ViewBuilder var find: () -> Find
     @ViewBuilder var info: () -> Info
 
     var body: some View {
         List {
+            if findPlaying {
+                Section {
+                    HStack {
+                        Label("This iPhone is playing a sound.", systemImage: "speaker.wave.3.fill")
+                            .symbolEffect(.variableColor.iterative, isActive: true)
+                        Spacer()
+                        Button("Stop", action: stopFind)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
+                }
+            }
             Section {
                 NavigationLink {
                     info()
@@ -230,8 +371,19 @@ private struct DevicesPage<Info: View>: View {
                         TileIcon(symbol: "info", color: .gray)
                     }
                 }
+                NavigationLink {
+                    find()
+                        .navigationTitle("Find device")
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    Label {
+                        Text("Find device")
+                    } icon: {
+                        TileIcon(symbol: "speaker.wave.3.fill", color: .orange)
+                    }
+                }
             } footer: {
-                Text("Model, system, and battery of this iPhone and of paired devices nearby.")
+                Text("Model, system, and battery of this iPhone and of paired devices nearby, and a sound to find one.")
             }
 
             if let statusMessage {
@@ -256,7 +408,7 @@ private struct DevicesPage<Info: View>: View {
                     ForEach(waitingDevices) { device in
                         DeviceLine(platform: device.platform, name: device.deviceName, detail: presence(device), online: device.online) {
                             if device.canSendFiles {
-                                Button(trusting == device.deviceId ? "Waiting…" : "Confirm") {
+                                Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
                                     trust(device.deviceId)
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -278,7 +430,7 @@ private struct DevicesPage<Info: View>: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(confirmedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName, detail: platformName(record.platform), online: isOnline(record.deviceId)) {
+                        DeviceLine(platform: record.platform, name: record.deviceName, detail: [platformName(record.platform), isOnline(record.deviceId) ? presenceLabels[record.deviceId] : nil].compactMap { $0 }.joined(separator: " · "), online: isOnline(record.deviceId)) {
                             EmptyView()
                         }
                         .swipeActions {
@@ -306,7 +458,7 @@ private struct DevicesPage<Info: View>: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(blockedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? "Blocked device" : record.deviceName, detail: platformName(record.platform), online: nil) {
+                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? String(localized: "Blocked device") : record.deviceName, detail: platformName(record.platform), online: nil) {
                             Button("Unblock") { removeTrusted(record.deviceId) }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -338,11 +490,11 @@ private struct DevicesPage<Info: View>: View {
     private func presence(_ device: NearbyDevice) -> String {
         let link: String
         if device.transports.contains(.localNetwork) {
-            link = "On the local network"
+            link = String(localized: "On the local network")
         } else if device.transports.contains(.bluetooth) {
-            link = "Nearby via Bluetooth"
+            link = String(localized: "Nearby via Bluetooth")
         } else {
-            link = "Nearby"
+            link = String(localized: "Nearby")
         }
         return "\(platformName(device.platform)) · \(link)"
     }
@@ -351,7 +503,7 @@ private struct DevicesPage<Info: View>: View {
         switch platform {
         case .macos: return "Mac"
         case .windows: return "Windows"
-        case .linux: return "Linux"
+        case .linux: return String(localized: "Linux")
         case .ios: return "iOS"
         case .android: return "Android"
         }
@@ -426,6 +578,20 @@ private struct SettingsView: View {
                 } footer: {
                     Text("Incoming files are saved here.")
                 }
+                ShareSettings(hub: model.features)
+                Section {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        LabeledContent("Language") {
+                            Text(Locale.current.localizedString(forLanguageCode: Bundle.main.preferredLocalizations.first ?? "en")?.capitalized ?? "")
+                        }
+                    }
+                } footer: {
+                    Text("Opens iOS Settings, where Nexus has its own language.")
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -471,6 +637,30 @@ private struct PairingSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium])
+    }
+}
+
+
+/// The sheet for a message a computer wrote: identifiable so `.sheet(item:)` can show it.
+private struct ComposeSheet: Identifiable {
+    let message: MessageCompose
+    var id: String { message.recipients.joined(separator: ",") + "|" + message.body }
+}
+
+/// Settings › Share from this iPhone: what trusted computers may read while Nexus is open.
+private struct ShareSettings: View {
+    @ObservedObject var hub: FeatureHub
+
+    var body: some View {
+        Section {
+            Toggle("Photos", isOn: Binding(get: { hub.sharePhotos }, set: { hub.setShare(FeatureName.photos, $0) }))
+            Toggle("Contacts", isOn: Binding(get: { hub.shareContacts }, set: { hub.setShare(FeatureName.contacts, $0) }))
+            Toggle("Calendar", isOn: Binding(get: { hub.shareCalendar }, set: { hub.setShare(FeatureName.calendar, $0) }))
+        } header: {
+            Text("Share from this iPhone")
+        } footer: {
+            Text("A trusted Mac shows these on its Photos, Contacts, and Calendar pages while Nexus is open here. iOS asks once for each. Messages, call history, and other apps' notifications stay private: iOS gives them to no app.")
+        }
     }
 }
 

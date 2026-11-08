@@ -1,28 +1,7 @@
-import NexusActivityHandoff
-import NexusCalendar
-import NexusCalls
-import NexusContacts
 import NexusCore
-import NexusDeviceControl
-import NexusMediaControl
-import NexusMediaStreaming
-import NexusMessages
-import NexusNotifications
-import NexusPhotoLibrary
-import NexusPresence
 
 public extension PlannedFeature {
-    static let all: [PlannedFeature] = [
-        .activityHandoff,
-        .mediaStreaming,
-        .notifications,
-        .calls,
-        .messages,
-        .deviceControl,
-        .presence,
-        .photoLibrary,
-        .contacts,
-        .calendar,
-        .mediaControl,
-    ]
+    /// Every feature in the catalog now has its own page. A feature planned later goes here and shows
+    /// in the collapsed Coming later group of the sidebar.
+    static let all: [PlannedFeature] = []
 }

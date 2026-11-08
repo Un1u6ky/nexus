@@ -221,7 +221,7 @@ final class DesktopViewer {
                 lock.unlock()
                 requestKeyframe()
             }
-            DispatchQueue.main.async { [weak self] in self?.onStatus?("Connected.") }
+            DispatchQueue.main.async { [weak self] in self?.onStatus?(String(localized: "Connected.")) }
         case .reject:
             let connected = accepted
             accepted = false
@@ -229,7 +229,7 @@ final class DesktopViewer {
                 if connected {
                     self?.onStopped?()
                 } else {
-                    self?.onStatus?("The other computer declined the screen.")
+                    self?.onStatus?(String(localized: "The other computer declined the screen."))
                 }
             }
         case .video, .parity, .parity2:

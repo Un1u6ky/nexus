@@ -49,7 +49,9 @@ typedef enum NexusEventKind {
     /* Files dragged over with Shared pointer are stored. transfer_id is the drag, message the paths, one per line. */
     NEXUS_EVENT_DRAG_FILES = 17,
     /* A Find device packet came over the LAN. message is the 155-byte packet in hex, for nexus_find_open. */
-    NEXUS_EVENT_FIND = 18
+    NEXUS_EVENT_FIND = 18,
+    /* A feature message from a trusted device: name is the feature, message the JSON. */
+    NEXUS_EVENT_FEATURE = 19
 } NexusEventKind;
 
 /* String pointers are valid only for the duration of the callback. */
@@ -121,6 +123,10 @@ void nexus_set_event_callback(NexusCore *core, NexusEventCallback callback, void
 #define NEXUS_MEDIA_AUDIO 4
 #define NEXUS_MEDIA_STOPPED 5
 #define NEXUS_MEDIA_KEYFRAME 6
+/* Sound from a computer played on this device (Media streaming). */
+#define NEXUS_MEDIA_STREAM_OPENED 7
+#define NEXUS_MEDIA_STREAM_AUDIO 8
+#define NEXUS_MEDIA_STREAM_STOPPED 9
 
 typedef struct NexusMediaC {
     int32_t kind;
@@ -136,6 +142,7 @@ typedef struct NexusMediaC {
 } NexusMediaC;
 
 typedef void (*NexusMediaCallback)(const NexusMediaC *event, void *user_data);
+
 typedef struct NexusMediaPace {
     uint64_t tcp_wait_us;
     uint64_t worker_us;
@@ -218,6 +225,15 @@ NexusResult nexus_find_seal(NexusCore *core, int play, uint8_t *out_packet, size
 NexusResult nexus_find_open(NexusCore *core, const uint8_t *packet, size_t len, int *out_play);
 /* Sends a sealed Find device packet over the LAN session to peer, connecting first if needed. */
 NexusResult nexus_find_send(NexusCore *core, const NexusUuid *peer, const uint8_t *packet, size_t len);
+/* iPhone: keychain access group for the device key (the app group shared with the broadcast extension). Call before nexus_core_create. */
+void nexus_set_keychain_group(const char *group);
+/* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
+NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
+/* Plays this computer's sound on a phone: PCM Int16 interleaved, 44100 or 48000 Hz, 1 or 2 channels. */
+NexusResult nexus_stream_open(NexusCore *core, const char *host, uint16_t port, uint32_t sample_rate, uint16_t channels);
+NexusResult nexus_stream_send(NexusCore *core, uint64_t timestamp_us, const uint8_t *bytes, size_t len);
+/* Ends the sound stream on either end. */
+void nexus_stream_stop(NexusCore *core);
 NexusResult nexus_device_public_key(NexusCore *core, uint8_t *out_key);
 NexusResult nexus_agree(NexusCore *core, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
 int nexus_pointer_decode(

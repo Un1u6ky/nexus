@@ -42,6 +42,8 @@ pub const NEXUS_EVENT_DEVICE_STATUS: i32 = 16;
 pub const NEXUS_EVENT_DRAG_FILES: i32 = 17;
 /// A Find device packet came over the LAN. message is the 155-byte packet in hex, for `nexus_find_open`.
 pub const NEXUS_EVENT_FIND: i32 = 18;
+/// A feature message from a trusted device. name is the feature, message the JSON (see protocol.md).
+pub const NEXUS_EVENT_FEATURE: i32 = 19;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -132,6 +134,12 @@ pub const NEXUS_MEDIA_VIDEO: i32 = 3;
 pub const NEXUS_MEDIA_AUDIO: i32 = 4;
 pub const NEXUS_MEDIA_STOPPED: i32 = 5;
 pub const NEXUS_MEDIA_KEYFRAME: i32 = 6;
+/// A computer started playing its sound here. sample_rate and channels say the PCM format.
+pub const NEXUS_MEDIA_STREAM_OPENED: i32 = 7;
+/// One block of that sound: Int16 PCM, interleaved.
+pub const NEXUS_MEDIA_STREAM_AUDIO: i32 = 8;
+/// The sound stream ended on either end. bytes is the reason.
+pub const NEXUS_MEDIA_STREAM_STOPPED: i32 = 9;
 
 #[repr(C)]
 pub struct NexusMediaC {
@@ -239,6 +247,7 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::DeviceStatus { .. } => NEXUS_EVENT_DEVICE_STATUS,
         NexusEvent::DragFilesReady { .. } => NEXUS_EVENT_DRAG_FILES,
         NexusEvent::FindReceived { .. } => NEXUS_EVENT_FIND,
+        NexusEvent::FeatureReceived { .. } => NEXUS_EVENT_FEATURE,
         _ => NEXUS_EVENT_OTHER,
     }
 }
@@ -287,6 +296,9 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         }
         NexusEvent::FindReceived { device_id, packet } => {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), packet.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), 0, 0, 0, -1)
+        }
+        NexusEvent::FeatureReceived { device_id, feature, json } => {
+            (*device_id, Uuid::nil(), feature.clone(), String::new(), String::new(), String::new(), json.clone(), 0, 0, 0, -1)
         }
         NexusEvent::DragFilesReady { device_id, drag_id, paths } => {
             (*device_id, *drag_id, String::new(), String::new(), String::new(), String::new(), paths.join("\n"), 0, 0, 0, -1)
@@ -480,6 +492,9 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
         MediaNotice::Audio { timestamp_us, bytes } => (NEXUS_MEDIA_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
         MediaNotice::Stopped { reason } => (NEXUS_MEDIA_STOPPED, 0, 0, 0, 0, 0, 0, 0, reason.into_bytes()),
         MediaNotice::KeyframeWanted => (NEXUS_MEDIA_KEYFRAME, 0, 0, 0, 0, 0, 0, 0, Vec::new()),
+        MediaNotice::StreamOpened { sample_rate, channels, .. } => (NEXUS_MEDIA_STREAM_OPENED, 0, 0, 0, 0, 0, sample_rate, channels, Vec::new()),
+        MediaNotice::StreamAudio { timestamp_us, bytes } => (NEXUS_MEDIA_STREAM_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
+        MediaNotice::StreamStopped { reason } => (NEXUS_MEDIA_STREAM_STOPPED, 0, 0, 0, 0, 0, 0, 0, reason.into_bytes()),
     };
     let event = NexusMediaC {
         kind,
@@ -520,7 +535,7 @@ pub unsafe extern "C" fn nexus_set_media_callback(core: *mut NexusCore, callback
         match tx.try_send(notice) {
             Ok(()) => {}
             Err(std::sync::mpsc::TrySendError::Full(notice)) => {
-                if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. } | MediaNotice::KeyframeWanted) {
+                if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. } | MediaNotice::KeyframeWanted | MediaNotice::StreamOpened { .. } | MediaNotice::StreamStopped { .. }) {
                     let _ = tx.send(notice);
                 }
             }
@@ -878,6 +893,59 @@ pub unsafe extern "C" fn nexus_find_send(core: *mut NexusCore, peer: *const Nexu
     }
 }
 
+/// iPhone: the keychain access group for the device key, normally the app group the app shares with its
+/// broadcast extension. Call it before `nexus_core_create`. NULL or "" keeps the app's own group.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_keychain_group(group: *const c_char) {
+    let value = if group.is_null() { None } else { CStr::from_ptr(group).to_str().ok().map(str::to_string) };
+    nexus_core::set_keychain_group(value);
+}
+
+/// Sends one feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature.
+/// Returns at once: the core reuses or opens the session in the background.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_send_feature(core: *mut NexusCore, peer: *const NexusUuid, json: *const c_char) -> NexusResult {
+    if core.is_null() || peer.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    let json = match c_str(json) {
+        Ok(json) => json.to_string(),
+        Err(err) => return fail(err),
+    };
+    from_result((*core).node.send_feature(uuid_from(&*peer), &json))
+}
+
+/// Plays this computer's sound on a phone at host:port. PCM Int16, interleaved, 44100 or 48000 Hz, 1 or 2 channels.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_stream_open(core: *mut NexusCore, host: *const c_char, port: u16, sample_rate: u32, channels: u16) -> NexusResult {
+    if core.is_null() {
+        return fail(NexusError::InvalidArgument("null core".into()));
+    }
+    let host = match c_str(host) {
+        Ok(host) => host.to_string(),
+        Err(err) => return fail(err),
+    };
+    from_result((*core).node.open_stream(&host, port, sample_rate, channels))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_stream_send(core: *mut NexusCore, timestamp_us: u64, bytes: *const u8, len: usize) -> NexusResult {
+    if core.is_null() || bytes.is_null() || len == 0 {
+        return fail(NexusError::InvalidArgument("null sound".into()));
+    }
+    let data = std::slice::from_raw_parts(bytes, len).to_vec();
+    from_result((*core).node.send_stream(timestamp_us, data))
+}
+
+/// Ends the sound stream, on the computer or on the phone.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_stream_stop(core: *mut NexusCore) {
+    if core.is_null() {
+        return;
+    }
+    (*core).node.stop_stream();
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nexus_agree(core: *mut NexusCore, peer: *const u8, peer_len: usize, out_key: *mut u8) -> NexusResult {
     if core.is_null() || peer.is_null() || out_key.is_null() || peer_len != 65 {
@@ -1211,7 +1279,7 @@ mod tests {
 
             let feature = CString::new("activity-handoff").unwrap();
             let stub = nexus_call_feature(core, feature.as_ptr());
-            assert_eq!(stub.status, NEXUS_NOT_IMPLEMENTED);
+            assert_eq!(stub.status, NEXUS_UNSUPPORTED);
             assert!(!stub.message.is_null());
             nexus_string_free(stub.message);
             nexus_core_destroy(core);

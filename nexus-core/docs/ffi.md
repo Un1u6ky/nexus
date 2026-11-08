@@ -86,3 +86,17 @@ public static extern void nexus_core_destroy(IntPtr core);
 `nexus_media_open` открывает вторую TLS-сессию с уже доверенным устройством. Его зовут Mac, Windows и Linux. `video` и `audio` — `0` или `1`. `nexus_media_ready` и `nexus_media_send` зовут iPhone и Android: первое сообщает размер кадра и формат звука, второе отдаёт один кадр или один блок PCM. `video` в отправке — `1` для кадра и `0` для звука. `nexus_media_stop` закрывает сессию.
 
 `kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. В `OPENED` бит 0 поля `flags` — видео, бит 1 — звук. Перед `nexus_core_destroy` callback снимается тем же вызовом с `NULL`.
+
+## Сообщения фич
+
+`nexus_send_feature(core, peer, json)` отправляет одно сообщение фичи (UTF-8 JSON, схемы — в `protocol.md`) доверенному устройству и сразу возвращается: ядро берёт живую сессию или само подключается по LAN. Сообщение не по схеме даёт `NEXUS_INVALID_ARGUMENT`. Если эта сторона не объявила фичу, тоже `NEXUS_INVALID_ARGUMENT`. Если устройство её не объявило, `NEXUS_UNSUPPORTED`. На принимающей стороне приходит событие `NEXUS_EVENT_FEATURE` (`19`): `device_id` — отправитель, `name` — фича, `message` — JSON, уже проверенный по схеме. Раскладка `NexusEvent` не изменилась, поэтому старые обёртки C# и JNI видят `19` как неизвестное событие и пропускают его.
+
+## Звук компьютера на телефоне
+
+`nexus_stream_open(core, host, port, sample_rate, channels)` открывает третье TLS-соединение к телефону, который объявил `media-streaming`. `sample_rate` — 44100 или 48000, `channels` — 1 или 2. `nexus_stream_send(core, timestamp_us, bytes, len)` отдаёт блок PCM Int16 little-endian, отсчёты каналов идут вперемежку. Блоки, отданные до ответа телефона, ждут в очереди. `nexus_stream_stop(core)` закрывает поток с любой из двух сторон.
+
+Роли не привязаны к ОС: кто вызвал `nexus_stream_open`, тот шлёт, а другая сторона играет. Так же работает расширение трансляции iPhone, которое шлёт звук экрана на Mac.
+
+`nexus_set_keychain_group(group)` на iPhone кладёт ключ устройства в связку ключей этой группы доступа — App Group, общей с расширением. Вызывается до `nexus_core_create`. Ключ, сохранённый раньше в группе самого приложения, при следующем чтении переносится в общую.
+
+На принимающей стороне заметки приходят в тот же callback, что и у камеры: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`) и `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` — причина). На компьютере приходит только `STREAM_STOPPED`, когда поток закончился.

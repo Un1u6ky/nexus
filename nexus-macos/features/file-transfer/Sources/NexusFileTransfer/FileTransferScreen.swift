@@ -13,28 +13,28 @@ public enum SidebarSection: String, CaseIterable, Identifiable {
 public enum DeviceLink {
     public static func line(lan: Bool, host: String?, port: UInt16?, online: Bool = true) -> String {
         if !online {
-            return "Offline"
+            return String(localized: "Offline")
         }
         if lan {
             if let host, let port, !host.isEmpty, port != 0 {
                 return "On the local network · \(host):\(port)"
             }
-            return "On the local network"
+            return String(localized: "On the local network")
         }
-        return "Nearby via Bluetooth"
+        return String(localized: "Nearby via Bluetooth")
     }
 
     public static func summary(platform: String, lan: Bool, bluetooth: Bool, online: Bool, capabilities: [String], trust: TrustState) -> String {
         var parts = [platform]
         if lan { parts.append("LAN") }
         if bluetooth { parts.append("BLE") }
-        parts.append(online ? "Online" : "Offline")
+        parts.append(online ? String(localized: "Online") : String(localized: "Offline"))
         if !capabilities.isEmpty {
             parts.append(capabilities.joined(separator: ", "))
         }
         switch trust {
-        case .trusted: parts.append("Trusted")
-        case .blocked: parts.append("Blocked")
+        case .trusted: parts.append(String(localized: "Trusted"))
+        case .blocked: parts.append(String(localized: "Blocked"))
         case .unknown: break
         }
         return parts.joined(separator: " · ")
@@ -104,7 +104,7 @@ public struct FileTransferScreen: View {
             // Refresh there the hover highlights ran into each other.
             Picker("Section", selection: $section) {
                 ForEach(SidebarSection.allCases) { section in
-                    Text(section.rawValue).tag(section)
+                    Text(LocalizedStringKey(section.rawValue)).tag(section)
                 }
             }
             .pickerStyle(.segmented)
@@ -221,7 +221,7 @@ struct DeviceTile: View {
                     Text(device.deviceName)
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
-                    Text(device.online ? device.platform.label : "Offline")
+                    Text(device.online ? device.platform.label : String(localized: "Offline"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -246,7 +246,7 @@ struct DeviceTile: View {
             guard device.canSendFiles else { return false }
             return loadDroppedFiles(providers, deliver: drop)
         }
-        .help(device.canSendFiles ? "Drop files to send them to \(device.deviceName)" : device.deviceName)
+        .help(device.canSendFiles ? String(localized: "Drop files to send them to \(device.deviceName)") : device.deviceName)
     }
 }
 
@@ -301,7 +301,7 @@ public struct StatusDot: View {
             .fill(online ? Color.green : Color.secondary.opacity(0.6))
             .frame(width: 8, height: 8)
             .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
-            .accessibilityLabel(online ? "Online" : "Offline")
+            .accessibilityLabel(online ? String(localized: "Online") : String(localized: "Offline"))
     }
 }
 
@@ -375,8 +375,7 @@ public struct DeviceDetailView: View {
                     .foregroundStyle(.secondary)
             }
             if let statusMessage {
-                Text(statusMessage)
-                    .foregroundStyle(.red)
+                StatusBanner(statusMessage)
             }
             ForEach(transfers) { transfer in
                 TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })

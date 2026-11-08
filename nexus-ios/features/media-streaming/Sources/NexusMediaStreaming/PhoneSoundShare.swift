@@ -1,0 +1,171 @@
+import AudioToolbox
+import CoreMedia
+import Foundation
+
+/// What the app and its broadcast extension share through the app group: the Nexus data folder (identity
+/// and trusted devices) and which computer the phone's sound goes to.
+enum PhoneSoundShare {
+    /// group.<app bundle id>, written into Info.plist from the NEXUS_BUNDLE_ID build setting.
+    static var group: String? {
+        (Bundle.main.object(forInfoDictionaryKey: "NexusAppGroup") as? String).flatMap { $0.isEmpty || $0.contains("$(") ? nil : $0 }
+    }
+
+    static var container: URL? {
+        guard let group else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+    }
+
+    /// The Nexus data folder inside the app group, or nil when the app group was not signed in.
+    static var dataDirectory: URL? {
+        container?.appendingPathComponent("Nexus", isDirectory: true)
+    }
+
+    private static var defaults: UserDefaults? {
+        group.flatMap { UserDefaults(suiteName: $0) }
+    }
+
+    struct Target: Equatable {
+        var id: UUID
+        var name: String
+        var host: String
+        var port: UInt16
+    }
+
+    static var target: Target? {
+        get {
+            guard let defaults, let raw = defaults.string(forKey: "soundTarget.id"), let id = UUID(uuidString: raw),
+                  let host = defaults.string(forKey: "soundTarget.host"), !host.isEmpty else { return nil }
+            let port = defaults.integer(forKey: "soundTarget.port")
+            guard port > 0, port <= Int(UInt16.max) else { return nil }
+            return Target(id: id, name: defaults.string(forKey: "soundTarget.name") ?? "Computer", host: host, port: UInt16(port))
+        }
+        set {
+            guard let defaults else { return }
+            if let newValue {
+                defaults.set(newValue.id.uuidString, forKey: "soundTarget.id")
+                defaults.set(newValue.name, forKey: "soundTarget.name")
+                defaults.set(newValue.host, forKey: "soundTarget.host")
+                defaults.set(Int(newValue.port), forKey: "soundTarget.port")
+            } else {
+                for key in ["soundTarget.id", "soundTarget.name", "soundTarget.host", "soundTarget.port"] {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        }
+    }
+
+    /// The name of this iPhone as Nexus knows it, so the extension opens the same identity under the same name.
+    static var deviceName: String? {
+        get { defaults?.string(forKey: "deviceName") }
+        set { defaults?.set(newValue, forKey: "deviceName") }
+    }
+
+    /// The extension says here whether it is sending, so the app can show it.
+    static var sendingSince: Date? {
+        get { defaults?.object(forKey: "sendingSince") as? Date }
+        set { defaults?.set(newValue, forKey: "sendingSince") }
+    }
+
+    /// The volume this iPhone had before Nexus muted it for a broadcast. It survives the app being closed,
+    /// so the volume comes back the next time Nexus is on screen.
+    static var volumeBeforeMute: Float? {
+        get { (defaults?.object(forKey: "volumeBeforeMute") as? NSNumber)?.floatValue }
+        set {
+            if let newValue { defaults?.set(newValue, forKey: "volumeBeforeMute") } else { defaults?.removeObject(forKey: "volumeBeforeMute") }
+        }
+    }
+
+    /// Moves the files of the old data folder into the app group the first time, so the device keeps its
+    /// identity and its trusted devices.
+    static func adopt(from old: URL) -> URL? {
+        guard let shared = dataDirectory else { return nil }
+        let manager = FileManager.default
+        try? manager.createDirectory(at: shared, withIntermediateDirectories: true)
+        let marker = shared.appendingPathComponent("identity.json")
+        if !manager.fileExists(atPath: marker.path), let items = try? manager.contentsOfDirectory(at: old, includingPropertiesForKeys: nil) {
+            for item in items {
+                let destination = shared.appendingPathComponent(item.lastPathComponent)
+                if !manager.fileExists(atPath: destination.path) {
+                    try? manager.copyItem(at: item, to: destination)
+                }
+            }
+        }
+        return shared
+    }
+}
+
+/// ReplayKit hands over app sound in whatever layout the system chose: Int16 or Float32, big- or little-endian,
+/// interleaved or not. The stream carries Int16 little-endian, interleaved, one or two channels.
+enum PhoneSoundPack {
+    struct Format: Equatable {
+        var sampleRate: UInt32
+        var channels: UInt16
+    }
+
+    /// The stream format for this source, or nil when the stream cannot carry it (the core takes 44.1 or 48 kHz).
+    static func format(_ description: AudioStreamBasicDescription) -> Format? {
+        let rate = UInt32(description.mSampleRate.rounded())
+        guard rate == 44_100 || rate == 48_000, description.mChannelsPerFrame > 0 else { return nil }
+        return Format(sampleRate: rate, channels: UInt16(min(2, description.mChannelsPerFrame)))
+    }
+
+    /// Converts raw sample bytes in the layout `description` names into Int16 LE interleaved, at most two channels.
+    /// `planes` holds one buffer per channel when the source is not interleaved, otherwise one buffer.
+    static func pack(_ planes: [Data], _ description: AudioStreamBasicDescription) -> Data {
+        let float = description.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        let bigEndian = description.mFormatFlags & kAudioFormatFlagIsBigEndian != 0
+        let interleaved = description.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0
+        let bits = Int(description.mBitsPerChannel)
+        let channels = Int(max(1, description.mChannelsPerFrame))
+        let outChannels = min(2, channels)
+        guard (float && bits == 32) || (!float && bits == 16), let first = planes.first else { return Data() }
+        let width = bits / 8
+
+        func sample(_ data: Data, _ index: Int) -> Int16 {
+            let offset = index * width
+            guard offset + width <= data.count else { return 0 }
+            return data.withUnsafeBytes { raw in
+                if float {
+                    var bitsValue = raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                    bitsValue = bigEndian ? UInt32(bigEndian: bitsValue) : UInt32(littleEndian: bitsValue)
+                    let value = max(-1, min(1, Float(bitPattern: bitsValue)))
+                    return Int16((value * 32767).rounded())
+                }
+                let value = raw.loadUnaligned(fromByteOffset: offset, as: Int16.self)
+                return bigEndian ? Int16(bigEndian: value) : Int16(littleEndian: value)
+            }
+        }
+
+        let frames = interleaved ? first.count / (width * channels) : first.count / width
+        var out = Data(count: frames * outChannels * 2)
+        out.withUnsafeMutableBytes { raw in
+            let target = raw.bindMemory(to: Int16.self)
+            for frame in 0..<frames {
+                for channel in 0..<outChannels {
+                    let value: Int16
+                    if interleaved {
+                        value = sample(first, frame * channels + channel)
+                    } else {
+                        value = sample(planes[min(channel, planes.count - 1)], frame)
+                    }
+                    target[frame * outChannels + channel] = value.littleEndian
+                }
+            }
+        }
+        return out
+    }
+
+    /// The sound of one ReplayKit sample buffer, packed for the stream, with its format.
+    static func pack(_ buffer: CMSampleBuffer) -> (Format, Data)? {
+        guard let description = buffer.formatDescription?.audioStreamBasicDescription, let format = format(description) else { return nil }
+        var planes: [Data] = []
+        try? buffer.withAudioBufferList { list, _ in
+            for audio in list {
+                guard let bytes = audio.mData else { continue }
+                planes.append(Data(bytes: bytes, count: Int(audio.mDataByteSize)))
+            }
+        }
+        let packed = pack(planes, description)
+        return packed.isEmpty ? nil : (format, packed)
+    }
+}

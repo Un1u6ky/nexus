@@ -1,5 +1,14 @@
 import AppKit
 import ApplicationServices
+import NexusActivityHandoff
+import NexusCalendar
+import NexusCalls
+import NexusContacts
+import NexusDeviceControl
+import NexusMediaStreaming
+import NexusMessages
+import NexusNotifications
+import NexusPhotoLibrary
 import NexusRemoteDesktop
 import NexusClipboardSync
 import NexusCore
@@ -27,7 +36,7 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: Self.sidebarMinWidth, ideal: 220, max: 300)
         } detail: {
             detail
-                .navigationTitle(paneTitle)
+                .navigationTitle(LocalizedStringKey(paneTitle))
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         SettingsLink {
@@ -38,6 +47,7 @@ struct ContentView: View {
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.dismissStatus, model.clearStatus)
         .onAppear {
             model.bindDesktop { key, agree in
                 desktop.setIdentity(publicKey: key, agree: agree)
@@ -119,18 +129,27 @@ struct ContentView: View {
                 areaRow(.devices, badge: waitingCount)
                 areaRow(.device)
                 areaRow(.findDevice)
+                areaRow(.remoteControl)
             }
             Section("Share") {
                 areaRow(.fileTransfer)
                 areaRow(.clipboardSync)
+                areaRow(.handoff)
                 areaRow(.remoteDesktop)
                 areaRow(.virtualDisplay)
                 areaRow(.sharedPointer)
+                areaRow(.mediaStreaming)
             }
             Section("Phone") {
                 areaRow(.remoteCamera)
                 areaRow(.remoteAudio)
+                areaRow(.photos)
+                areaRow(.contacts)
+                areaRow(.calendar)
+                areaRow(.callsMessages)
+                areaRow(.notifications)
             }
+            if !PlannedFeature.all.isEmpty {
             Section("Coming later", isExpanded: $plannedExpanded) {
                 ForEach(PlannedFeature.all) { feature in
                     Label {
@@ -141,6 +160,7 @@ struct ContentView: View {
                     }
                     .tag(SidebarItem.planned(feature))
                 }
+            }
             }
         }
         .listStyle(.sidebar)
@@ -154,7 +174,7 @@ struct ContentView: View {
     /// The badge goes on before the tag: a tag under another modifier is lost to the list selection.
     private func areaRow(_ area: AppArea, badge: Int = 0) -> some View {
         Label {
-            Text(area.rawValue)
+            Text(LocalizedStringKey(area.rawValue))
         } icon: {
             SidebarIcon(symbol: areaIcon(area), color: areaColor(area))
         }
@@ -176,8 +196,35 @@ struct ContentView: View {
                     trusting: model.trusting,
                     trust: model.trustDevice,
                     removeTrusted: model.removeTrusted,
-                    blockTrusted: model.blockTrusted
+                    blockTrusted: model.blockTrusted,
+                    presenceLabels: presenceLabels
                 )
+            case .remoteControl:
+                RemoteControlScreen(model: hub.remote, phones: hub.peers(FeatureName.deviceControl, phonesOnly: true))
+            case .handoff:
+                HandoffScreen(peers: hub.peers(FeatureName.handoff), model: hub.handoff) { message, peer in
+                    hub.send(message, to: peer.id)
+                }
+            case .mediaStreaming:
+                MediaStreamingScreen(phones: hub.peers(FeatureName.mediaStreaming, phonesOnly: true), model: hub.streaming)
+            case .photos:
+                PhotoBrowserScreen(phones: hub.peers(FeatureName.photos, phonesOnly: true), model: hub.photos)
+            case .contacts:
+                ContactsScreen(
+                    phones: hub.peers(FeatureName.contacts, phonesOnly: true),
+                    model: hub.contacts,
+                    call: { number, name in hub.dial(number, name: name) },
+                    message: { number in
+                        hub.messages.to = number
+                        model.selectArea(.callsMessages)
+                    }
+                )
+            case .calendar:
+                CalendarScreen(phones: hub.peers(FeatureName.calendar, phonesOnly: true), model: hub.calendar)
+            case .callsMessages:
+                CallsMessagesPage(hub: hub)
+            case .notifications:
+                NotificationsScreen(model: hub.notifications)
             case .fileTransfer:
                 FileTransferScreen(
                     section: $model.section,
@@ -247,7 +294,7 @@ struct ContentView: View {
                     stop: model.stopRemoteAudio
                 )
             case .device:
-                DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: "This Mac")
+                DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: String(localized: "This Mac"))
             case .sharedPointer:
                 SharedPointerView(
                     peers: model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
@@ -278,6 +325,14 @@ struct ContentView: View {
         case .sharedPointer: return .purple
         case .remoteCamera: return .pink
         case .remoteAudio: return .red
+        case .remoteControl: return .indigo
+        case .handoff: return .blue
+        case .mediaStreaming: return .pink
+        case .photos: return .orange
+        case .contacts: return .brown
+        case .calendar: return .red
+        case .callsMessages: return .green
+        case .notifications: return .red
         }
     }
 
@@ -303,7 +358,33 @@ struct ContentView: View {
             return "speaker.wave.3.fill"
         case .device:
             return "info"
+        case .remoteControl:
+            return "av.remote.fill"
+        case .handoff:
+            return "arrow.up.forward.app.fill"
+        case .mediaStreaming:
+            return "hifispeaker.fill"
+        case .photos:
+            return "photo.on.rectangle"
+        case .contacts:
+            return "person.crop.circle.fill"
+        case .calendar:
+            return "calendar"
+        case .callsMessages:
+            return "phone.fill"
+        case .notifications:
+            return "bell.badge.fill"
         }
+    }
+
+    private var hub: FeatureHub { model.features }
+
+    private var presenceLabels: [UUID: String] {
+        var labels: [UUID: String] = [:]
+        for record in model.trusted {
+            if let label = hub.presence.label(for: record.deviceId) { labels[record.deviceId] = label }
+        }
+        return labels
     }
 
     private var desktopComputers: [DesktopComputer] {
@@ -376,5 +457,27 @@ private struct PairingSheet: View {
         }
         .padding(24)
         .frame(width: 440)
+    }
+}
+
+/// Calls and messages through a trusted phone, on one page.
+private struct CallsMessagesPage: View {
+    @ObservedObject var hub: FeatureHub
+
+    var body: some View {
+        let phones = hub.peers(FeatureName.calls, phonesOnly: true)
+        Form {
+            CallsSection(phones: phones, model: hub.calls, phone: $hub.callPhone) { dial, phone in
+                hub.send(dial, to: phone.id)
+                hub.calls.dialed(dial, on: phone.name)
+            }
+            MessagesSection(
+                phone: hub.peers(FeatureName.messages, phonesOnly: true).first { $0.id == hub.callPhone } ?? hub.peers(FeatureName.messages, phonesOnly: true).first,
+                model: hub.messages
+            ) { compose, phone in
+                hub.send(compose, to: phone.id)
+            }
+        }
+        .formStyle(.grouped)
     }
 }

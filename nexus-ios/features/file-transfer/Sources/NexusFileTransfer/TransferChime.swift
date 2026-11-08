@@ -112,9 +112,9 @@ enum TransferChime {
 
 enum TransferProgressText {
     static func eta(_ seconds: Double) -> String {
-        if seconds < 60 { return "\(Int(seconds.rounded())) s left" }
+        if seconds < 60 { return String(localized: "\(Int(seconds.rounded())) s left") }
         let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(minutes) min left" }
+        if minutes < 60 { return String(localized: "\(minutes) min left") }
         return "\(minutes / 60) h \(minutes % 60) min left"
     }
 }

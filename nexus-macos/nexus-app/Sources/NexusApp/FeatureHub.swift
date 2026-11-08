@@ -1,0 +1,244 @@
+import AppKit
+import NexusActivityHandoff
+import NexusCalendar
+import NexusCalls
+import NexusContacts
+import NexusCore
+import NexusDeviceControl
+import NexusMediaControl
+import NexusMediaStreaming
+import NexusMessages
+import NexusNotifications
+import NexusPhotoLibrary
+import NexusPresence
+
+/// Routes feature messages between the Rust core and the feature folders. The pages hold their own
+/// models; this class only knows which device speaks which feature and how to reach it.
+@MainActor
+final class FeatureHub: ObservableObject {
+    let handoff = HandoffModel()
+    let notifications = NotificationsModel()
+    let calls = CallsModel()
+    let messages = MessagesModel()
+    let remote = RemoteControlModel()
+    let photos = PhotoBrowserModel()
+    let contacts = ContactsBrowserModel()
+    let calendar = CalendarBrowserModel()
+    let streaming = MediaStreamingModel()
+    @Published var presence = PresenceBook()
+    @Published var callPhone: UUID?
+    /// Lock this Mac when the chosen phone goes away.
+    @Published var lockWhenAway: Bool {
+        didSet {
+            UserDefaults.standard.set(lockWhenAway, forKey: "Nexus.lockWhenAway")
+            away.reset()
+            watchSignal?(lockWhenAway)
+        }
+    }
+    @Published var awayPhone: UUID? {
+        didSet {
+            UserDefaults.standard.set(awayPhone?.uuidString, forKey: "Nexus.awayPhone")
+            away.reset()
+        }
+    }
+    @Published private(set) var awaySignal: Double?
+    /// Seconds since the chosen phone was last heard, or nil before it was heard at all.
+    @Published private(set) var awayQuiet: Int?
+    private var away = AwayWatch()
+    var watchSignal: ((Bool) -> Void)?
+    private let presenceMonitor = PresenceMonitor()
+    /// Files this Mac asked a phone for: they are taken without a prompt until the time runs out.
+    private var expected: [UUID: (count: Int, until: Date)] = [:]
+
+    /// Every name this Mac speaks. Old cores know all of these except the four newest, which stay out of the signed HELLO.
+    static let capabilities = [
+        FeatureName.handoff, FeatureName.notifications, FeatureName.calls, FeatureName.messages,
+        FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence,
+        FeatureName.photos, FeatureName.contacts, FeatureName.calendar, FeatureName.mediaStreaming,
+    ]
+
+    var deliver: ((String, UUID) -> Void)?
+    var devices: () -> [NearbyDevice] = { [] }
+    var openStream: ((NearbyDevice) -> Bool)?
+    var streamSamples: ((UInt64, Data) -> Void)?
+    var closeStream: (() -> Void)?
+
+    init() {
+        lockWhenAway = UserDefaults.standard.bool(forKey: "Nexus.lockWhenAway")
+        awayPhone = UserDefaults.standard.string(forKey: "Nexus.awayPhone").flatMap(UUID.init(uuidString:))
+        let send: (String, UUID) -> Void = { [weak self] json, id in self?.deliver?(json, id) }
+        photos.send = send
+        contacts.send = send
+        calendar.send = send
+        photos.expectFiles = { [weak self] id, count in
+            self?.expected[id] = (count, Date().addingTimeInterval(120))
+        }
+        streaming.open = { [weak self] id in
+            guard let self, let device = self.devices().first(where: { $0.deviceId == id }) else { return false }
+            return self.openStream?(device) ?? false
+        }
+        streaming.sendSamples = { [weak self] time, data in self?.streamSamples?(time, data) }
+        streaming.close = { [weak self] in self?.closeStream?() }
+    }
+
+    func start(dataDirectory: URL) {
+        contacts.setCache(dataDirectory)
+        presenceMonitor.onChange = { [weak self] state in self?.broadcast(state) }
+        presenceMonitor.start()
+    }
+
+    // MARK: Lock when the phone goes away
+
+    func heard(_ id: UUID, rssi: Int) {
+        guard lockWhenAway, id == awayPhone else { return }
+        away.heard(rssi: rssi, at: Date())
+        awaySignal = away.signal
+    }
+
+    /// Called every second. Locks once when the phone went away and nobody uses the Mac.
+    func checkAway() -> Bool {
+        guard lockWhenAway, awayPhone != nil else { return false }
+        let quiet = away.lastHeard.map { Int(Date().timeIntervalSince($0)) }
+        if quiet != awayQuiet { awayQuiet = quiet }
+        guard away.shouldLock(now: Date(), idle: PresenceMonitor.idleSeconds, locked: presenceMonitor.isLocked) else { return false }
+        away.locked()
+        return MacControl.lock() == nil
+    }
+
+    // MARK: Peers
+
+    func peers(_ feature: String, phonesOnly: Bool = false) -> [FeaturePeer] {
+        devices()
+            .filter { $0.trust == .trusted && $0.online && $0.capabilities.contains(Capability(rawValue: feature)) }
+            .filter { !phonesOnly || $0.platform == .ios || $0.platform == .android }
+            .map { FeaturePeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, online: $0.online) }
+    }
+
+    private func name(of id: UUID) -> String {
+        devices().first { $0.deviceId == id }?.deviceName ?? String(localized: "Device")
+    }
+
+    func send<T: Encodable>(_ message: T, to id: UUID) {
+        guard let json = FeatureWire.encode(message) else { return }
+        deliver?(json, id)
+    }
+
+    /// Tells a device that just appeared how this Mac is doing.
+    func greet(_ id: UUID) {
+        guard devices().contains(where: { $0.deviceId == id && $0.capabilities.contains(Capability(rawValue: FeatureName.presence)) }) else { return }
+        send(presenceMonitor.current, to: id)
+    }
+
+    private func broadcast(_ state: PresenceState) {
+        for peer in peers(FeatureName.presence) {
+            send(state, to: peer.id)
+        }
+    }
+
+    /// Whether an incoming transfer is one this Mac asked for. Each call counts one transfer.
+    func takesTransfer(from id: UUID) -> Bool {
+        guard var entry = expected[id], entry.until > Date(), entry.count > 0 else {
+            expected[id] = nil
+            return false
+        }
+        entry.count -= 1
+        expected[id] = entry.count > 0 ? entry : nil
+        return true
+    }
+
+    // MARK: Outgoing
+
+    func dial(_ number: String, name: String?) {
+        guard let phone = peers(FeatureName.calls, phonesOnly: true).first(where: { $0.id == callPhone }) ?? peers(FeatureName.calls, phonesOnly: true).first,
+              let clean = CallDial.clean(number) else { return }
+        let dial = CallDial(number: clean, name: name)
+        send(dial, to: phone.id)
+        calls.dialed(dial, on: phone.name)
+    }
+
+    /// A tel: or sms: link opened on this Mac.
+    func open(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "tel":
+            guard let number = CallDial.clean(url.absoluteString) else { return false }
+            dial(number, name: nil)
+            return true
+        case "sms":
+            guard let compose = MessageDraft.parse(sms: url) else { return false }
+            messages.fill(compose)
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: Incoming
+
+    func receive(from id: UUID, feature: String, json: String) {
+        let sender = name(of: id)
+        let request = FeatureWire.envelope(json)
+        switch feature {
+        case FeatureName.handoff:
+            handoff.receive(json, from: sender)
+        case FeatureName.notifications:
+            notifications.receive(json, from: sender)
+        case FeatureName.calls:
+            // A Mac places a call through its own iPhone with FaceTime, which asks first.
+            if let dial = FeatureWire.decode(CallDial.self, json), let url = URL(string: "tel:" + dial.number.filter { !$0.isWhitespace }) {
+                NSWorkspace.shared.open(url)
+            }
+        case FeatureName.messages:
+            if let compose = FeatureWire.decode(MessageCompose.self, json) {
+                messages.fill(compose)
+                var link = "sms:" + compose.recipients.joined(separator: ",")
+                if !compose.body.isEmpty, let body = compose.body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                    link += "&body=" + body
+                }
+                if let url = URL(string: link) { NSWorkspace.shared.open(url) }
+            }
+        case FeatureName.deviceControl, FeatureName.mediaControl:
+            control(json, kind: request?.kind, feature: feature, from: id, name: sender)
+        case FeatureName.presence:
+            presence.receive(json, from: id)
+        case FeatureName.photos:
+            if request?.kind == "list" || request?.kind == "thumbs" || request?.kind == "fetch" {
+                send(FeatureError(feature: feature, requestId: request?.requestId, reason: String(localized: "This Mac does not share its photos.")), to: id)
+            } else {
+                photos.receive(json, from: id)
+            }
+        case FeatureName.contacts:
+            if request?.kind == "list" {
+                send(FeatureError(feature: feature, requestId: request?.requestId, reason: String(localized: "This Mac does not share its contacts.")), to: id)
+            } else {
+                contacts.receive(json, from: id)
+            }
+        case FeatureName.calendar:
+            if request?.kind == "list" {
+                send(FeatureError(feature: feature, requestId: request?.requestId, reason: String(localized: "This Mac does not share its calendar.")), to: id)
+            } else {
+                calendar.receive(json, from: id)
+            }
+        default:
+            break
+        }
+    }
+
+    private func control(_ json: String, kind: String?, feature: String, from id: UUID, name: String) {
+        guard kind == "command" || kind == "state-request" else { return }
+        guard remote.allowed else {
+            send(FeatureError(feature: feature, requestId: nil, reason: String(localized: "This Mac does not take remote commands. Turn it on in Nexus › Remote control.")), to: id)
+            return
+        }
+        if kind == "command", let command = FeatureWire.decode(ControlCommand.self, json) {
+            let failure = feature == FeatureName.mediaControl ? MediaKeys.press(command.action) : MacControl.run(command)
+            remote.note(command.action, from: name, failure: failure)
+            if let failure {
+                send(FeatureError(feature: feature, requestId: nil, reason: failure), to: id)
+            }
+        }
+        // The volume changes a moment after the command, so the answer waits for it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.send(MacControl.state(), to: id)
+        }
+    }
+}

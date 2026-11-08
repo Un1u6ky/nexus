@@ -6,7 +6,7 @@ public final class DesktopController: ObservableObject {
     @Published public var sharing = false
     @Published public var peers: [DesktopPeer] = []
     @Published public var incoming: DesktopRequest?
-    @Published public var status = "Screen sharing is off."
+    @Published public var status = String(localized: "Screen sharing is off.")
     @Published public var viewing = false
     @Published public var selectedPeer: UUID?
     @Published public private(set) var framesPerSecond = 60
@@ -52,7 +52,7 @@ public final class DesktopController: ObservableObject {
     public init(displayMode: Bool = false) {
         self.displayMode = displayMode
         if displayMode {
-            status = "Not offered as a display."
+            status = String(localized: "Not offered as a display.")
             framesPerSecond = 120
         }
         browser.onPeers = { [weak self] peers in
@@ -69,10 +69,10 @@ public final class DesktopController: ObservableObject {
         }
         viewer.onStatus = { [weak self] text in
             self?.status = text
-            if text == "Connected." {
+            if text == String(localized: "Connected.") {
                 self?.onConnected?()
             }
-            if text == "The other computer declined the screen." {
+            if text == String(localized: "The other computer declined the screen.") {
                 self?.viewing = false
                 self?.viewingPeer = nil
                 self?.viewingMissingSince = nil
@@ -171,7 +171,7 @@ public final class DesktopController: ObservableObject {
         sharing = true
         shareToken += 1
         let token = shareToken
-        status = "Starting the screen…"
+        status = String(localized: "Starting the screen…")
         selfID = id
         shareName = name
         browser.selfID = id
@@ -214,10 +214,10 @@ public final class DesktopController: ObservableObject {
                 }
                 advertiser.publish(name: name, id: id, port: Int(port))
                 if DesktopControl.isTrusted {
-                    status = "Sharing \(label)."
+                    status = String(localized: "Sharing \(label).")
                 } else {
                     DesktopControl.prompt()
-                    status = "Sharing \(label). Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard."
+                    status = String(localized: "Sharing \(label). Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard.")
                 }
             } catch {
                 status = error.localizedDescription
@@ -230,7 +230,7 @@ public final class DesktopController: ObservableObject {
         sharing = true
         shareToken += 1
         let token = shareToken
-        status = "Starting…"
+        status = String(localized: "Starting…")
         selfID = id
         shareName = name
         browser.selfID = id
@@ -258,12 +258,12 @@ public final class DesktopController: ObservableObject {
             }
             session.onViewerLeft = { [weak self] in
                 guard let self, self.host === session else { return }
-                self.status = "Waiting for a computer to use as a display."
+                self.status = String(localized: "Waiting for a computer to use as a display.")
                 self.onDisplayReleased?()
             }
             session.onAccepted = { [weak self] name in
                 guard let self, self.host === session else { return }
-                self.status = "\(name) is this Mac's display."
+                self.status = String(localized: "\(name) is this Mac's display.")
             }
             session.onDisplayFailed = { [weak self] text in
                 guard let self, self.host === session else { return }
@@ -280,10 +280,10 @@ public final class DesktopController: ObservableObject {
                 }
                 advertiser.publish(name: name, id: id, port: Int(port), mode: "display")
                 if DesktopControl.isTrusted {
-                    status = "Waiting for a computer to use as a display."
+                    status = String(localized: "Waiting for a computer to use as a display.")
                 } else {
                     DesktopControl.prompt()
-                    status = "Waiting for a computer. Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard."
+                    status = String(localized: "Waiting for a computer. Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard.")
                 }
             } catch {
                 status = error.localizedDescription
@@ -319,7 +319,7 @@ public final class DesktopController: ObservableObject {
         hostSocket = nil
         incoming = nil
         sharing = false
-        status = displayMode ? "Not offered as a display." : "Screen sharing is off."
+        status = displayMode ? String(localized: "Not offered as a display.") : String(localized: "Screen sharing is off.")
         if displayMode {
             onDisplayReleased?()
         }
@@ -328,7 +328,7 @@ public final class DesktopController: ObservableObject {
     public func allow() {
         host?.allow()
         incoming = nil
-        status = displayMode ? "Adding the display…" : "A Mac is viewing this screen."
+        status = displayMode ? String(localized: "Adding the display…") : String(localized: "A Mac is viewing this screen.")
     }
 
     public func reject() {
@@ -350,7 +350,7 @@ public final class DesktopController: ObservableObject {
         viewing = true
         viewingPeer = peer.id
         viewer.localID = selfID
-        status = "Asking \(peer.name) to share the screen…"
+        status = String(localized: "Asking \(peer.name) to share the screen…")
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()
         }
@@ -367,7 +367,7 @@ public final class DesktopController: ObservableObject {
         viewing = false
         displayedFps = nil
         mirroring = true
-        status = "Showing this screen."
+        status = String(localized: "Showing this screen.")
         let frames = mirrorFrames
         let rate = previewRate
         mirror.onFrame = { [weak self] image in
@@ -399,7 +399,7 @@ public final class DesktopController: ObservableObject {
         displayedFps = nil
         viewing = false
         if wasMirroring, !sharing {
-            status = "Screen sharing is off."
+            status = String(localized: "Screen sharing is off.")
         }
     }
 
@@ -418,7 +418,7 @@ public final class DesktopController: ObservableObject {
         viewing = false
         viewingPeer = nil
         viewingMissingSince = nil
-        status = "The other computer stopped sharing."
+        status = String(localized: "The other computer stopped sharing.")
         displayedFps = nil
         viewer.close()
         onHostStopped?()

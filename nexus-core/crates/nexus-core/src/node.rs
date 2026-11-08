@@ -129,6 +129,8 @@ struct Inner {
     media: Arc<Mutex<Option<MediaSlot>>>,
     media_hook: Mutex<Option<Arc<dyn Fn(MediaNotice) + Send + Sync>>>,
     media_generation: Arc<AtomicU64>,
+    stream: Arc<Mutex<Option<session::StreamSlot>>>,
+    stream_generation: Arc<AtomicU64>,
     save_dir: Arc<Mutex<PathBuf>>,
     display_name: Arc<Mutex<String>>,
     transport: Mutex<Option<Arc<tokio::sync::Mutex<TlsTransport>>>>,
@@ -177,6 +179,8 @@ impl Inner {
             clipboard_texts: Arc::new(Mutex::new(HashMap::new())),
             media: Arc::clone(&self.media),
             media_generation: Arc::clone(&self.media_generation),
+            stream: Arc::clone(&self.stream),
+            stream_generation: Arc::clone(&self.stream_generation),
             media_emit: {
                 let inner = Arc::clone(self);
                 Arc::new(move |notice| {
@@ -212,6 +216,8 @@ impl NexusNode {
                 media: Arc::new(Mutex::new(None)),
                 media_hook: Mutex::new(None),
                 media_generation: Arc::new(AtomicU64::new(0)),
+                stream: Arc::new(Mutex::new(None)),
+                stream_generation: Arc::new(AtomicU64::new(0)),
                 save_dir: Arc::new(Mutex::new(config.save_dir.clone())),
                 display_name: Arc::new(Mutex::new(identity.device_name.clone())),
                 identity,
@@ -653,6 +659,50 @@ impl NexusNode {
         Ok(())
     }
 
+    /// Sends one feature message (see `nexus_protocol::check_feature`) to a trusted peer. It reuses the
+    /// session or opens one, and returns at once. The peer must have announced the feature.
+    pub fn send_feature(&self, peer: Uuid, json: &str) -> Result<(), NexusError> {
+        let envelope = nexus_protocol::check_feature(json.as_bytes())
+            .map_err(|_| NexusError::InvalidArgument("feature message does not fit its schema".into()))?;
+        let feature = envelope.feature;
+        if !self.inner.advertised.lock().expect("caps").iter().any(|cap| cap.wire_name() == feature) {
+            return Err(NexusError::InvalidArgument("this device does not announce the feature".into()));
+        }
+        let record = self.inner.peers.lock().expect("peers").get(&peer).cloned();
+        if let Some(record) = &record {
+            if !record.capabilities.is_empty() && !record.capabilities.iter().any(|name| *name == feature) {
+                return Err(NexusError::Unsupported);
+            }
+        }
+        let located = record.or_else(|| self.discover().ok().and_then(|list| list.into_iter().find(|item| item.device_id == peer)));
+        let Some(info) = located else {
+            return Err(NexusError::InvalidArgument("peer is not connected".into()));
+        };
+        if (info.host.is_empty() || info.port == 0) && self.inner.links.lock().expect("links").get(&peer).is_none() {
+            return Err(NexusError::InvalidArgument("peer is not connected".into()));
+        }
+        let inner = Arc::clone(&self.inner);
+        let json = json.as_bytes().to_vec();
+        self.runtime.spawn(async move {
+            for attempt in 0..2 {
+                let Some(tx) = feature_link(&inner, peer, &info.host, info.port).await else {
+                    return;
+                };
+                let (ack_tx, ack_rx) = oneshot::channel();
+                if tx.send(Command::SendFeature { json: json.clone(), ack: ack_tx }).is_err() {
+                    inner.links.lock().expect("links").remove(&peer);
+                    continue;
+                }
+                match ack_rx.await {
+                    Ok(Ok(())) => return,
+                    Ok(Err(NexusError::Io(_))) | Err(_) if attempt == 0 => continue,
+                    _ => return,
+                }
+            }
+        });
+        Ok(())
+    }
+
     pub fn reply_device_status(&self, peer: Uuid, model: &str, system: &str, battery_percent: Option<u8>, battery_state: &str) -> Result<(), NexusError> {
         let status = session::accepted_status(nexus_protocol::DeviceStatusBody {
             model: model.to_string(),
@@ -936,6 +986,60 @@ impl NexusNode {
         let _ = self.media_send(MediaOut::Stop { reason: text.to_string() });
     }
 
+    /// Plays this computer's sound on a phone: a third TLS connection that carries PCM, Int16, interleaved.
+    /// Samples given to `send_stream` before the phone answered wait in the queue.
+    pub fn open_stream(&self, host: &str, port: u16, sample_rate: u32, channels: u16) -> Result<(), NexusError> {
+        let addr = parse_socket(host, port)?;
+        let open = nexus_protocol::StreamOpenBody { version: 1, sample_rate, channels };
+        if !matches!(sample_rate, 44_100 | 48_000) || !(1..=2).contains(&channels) {
+            return Err(NexusError::InvalidArgument("sound format".into()));
+        }
+        if !self.inner.advertised.lock().expect("caps").contains(&Capability::MediaStreaming) {
+            return Err(NexusError::InvalidArgument("this device does not announce media-streaming".into()));
+        }
+        let generation = self.inner.stream_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let shared = self.inner.shared();
+        let (tx, rx) = mpsc::unbounded_channel();
+        session::install_stream(&shared, tx.clone());
+        let material = material_of(&self.inner.identity);
+        let host = host.to_string();
+        self.runtime.spawn(async move {
+            let transport = TlsTransport::new(material);
+            match tokio::time::timeout(Duration::from_secs(5), transport.connect(addr)).await {
+                Ok(Ok((link, fp))) => session::stream_client_session(link, fp, shared, host, port, open, generation, tx, rx).await,
+                failed => {
+                    let mut slot = shared.stream.lock().expect("stream");
+                    if slot.as_ref().is_some_and(|current| current.tx.same_channel(&tx)) {
+                        *slot = None;
+                        drop(slot);
+                        let reason = match failed {
+                            Ok(Err(err)) => err.to_string(),
+                            _ => "The device did not answer.".into(),
+                        };
+                        (shared.media_emit)(MediaNotice::StreamStopped { reason });
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub fn send_stream(&self, timestamp_us: u64, data: Vec<u8>) -> Result<(), NexusError> {
+        let slot = self.inner.stream.lock().expect("stream");
+        let Some(slot) = slot.as_ref() else {
+            return Err(NexusError::InvalidArgument("There is no sound stream.".into()));
+        };
+        slot.tx.send(session::StreamOut::Audio { timestamp_us, data }).map_err(|_| NexusError::Io("sound stream closed".into()))
+    }
+
+    /// Ends the sound stream on either end.
+    pub fn stop_stream(&self) {
+        let slot = self.inner.stream.lock().expect("stream");
+        if let Some(slot) = slot.as_ref() {
+            let _ = slot.tx.send(session::StreamOut::Stop { reason: "stop".into() });
+        }
+    }
+
     fn media_send(&self, message: MediaOut) -> Result<(), NexusError> {
         let slot = self.inner.media.lock().expect("media");
         let Some(slot) = slot.as_ref() else {
@@ -1129,6 +1233,25 @@ impl Drop for NexusNode {
 
 fn ranked_endpoints(hosts: &[String]) -> Vec<String> {
     nexus_discovery::rank_addresses(hosts.iter().filter_map(|host| host.parse().ok()))
+}
+
+/// The command channel to `peer`: the live session, or a new one. A second caller waits for the first connect.
+async fn feature_link(inner: &Arc<Inner>, peer: Uuid, host: &str, port: u16) -> Option<mpsc::UnboundedSender<Command>> {
+    for _ in 0..100 {
+        if let Some(tx) = inner.links.lock().expect("links").get(&peer).cloned() {
+            if !tx.is_closed() {
+                return Some(tx);
+            }
+        }
+        let first = inner.status_connect.lock().expect("status").insert(peer);
+        if first {
+            let opened = if host.is_empty() || port == 0 { Err(NexusError::InvalidArgument("no address".into())) } else { open_command_link(inner, host, port).await };
+            inner.status_connect.lock().expect("status").remove(&peer);
+            return opened.ok().map(|(_, tx)| tx);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
 }
 
 async fn open_command_link(
@@ -1802,5 +1925,116 @@ mod tests {
         assert!(matches!(err, Err(NexusError::Timeout)));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_feature_message_reaches_a_trusted_device() {
+        let caps = vec![Capability::FileTransfer, Capability::Handoff, Capability::Contacts];
+        let server = temp_node("feature-s", true);
+        server.set_capabilities(caps.clone());
+        let port = server.start().unwrap();
+        let client = temp_node("feature-c", true);
+        client.set_capabilities(caps);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let json = r#"{"feature":"handoff","kind":"open","url":"https://example.com/"}"#;
+        client.send_feature(id, json).unwrap();
+        let event = server
+            .wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { .. }))
+            .unwrap();
+        match event {
+            NexusEvent::FeatureReceived { device_id, feature, json: got } => {
+                assert_eq!(device_id, client.identity().device_id);
+                assert_eq!(feature, "handoff");
+                assert_eq!(got, json);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // A request and its reply on the same session, with a capability newer than old cores.
+        let ask = r#"{"feature":"contacts","kind":"list","requestId":"r1","offset":0,"limit":10}"#;
+        client.send_feature(id, ask).unwrap();
+        server.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { feature, .. } if feature == "contacts")).unwrap();
+        let reply = r#"{"feature":"contacts","kind":"items","requestId":"r1","total":0,"offset":0,"items":[]}"#;
+        server.send_feature(client.identity().device_id, reply).unwrap();
+        client.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { json, .. } if json == reply)).unwrap();
+        assert!(client.send_feature(id, r#"{"feature":"handoff","kind":"open","url":"file:///"}"#).is_err());
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_peer_without_the_feature_gets_no_frame_and_the_session_lives() {
+        let server = temp_node("feature-old-s", true);
+        server.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+        let port = server.start().unwrap();
+        let client = temp_node("feature-old-c", true);
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard, Capability::Notifications]);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let post = r#"{"feature":"notifications","kind":"post","id":"n","app":"Nexus","title":"Hi","body":"","time":1}"#;
+        assert!(matches!(client.send_feature(id, post), Err(NexusError::Unsupported)));
+        client.send_clipboard(id, "still here").unwrap();
+        server.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::ClipboardReceived { .. })).unwrap();
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn an_untrusted_feature_message_is_ignored() {
+        let caps = vec![Capability::FileTransfer, Capability::DeviceControl];
+        let server = temp_node("feature-stranger-s", true);
+        server.set_capabilities(caps.clone());
+        let port = server.start().unwrap();
+        let client = temp_node("feature-stranger-c", true);
+        client.set_capabilities(caps);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        server.remove_trust(client.identity().device_id).unwrap();
+        client.send_feature(id, r#"{"feature":"device-control","kind":"command","action":"lock"}"#).unwrap();
+        let err = server.wait_for(Duration::from_millis(500), |event| matches!(event, NexusEvent::FeatureReceived { .. }));
+        assert!(matches!(err, Err(NexusError::Timeout)));
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    /// The opener sends and the other end plays, whichever is the phone: a Mac playing its sound on an
+    /// iPhone, and an iPhone's screen broadcast playing on a Mac, are the same exchange.
+    #[test]
+    fn a_computer_plays_its_sound_on_a_phone() {
+        let caps = vec![Capability::FileTransfer, Capability::MediaStreaming];
+        let phone = temp_node("stream-phone", true);
+        phone.set_capabilities(caps.clone());
+        let port = phone.start().unwrap();
+        let (tx, rx) = mpsc::channel();
+        phone.set_media_hook(Some(Arc::new(move |notice| {
+            let _ = tx.send(notice);
+        })));
+        let computer = temp_node("stream-computer", true);
+        computer.set_capabilities(caps);
+        computer.connect("127.0.0.1", port).unwrap();
+        computer.open_stream("127.0.0.1", port, 48_000, 2).unwrap();
+        let block = vec![7u8; 96_000];
+        computer.send_stream(42, block.clone()).unwrap();
+        let mut opened = false;
+        let mut heard = None;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while heard.is_none() && Instant::now() < deadline {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(MediaNotice::StreamOpened { sample_rate, channels, .. }) => {
+                    assert_eq!((sample_rate, channels), (48_000, 2));
+                    opened = true;
+                }
+                Ok(MediaNotice::StreamAudio { timestamp_us, bytes }) => heard = Some((timestamp_us, bytes)),
+                _ => {}
+            }
+        }
+        assert!(opened);
+        assert_eq!(heard, Some((42, block)));
+        phone.stop_stream();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut stopped = false;
+        while !stopped && Instant::now() < deadline {
+            stopped = matches!(rx.recv_timeout(Duration::from_millis(200)), Ok(MediaNotice::StreamStopped { .. }));
+        }
+        assert!(stopped);
+        let _ = std::fs::remove_dir_all(&phone.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&computer.inner.config.data_dir);
     }
 }

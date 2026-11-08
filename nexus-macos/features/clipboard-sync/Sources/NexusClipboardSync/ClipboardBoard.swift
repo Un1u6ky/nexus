@@ -179,15 +179,15 @@ public struct ClipboardHistoryItem: Identifiable {
 public enum ClipboardCopy {
     public static func explanation(enabled: Bool, peerNames: [String]) -> String {
         if !enabled {
-            return "Clipboard sync is off. Copies stay on this Mac."
+            return String(localized: "Clipboard sync is off. Copies stay on this Mac.")
         }
         if peerNames.isEmpty {
-            return "Confirm a device on the Confirm devices page. A copy on this Mac then goes to its clipboard."
+            return String(localized: "Confirm a device on the Confirm devices page. A copy on this Mac then goes to its clipboard.")
         }
         if peerNames.count == 1, let name = peerNames.first {
-            return "Copy text or a photo with Command+C. Paste on \(name) with its usual Paste. Recent copies stay here."
+            return String(localized: "Copy text or a photo with Command+C. Paste on \(name) with its usual Paste. Recent copies stay here.")
         }
-        return "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here."
+        return String(localized: "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here.")
     }
 
     public static func thumbnail(_ data: Data) -> NSImage? {

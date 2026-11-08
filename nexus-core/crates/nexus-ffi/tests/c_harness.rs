@@ -10,6 +10,13 @@ fn c_harness_links_the_static_library_and_checks_sha256() {
     let source = manifest.join("../../tests/ffi-harness/main.c");
     let include = manifest.join("../../include");
     let out = std::env::temp_dir().join(format!("nexus-ffi-harness-{}", std::process::id()));
+    // On a Mac the core keeps its device key in the keychain and reads the network setup, so the
+    // static library needs these system frameworks, as the Mac and iPhone apps link them.
+    let frameworks: &[&str] = if cfg!(target_os = "macos") {
+        &["-framework", "Security", "-framework", "CoreFoundation", "-framework", "SystemConfiguration"]
+    } else {
+        &[]
+    };
     let compile = Command::new("cc")
         .arg("-o")
         .arg(&out)
@@ -17,6 +24,7 @@ fn c_harness_links_the_static_library_and_checks_sha256() {
         .arg(&lib)
         .arg(format!("-I{}", include.display()))
         .args(["-liconv", "-lSystem", "-lc", "-lm", "-lpthread"])
+        .args(frameworks)
         .output()
         .expect("cc");
     assert!(

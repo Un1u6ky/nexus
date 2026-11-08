@@ -78,6 +78,8 @@ public enum NexusEventModel: Sendable, Equatable {
     case find(UUID, Data)
     case deviceStatusRequested(UUID)
     case deviceStatus(UUID, String, String, String, UInt64)
+    /// A feature message from a trusted device: the device, the feature, and its JSON (protocol.md).
+    case feature(UUID, String, String)
     case other
 }
 
@@ -89,20 +91,30 @@ public enum NexusError: Error, Equatable, Sendable {
     case io(String)
     case protocolError(String)
 
+    /// The other device is closed or off the network: worth a log line, not a red error during background sync.
+    public var isUnreachable: Bool {
+        switch self {
+        case .io(let message), .invalidArgument(let message):
+            return networkMessage(message.lowercased()) != nil || message.lowercased().contains("not on this network")
+        default:
+            return false
+        }
+    }
+
     public var userMessage: String {
         switch self {
         case .notImplemented:
-            return "This feature is not available yet."
+            return String(localized: "This feature is not available yet.")
         case .unsupported:
-            return "This device cannot do that."
+            return String(localized: "This device cannot do that.")
         case .permissionRequired:
-            return "Permission is required."
+            return String(localized: "Permission is required.")
         case .invalidArgument(let message):
-            return sanitized(message, fallback: "That request was not valid.")
+            return sanitized(message, fallback: String(localized: "That request was not valid."))
         case .io(let message):
-            return sanitized(message, fallback: "The transfer could not be completed.")
+            return sanitized(message, fallback: String(localized: "The transfer could not be completed."))
         case .protocolError:
-            return "The other device stopped the transfer."
+            return String(localized: "The other device stopped the transfer.")
         }
     }
 }
@@ -117,7 +129,27 @@ private func sanitized(_ message: String, fallback: String) -> String {
     if lower.contains("panic") || lower.contains("rust") || message.contains("/") {
         return fallback
     }
+    if let network = networkMessage(lower) {
+        return network
+    }
     return message.isEmpty ? fallback : message
+}
+
+/// Socket errors in words a person can act on. The other app is closed, or the device is off the network.
+public func networkMessage(_ lower: String) -> String? {
+    if lower.contains("connection refused") || lower.contains("os error 61") || lower.contains("os error 111") || lower.contains("os error 10061") {
+        return String(localized: "The other device is not answering. Open Nexus on it and try again.")
+    }
+    if lower.contains("timed out") || lower.contains("os error 60") || lower.contains("os error 110") || lower == "timeout" {
+        return String(localized: "The other device did not answer in time.")
+    }
+    if lower.contains("host is down") || lower.contains("no route to host") || lower.contains("network is unreachable") || lower.contains("os error 64") || lower.contains("os error 65") || lower.contains("os error 51") {
+        return String(localized: "The other device is not on this network.")
+    }
+    if lower.contains("connection reset") || lower.contains("broken pipe") || lower.contains("os error 54") || lower.contains("os error 32") {
+        return String(localized: "The connection to the other device dropped.")
+    }
+    return nil
 }
 
 public enum NexusMediaEvent: Sendable {
@@ -126,6 +158,10 @@ public enum NexusMediaEvent: Sendable {
     case video(timestampUs: UInt64, keyframe: Bool, bytes: Data)
     case audio(timestampUs: UInt64, bytes: Data)
     case stopped(reason: String)
+    /// Media streaming: a computer started playing its sound here, then its PCM blocks, then the end.
+    case streamOpened(sampleRate: UInt32, channels: UInt32)
+    case streamAudio(timestampUs: UInt64, bytes: Data)
+    case streamStopped(reason: String)
     /// The core dropped stale video and needs a keyframe from the camera encoder.
     case keyframeWanted
 }
@@ -154,12 +190,28 @@ public final class NexusClient: @unchecked Sendable {
                 }
             }
         }
-        guard let created else { throw NexusError.io("Nexus could not open its data.") }
+        guard let created else { throw NexusError.io(String(localized: "Nexus could not open its data.")) }
         core = created
     }
 
     deinit {
         shutdown()
+    }
+
+    /// The device key goes into this keychain access group, the app group shared with the broadcast
+    /// extension. Call it before the first `NexusClient` of the process.
+    public static func setKeychainGroup(_ group: String?) {
+        if let group {
+            group.withCString { nexus_set_keychain_group($0) }
+        } else {
+            nexus_set_keychain_group(nil)
+        }
+    }
+
+    /// Delivers events and media without starting the listener or discovery: the broadcast extension only
+    /// opens one outgoing sound stream.
+    public func listen() {
+        installCallback()
     }
 
     public func start() throws {
@@ -174,7 +226,7 @@ public final class NexusClient: @unchecked Sendable {
 
     /// Tell the LAN this port. The core keeps accepting on `listeningPort`.
     public func setServicePort(_ port: UInt16) throws {
-        guard let core else { throw NexusError.io("Nexus is not running.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
         try check(nexus_set_service_port(core, port))
     }
 
@@ -202,7 +254,7 @@ public final class NexusClient: @unchecked Sendable {
     }
 
     public func devicePublicKey() throws -> Data {
-        guard let core else { throw NexusError.io("Nexus could not read this iPhone.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not read this iPhone.")) }
         var bytes = [UInt8](repeating: 0, count: 65)
         let result = bytes.withUnsafeMutableBufferPointer { buffer in
             nexus_device_public_key(core, buffer.baseAddress)
@@ -212,7 +264,7 @@ public final class NexusClient: @unchecked Sendable {
     }
 
     public func agree(peer: Data) throws -> Data {
-        guard let core, peer.count == 65 else { throw NexusError.io("Nexus could not read this iPhone.") }
+        guard let core, peer.count == 65 else { throw NexusError.io(String(localized: "Nexus could not read this iPhone.")) }
         var output = [UInt8](repeating: 0, count: 32)
         let result = peer.withUnsafeBytes { raw in
             output.withUnsafeMutableBufferPointer { buffer in
@@ -224,7 +276,7 @@ public final class NexusClient: @unchecked Sendable {
     }
 
     public func sealFind(play: Bool) throws -> Data {
-        guard let core else { throw NexusError.io("Nexus could not read this iPhone.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not read this iPhone.")) }
         var bytes = [UInt8](repeating: 0, count: Int(NEXUS_FIND_PACKET))
         let result = bytes.withUnsafeMutableBufferPointer { buffer in
             nexus_find_seal(core, play ? 1 : 0, buffer.baseAddress, buffer.count)
@@ -235,7 +287,7 @@ public final class NexusClient: @unchecked Sendable {
 
     /// Sends a sealed Find device packet over the LAN session. Bluetooth sends the same packet on its own.
     public func sendFind(_ packet: Data, to peer: UUID) throws {
-        guard let core else { throw NexusError.io("Nexus could not read this iPhone.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not read this iPhone.")) }
         var id = NexusUuid(bytes: peer.uuid)
         let result = packet.withUnsafeBytes { raw in
             nexus_find_send(core, &id, raw.bindMemory(to: UInt8.self).baseAddress, packet.count)
@@ -255,7 +307,7 @@ public final class NexusClient: @unchecked Sendable {
     }
 
     public func openFind(_ packet: Data) throws -> Bool {
-        guard let core else { throw NexusError.io("Nexus could not read this iPhone.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not read this iPhone.")) }
         var play: Int32 = 0
         let result = packet.withUnsafeBytes { raw in
             nexus_find_open(core, raw.bindMemory(to: UInt8.self).baseAddress, packet.count, &play)
@@ -270,7 +322,7 @@ public final class NexusClient: @unchecked Sendable {
         let value = take(text)
         let parts = value.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 3, let id = UUID(uuidString: parts[0]) else {
-            throw NexusError.io("Nexus could not read this iPhone.")
+            throw NexusError.io(String(localized: "Nexus could not read this iPhone."))
         }
         return (id, parts[1], parts[2])
     }
@@ -438,23 +490,53 @@ public final class NexusClient: @unchecked Sendable {
     }
 
     public func openMedia(host: String, port: UInt16, video: Bool, audio: Bool, maxWidth: UInt16, maxHeight: UInt16, maxFps: UInt16) throws {
-        guard let core else { throw NexusError.io("Nexus is not running.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
         try host.withCString { host in
             try check(nexus_media_open(core, host, port, video ? 1 : 0, audio ? 1 : 0, maxWidth, maxHeight, maxFps))
         }
     }
 
     public func mediaReady(width: UInt16, height: UInt16, fps: UInt16, sampleRate: UInt32, channels: UInt16) throws {
-        guard let core else { throw NexusError.io("Nexus is not running.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
         try check(nexus_media_ready(core, width, height, fps, sampleRate, channels))
     }
 
     public func sendMedia(video: Bool, flags: UInt16, timestampUs: UInt64, bytes: Data) throws {
-        guard let core else { throw NexusError.io("Nexus is not running.") }
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
         let result = bytes.withUnsafeBytes { raw in
             nexus_media_send(core, video ? 1 : 0, flags, timestampUs, raw.bindMemory(to: UInt8.self).baseAddress, bytes.count)
         }
         try check(result)
+    }
+
+    /// Sends one feature message (JSON, see protocol.md). The core checks the schema and the peer.
+    public func sendFeature(_ json: String, to peer: UUID) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
+        var id = NexusUuid(bytes: peer.uuid)
+        try json.withCString { json in
+            try check(nexus_send_feature(core, &id, json))
+        }
+    }
+
+    /// Media streaming: play this device's sound on a phone. PCM Int16, interleaved.
+    public func openStream(host: String, port: UInt16, sampleRate: UInt32, channels: UInt16) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
+        try host.withCString { host in
+            try check(nexus_stream_open(core, host, port, sampleRate, channels))
+        }
+    }
+
+    public func sendStream(timestampUs: UInt64, bytes: Data) throws {
+        guard let core, !bytes.isEmpty else { return }
+        let result = bytes.withUnsafeBytes { raw in
+            nexus_stream_send(core, timestampUs, raw.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
+        try check(result)
+    }
+
+    public func stopStream() {
+        guard let core else { return }
+        nexus_stream_stop(core)
     }
 
     public func stopMedia() {
@@ -517,6 +599,12 @@ public final class NexusClient: @unchecked Sendable {
             return .video(timestampUs: event.timestamp_us, keyframe: event.flags & 1 != 0, bytes: bytes)
         case NEXUS_MEDIA_AUDIO:
             return .audio(timestampUs: event.timestamp_us, bytes: bytes)
+        case NEXUS_MEDIA_STREAM_OPENED:
+            return .streamOpened(sampleRate: event.sample_rate, channels: event.channels)
+        case NEXUS_MEDIA_STREAM_AUDIO:
+            return .streamAudio(timestampUs: event.timestamp_us, bytes: bytes)
+        case NEXUS_MEDIA_STREAM_STOPPED:
+            return .streamStopped(reason: String(data: bytes, encoding: .utf8) ?? "")
         case NEXUS_MEDIA_KEYFRAME:
             return .keyframeWanted
         default:
@@ -579,7 +667,7 @@ public final class NexusClient: @unchecked Sendable {
         case NEXUS_EVENT_TRANSFER_COMPLETED:
             return .transferCompleted(transfer, sha, message.split(separator: "\n").map(String.init))
         case NEXUS_EVENT_TRANSFER_FAILED:
-            return .transferFailed(transfer, sanitized(message, fallback: "The transfer failed."))
+            return .transferFailed(transfer, sanitized(message, fallback: String(localized: "The transfer failed.")))
         case NEXUS_EVENT_TRANSFER_CANCELLED:
             return .transferCancelled(transfer)
         case NEXUS_EVENT_CLIPBOARD:
@@ -593,8 +681,10 @@ public final class NexusClient: @unchecked Sendable {
         case NEXUS_EVENT_DEVICE_STATUS:
             let percent = event.battery_percent < 0 ? UInt64.max : UInt64(event.battery_percent)
             return .deviceStatus(device, copy(event.model), copy(event.system_name), copy(event.battery_state), percent)
+        case NEXUS_EVENT_FEATURE:
+            return .feature(device, name, message)
         case NEXUS_EVENT_ERROR:
-            return .error(sanitized(message, fallback: "Something went wrong."))
+            return .error(sanitized(message, fallback: String(localized: "Something went wrong.")))
         default:
             return .other
         }

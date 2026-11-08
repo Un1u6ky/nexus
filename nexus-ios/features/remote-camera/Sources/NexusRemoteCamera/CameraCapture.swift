@@ -48,7 +48,7 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 guard current else { return }
                 guard videoOK else {
                     DispatchQueue.main.async {
-                        failed("Camera access was denied.")
+                        failed(String(localized: "Camera access was denied."))
                     }
                     return
                 }
@@ -60,7 +60,7 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 } catch {
                     self.tearDownLocked()
                     DispatchQueue.main.async {
-                        failed("The camera could not start.")
+                        failed(String(localized: "The camera could not start."))
                     }
                 }
             }

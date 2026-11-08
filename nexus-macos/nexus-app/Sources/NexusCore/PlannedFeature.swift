@@ -7,7 +7,7 @@ public struct PlannedFeature: Identifiable, Equatable, Hashable {
     public let symbol: String
     public let summary: String
 
-    public var menuTitle: String { "\(title) (not working)" }
+    public var menuTitle: String { String(localized: "\(title) (not working)") }
 
     public init(id: String, title: String, symbol: String, summary: String) {
         self.id = id

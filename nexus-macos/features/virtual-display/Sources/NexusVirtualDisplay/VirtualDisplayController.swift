@@ -49,7 +49,7 @@ public final class VirtualDisplayController: ObservableObject {
         let size = VirtualDisplayPlan.fit(width: pixels.width, height: pixels.height)
         let controller = desktop
         desktop.onConnected = {
-            DesktopWindow.showFullScreen(controller: controller, title: "Display for \(peer.name)", on: target)
+            DesktopWindow.showFullScreen(controller: controller, title: String(localized: "Display for \(peer.name)"), on: target)
         }
         desktop.view(peer, display: size)
     }

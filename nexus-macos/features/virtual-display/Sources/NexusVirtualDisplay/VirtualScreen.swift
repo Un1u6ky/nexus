@@ -13,11 +13,11 @@ public enum VirtualDisplayError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unavailable:
-            "This version of macOS cannot add a virtual display."
+            String(localized: "This version of macOS cannot add a virtual display.")
         case .notCreated:
             "macOS did not add the virtual display."
         case .notListed:
-            "The virtual display was added but cannot be captured. Allow Nexus in Screen Recording settings."
+            String(localized: "The virtual display was added but cannot be captured. Allow Nexus in Screen Recording settings.")
         case let .wrongRate(wanted, got):
             "The virtual display runs at \(Int(got.rounded())) Hz instead of \(wanted) Hz."
         }

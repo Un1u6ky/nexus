@@ -1,0 +1,433 @@
+//! Feature messages: one NXS1 frame type (`FEATURE_MESSAGE`) carries the JSON of every feature in the
+//! catalog that is not files, clipboard, camera, or microphone. The body always names its `feature`
+//! and its `kind`. The schema lives here so every platform gets the same checks: a message that does
+//! not fit its schema is not sent and not delivered.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::error::ProtocolError;
+
+/// Capability names that may appear in `feature`. The sender and the receiver both announce it.
+pub const FEATURE_NAMES: &[&str] = &[
+    "handoff",
+    "notifications",
+    "calls",
+    "messages",
+    "device-control",
+    "media-control",
+    "presence",
+    "photos",
+    "contacts",
+    "calendar",
+];
+
+const MAX_ID: usize = 128;
+const MAX_TEXT: usize = 60_000;
+const MAX_PAGE: u32 = 200;
+/// A thumbnail JPEG in base64. 40 000 bytes of JPEG fit with room for the rest of the frame.
+const MAX_THUMB_B64: usize = 53_400;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureEnvelope {
+    pub feature: String,
+    pub kind: String,
+}
+
+fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ProtocolError> {
+    serde_json::from_slice(bytes).map_err(|_| ProtocolError::Malformed)
+}
+
+fn ensure(ok: bool) -> Result<(), ProtocolError> {
+    if ok {
+        Ok(())
+    } else {
+        Err(ProtocolError::Malformed)
+    }
+}
+
+fn short(text: &str, max: usize) -> bool {
+    text.len() <= max
+}
+
+fn id(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_ID && !text.chars().any(char::is_control)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HandoffOpen {
+    url: Option<String>,
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotificationPost {
+    id: String,
+    app: String,
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[allow(dead_code)]
+    time: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotificationDismiss {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CallDial {
+    number: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageCompose {
+    #[serde(default)]
+    recipients: Vec<String>,
+    #[serde(default)]
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Command {
+    action: String,
+    #[serde(default)]
+    value: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ControlState {
+    #[serde(default)]
+    volume: Option<f64>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    muted: Option<bool>,
+    #[serde(default)]
+    actions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PresenceState {
+    state: String,
+    #[allow(dead_code)]
+    since: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListRequest {
+    request_id: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    offset: u32,
+    limit: u32,
+    #[serde(default)]
+    query: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageReply {
+    request_id: String,
+    #[allow(dead_code)]
+    total: u32,
+    #[allow(dead_code)]
+    offset: u32,
+    items: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PhotoItem {
+    id: String,
+    #[allow(dead_code)]
+    created: u64,
+    kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IdsRequest {
+    request_id: String,
+    ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Thumb {
+    request_id: String,
+    id: String,
+    jpeg: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Contact {
+    id: String,
+    name: String,
+    #[serde(default)]
+    phones: Vec<Labelled>,
+    #[serde(default)]
+    emails: Vec<Labelled>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Labelled {
+    #[serde(default)]
+    label: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarRequest {
+    request_id: String,
+    from: u64,
+    to: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarReply {
+    request_id: String,
+    items: Vec<CalendarEvent>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarEvent {
+    id: String,
+    title: String,
+    start: u64,
+    end: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ErrorReply {
+    #[serde(default)]
+    request_id: Option<String>,
+    reason: String,
+}
+
+fn url_allowed(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    url.len() <= 8 * 1024
+        && !url.chars().any(char::is_control)
+        && ["http://", "https://", "mailto:", "tel:", "sms:"].iter().any(|scheme| lower.starts_with(scheme))
+}
+
+fn number_allowed(number: &str) -> bool {
+    let digits = number.chars().filter(|ch| ch.is_ascii_digit()).count();
+    !number.is_empty()
+        && number.len() <= 64
+        && digits > 0
+        && number.chars().all(|ch| ch.is_ascii_digit() || " +-().*#,;".contains(ch))
+}
+
+const CONTROL_ACTIONS: &[&str] = &["lock", "sleep", "display-sleep", "volume-up", "volume-down", "mute", "set-volume"];
+const MEDIA_ACTIONS: &[&str] = &["play-pause", "next", "previous"];
+
+fn check_list(bytes: &[u8]) -> Result<(), ProtocolError> {
+    let body: ListRequest = parse(bytes)?;
+    ensure(id(&body.request_id) && body.limit >= 1 && body.limit <= MAX_PAGE && body.query.as_deref().is_none_or(|q| short(q, 256)))
+}
+
+fn check_error(bytes: &[u8]) -> Result<(), ProtocolError> {
+    let body: ErrorReply = parse(bytes)?;
+    ensure(body.request_id.as_deref().is_none_or(id) && !body.reason.is_empty() && short(&body.reason, 512))
+}
+
+/// Checks a feature message against its schema and returns its envelope.
+pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
+    if bytes.len() > crate::MAX_CONTROL as usize {
+        return Err(ProtocolError::TooLarge);
+    }
+    let envelope: FeatureEnvelope = parse(bytes)?;
+    ensure(FEATURE_NAMES.contains(&envelope.feature.as_str()))?;
+    if envelope.kind == "error" {
+        check_error(bytes)?;
+        return Ok(envelope);
+    }
+    match (envelope.feature.as_str(), envelope.kind.as_str()) {
+        ("handoff", "open") => {
+            let body: HandoffOpen = parse(bytes)?;
+            match (body.url, body.text) {
+                (Some(url), None) => ensure(url_allowed(&url))?,
+                (None, Some(text)) => ensure(!text.is_empty() && short(&text, MAX_TEXT))?,
+                _ => return Err(ProtocolError::Malformed),
+            }
+        }
+        ("notifications", "post") => {
+            let body: NotificationPost = parse(bytes)?;
+            ensure(id(&body.id) && short(&body.app, 128) && !body.title.is_empty() && short(&body.title, 256) && short(&body.body, 4096))?;
+        }
+        ("notifications", "dismiss") => {
+            let body: NotificationDismiss = parse(bytes)?;
+            ensure(id(&body.id))?;
+        }
+        ("calls", "dial") => {
+            let body: CallDial = parse(bytes)?;
+            ensure(number_allowed(&body.number) && body.name.as_deref().is_none_or(|n| short(n, 128)))?;
+        }
+        ("messages", "compose") => {
+            let body: MessageCompose = parse(bytes)?;
+            ensure(
+                body.recipients.len() <= 20
+                    && body.recipients.iter().all(|r| number_allowed(r) || (r.contains('@') && short(r, 128)))
+                    && short(&body.body, 4096)
+                    && (!body.recipients.is_empty() || !body.body.is_empty()),
+            )?;
+        }
+        ("device-control", "command") => {
+            let body: Command = parse(bytes)?;
+            ensure(CONTROL_ACTIONS.contains(&body.action.as_str()))?;
+            if body.action == "set-volume" {
+                ensure(body.value.is_some_and(|v| (0.0..=1.0).contains(&v)))?;
+            }
+        }
+        ("device-control", "state-request") => {}
+        ("device-control", "state") => {
+            let body: ControlState = parse(bytes)?;
+            ensure(
+                body.volume.is_none_or(|v| (0.0..=1.0).contains(&v))
+                    && body.actions.iter().all(|a| CONTROL_ACTIONS.contains(&a.as_str()) || MEDIA_ACTIONS.contains(&a.as_str())),
+            )?;
+        }
+        ("media-control", "command") => {
+            let body: Command = parse(bytes)?;
+            ensure(MEDIA_ACTIONS.contains(&body.action.as_str()))?;
+        }
+        ("presence", "state") => {
+            let body: PresenceState = parse(bytes)?;
+            ensure(["active", "idle", "locked", "background"].contains(&body.state.as_str()))?;
+        }
+        ("photos" | "contacts", "list") => check_list(bytes)?,
+        ("photos", "items") => {
+            let body: PageReply = parse(bytes)?;
+            ensure(id(&body.request_id) && body.items.len() <= MAX_PAGE as usize)?;
+            for item in body.items {
+                let item: PhotoItem = serde_json::from_value(item).map_err(|_| ProtocolError::Malformed)?;
+                ensure(id(&item.id) && ["photo", "video", "live"].contains(&item.kind.as_str()))?;
+            }
+        }
+        ("photos", "thumbs") | ("photos", "fetch") => {
+            let body: IdsRequest = parse(bytes)?;
+            ensure(id(&body.request_id) && !body.ids.is_empty() && body.ids.len() <= 60 && body.ids.iter().all(|i| id(i)))?;
+        }
+        ("photos", "thumb") => {
+            let body: Thumb = parse(bytes)?;
+            ensure(id(&body.request_id) && id(&body.id) && !body.jpeg.is_empty() && body.jpeg.len() <= MAX_THUMB_B64)?;
+        }
+        ("contacts", "items") => {
+            let body: PageReply = parse(bytes)?;
+            ensure(id(&body.request_id) && body.items.len() <= MAX_PAGE as usize)?;
+            for item in body.items {
+                let item: Contact = serde_json::from_value(item).map_err(|_| ProtocolError::Malformed)?;
+                ensure(
+                    id(&item.id)
+                        && short(&item.name, 256)
+                        && item.phones.len() <= 16
+                        && item.emails.len() <= 16
+                        && item.phones.iter().chain(item.emails.iter()).all(|l| short(&l.label, 64) && !l.value.is_empty() && short(&l.value, 256)),
+                )?;
+            }
+        }
+        ("calendar", "list") => {
+            let body: CalendarRequest = parse(bytes)?;
+            ensure(id(&body.request_id) && body.to > body.from && body.to - body.from <= 62 * 24 * 3600)?;
+        }
+        ("calendar", "items") => {
+            let body: CalendarReply = parse(bytes)?;
+            ensure(id(&body.request_id) && body.items.len() <= 500)?;
+            for item in body.items {
+                ensure(id(&item.id) && short(&item.title, 512) && item.end >= item.start)?;
+            }
+        }
+        _ => return Err(ProtocolError::Malformed),
+    }
+    Ok(envelope)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{decode_message, encode_message, try_decode, ProtocolMessage};
+
+    fn round(json: &str) -> ProtocolMessage {
+        let bytes = encode_message(&ProtocolMessage::Feature(json.as_bytes().to_vec())).expect("encode");
+        let (frame, _) = try_decode(&bytes).expect("decode").expect("frame");
+        decode_message(&frame).expect("message")
+    }
+
+    #[test]
+    fn every_feature_round_trips() {
+        let samples = [
+            r#"{"feature":"handoff","kind":"open","url":"https://example.com/a?b=1"}"#,
+            r#"{"feature":"handoff","kind":"open","text":"hello"}"#,
+            r#"{"feature":"notifications","kind":"post","id":"n1","app":"Nexus","title":"Build","body":"done","time":1}"#,
+            r#"{"feature":"notifications","kind":"dismiss","id":"n1"}"#,
+            r#"{"feature":"calls","kind":"dial","number":"+31 (20) 555-0100","name":"Anna"}"#,
+            r#"{"feature":"messages","kind":"compose","recipients":["+31205550100"],"body":"On my way"}"#,
+            r#"{"feature":"device-control","kind":"command","action":"set-volume","value":0.5}"#,
+            r#"{"feature":"device-control","kind":"state-request"}"#,
+            r#"{"feature":"device-control","kind":"state","volume":0.25,"muted":false,"actions":["lock","play-pause"]}"#,
+            r#"{"feature":"media-control","kind":"command","action":"next"}"#,
+            r#"{"feature":"presence","kind":"state","state":"locked","since":5}"#,
+            r#"{"feature":"photos","kind":"list","requestId":"r","offset":0,"limit":200}"#,
+            r#"{"feature":"photos","kind":"items","requestId":"r","total":1,"offset":0,"items":[{"id":"A/L0/001","created":1,"kind":"photo","w":4032,"h":3024}]}"#,
+            r#"{"feature":"photos","kind":"thumbs","requestId":"r","ids":["A/L0/001"]}"#,
+            r#"{"feature":"photos","kind":"thumb","requestId":"r","id":"A/L0/001","jpeg":"/9j/4AAQ"}"#,
+            r#"{"feature":"photos","kind":"fetch","requestId":"r","ids":["A/L0/001"]}"#,
+            r#"{"feature":"contacts","kind":"list","requestId":"r","offset":0,"limit":50,"query":"an"}"#,
+            r#"{"feature":"contacts","kind":"items","requestId":"r","total":1,"offset":0,"items":[{"id":"c","name":"Anna","phones":[{"label":"mobile","value":"+3120"}],"emails":[]}]}"#,
+            r#"{"feature":"calendar","kind":"list","requestId":"r","from":0,"to":86400}"#,
+            r#"{"feature":"calendar","kind":"items","requestId":"r","items":[{"id":"e","title":"Lunch","start":10,"end":20,"allDay":false}]}"#,
+            r#"{"feature":"contacts","kind":"error","requestId":"r","reason":"disabled"}"#,
+        ];
+        for sample in samples {
+            assert_eq!(round(sample), ProtocolMessage::Feature(sample.as_bytes().to_vec()), "{sample}");
+        }
+    }
+
+    #[test]
+    fn a_message_outside_its_schema_is_refused() {
+        let bad = [
+            r#"{"feature":"handoff","kind":"open","url":"file:///etc/passwd"}"#,
+            r#"{"feature":"handoff","kind":"open","url":"javascript:alert(1)"}"#,
+            r#"{"feature":"handoff","kind":"open"}"#,
+            r#"{"feature":"calls","kind":"dial","number":"abc"}"#,
+            r#"{"feature":"device-control","kind":"command","action":"shutdown"}"#,
+            r#"{"feature":"device-control","kind":"command","action":"set-volume","value":3}"#,
+            r#"{"feature":"photos","kind":"list","requestId":"r","limit":5000}"#,
+            r#"{"feature":"unknown","kind":"x"}"#,
+            r#"{"feature":"presence","kind":"state","state":"asleep","since":1}"#,
+            r#"not json"#,
+        ];
+        for sample in bad {
+            assert!(check_feature(sample.as_bytes()).is_err(), "{sample}");
+            assert!(encode_message(&ProtocolMessage::Feature(sample.as_bytes().to_vec())).is_err(), "{sample}");
+        }
+    }
+
+    #[test]
+    fn a_stream_open_round_trips() {
+        let open = ProtocolMessage::StreamOpen(crate::StreamOpenBody { version: 1, sample_rate: 48_000, channels: 2 });
+        let bytes = encode_message(&open).expect("encode");
+        let (frame, _) = try_decode(&bytes).expect("decode").expect("frame");
+        assert_eq!(decode_message(&frame).expect("message"), open);
+    }
+}
