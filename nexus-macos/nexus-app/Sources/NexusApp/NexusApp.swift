@@ -1,4 +1,3 @@
-import NexusActivityHandoff
 import NexusCore
 import AppKit
 import CoreServices
@@ -48,7 +47,7 @@ struct NexusMain: App {
         .windowResizability(.contentSize)
 
         MenuBarExtra {
-            MenuBarMenu(model: model)
+            MenuBarMenu()
         } label: {
             Image(nsImage: MenuBarSymbol.image)
         }
@@ -330,45 +329,12 @@ private enum MenuBarSymbol {
 }
 
 private struct MenuBarMenu: View {
-    @ObservedObject var model: AppModel
-
     var body: some View {
         Button("Open Nexus") { MainWindow.show() }
-        SettingsLink {
-            Text("Settings…")
-        }
-        Divider()
-        if model.devices.isEmpty {
-            Text("No devices nearby")
-        } else {
-            ForEach(model.devices) { device in
-                Button(device.deviceName) {
-                    model.selectedID = device.id
-                    model.section = .nearby
-                    MainWindow.show()
-                }
-            }
-        }
-        let handoffPeers = model.features.peers(FeatureName.handoff)
-        if !handoffPeers.isEmpty {
-            Menu("Open Browser Tab On") {
-                ForEach(handoffPeers) { peer in
-                    Button(peer.name) {
-                        guard let tab = HandoffModel.browserTab(), let message = HandoffRule.message(for: tab) else {
-                            model.features.handoff.status = String(localized: "Open a page in Safari or Chrome first.")
-                            return
-                        }
-                        model.features.send(message, to: peer.id)
-                        model.features.handoff.sent(message, to: peer.name)
-                    }
-                }
-            }
-        }
         Divider()
         Button("Quit Nexus") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
-
 }
 
 private final class CameraExtensionCenter: NSObject, OSSystemExtensionRequestDelegate {
