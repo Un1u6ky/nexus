@@ -132,7 +132,7 @@
                             <ComboBoxItem Content="60 Hz" />
                             <ComboBoxItem Content="120 Hz" />
                         </ComboBox>
-                        <TextBlock x:Name="DisplayDriverHint" Text="A virtual display needs the free Virtual Display Driver. Windows asks for an administrator once." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="DisplayDriverHint" Text="A virtual display needs the Nexus display driver. Windows asks for an administrator once." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button x:Name="DisplayInstallButton" Content="Install driver" Click="InstallDisplayDriver" HorizontalAlignment="Stretch" />
                         <Button x:Name="DisplayOfferButton" Content="Add display" Click="OfferDisplay" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}" />
                         <Button x:Name="DisplayStopButton" Content="Stop" Click="StopDisplay" HorizontalAlignment="Stretch" Visibility="Collapsed" />

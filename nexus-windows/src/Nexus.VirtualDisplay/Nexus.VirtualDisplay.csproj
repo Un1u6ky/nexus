@@ -13,4 +13,17 @@
   <ItemGroup>
     <ProjectReference Include="..\Nexus.RemoteDesktop\Nexus.RemoteDesktop.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="native\**;Driver\**" />
+    <None Remove="native\**" />
+  </ItemGroup>
+  <!-- The Nexus Display driver package: built and signed by Scripts\build-display-driver.ps1 into native\NexusDisplay.
+       Skipped with a warning on a PC without the Windows Driver Kit; Nexus then shows that the package is missing. -->
+  <PropertyGroup>
+    <NexusWdkHeader>$(MSBuildProgramFiles32)\Windows Kits\10\Include\wdf\umdf\2.25\wdf.h</NexusWdkHeader>
+  </PropertyGroup>
+  <Target Name="BuildNexusDisplayDriver" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">
+    <Warning Condition="!Exists('$(NexusWdkHeader)')" Text="The Windows Driver Kit is missing, so the Nexus display driver was not built." />
+    <Exec Condition="Exists('$(NexusWdkHeader)')" Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\Scripts\build-display-driver.ps1&quot;" />
+  </Target>
 </Project>

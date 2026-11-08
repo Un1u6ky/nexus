@@ -1,106 +1,88 @@
-using System.Text;
-using System.Xml.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Nexus.RemoteDesktop;
 using Nexus.VirtualDisplay;
 using Xunit;
 
 public class VirtualDisplayTests
 {
-    const string Shipped = """
-        <?xml version='1.0' encoding='utf-8'?>
-        <vdd_settings>
-            <monitors>
-                <count>1</count>
-            </monitors>
-            <gpu>
-                <friendlyname>default</friendlyname>
-            </gpu>
-            <global>
-                <g_refresh_rate>60</g_refresh_rate>
-                <g_refresh_rate>90</g_refresh_rate>
-            </global>
-            <resolutions>
-                <resolution>
-                    <width>1920</width>
-                    <height>1080</height>
-                    <refresh_rate>60</refresh_rate>
-                </resolution>
-            </resolutions>
-        </vdd_settings>
-        """;
+    static string DriverFile(string name, [CallerFilePath] string here = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "src", "Nexus.VirtualDisplay", "Driver", name));
 
-    static XElement First(string xml) => XDocument.Parse(xml).Root!.Element("resolutions")!.Elements("resolution").First();
+    static string Header() => DriverFile("NexusDisplayControl.h");
 
-    [Theory]
-    [InlineData(60)]
-    [InlineData(120)]
-    public void SettingsPutTheRequestedModeFirst(int rate)
+    static uint CtlCode(uint function) => (0x22u << 16) | (function << 2);
+
+    [Fact]
+    public void TheIoctlCodesAreTheWindowsCtlCodes()
     {
-        var xml = VddSettings.WithResolution(Shipped, 2880, 1800, rate);
-        var first = First(xml);
-        Assert.Equal("2880", first.Element("width")!.Value);
-        Assert.Equal("1800", first.Element("height")!.Value);
-        Assert.Equal(rate.ToString(), first.Element("refresh_rate")!.Value);
+        Assert.Equal(DisplayDriver.AddCode, CtlCode(0x800));
+        Assert.Equal(DisplayDriver.RemoveCode, CtlCode(0x801));
     }
 
     [Fact]
-    public void SettingsKeepTheOtherModesAndTheGpu()
+    public void TheDriverHeaderHasTheSameNumbers()
     {
-        var root = XDocument.Parse(VddSettings.WithResolution(Shipped, 2560, 1440, 120)).Root!;
-        Assert.Equal(2, root.Element("resolutions")!.Elements("resolution").Count());
-        Assert.Equal("default", root.Element("gpu")!.Element("friendlyname")!.Value);
-        Assert.Equal("1", root.Element("monitors")!.Element("count")!.Value);
+        var header = Header();
+        Assert.Contains($"IOCTL_NEXUS_DISPLAY_ADD 0x{DisplayDriver.AddCode:X8}u", header);
+        Assert.Contains($"IOCTL_NEXUS_DISPLAY_REMOVE 0x{DisplayDriver.RemoveCode:X8}u", header);
+        Assert.Contains($"NEXUS_DISPLAY_VERSION {DisplayDriver.Version}u", header);
+        Assert.Contains("{" + DisplayDriver.Interface.ToString().ToUpperInvariant() + "}", header);
+
+        // DEFINE_GUID spells the same GUID as numbers.
+        var bytes = DisplayDriver.Interface.ToByteArray();
+        var match = Regex.Match(header, @"DEFINE_GUID\(GUID_NEXUS_DISPLAY_INTERFACE, 0x([0-9a-f]+), 0x([0-9a-f]+), 0x([0-9a-f]+)((?:, 0x[0-9a-f]+){8})\)");
+        Assert.True(match.Success);
+        Assert.Equal(BitConverter.ToUInt32(bytes, 0), Convert.ToUInt32(match.Groups[1].Value, 16));
+        Assert.Equal(BitConverter.ToUInt16(bytes, 4), Convert.ToUInt16(match.Groups[2].Value, 16));
+        Assert.Equal(BitConverter.ToUInt16(bytes, 6), Convert.ToUInt16(match.Groups[3].Value, 16));
+        var tail = match.Groups[4].Value.Split(", 0x", StringSplitOptions.RemoveEmptyEntries).Select(text => Convert.ToByte(text.Trim(',', ' '), 16));
+        Assert.Equal(bytes[8..], tail.ToArray());
     }
 
     [Fact]
-    public void SettingsListBothRefreshRates()
+    public void TheModeIsFourLittleEndianNumbers()
     {
-        var root = XDocument.Parse(VddSettings.WithResolution(Shipped, 2560, 1440, 120)).Root!;
-        var rates = root.Element("global")!.Elements("g_refresh_rate").Select(item => item.Value).ToList();
-        Assert.Contains("60", rates);
-        Assert.Contains("120", rates);
-        Assert.Equal(rates.Count, rates.Distinct().Count());
-    }
-
-    [Fact]
-    public void SettingsDoNotRepeatAMode()
-    {
-        var once = VddSettings.WithResolution(Shipped, 2560, 1440, 120);
-        var twice = VddSettings.WithResolution(once, 2560, 1440, 120);
-        var modes = XDocument.Parse(twice).Root!.Element("resolutions")!.Elements("resolution").ToList();
-        Assert.Equal(2, modes.Count);
-        Assert.Equal("2560", modes[0].Element("width")!.Value);
+        var bytes = DisplayDriver.Encode(2880, 1800, 120);
+        Assert.Equal(16, bytes.Length);
+        Assert.Equal(1u, BitConverter.ToUInt32(bytes, 0));
+        Assert.Equal(2880u, BitConverter.ToUInt32(bytes, 4));
+        Assert.Equal(1800u, BitConverter.ToUInt32(bytes, 8));
+        Assert.Equal(120u, BitConverter.ToUInt32(bytes, 12));
+        Assert.Equal(new byte[] { 0x40, 0x0B, 0, 0 }, bytes[4..8]);
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("not xml")]
-    [InlineData("<other />")]
-    public void SettingsStartOverWhenTheFileIsMissingOrBroken(string? xml)
+    [InlineData("DriverVer=11/08/2026,1.0.1.0", "1.0.1.0")]
+    [InlineData("DriverVer = 11/08/2026, 2.3.4.5 ; comment", "2.3.4.5")]
+    [InlineData("Signature=\"$Windows NT$\"", null)]
+    public void TheInfVersionIsRead(string line, string? expected)
     {
-        var first = First(VddSettings.WithResolution(xml, 1920, 1200, 60));
-        Assert.Equal("1920", first.Element("width")!.Value);
-        Assert.Equal("1200", first.Element("height")!.Value);
+        var version = DisplayDriver.InfVersion("[Version]\r\n" + line + "\r\n");
+        Assert.Equal(expected, version?.ToString());
     }
 
     [Fact]
-    public void PipeCommandsAreUtf16()
+    public void TheShippedInfHasAVersion()
     {
-        Assert.Equal("SETDISPLAYCOUNT 1", VddPipe.SetDisplayCount(1));
-        Assert.Equal("SETDISPLAYCOUNT 0", VddPipe.SetDisplayCount(-3));
-        Assert.Equal(Encoding.Unicode.GetBytes("PING"), VddPipe.Encode("PING"));
-        Assert.Equal(new byte[] { (byte)'P', 0, (byte)'I', 0, (byte)'N', 0, (byte)'G', 0 }, VddPipe.Encode("PING"));
+        Assert.True(DisplayDriver.InfVersion(DriverFile("NexusDisplay.inf")) >= new Version(1, 0, 1, 0));
+    }
+
+    [Fact]
+    public void SetupGetsTheQuotedPackageFolder()
+    {
+        Assert.Equal(@"install ""C:\Program Files\Nexus\NexusDisplay""", DisplayDriver.InstallArguments(@"C:\Program Files\Nexus\NexusDisplay\"));
     }
 
     [Theory]
-    [InlineData("Virtual Display Driver", @"ROOT\DISPLAY\0000", "", true)]
-    [InlineData("Some Adapter", @"Root\MttVDD", "", true)]
-    [InlineData("Some Adapter", "", @"MONITOR\MTT1337\{4d36e96e}", true)]
+    [InlineData("Nexus Display Adapter", @"ROOT\DISPLAY\0000", "", true)]
+    [InlineData("Some Adapter", @"Root\NexusDisplay", "", true)]
+    [InlineData("Some Adapter", "", @"MONITOR\NXS0001\{4d36e96e}", true)]
+    [InlineData("Virtual Display Driver", @"Root\MttVDD", @"MONITOR\MTT1337\{4d36e96e}", false)]
     [InlineData("NVIDIA GeForce RTX 4070", @"PCI\VEN_10DE", @"MONITOR\DEL4321\{4d36e96e}", false)]
     public void TheDriverMonitorIsRecognised(string name, string id, string monitor, bool expected)
     {
-        Assert.Equal(expected, VddMonitor.Matches(name, id, monitor));
+        Assert.Equal(expected, DisplayMonitor.Matches(name, id, monitor));
     }
 
     [Theory]
@@ -111,15 +93,7 @@ public class VirtualDisplayTests
     [InlineData(1, 120, true)]
     public void RefreshRateIsChecked(int reported, int wanted, bool expected)
     {
-        Assert.Equal(expected, VddDriver.RateMatches(reported, wanted));
-    }
-
-    [Fact]
-    public void TheInstallCommandUsesWingetAndOpensTheSettingsFolder()
-    {
-        var command = VddDriver.InstallCommand();
-        Assert.Contains("winget install --id VirtualDrivers.Virtual-Display-Driver", command);
-        Assert.Contains(@"icacls ""C:\VirtualDisplayDriver""", command);
+        Assert.Equal(expected, DisplayDriver.RateMatches(reported, wanted));
     }
 
     [Theory]

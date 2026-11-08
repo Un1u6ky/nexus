@@ -3,8 +3,8 @@ using Nexus.RemoteDesktop;
 
 namespace Nexus.VirtualDisplay;
 
-/// Finds the monitor that Virtual Display Driver added and sets its mode.
-public static class VddMonitor
+/// Finds the monitor that the Nexus Display driver added and sets its mode.
+public static class DisplayMonitor
 {
     const uint AttachedToDesktop = 0x1;
     const int CurrentSettings = -1;
@@ -13,16 +13,13 @@ public static class VddMonitor
     const uint FieldsFrequency = 0x400000;
     const uint UpdateRegistry = 0x1;
 
-    /// The driver's adapter is named "Virtual Display Driver" and its EDID maker is MTT.
+    /// The driver's adapter is named "Nexus Display Adapter" and its EDID maker is NXS.
     public static bool Matches(string adapterName, string adapterId, string monitorId)
     {
-        return adapterName.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase)
-            || adapterId.Contains("MttVDD", StringComparison.OrdinalIgnoreCase)
-            || monitorId.Contains(@"MONITOR\MTT", StringComparison.OrdinalIgnoreCase);
+        return adapterName.Contains("Nexus Display", StringComparison.OrdinalIgnoreCase)
+            || adapterId.Contains("NexusDisplay", StringComparison.OrdinalIgnoreCase)
+            || monitorId.Contains(@"MONITOR\NXS", StringComparison.OrdinalIgnoreCase);
     }
-
-    /// The driver is installed when Windows lists its adapter, with or without a monitor.
-    public static bool AdapterPresent() => Outputs().Any(output => output.Matches);
 
     /// Where the virtual monitor is on the desktop, with its current mode, or null while it is not there yet.
     public static (DesktopDisplay Display, int Rate, string Device)? Find()

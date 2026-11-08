@@ -1110,12 +1110,14 @@ public sealed partial class MainWindow : Window
         SyncDisplayPeers();
         var host = display.Desktop;
         DisplayStatus.Text = host.Status;
-        DisplayInstallButton.Content = display.Installing ? "Installing…" : "Install driver";
+        var driverReady = display.DriverInstalled && !display.DriverOutdated;
+        DisplayInstallButton.Content = display.Installing ? "Installing…" : display.DriverOutdated ? "Update driver" : "Install driver";
         DisplayInstallButton.IsEnabled = !display.Installing;
-        DisplayInstallButton.Visibility = display.DriverInstalled ? Visibility.Collapsed : Visibility.Visible;
-        DisplayDriverHint.Visibility = display.DriverInstalled ? Visibility.Collapsed : Visibility.Visible;
+        DisplayInstallButton.Visibility = driverReady ? Visibility.Collapsed : Visibility.Visible;
+        DisplayDriverHint.Visibility = driverReady ? Visibility.Collapsed : Visibility.Visible;
+        DisplayDriverHint.Text = display.DriverHint;
         DisplayOfferButton.Visibility = host.Sharing ? Visibility.Collapsed : Visibility.Visible;
-        DisplayOfferButton.IsEnabled = display.DriverInstalled;
+        DisplayOfferButton.IsEnabled = driverReady;
         DisplayStopButton.Visibility = host.Sharing ? Visibility.Visible : Visibility.Collapsed;
         var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
         DisplayEmpty.Visibility = mode == "display" && peer is null ? Visibility.Visible : Visibility.Collapsed;

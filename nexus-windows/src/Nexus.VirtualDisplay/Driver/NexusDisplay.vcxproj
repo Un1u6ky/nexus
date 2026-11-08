@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Nexus Display driver DLL. Built with the ordinary v143 tools and the WDK headers and libraries,
+     so the WDK Visual Studio extension is not needed. Scripts\build-display-driver.ps1 signs the package. -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+  </PropertyGroup>
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{30593C46-F543-4D59-998F-C5869CDA5193}</ProjectGuid>
+    <RootNamespace>NexusDisplay</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <ResolveNuGetPackages>false</ResolveNuGetPackages>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>$(ProjectDir)..\native\NexusDisplay\</OutDir>
+    <IntDir>$(ProjectDir)..\native\obj\NexusDisplay\</IntDir>
+    <TargetName>NexusDisplay</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+    <NexusUmdf>2.25</NexusUmdf>
+    <NexusIddCx>1.4</NexusIddCx>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;UMDF_DRIVER;UMDF_VERSION_MAJOR=2;UMDF_VERSION_MINOR=25;IDDCX_VERSION_MAJOR=1;IDDCX_VERSION_MINOR=4;IDDCX_MINIMUM_VERSION_REQUIRED=4;_WIN32_WINNT=0x0A00;WINVER=0x0A00;NTDDI_VERSION=0x0A000008;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(WindowsSdkDir)Include\wdf\umdf\$(NexusUmdf);$(WindowsSdkDir)Include\$(TargetPlatformVersion)\um\iddcx\$(NexusIddCx);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <SDLCheck>true</SDLCheck>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <AdditionalLibraryDirectories>$(WindowsSdkDir)Lib\wdf\umdf\x64\$(NexusUmdf);$(WindowsSdkDir)Lib\$(TargetPlatformVersion)\um\x64\iddcx\$(NexusIddCx);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>WdfDriverStubUm.lib;iddcxstub.lib;ntdll.lib;avrt.lib;d3d11.lib;dxgi.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <ModuleDefinitionFile>NexusDisplay.def</ModuleDefinitionFile>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="NexusDisplay.cpp" />
+    <ClInclude Include="NexusDisplayControl.h" />
+    <None Include="NexusDisplay.def" />
+    <None Include="NexusDisplay.inf" />
+  </ItemGroup>
+  <Target Name="CopyNexusDisplayInf" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)NexusDisplay.inf" DestinationFolder="$(OutDir)" />
+  </Target>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -14,7 +14,7 @@
 - **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой. У полученного файла кнопка Show in Explorer открывает Проводник с ним.
 - **Буфер обмена** с Mac, Linux, iPhone и Android: текст и фото.
 - **Удалённый стол** с Mac и Linux в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
-- **Виртуальный монитор** с Mac в обе стороны. ПК получает ещё один монитор, который Mac показывает на весь экран, или сам становится монитором Mac. Монитор добавляет бесплатный подписанный [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver): кнопка Install driver на странице Virtual display ставит его через winget после одного запроса администратора. Размер — как экран зрителя, частота 60 или 120 Гц. Выйти из полного экрана: Ctrl+Alt+Shift+D.
+- **Виртуальный монитор** с Mac в обе стороны. ПК получает ещё один монитор, который Mac показывает на весь экран, или сам становится монитором Mac. Монитор добавляет свой драйвер Nexus Display: кнопка Install driver на странице Virtual display ставит его после одного запроса администратора. Монитор есть только пока его показывают, так что курсор не уходит на пустой экран. Размер — как экран зрителя, частота 60 или 120 Гц. Выйти из полного экрана: Ctrl+Alt+Shift+D.
 - **Общий курсор** с Mac и Linux. Файл или папку можно перетащить курсором на Mac и бросить в любое приложение. Можно и забрать файл с экрана Mac к себе.
 - **Камера телефона.** Картинка с iPhone или Android в окне Nexus. Пока Nexus запущен, те же кадры видны другим программам как камера Nexus Camera, без драйвера ядра. Превью в окне выключено, пока его не включат кнопкой Show preview.
 - **Микрофон телефона.** Звук телефона уходит в уже установленный виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/): другие программы выбирают его запись как микрофон. Своего драйвера микрофона на Windows у Nexus нет: Windows ставит звуковой драйвер, только если он подписан через платную подписку (EV-сертификат и подпись Microsoft). Без виртуального микрофона звук играет в динамики.
@@ -29,6 +29,7 @@
 - Rust ([rustup](https://rustup.rs)) с инструментами сборки MSVC: только для `nexus_ffi.dll`. ПК, где окно лишь запускают, Rust не нужен.
 - Для микрофона телефона в других программах: виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/).
 - Для уведомлений iPhone: Bluetooth 4.0 (LE) на ПК.
+- Для сборки драйвера виртуального монитора: Visual Studio с C++ (v143) и [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Без WDK сборка идёт дальше с предупреждением, а у Nexus нет драйвера монитора.
 
 ### Сборка
 
@@ -44,7 +45,7 @@ cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-Программа появляется в `nexus-windows\app\`. Пока Nexus запущен, сборка не может заменить файлы: сначала закройте его.
+Программа появляется в `nexus-windows\app\`, драйвер монитора — в `app\NexusDisplay\`. Его собирает и подписывает `Scripts\build-display-driver.ps1`: при первом запуске скрипт создаёт в хранилище текущего пользователя самоподписанный сертификат «Nexus Display Driver», и пакет работает на тех ПК, которые доверяют этому сертификату. Пока Nexus запущен, сборка не может заменить файлы: сначала закройте его.
 
 На Mac приложение Windows не собирается: там нет .NET SDK и инструментов Windows.
 
@@ -73,7 +74,7 @@ dotnet test Nexus.sln
 ### Первый запуск
 
 - Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
-- Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка Virtual Display Driver для виртуального монитора: Windows один раз спросит администратора. Заодно Nexus получает право менять `C:\VirtualDisplayDriver\vdd_settings.xml`.
+- Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка драйвера Nexus Display для виртуального монитора: Windows один раз спросит администратора. Установка добавляет самоподписанный сертификат драйвера в доверенные (`Root` и `TrustedPublisher` компьютера); антивирус может об этом предупредить. Удалить: `NexusDisplay\NexusDisplaySetup.exe uninstall <папка NexusDisplay>` от администратора.
 - Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
 - Уведомления iPhone: на странице Notifications включите Show iPhone notifications и выберите iPhone. Если его нет в списке, откройте на iPhone «Настройки › Bluetooth» или Nexus, нажмите Search, затем Pair и подтвердите сопряжение на iPhone. iPhone один раз спросит, давать ли уведомления этому ПК: разрешите. Если не спросил, на iPhone в «Настройки › Bluetooth» нажмите ⓘ у ПК и включите Share System Notifications.
 
@@ -94,7 +95,7 @@ dotnet test Nexus.sln
 - Уведомления iPhone приходят, пока Nexus запущен (и в трее). Соединение держит Windows и восстанавливает само, когда iPhone снова рядом; тогда список собирается заново, а уведомления, бывшие на iPhone раньше, всплывающими не показываются. Выбор iPhone и переключатели лежат в `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
 - Пока идёт камера или микрофон телефона, Nexus выключает фоновое сканирование Wi-Fi: оно на доли секунды останавливало кадры. После остановки Windows возвращает его сама.
 - Nexus Camera отдаёт программам каждый кадр телефона в его ритме. Источник камеры живёт в службе Windows Camera Frame Server: после обновления Nexus новый `NexusCamera.dll` подхватывается, когда служба перезапустится (или после перезагрузки).
-- Виртуальный монитор появляется, когда Mac начинает его показывать, и пропадает, когда окно на Mac закрыто. Если winget нет, Install driver открывает страницу релизов драйвера.
+- Виртуальный монитор появляется, когда Mac начинает его показывать, и пропадает, когда окно на Mac закрыто. Если Nexus закрыть или он упадёт, монитор тоже пропадёт. Прежний Virtual Display Driver больше не нужен, его можно удалить через winget.
 
 ## English
 
@@ -108,7 +109,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel. A received file has Show in Explorer, which opens Explorer on it.
 - **Clipboard** with a Mac, Linux, an iPhone, and an Android phone: text and photos.
 - **Remote desktop** with a Mac and Linux both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.
-- **Virtual display** with a Mac both ways. The PC gets one more monitor that the Mac shows full screen, or the PC becomes the Mac's monitor. The free signed [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) adds the monitor: Install driver on the Virtual display page installs it through winget after one administrator prompt. It has the viewer's screen size and runs at 60 or 120 Hz. Press Ctrl+Alt+Shift+D to leave full screen.
+- **Virtual display** with a Mac both ways. The PC gets one more monitor that the Mac shows full screen, or the PC becomes the Mac's monitor. Nexus's own Nexus Display driver adds the monitor: Install driver on the Virtual display page installs it after one administrator prompt. The monitor exists only while it is shown, so the pointer does not go onto an empty screen. It has the viewer's screen size and runs at 60 or 120 Hz. Press Ctrl+Alt+Shift+D to leave full screen.
 - **Shared pointer** with a Mac and Linux. A file or folder can be dragged to the Mac with the pointer and dropped into any app. A file on the Mac's screen can be brought back too.
 - **Phone camera.** The picture from an iPhone or Android phone shows in the Nexus window. While Nexus runs, other apps see the same frames as the Nexus Camera, with no kernel driver. The preview in the window stays off until Show preview turns it on.
 - **Phone microphone.** The phone sound goes to an already installed virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/), so other apps can pick its recording side as a microphone. Nexus has no microphone driver of its own on Windows: Windows installs an audio driver only when it is signed through a paid subscription (an EV certificate and Microsoft signing). Without a virtual microphone, the sound plays through the speakers.
@@ -123,6 +124,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - Rust ([rustup](https://rustup.rs)) with the MSVC build tools, only for `nexus_ffi.dll`. A PC that only runs the window does not need Rust.
 - For the phone microphone in other apps: a virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/).
 - For iPhone notifications: Bluetooth 4.0 (LE) on the PC.
+- To build the virtual display driver: Visual Studio with C++ (v143) and the [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Without the WDK the build goes on with a warning, and Nexus has no display driver.
 
 ### Build
 
@@ -138,7 +140,7 @@ Then the app, from `nexus-windows`. The build copies `nexus_ffi.dll` next to the
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-The program lands in `nexus-windows\app\`. While Nexus runs, the build cannot replace its files: quit it first.
+The program lands in `nexus-windows\app\`, the display driver in `app\NexusDisplay\`. `Scripts\build-display-driver.ps1` builds and signs it: on its first run the script makes a self-signed "Nexus Display Driver" certificate in the current user's store, and the package works on PCs that trust that certificate. While Nexus runs, the build cannot replace its files: quit it first.
 
 The Windows app does not build on a Mac: there is no .NET SDK or Windows toolchain there.
 
@@ -167,7 +169,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 ### First launch
 
 - Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
-- Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing Virtual Display Driver for the virtual display: Windows asks for an administrator once. That step also lets Nexus change `C:\VirtualDisplayDriver\vdd_settings.xml`.
+- Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing the Nexus Display driver for the virtual display: Windows asks for an administrator once. The install trusts the driver's self-signed certificate (the machine's `Root` and `TrustedPublisher` stores); an antivirus may warn about it. To remove it, run `NexusDisplay\NexusDisplaySetup.exe uninstall <NexusDisplay folder>` as an administrator.
 - Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
 - iPhone notifications: on the Notifications page turn on Show iPhone notifications and pick the iPhone. If it is not listed, open Settings › Bluetooth or Nexus on the iPhone, press Search, then Pair, and confirm pairing on the iPhone. The iPhone asks once whether to share notifications with this PC: allow it. If it did not ask, tap ⓘ next to the PC in Settings › Bluetooth on the iPhone and turn on Share System Notifications.
 
@@ -188,4 +190,4 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - iPhone notifications arrive while Nexus runs (in the tray too). Windows keeps the connection and restores it by itself when the iPhone is near again; the list is then built again, and notifications that were on the iPhone before do not pop up. The chosen iPhone and the switches are kept in `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
 - While the phone camera or microphone runs, Nexus turns off background Wi-Fi scanning: it stalled frames for a fraction of a second. Windows turns it back on by itself after the stream stops.
 - Nexus Camera gives apps every phone frame at the phone's own pace. The camera source lives in the Windows Camera Frame Server service: after a Nexus update the new `NexusCamera.dll` is picked up once that service restarts (or after a reboot).
-- The virtual monitor appears when the Mac starts showing it and goes away when the Mac window closes. Without winget, Install driver opens the driver's releases page.
+- The virtual monitor appears when the Mac starts showing it and goes away when the Mac window closes. It also goes away when Nexus quits or crashes. The earlier Virtual Display Driver is no longer needed and can be removed with winget.

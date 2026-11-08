@@ -15,8 +15,9 @@ public sealed class VirtualDisplayController : IDisposable
         ratePath = Path.Combine(directory, "virtual-display-rate.txt");
         Desktop = new DesktopController(displayMode: true);
         Desktop.SetFrameRate(LoadRate());
-        Desktop.DisplayProvider = (width, height, rate) => VddDriver.AddMonitor(width, height, rate);
-        Desktop.DisplayReleased += VddDriver.RemoveMonitor;
+        // The driver has no monitor until a viewer asks for one, and unplugs it when the viewer leaves or Nexus quits.
+        Desktop.DisplayProvider = (width, height, rate) => DisplayDriver.AddMonitor(width, height, rate);
+        Desktop.DisplayReleased += DisplayDriver.RemoveMonitor;
     }
 
     public DesktopController Desktop { get; }
@@ -27,11 +28,31 @@ public sealed class VirtualDisplayController : IDisposable
 
     public bool Installing { get; private set; }
 
+    /// This copy of Nexus carries a newer driver than the one installed. Install driver then reads Update driver.
+    public bool DriverOutdated { get; private set; }
+
+    /// What the page says above Install driver: why a driver is needed, or why the last install failed.
+    public string DriverHint { get; private set; } = DefaultHint;
+
+    const string DefaultHint = "A virtual display needs the Nexus display driver. Windows asks for an administrator once.";
+    const string UpdateHint = "This copy of Nexus has a newer display driver. Windows asks for an administrator once.";
+
+    void ReadDriverState()
+    {
+        DriverInstalled = DisplayDriver.IsInstalled();
+        DriverOutdated = DriverInstalled && DisplayDriver.UpdateAvailable();
+    }
+
     public event Action? Changed;
 
     public void CheckDriver()
     {
-        DriverInstalled = VddDriver.IsInstalled();
+        ReadDriverState();
+        if (!Installing && DriverHint is DefaultHint or UpdateHint)
+        {
+            DriverHint = DriverOutdated ? UpdateHint : DefaultHint;
+        }
+
         Changed?.Invoke();
     }
 
@@ -46,7 +67,9 @@ public sealed class VirtualDisplayController : IDisposable
         Changed?.Invoke();
         try
         {
-            DriverInstalled = await VddDriver.InstallAsync();
+            var error = await DisplayDriver.InstallAsync();
+            ReadDriverState();
+            DriverHint = error ?? (DriverOutdated ? UpdateHint : DefaultHint);
         }
         finally
         {
@@ -96,6 +119,6 @@ public sealed class VirtualDisplayController : IDisposable
     public void Dispose()
     {
         Desktop.Dispose();
-        VddDriver.RemoveMonitor();
+        DisplayDriver.RemoveMonitor();
     }
 }

@@ -1,0 +1,70 @@
+;
+; NexusDisplay.inf: the Nexus virtual display adapter (IddCx, UMDF 2).
+; NexusDisplaySetup.exe creates the Root\NexusDisplay device and installs this package.
+;
+
+[Version]
+PnpLockDown=1
+Signature="$Windows NT$"
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Class=Display
+ClassVer=2.0
+Provider=%ManufacturerName%
+CatalogFile=NexusDisplay.cat
+; Raise the version with every driver change: Nexus offers Update driver when its package is newer.
+DriverVer=11/08/2026,1.0.1.0
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTamd64.10.0...19041
+
+[Standard.NTamd64.10.0...19041]
+%DeviceName%=NexusDisplay_Install, Root\NexusDisplay
+
+[SourceDisksFiles]
+NexusDisplay.dll=1
+
+[SourceDisksNames]
+1=%DiskName%
+
+[NexusDisplay_Install.NT]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT
+CopyFiles=UMDriverCopy
+
+[NexusDisplay_Install.NT.hw]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT.HW
+AddReg=NexusDisplay_HardwareDeviceSettings
+
+[NexusDisplay_HardwareDeviceSettings]
+HKR,,"UpperFilters",%REG_MULTI_SZ%,"IndirectKmd"
+HKR,"WUDF","DeviceGroupId",%REG_SZ%,"NexusDisplayGroup"
+; System and administrators get everything; the signed-in user may open the device to plug the monitor in.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
+
+[NexusDisplay_Install.NT.Services]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT.Services
+
+[NexusDisplay_Install.NT.Wdf]
+UmdfService=NexusDisplay,NexusDisplay_Umdf
+UmdfServiceOrder=NexusDisplay
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+
+[NexusDisplay_Umdf]
+UmdfLibraryVersion=2.25.0
+ServiceBinary=%12%\UMDF\NexusDisplay.dll
+UmdfExtensions=IddCx0102
+
+[DestinationDirs]
+UMDriverCopy=12,UMDF
+
+[UMDriverCopy]
+NexusDisplay.dll
+
+[Strings]
+ManufacturerName="Nexus"
+DiskName="Nexus Display Installation Disk"
+DeviceName="Nexus Display Adapter"
+REG_MULTI_SZ=0x00010000
+REG_SZ=0x00000000

@@ -85,6 +85,26 @@
       </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
+  <!-- The signed Nexus Display driver package goes next to Nexus.App.exe in NexusDisplay\.
+       The items are listed inside the targets because the package is built during this build. -->
+  <PropertyGroup>
+    <NexusDisplayDir>$(MSBuildThisFileDirectory)..\Nexus.VirtualDisplay\native\NexusDisplay\</NexusDisplayDir>
+  </PropertyGroup>
+  <Target Name="CopyNexusDisplay" AfterTargets="Build">
+    <ItemGroup>
+      <_NexusDisplayFile Include="$(NexusDisplayDir)*.dll;$(NexusDisplayDir)*.inf;$(NexusDisplayDir)*.cat;$(NexusDisplayDir)*.cer;$(NexusDisplayDir)*.exe" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_NexusDisplayFile)" DestinationFolder="$(OutputPath)NexusDisplay" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="BundleNexusDisplay" BeforeTargets="_ComputeFilesToBundle">
+    <ItemGroup>
+      <_NexusDisplayBundled Include="$(NexusDisplayDir)*.dll;$(NexusDisplayDir)*.inf;$(NexusDisplayDir)*.cat;$(NexusDisplayDir)*.cer;$(NexusDisplayDir)*.exe" />
+      <ResolvedFileToPublish Include="@(_NexusDisplayBundled)">
+        <RelativePath>NexusDisplay\%(Filename)%(Extension)</RelativePath>
+        <ExcludeFromSingleFile>false</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
   <Target Name="BundleContextMenu" BeforeTargets="_ComputeFilesToBundle" Condition="'$(NexusPortable)'=='true'">
     <PropertyGroup>
       <_NexusMenuDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\dist\context-menu'))</_NexusMenuDir>

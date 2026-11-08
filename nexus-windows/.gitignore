@@ -2,3 +2,4 @@ bin/
 obj/
 .vs/
 src/Nexus.RemoteCamera/native/
+src/Nexus.VirtualDisplay/native/
