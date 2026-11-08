@@ -130,8 +130,12 @@ struct FileTransferView: View {
             if device.canSendFiles {
                 HStack(spacing: 10) {
                     Button(action: setImporting) {
-                        Label("Files", systemImage: "folder.fill")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder.fill")
+                                .accessibilityHidden(true)
+                            Text("Files")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .buttonStyle(.borderedProminent)
                     PhotosPicker(

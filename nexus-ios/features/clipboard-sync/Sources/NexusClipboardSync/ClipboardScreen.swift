@@ -15,8 +15,8 @@ struct ClipboardSyncView: View {
                 Button {
                     paste()
                 } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard.fill")
-                        .frame(maxWidth: .infinity)
+                    Text("Paste")
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
