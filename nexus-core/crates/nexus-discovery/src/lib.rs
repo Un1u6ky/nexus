@@ -658,8 +658,24 @@ pub fn local_ipv4() -> String {
 /// Wi-Fi, Ethernet, and mesh adapters whose address another device on that
 /// network can reach. Cellular, corporate VPN tunnels, USB bridges and
 /// link-local addresses stay out.
+/// The network interfaces, listed at most once every two seconds. Listing them is slow on a phone, tens of
+/// milliseconds with all of iOS's tunnels, and one discovery tick asked four times. That once-a-second burst of work
+/// held the phone's camera frames back.
+fn interfaces() -> std::io::Result<Vec<if_addrs::Interface>> {
+    static CACHE: Mutex<Option<(Instant, Vec<if_addrs::Interface>)>> = Mutex::new(None);
+    let mut slot = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, list)) = slot.as_ref() {
+        if at.elapsed() < Duration::from_secs(2) {
+            return Ok(list.clone());
+        }
+    }
+    let list = if_addrs::get_if_addrs()?;
+    *slot = Some((Instant::now(), list.clone()));
+    Ok(list)
+}
+
 fn lan_ipv4s() -> Vec<String> {
-    let Ok(list) = if_addrs::get_if_addrs() else {
+    let Ok(list) = interfaces() else {
         return Vec::new();
     };
     let mut primary = Vec::new();
@@ -940,7 +956,7 @@ fn probe_destinations(peers: &[Ipv4Addr], extra: &[Ipv4Addr]) -> Vec<SocketAddr>
 }
 
 fn lan_broadcasts() -> Vec<Ipv4Addr> {
-    let Ok(list) = if_addrs::get_if_addrs() else {
+    let Ok(list) = interfaces() else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1008,7 +1024,7 @@ struct LanNic {
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn physical_lan() -> Vec<LanNic> {
-    let Ok(list) = if_addrs::get_if_addrs() else {
+    let Ok(list) = interfaces() else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1107,7 +1123,7 @@ extern "system" {
 }
 
 fn mesh_broadcasts() -> Vec<Ipv4Addr> {
-    let Ok(list) = if_addrs::get_if_addrs() else {
+    let Ok(list) = interfaces() else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1474,3 +1490,4 @@ mod tests {
         );
     }
 }
+

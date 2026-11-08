@@ -7,13 +7,20 @@
 #include <sddl.h>
 #include <stdio.h>
 #include <windows.h>
+#include <timeapi.h>
 
 // Portrait size the phone already sends. Other apps open this as Nexus Camera.
 static const int kWidth = 1080;
 static const int kHeight = 1920;
 static const int kFrameBytes = kWidth * kHeight * 3 / 2;
-static const uint32_t kMagic = 0x4D43584E;
-static const wchar_t *kMapNames[] = {L"Global\\Nexus.Camera.Frames", L"Local\\Nexus.Camera.Frames"};
+// "NXC2": the header carries a frame number and the time each frame was published.
+static const uint32_t kMagic = 0x3243584E;
+static const wchar_t *kMapNames[] = {L"Global\\Nexus.Camera.Frames.2", L"Local\\Nexus.Camera.Frames.2"};
+// Set by the Nexus app after each frame, so the camera source hands a frame to apps the moment it exists.
+static const wchar_t kReadyEvent[] = L"Global\\Nexus.Camera.Ready.2";
+// Everyone, Local Service and System may read and write. The low mandatory label lets the Nexus app, at medium
+// integrity, write into a section and set an event that the Frame Server service created.
+static const wchar_t kShareSddl[] = L"D:(A;;GA;;;WD)(A;;GA;;;LS)(A;;GA;;;SY)S:(ML;;NW;;;LW)";
 static const wchar_t kFrameFile[] = L"C:\\ProgramData\\Nexus\\frames.bin";
 static const wchar_t *g_mapName = kMapNames[0];
 static int g_mapKind = 0;
@@ -36,12 +43,16 @@ struct FrameHeader
     uint32_t width;
     uint32_t height;
     uint32_t stride;
+    // Number of the newest frame, counting from 1; its pixels are in slot (published - 1) & 1. 0 means none yet.
     volatile LONG published;
     uint32_t frameBytes;
+    // MFGetSystemTime() when that frame was published. Both processes read the same clock.
+    volatile LONG64 time;
 };
 
 static const DWORD kMapBytes = sizeof(FrameHeader) + static_cast<DWORD>(kFrameBytes) * 2;
-static int g_writeSlot = 0;
+static HANDLE g_ready = nullptr;
+static ULONGLONG g_lastLook = 0;
 
 static long g_objects = 0;
 static CRITICAL_SECTION g_lock;
@@ -69,6 +80,7 @@ static void InitFrame(FrameHeader *header)
     header->stride = kWidth;
     header->published = 0;
     header->frameBytes = kFrameBytes;
+    header->time = 0;
     Black(FrameSlot(header, 0));
     Black(FrameSlot(header, 1));
 }
@@ -103,24 +115,49 @@ static bool EnableGlobalPrivilege()
     return ok;
 }
 
+static bool ShareAttributes(SECURITY_ATTRIBUTES *attributes, PSECURITY_DESCRIPTOR *descriptor)
+{
+    *descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(kShareSddl, SDDL_REVISION_1, descriptor, nullptr))
+    {
+        return false;
+    }
+
+    attributes->nLength = sizeof(*attributes);
+    attributes->lpSecurityDescriptor = *descriptor;
+    attributes->bInheritHandle = FALSE;
+    return true;
+}
+
+static HANDLE CreateReadyEvent()
+{
+    SECURITY_ATTRIBUTES attributes{};
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    auto shared = ShareAttributes(&attributes, &descriptor);
+    auto event = CreateEventExW(shared ? &attributes : nullptr, kReadyEvent, 0, SYNCHRONIZE | EVENT_MODIFY_STATE);
+    if (descriptor != nullptr)
+    {
+        LocalFree(descriptor);
+    }
+
+    return event;
+}
+
 static HRESULT CreateNamedMapping(const wchar_t *name)
 {
-    SECURITY_DESCRIPTOR security;
-    if (!InitializeSecurityDescriptor(&security, SECURITY_DESCRIPTOR_REVISION))
+    SECURITY_ATTRIBUTES attributes{};
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ShareAttributes(&attributes, &descriptor))
     {
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
-    if (!SetSecurityDescriptorDacl(&security, TRUE, nullptr, FALSE))
-    {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-
-    SECURITY_ATTRIBUTES attributes{sizeof(attributes), &security, FALSE};
     g_mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &attributes, PAGE_READWRITE, 0, kMapBytes, name);
+    auto error = GetLastError();
+    LocalFree(descriptor);
     if (g_mapping == nullptr)
     {
-        return HRESULT_FROM_WIN32(GetLastError());
+        return HRESULT_FROM_WIN32(error);
     }
 
     auto *view = MapViewOfFile(g_mapping, FILE_MAP_ALL_ACCESS, 0, 0, kMapBytes);
@@ -134,7 +171,6 @@ static HRESULT CreateNamedMapping(const wchar_t *name)
 
     g_frame = static_cast<FrameHeader *>(view);
     InitFrame(g_frame);
-    g_writeSlot = 0;
     g_mapName = name;
     return S_OK;
 }
@@ -202,8 +238,66 @@ static HRESULT CreateFileBacked()
 
     g_frame = static_cast<FrameHeader *>(view);
     InitFrame(g_frame);
-    g_writeSlot = 0;
     return S_OK;
+}
+
+// Writer side. Switches to the Global section that the camera source created, so frames no longer go through a file.
+static bool OpenSourceMapping()
+{
+    auto mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kMapNames[0]);
+    if (mapping == nullptr)
+    {
+        return false;
+    }
+
+    auto *view = static_cast<FrameHeader *>(MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, kMapBytes));
+    if (view == nullptr || view->magic != kMagic || view->frameBytes != static_cast<uint32_t>(kFrameBytes))
+    {
+        if (view != nullptr)
+        {
+            UnmapViewOfFile(view);
+        }
+
+        CloseHandle(mapping);
+        return false;
+    }
+
+    if (g_frame != nullptr)
+    {
+        UnmapViewOfFile(g_frame);
+    }
+
+    if (g_mapping != nullptr)
+    {
+        CloseHandle(g_mapping);
+    }
+
+    g_mapping = mapping;
+    g_frame = view;
+    g_mapName = kMapNames[0];
+    g_mapKind = 0;
+    return true;
+}
+
+// Writer side, twice a second at most: find the source's event and, while frames still go to the file, its section.
+static void LookForSource()
+{
+    auto now = GetTickCount64();
+    if (g_lastLook != 0 && now - g_lastLook < 500)
+    {
+        return;
+    }
+
+    g_lastLook = now;
+    if (g_ready == nullptr)
+    {
+        g_ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, kReadyEvent);
+    }
+
+    if (g_frame == nullptr || g_mapKind != 0)
+    {
+        OpenSourceMapping();
+    }
 }
 
 static HRESULT CreateMapping()
@@ -213,11 +307,23 @@ static HRESULT CreateMapping()
         return S_OK;
     }
 
+    // The camera source in the Frame Server creates the Global section when an app opens Nexus Camera.
+    if (OpenSourceMapping())
+    {
+        return S_OK;
+    }
+
+    // An elevated Nexus may create it itself. A normal one cannot, and writes the file until the source appears.
     EnableGlobalPrivilege();
     auto hr = CreateNamedMapping(kMapNames[0]);
     if (SUCCEEDED(hr))
     {
         g_mapKind = 0;
+        if (g_ready == nullptr)
+        {
+            g_ready = CreateReadyEvent();
+        }
+
         return hr;
     }
 
@@ -316,12 +422,19 @@ static void Letterbox(uint8_t *destination, const uint8_t *source, int pitch, in
 
 static void Publish(const uint8_t *data, int rowPitch, int width, int height)
 {
+    LookForSource();
     if (g_frame == nullptr || data == nullptr || width < 2 || height < 2 || rowPitch < width)
     {
         return;
     }
 
-    auto slot = g_writeSlot;
+    auto next = g_frame->published + 1;
+    if (next <= 0)
+    {
+        next = 1;
+    }
+
+    auto slot = (next - 1) & 1;
     auto *pixels = FrameSlot(g_frame, slot);
     if (width == kWidth && height == kHeight)
     {
@@ -332,9 +445,13 @@ static void Publish(const uint8_t *data, int rowPitch, int width, int height)
         Letterbox(pixels, data, rowPitch, width, height);
     }
 
+    InterlockedExchange64(&g_frame->time, static_cast<LONG64>(MFGetSystemTime()));
     MemoryBarrier();
-    InterlockedExchange(&g_frame->published, slot + 1);
-    g_writeSlot ^= 1;
+    InterlockedExchange(&g_frame->published, next);
+    if (g_ready != nullptr)
+    {
+        SetEvent(g_ready);
+    }
 }
 
 static HANDLE g_readMapping = nullptr;
@@ -352,7 +469,22 @@ static FrameHeader *MappedFrame()
         return g_readFrame;
     }
 
+    // The Frame Server runs as Local Service, which may create Global objects. A normal Nexus app may not, so the
+    // source creates the section and the app opens it. Older or elevated setups may have made it already.
+    auto created = false;
     g_readMapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kMapNames[0]);
+    if (g_readMapping == nullptr)
+    {
+        SECURITY_ATTRIBUTES attributes{};
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        if (ShareAttributes(&attributes, &descriptor))
+        {
+            g_readMapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &attributes, PAGE_READWRITE, 0, kMapBytes, kMapNames[0]);
+            created = g_readMapping != nullptr && GetLastError() != ERROR_ALREADY_EXISTS;
+            LocalFree(descriptor);
+        }
+    }
+
     if (g_readMapping == nullptr)
     {
         g_readMapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kMapNames[1]);
@@ -382,7 +514,7 @@ static FrameHeader *MappedFrame()
         return nullptr;
     }
 
-    auto *view = MapViewOfFile(g_readMapping, FILE_MAP_READ, 0, 0, kMapBytes);
+    auto *view = MapViewOfFile(g_readMapping, created ? FILE_MAP_ALL_ACCESS : FILE_MAP_READ, 0, 0, kMapBytes);
     if (view == nullptr)
     {
         CloseHandle(g_readMapping);
@@ -391,24 +523,132 @@ static FrameHeader *MappedFrame()
     }
 
     g_readFrame = static_cast<FrameHeader *>(view);
+    if (created)
+    {
+        InitFrame(g_readFrame);
+    }
+
     return g_readFrame;
 }
 
-static void CopyLatest(uint8_t *destination, int pitch)
+static HANDLE g_fileMapping = nullptr;
+static FrameHeader *g_fileFrame = nullptr;
+static ULONGLONG g_fileLook = 0;
+
+// Reader side. The frame file, for a Nexus app that has not opened the source's section yet.
+static FrameHeader *FileFrame()
 {
-    if (destination == nullptr || pitch < kWidth || pitch > 4096)
+    if (g_fileFrame != nullptr)
     {
-        return;
+        return g_fileFrame;
     }
 
+    auto now = GetTickCount64();
+    if (g_fileLook != 0 && now - g_fileLook < 1000)
+    {
+        return nullptr;
+    }
+
+    g_fileLook = now;
+    HANDLE file = CreateFileW(kFrameFile, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        return nullptr;
+    }
+
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < static_cast<LONGLONG>(kMapBytes))
+    {
+        CloseHandle(file);
+        return nullptr;
+    }
+
+    g_fileMapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    CloseHandle(file);
+    if (g_fileMapping == nullptr)
+    {
+        return nullptr;
+    }
+
+    auto *view = MapViewOfFile(g_fileMapping, FILE_MAP_READ, 0, 0, kMapBytes);
+    if (view == nullptr)
+    {
+        CloseHandle(g_fileMapping);
+        g_fileMapping = nullptr;
+        return nullptr;
+    }
+
+    g_fileFrame = static_cast<FrameHeader *>(view);
+    return g_fileFrame;
+}
+
+// Reader side. The section with frames in it: the shared one, or the file while the app still writes there.
+static FrameHeader *ReadableFrame()
+{
     auto *header = MappedFrame();
+    if (header != nullptr && header->magic == kMagic && header->published != 0)
+    {
+        return header;
+    }
+
+    if (g_frame != nullptr)
+    {
+        return header;
+    }
+
+    auto *file = FileFrame();
+    if (file != nullptr && file != header && file->magic == kMagic && file->published != 0)
+    {
+        return file;
+    }
+
+    return header;
+}
+
+static HANDLE g_sourceReady = nullptr;
+static ULONGLONG g_readyLook = 0;
+
+static HANDLE SourceReadyEvent()
+{
+    if (g_sourceReady != nullptr)
+    {
+        return g_sourceReady;
+    }
+
+    auto now = GetTickCount64();
+    if (g_readyLook != 0 && now - g_readyLook < 1000)
+    {
+        return nullptr;
+    }
+
+    g_readyLook = now;
+    g_sourceReady = CreateReadyEvent();
+    return g_sourceReady;
+}
+
+static LONG CurrentFrame()
+{
+    auto *header = ReadableFrame();
+    return header != nullptr && header->magic == kMagic ? header->published : 0;
+}
+
+// Copies the newest frame, or black. Returns its number, 0 for black, and the time it was published.
+static LONG CopyLatest(uint8_t *destination, int pitch, LONG64 *time)
+{
+    *time = 0;
+    if (destination == nullptr || pitch < kWidth || pitch > 4096)
+    {
+        return 0;
+    }
+
+    auto *header = ReadableFrame();
     auto *y = destination;
     auto *uv = destination + static_cast<size_t>(pitch) * kHeight;
     if (header == nullptr || header->magic != kMagic)
     {
         memset(y, 0, static_cast<size_t>(pitch) * kHeight);
         memset(uv, 128, static_cast<size_t>(pitch) * kHeight / 2);
-        return;
+        return 0;
     }
 
     auto published = header->published;
@@ -416,10 +656,11 @@ static void CopyLatest(uint8_t *destination, int pitch)
     {
         memset(y, 0, static_cast<size_t>(pitch) * kHeight);
         memset(uv, 128, static_cast<size_t>(pitch) * kHeight / 2);
-        return;
+        return 0;
     }
 
     MemoryBarrier();
+    *time = header->time;
     auto *pixels = FrameSlot(header, (published - 1) & 1);
     for (int row = 0; row < kHeight; row++)
     {
@@ -431,6 +672,8 @@ static void CopyLatest(uint8_t *destination, int pitch)
     {
         memcpy(uv + static_cast<size_t>(row) * pitch, from + static_cast<size_t>(row) * kWidth, kWidth);
     }
+
+    return published;
 }
 
 static HRESULT RegisterClass(HKEY root, const wchar_t *path)
@@ -814,13 +1057,25 @@ private:
 class Stream : public IMFMediaStream
 {
 public:
-    explicit Stream(Source *parent) : refs(1), source(parent), events(nullptr), descriptor(nullptr), allocator(nullptr), running(false), shutdown(false)
+    explicit Stream(Source *parent) : refs(1), source(parent), events(nullptr), descriptor(nullptr), allocator(nullptr), running(false), shutdown(false), wake(nullptr), pump(nullptr), tokenCount(0)
     {
         InitializeCriticalSection(&lock);
+        wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     }
 
     ~Stream()
     {
+        DropRequests();
+        if (wake != nullptr)
+        {
+            CloseHandle(wake);
+        }
+
+        if (pump != nullptr)
+        {
+            CloseHandle(pump);
+        }
+
         if (events != nullptr)
         {
             events->Release();
@@ -937,6 +1192,87 @@ public:
         EnterCriticalSection(&lock);
         running = value;
         LeaveCriticalSection(&lock);
+        if (!value)
+        {
+            DropRequests();
+        }
+    }
+
+    // The frame server asks for a sample before the frame exists. Each request waits here and is answered by the
+    // pump thread when the Nexus app publishes the next frame, so apps get every phone frame once, on its own beat.
+    void PumpLoop()
+    {
+        timeBeginPeriod(1);
+        LONG sent = -1;
+        ULONGLONG sentAt = 0;
+        LONG64 lastTime = 0;
+        for (;;)
+        {
+            EnterCriticalSection(&lock);
+            auto stop = shutdown;
+            auto waiting = running && tokenCount > 0;
+            LeaveCriticalSection(&lock);
+            if (stop)
+            {
+                break;
+            }
+
+            if (!waiting)
+            {
+                WaitForSingleObject(wake, 100);
+                continue;
+            }
+
+            auto now = GetTickCount64();
+            auto fresh = CurrentFrame() != sent;
+            if (!fresh && sent != -1 && now - sentAt < kRepeatMs)
+            {
+                auto ready = SourceReadyEvent();
+                if (ready != nullptr)
+                {
+                    HANDLE handles[2] = {wake, ready};
+                    WaitForMultipleObjects(2, handles, FALSE, static_cast<DWORD>(kRepeatMs - (now - sentAt)));
+                }
+                else
+                {
+                    WaitForSingleObject(wake, 1);
+                }
+
+                continue;
+            }
+
+            IUnknown *token = nullptr;
+            EnterCriticalSection(&lock);
+            auto have = running && !shutdown && tokenCount > 0;
+            if (have)
+            {
+                token = tokens[0];
+                for (int index = 1; index < tokenCount; index++)
+                {
+                    tokens[index - 1] = tokens[index];
+                }
+
+                tokenCount--;
+            }
+
+            LeaveCriticalSection(&lock);
+            if (!have)
+            {
+                continue;
+            }
+
+            LONG copied = 0;
+            Send(token, &copied, &lastTime);
+            if (token != nullptr)
+            {
+                token->Release();
+            }
+
+            sent = copied;
+            sentAt = GetTickCount64();
+        }
+
+        timeEndPeriod(1);
     }
 
     void AcceptAllocator(IUnknown *unknown)
@@ -963,7 +1299,19 @@ public:
         shutdown = true;
         running = false;
         source = nullptr;
+        auto *thread = pump;
         LeaveCriticalSection(&lock);
+        if (wake != nullptr)
+        {
+            SetEvent(wake);
+        }
+
+        if (thread != nullptr && GetThreadId(thread) != GetCurrentThreadId())
+        {
+            WaitForSingleObject(thread, 1000);
+        }
+
+        DropRequests();
         if (events != nullptr)
         {
             events->Shutdown();
@@ -971,6 +1319,42 @@ public:
     }
 
 private:
+    // A frame is sent again after this long without a new one, so an app keeps getting pictures while the phone is paused.
+    static const ULONGLONG kRepeatMs = 200;
+    static const int kMaxTokens = 16;
+
+    HRESULT Send(IUnknown *token, LONG *copied, LONG64 *lastTime);
+
+    void DropRequests()
+    {
+        IUnknown *dropped[kMaxTokens] = {};
+        EnterCriticalSection(&lock);
+        auto count = tokenCount;
+        for (int index = 0; index < count; index++)
+        {
+            dropped[index] = tokens[index];
+            tokens[index] = nullptr;
+        }
+
+        tokenCount = 0;
+        LeaveCriticalSection(&lock);
+        for (int index = 0; index < count; index++)
+        {
+            if (dropped[index] != nullptr)
+            {
+                dropped[index]->Release();
+            }
+        }
+    }
+
+    static DWORD WINAPI PumpThread(void *self)
+    {
+        auto *stream = static_cast<Stream *>(self);
+        stream->PumpLoop();
+        stream->Release();
+        return 0;
+    }
+
     long refs;
     CRITICAL_SECTION lock;
     Source *source;
@@ -979,6 +1363,10 @@ private:
     IMFVideoSampleAllocator *allocator;
     bool running;
     bool shutdown;
+    HANDLE wake;
+    HANDLE pump;
+    IUnknown *tokens[kMaxTokens] = {};
+    int tokenCount;
 };
 
 class Activation : public IMFActivate
@@ -1248,7 +1636,7 @@ HRESULT Source::EnsureAttributes()
         IMFSensorProfile *profile = nullptr;
         if (SUCCEEDED(MFCreateSensorProfile(legacy, 0, nullptr, &profile)))
         {
-            profile->AddProfileFilter(0, L"((RES==;FRT<=30,1;SUT==))");
+            profile->AddProfileFilter(0, L"((RES==;FRT<=60,1;SUT==))");
             collection->AddProfile(profile);
             profile->Release();
         }
@@ -1479,6 +1867,50 @@ HRESULT Stream::RequestSample(IUnknown *token)
 {
     EnterCriticalSection(&lock);
     auto alive = !shutdown && running && events != nullptr;
+    if (!alive)
+    {
+        LeaveCriticalSection(&lock);
+        return MF_E_SHUTDOWN;
+    }
+
+    if (pump == nullptr && wake != nullptr)
+    {
+        AddRef();
+        pump = CreateThread(nullptr, 0, PumpThread, this, 0, nullptr);
+        if (pump == nullptr)
+        {
+            Release();
+        }
+    }
+
+    auto queued = pump != nullptr && tokenCount < kMaxTokens;
+    if (queued)
+    {
+        if (token != nullptr)
+        {
+            token->AddRef();
+        }
+
+        tokens[tokenCount++] = token;
+    }
+
+    LeaveCriticalSection(&lock);
+    if (queued)
+    {
+        SetEvent(wake);
+        return S_OK;
+    }
+
+    // No pump thread: answer at once with the newest frame, as before.
+    LONG copied = 0;
+    LONG64 lastTime = 0;
+    return Send(token, &copied, &lastTime);
+}
+
+HRESULT Stream::Send(IUnknown *token, LONG *copied, LONG64 *lastTime)
+{
+    EnterCriticalSection(&lock);
+    auto alive = !shutdown && running && events != nullptr;
     auto *queue = events;
     if (alive && queue != nullptr)
     {
@@ -1526,6 +1958,7 @@ HRESULT Stream::RequestSample(IUnknown *token)
 
     BYTE *scan = nullptr;
     LONG pitch = 0;
+    LONG64 published = 0;
     hr = plane->Lock2D(&scan, &pitch);
     if (SUCCEEDED(hr))
     {
@@ -1535,7 +1968,7 @@ HRESULT Stream::RequestSample(IUnknown *token)
         }
         else
         {
-            CopyLatest(scan, static_cast<int>(pitch));
+            *copied = CopyLatest(scan, static_cast<int>(pitch), &published);
         }
 
         plane->Unlock2D();
@@ -1544,8 +1977,17 @@ HRESULT Stream::RequestSample(IUnknown *token)
     plane->Release();
     if (SUCCEEDED(hr))
     {
+        // A new frame keeps the time the Nexus app published it, so apps see the phone's own spacing.
+        auto now = static_cast<LONG64>(MFGetSystemTime());
+        auto time = *copied != 0 && published > 0 && published <= now ? published : now;
+        if (time <= *lastTime)
+        {
+            time = *lastTime + 1;
+        }
+
+        *lastTime = time;
         created->SetCurrentLength(kFrameBytes);
-        sample->SetSampleTime(MFGetSystemTime());
+        sample->SetSampleTime(time);
         sample->SetSampleDuration(166667);
         sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE);
         if (token != nullptr)
@@ -1601,11 +2043,12 @@ extern "C" __declspec(dllexport) int NexusCamera_Open()
         return 0;
     }
 
+    // Without a section of its own, for example while an older Frame Server still holds the frame file, the camera
+    // is still registered: frames start once its source creates the Global section.
     auto hr = CreateMapping();
     if (FAILED(hr))
     {
-        LeaveCriticalSection(&g_lock);
-        return (1 << 16) | (static_cast<int>(hr) & 0xFFFF);
+        g_mapKind = 2;
     }
 
     hr = RegisterServer();
@@ -1680,6 +2123,13 @@ extern "C" __declspec(dllexport) void NexusCamera_Close()
         g_mapping = nullptr;
     }
 
+    if (g_ready != nullptr)
+    {
+        CloseHandle(g_ready);
+        g_ready = nullptr;
+    }
+
+    g_lastLook = 0;
     LeaveCriticalSection(&g_lock);
 }
 

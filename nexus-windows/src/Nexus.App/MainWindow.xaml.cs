@@ -81,6 +81,8 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<PhoneRow> cameraPhones = new();
     private readonly ObservableCollection<PhoneRow> microphonePhones = new();
     private readonly CameraSurface camera = new();
+    private readonly WifiStreaming wifi = new();
+    private bool mediaLive;
     private bool syncingPhones;
     private double microphoneLevel;
     private bool cameraLive;
@@ -141,6 +143,7 @@ public sealed partial class MainWindow : Window
             pointer.Dispose();
             phone.Dispose();
             camera.Dispose();
+            wifi.Dispose();
             ClosePhoneNotifications();
             SystemMicrophone.Close();
             model.Dispose();
@@ -148,6 +151,7 @@ public sealed partial class MainWindow : Window
         model.Changed += Render;
         model.Media += phone.Apply;
         phone.Changed += () => DispatcherQueue.TryEnqueue(Render);
+        phone.Changed += () => DispatcherQueue.TryEnqueue(SteadyWifiWhileStreaming);
         CameraView.Loaded += (_, _) => camera.Bind(AttachCamera, action => DispatcherQueue.TryEnqueue(() => action()));
         phone.VideoFrame += (bytes, keyframe, timestamp) => camera.Submit(bytes, keyframe, phone.CameraWidth, phone.CameraHeight, timestamp);
         phone.Sound.LevelChanged += level => DispatcherQueue.TryEnqueue(() => ShowMicrophoneLevel(level));
@@ -286,6 +290,26 @@ public sealed partial class MainWindow : Window
     {
         Activated -= StartOnce;
         StartSession();
+    }
+
+    /// While the phone streams its camera or microphone, Wi-Fi does not scan in the background.
+    private void SteadyWifiWhileStreaming()
+    {
+        var live = phone.CameraConnection != "Not connected" || phone.AudioConnection != "Not connected";
+        if (live == mediaLive)
+        {
+            return;
+        }
+
+        mediaLive = live;
+        if (live)
+        {
+            wifi.Start();
+        }
+        else
+        {
+            wifi.Stop();
+        }
     }
 
     private async Task StartCore()

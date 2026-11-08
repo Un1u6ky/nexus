@@ -39,7 +39,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>mfplat.lib;mfuuid.lib;mf.lib;mfsensorgroup.lib;ole32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>mfplat.lib;mfuuid.lib;mf.lib;mfsensorgroup.lib;ole32.lib;advapi32.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>NexusCamera.def</ModuleDefinitionFile>
     </Link>
   </ItemDefinitionGroup>

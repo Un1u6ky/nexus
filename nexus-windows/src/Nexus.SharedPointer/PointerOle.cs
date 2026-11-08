@@ -22,7 +22,12 @@ sealed class PointerOleThread
     public PointerOleThread()
     {
         thread = new Thread(Loop) { IsBackground = true, Name = "nexus.pointer.ole" };
-        thread.SetApartmentState(ApartmentState.STA);
+        // OLE needs a single-threaded apartment, which only Windows has. The check also tells the analyzer that.
+        if (OperatingSystem.IsWindows())
+        {
+            thread.SetApartmentState(ApartmentState.STA);
+        }
+
         thread.Start();
         ready.Wait(2000);
     }

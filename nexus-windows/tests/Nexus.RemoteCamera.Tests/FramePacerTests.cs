@@ -41,6 +41,26 @@ public class FramePacerTests
     }
 
     [Fact]
+    public void AfterALongPauseTheDelayStartsOverInsteadOfStayingLong()
+    {
+        var pacer = new FramePacer();
+        pacer.Due(1000, 0);
+
+        // Nothing arrives for half a second, then the frames from that pause come at once.
+        pacer.Due(1500, Frame);
+        double last = 0;
+        for (var frame = 2; frame < 18; frame++)
+        {
+            last = pacer.Due(1505, frame * Frame);
+            Assert.True(last - 1505 <= FramePacer.MaxDelayMs);
+        }
+
+        // The next live frame waits only the normal short delay, so the queue never fills up and stalls.
+        var live = pacer.Due(1525, 18 * Frame);
+        Assert.InRange(live - 1525, 0, FramePacer.StartDelayMs + Frame + 1);
+    }
+
+    [Fact]
     public void ACameraRestartStartsANewSchedule()
     {
         var pacer = new FramePacer();

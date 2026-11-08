@@ -3821,6 +3821,10 @@ static class Com
     public static void CopyResource(IntPtr context, IntPtr destination, IntPtr source) => Fn<CopyFn>(context, 47)(context, destination, source);
 
     public static void CopyBox(IntPtr context, IntPtr destination, IntPtr source, int width, int height)
+        => CopyBox(context, destination, source, 0, width, height);
+
+    /// Copies the top-left width×height of one subresource, such as one slice of a decoder's texture array.
+    public static void CopyBox(IntPtr context, IntPtr destination, IntPtr source, uint sourceSubresource, int width, int height)
     {
         var box = Marshal.AllocHGlobal(24);
         try
@@ -3831,7 +3835,7 @@ static class Com
             Marshal.WriteInt32(box, 12, width);
             Marshal.WriteInt32(box, 16, height);
             Marshal.WriteInt32(box, 20, 1);
-            Fn<CopyBoxFn>(context, 46)(context, destination, 0, 0, 0, 0, source, 0, box);
+            Fn<CopyBoxFn>(context, 46)(context, destination, 0, 0, 0, 0, source, sourceSubresource, box);
         }
         finally
         {
@@ -3895,14 +3899,25 @@ static class Com
     }
 
     public static bool MapRead(IntPtr context, IntPtr texture, out IntPtr data, out int rowPitch)
+        => MapRead(context, texture, 0, out data, out rowPitch, out _);
+
+    /// Maps a staging texture for reading without waiting on the GPU. While the copy into it is still running this
+    /// returns false with stillDrawing set, so the caller can retry later instead of holding the device lock.
+    public static bool TryMapRead(IntPtr context, IntPtr texture, out IntPtr data, out int rowPitch, out bool stillDrawing)
+        => MapRead(context, texture, 0x100000, out data, out rowPitch, out stillDrawing);
+
+    static bool MapRead(IntPtr context, IntPtr texture, uint flags, out IntPtr data, out int rowPitch, out bool stillDrawing)
     {
         data = IntPtr.Zero;
         rowPitch = 0;
+        stillDrawing = false;
         var mapped = Marshal.AllocHGlobal(16);
         try
         {
-            if (Fn<MapFn>(context, 14)(context, texture, 0, 1, 0, mapped) < 0)
+            var hr = Fn<MapFn>(context, 14)(context, texture, 0, 1, flags, mapped);
+            if (hr < 0)
             {
+                stillDrawing = hr == unchecked((int)0x887A000A);
                 return false;
             }
 
@@ -3973,6 +3988,10 @@ static class Com
     }
 
     public static IntPtr CreateInputView(IntPtr videoDevice, IntPtr texture, IntPtr enumerator, int fourcc = 0x3231564E)
+        => CreateInputView(videoDevice, texture, enumerator, 0, fourcc);
+
+    /// An input view on one slice of a texture array, as a hardware decoder hands its pictures out.
+    public static IntPtr CreateInputView(IntPtr videoDevice, IntPtr texture, IntPtr enumerator, uint arraySlice, int fourcc = 0x3231564E)
     {
         var pointer = Marshal.AllocHGlobal(16);
         try
@@ -3984,6 +4003,7 @@ static class Com
 
             Marshal.WriteInt32(pointer, 0, fourcc);
             Marshal.WriteInt32(pointer, 4, 1);
+            Marshal.WriteInt32(pointer, 12, (int)arraySlice);
             var hr = Fn<CreateView>(videoDevice, 8)(videoDevice, texture, enumerator, pointer, out var view);
             if (hr < 0)
             {
@@ -4032,6 +4052,24 @@ static class Com
         try
         {
             Fn<SetColorOut>(videoContext, 15)(videoContext, processor, color);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(color);
+        }
+    }
+
+    /// Fills the part of the output that the stream does not cover with opaque black.
+    public static void SetOutputBlack(IntPtr videoContext, IntPtr processor)
+    {
+        var color = Marshal.AllocHGlobal(16);
+        try
+        {
+            Marshal.WriteInt32(color, 0, 0);
+            Marshal.WriteInt32(color, 4, 0);
+            Marshal.WriteInt32(color, 8, 0);
+            Marshal.WriteInt32(color, 12, BitConverter.SingleToInt32Bits(1f));
+            Fn<SetBackgroundFn>(videoContext, 14)(videoContext, processor, 0, color);
         }
         finally
         {
@@ -4315,6 +4353,9 @@ static class Com
         return type;
     }
 
+    /// Which slice of the texture array a decoded picture is in. A hardware decoder writes into one array.
+    public static uint SubresourceIndex(IntPtr dxgi) => Fn<GetU32Plain>(dxgi, 4)(dxgi, out var index) < 0 ? 0 : index;
+
     public static IntPtr GetResource(IntPtr dxgi, Guid iid)
     {
         return Fn<GetRes>(dxgi, 3)(dxgi, ref iid, out var resource) < 0 ? IntPtr.Zero : resource;
@@ -4461,6 +4502,7 @@ static class Com
     delegate int CreateView(IntPtr self, IntPtr resource, IntPtr enumerator, IntPtr desc, out IntPtr view);
     delegate void SetRectVoid(IntPtr self, IntPtr processor, uint stream, int enable, IntPtr rect);
     delegate void SetColorOut(IntPtr self, IntPtr processor, IntPtr color);
+    delegate void SetBackgroundFn(IntPtr self, IntPtr processor, int ycbcr, IntPtr color);
     delegate void SetColorStream(IntPtr self, IntPtr processor, uint stream, IntPtr color);
     delegate int BltFn(IntPtr self, IntPtr processor, IntPtr output, uint frame, uint count, IntPtr streams);
     delegate int GetU32(IntPtr self, ref Guid key, out uint value);
@@ -4491,6 +4533,7 @@ static class Com
     public delegate int CallbackInvoke(IntPtr self, IntPtr result);
     delegate int GetTypeFn(IntPtr self, out uint type);
     delegate int GetRes(IntPtr self, ref Guid iid, out IntPtr resource);
+    delegate int GetU32Plain(IntPtr self, out uint value);
     delegate int ResetFn(IntPtr self, IntPtr device, uint token);
     delegate int CreateHwnd(IntPtr self, IntPtr device, IntPtr window, IntPtr desc, IntPtr fullscreen, IntPtr output, out IntPtr chain);
 

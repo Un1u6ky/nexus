@@ -11,7 +11,7 @@ public sealed class CameraSurface : IDisposable
     readonly object inbox = new();
     readonly object decode = new();
     readonly object frameLock = new();
-    // The present thread draws and copies with the swap chain, the video processor and the shared staging texture.
+    // The present thread draws with the swap chain and the video processor.
     // Reset and dispose run on other threads, so they release those only while holding this lock.
     readonly object surface = new();
     readonly Queue<PendingFrame> queue = new();
@@ -19,8 +19,10 @@ public sealed class CameraSurface : IDisposable
     readonly FramePacer pacer = new();
     readonly AutoResetEvent ready = new(false);
     readonly AutoResetEvent presentReady = new(false);
+    readonly AutoResetEvent shareReady = new(false);
     readonly Thread worker;
     readonly Thread presenter;
+    readonly Thread sharer;
     int running = 1;
     int viewWidth;
     int viewHeight;
@@ -41,9 +43,28 @@ public sealed class CameraSurface : IDisposable
     IntPtr processor;
     IntPtr colorTarget;
     IntPtr pictureStaging;
-    IntPtr shareStaging;
-    int shareWidth;
-    int shareHeight;
+
+    // Nexus Camera. The decode thread only queues a GPU copy into a free staging slot; the share thread maps it once
+    // the GPU is done and hands the bytes to NexusCamera.dll. Decoding never waits on that readback any more.
+    // The share thread holds shareLock while it reads a slot; reset and dispose take it before releasing the slots.
+    readonly object shareLock = new();
+    readonly ShareRing ring = new();
+    readonly IntPtr[] shareSlots = new IntPtr[ShareRing.Slots];
+    readonly int[] slotWidth = new int[ShareRing.Slots];
+    readonly int[] slotHeight = new int[ShareRing.Slots];
+
+    // A landscape picture is scaled into the portrait camera frame by the video processor, not per pixel on the CPU.
+    IntPtr fitTarget;
+    IntPtr fitEnum;
+    IntPtr fitProcessor;
+    int fitInWidth;
+    int fitInHeight;
+    bool fitBroken;
+
+    // The preview keeps its own copy of each decoded picture. The decoder reuses its output textures as soon as their
+    // sample is released, so a texture taken from the sample could be overwritten while it still waits to be shown.
+    readonly Stack<IntPtr> spareFrames = new();
+    uint previewBind = 0x28;
     readonly object virtualCamera = new();
     bool virtualCameraOpen;
     byte[]? picture;
@@ -74,8 +95,10 @@ public sealed class CameraSurface : IDisposable
         timerRaised = timeBeginPeriod(1) == 0;
         worker = new Thread(Pump) { IsBackground = true, Name = "Nexus camera" };
         presenter = new Thread(PresentLoop) { IsBackground = true, Name = "Nexus camera present" };
+        sharer = new Thread(ShareLoop) { IsBackground = true, Name = "Nexus camera share" };
         worker.Start();
         presenter.Start();
+        sharer.Start();
         ThreadPool.QueueUserWorkItem(_ => OpenVirtualCamera());
     }
 
@@ -425,17 +448,15 @@ public sealed class CameraSurface : IDisposable
 
     bool Deliver(IntPtr output, int width, int height)
     {
-        var texture = TextureOf(output);
+        var texture = TextureOf(output, out var slice);
         if (texture == IntPtr.Zero)
         {
             return ReadMemory(output, width, height);
         }
 
+
         // Apps that use Nexus Camera get each picture as soon as it is decoded, without the preview's pacing delay.
-        lock (surface)
-        {
-            PublishVirtual(texture);
-        }
+        QueueVirtual(texture, slice);
 
         if (Volatile.Read(ref preview) == 0)
         {
@@ -449,15 +470,21 @@ public sealed class CameraSurface : IDisposable
             return true;
         }
 
+        var shown = CopyForPreview(texture, slice);
+        Com.Release(ref texture);
+        if (shown == IntPtr.Zero)
+        {
+            return false;
+        }
+
         var captured = Com.GetSampleTime(output);
         var now = NowMs();
         lock (frameLock)
         {
-            pictures.Enqueue((texture, captured > 0 ? pacer.Due(now, captured / 10_000.0) : now));
+            pictures.Enqueue((shown, captured > 0 ? pacer.Due(now, captured / 10_000.0) : now));
             while (pictures.Count > MaxQueuedPictures)
             {
-                var old = pictures.Dequeue().Texture;
-                Com.Release(ref old);
+                ReturnSpareLocked(pictures.Dequeue().Texture);
             }
         }
 
@@ -489,8 +516,10 @@ public sealed class CameraSurface : IDisposable
         Volatile.Write(ref running, 0);
         ready.Set();
         presentReady.Set();
+        shareReady.Set();
         worker.Join(TimeSpan.FromSeconds(1));
         presenter.Join(TimeSpan.FromSeconds(1));
+        sharer.Join(TimeSpan.FromSeconds(1));
         lock (decode)
         {
             ReleaseAll();
@@ -606,8 +635,7 @@ public sealed class CameraSurface : IDisposable
                         var next = pictures.Dequeue().Texture;
                         if (current != IntPtr.Zero)
                         {
-                            var old = current;
-                            Com.Release(ref old);
+                            ReturnSpareLocked(current);
                         }
 
                         current = next;
@@ -670,11 +698,9 @@ public sealed class CameraSurface : IDisposable
         {
             Com.Release(ref colorTarget);
             Com.Release(ref pictureStaging);
-            Com.Release(ref shareStaging);
-            shareWidth = 0;
-            shareHeight = 0;
         }
 
+        ReleaseShare();
         if (decoder != IntPtr.Zero)
         {
             Com.Message(decoder, 0, IntPtr.Zero);
@@ -702,9 +728,7 @@ public sealed class CameraSurface : IDisposable
         ReleasePictures();
         Com.Release(ref colorTarget);
         Com.Release(ref pictureStaging);
-        Com.Release(ref shareStaging);
-        shareWidth = 0;
-        shareHeight = 0;
+        ReleaseShare();
         ReleaseProcessor();
         ReleaseDecoder();
         if (context != IntPtr.Zero)
@@ -783,6 +807,12 @@ public sealed class CameraSurface : IDisposable
             {
                 var frame = pictures.Dequeue().Texture;
                 Com.Release(ref frame);
+            }
+
+            while (spareFrames.Count > 0)
+            {
+                var spare = spareFrames.Pop();
+                Com.Release(ref spare);
             }
 
             pacer.Reset();
@@ -899,58 +929,284 @@ public sealed class CameraSurface : IDisposable
         }
     }
 
-    void PublishVirtual(IntPtr texture)
+    /// Decode thread. Queues a GPU copy of the picture into a free staging slot and wakes the share thread.
+    /// Nothing here waits for the GPU, so the next picture is decoded right away.
+    void QueueVirtual(IntPtr texture, uint slice)
     {
         if (!virtualCameraOpen || !Com.TextureSize(texture, out var width, out var height, out var format) || format != 103)
         {
             return;
         }
 
-        var pictureW = pictureWidth > 0 && pictureWidth <= width ? pictureWidth : width;
-        var pictureH = pictureHeight > 0 && pictureHeight <= height ? pictureHeight : height;
-        pictureW &= ~1;
-        pictureH &= ~1;
+        var pictureW = (pictureWidth > 0 && pictureWidth <= width ? pictureWidth : width) & ~1;
+        var pictureH = (pictureHeight > 0 && pictureHeight <= height ? pictureHeight : height) & ~1;
         if (pictureW < 2 || pictureH < 2)
         {
             return;
         }
 
-        if (shareStaging == IntPtr.Zero || shareWidth != pictureW || shareHeight != pictureH)
-        {
-            Com.Release(ref shareStaging);
-            shareStaging = Com.CreateStagingTexture(device, pictureW, pictureH, 103);
-            shareWidth = pictureW;
-            shareHeight = pictureH;
-        }
-
-        if (shareStaging == IntPtr.Zero)
+        var exact = pictureW == CameraFit.Width && pictureH == CameraFit.Height;
+        var fitted = !exact && !fitBroken ? FitForCamera(texture, slice, width, height, pictureW, pictureH) : IntPtr.Zero;
+        var slotW = exact || fitted != IntPtr.Zero ? CameraFit.Width : pictureW;
+        var slotH = exact || fitted != IntPtr.Zero ? CameraFit.Height : pictureH;
+        var slot = ring.Free();
+        if (slot < 0)
         {
             return;
         }
 
-        if (pictureW == width && pictureH == height)
+        if (shareSlots[slot] == IntPtr.Zero || slotWidth[slot] != slotW || slotHeight[slot] != slotH)
         {
-            Com.CopyResource(context, shareStaging, texture);
+            Com.Release(ref shareSlots[slot]);
+            shareSlots[slot] = Com.CreateStagingTexture(device, slotW, slotH, 103);
+            slotWidth[slot] = slotW;
+            slotHeight[slot] = slotH;
+        }
+
+        var staging = shareSlots[slot];
+        if (staging == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (fitted != IntPtr.Zero)
+        {
+            Com.CopyResource(context, staging, fitted);
         }
         else
         {
-            Com.CopyBox(context, shareStaging, texture, pictureW, pictureH);
+            Com.CopyBox(context, staging, texture, slice, pictureW, pictureH);
         }
 
         Com.Flush(context);
-        if (!Com.MapRead(context, shareStaging, out var data, out var rowPitch))
+        ring.Publish(slot);
+        shareReady.Set();
+    }
+
+    /// Scales a picture that is not 1080×1920 into the portrait camera frame on the GPU, with black bars.
+    /// Returns the fitted NV12 texture, or zero when this GPU cannot, and then NexusCamera.dll letterboxes on the CPU.
+    IntPtr FitForCamera(IntPtr texture, uint slice, int width, int height, int pictureW, int pictureH)
+    {
+        var input = IntPtr.Zero;
+        var output = IntPtr.Zero;
+        try
+        {
+            if (fitTarget == IntPtr.Zero)
+            {
+                fitTarget = Com.CreateColorTexture(device, CameraFit.Width, CameraFit.Height, 103, 0x20);
+                if (fitTarget == IntPtr.Zero)
+                {
+                    fitBroken = true;
+                    return IntPtr.Zero;
+                }
+            }
+
+            if (fitProcessor == IntPtr.Zero || fitInWidth != width || fitInHeight != height)
+            {
+                ReleaseFit(keepTarget: true);
+                var desc = new ContentDesc
+                {
+                    InputFpsNum = 60,
+                    InputFpsDen = 1,
+                    InputWidth = (uint)width,
+                    InputHeight = (uint)height,
+                    OutputFpsNum = 60,
+                    OutputFpsDen = 1,
+                    OutputWidth = CameraFit.Width,
+                    OutputHeight = CameraFit.Height,
+                };
+                var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<ContentDesc>());
+                Marshal.StructureToPtr(desc, pointer, false);
+                try
+                {
+                    fitEnum = Com.CreateEnumerator(videoDevice, pointer);
+                    fitProcessor = Com.CreateProcessor(videoDevice, fitEnum);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(pointer);
+                }
+
+                Com.SetOutputBlack(videoContext, fitProcessor);
+                fitInWidth = width;
+                fitInHeight = height;
+            }
+
+            input = Com.CreateInputView(videoDevice, texture, fitEnum, slice);
+            output = Com.CreateOutputView(videoDevice, fitTarget, fitEnum);
+            var (left, top, right, bottom) = CameraFit.Into(pictureW, pictureH);
+            Com.SetRect(videoContext, 30, fitProcessor, 0, 1, new DesktopCapture.Rect { Right = pictureW, Bottom = pictureH });
+            Com.SetRect(videoContext, 31, fitProcessor, 0, 1, new DesktopCapture.Rect { Left = left, Top = top, Right = right, Bottom = bottom });
+            Com.Blt(videoContext, fitProcessor, output, input);
+            return fitTarget;
+        }
+        catch (DesktopException)
+        {
+            fitBroken = true;
+            ReleaseFit(keepTarget: false);
+            return IntPtr.Zero;
+        }
+        finally
+        {
+            Com.Release(input);
+            Com.Release(output);
+        }
+    }
+
+    void ReleaseFit(bool keepTarget)
+    {
+        Com.Release(ref fitProcessor);
+        Com.Release(ref fitEnum);
+        fitInWidth = 0;
+        fitInHeight = 0;
+        if (!keepTarget)
+        {
+            Com.Release(ref fitTarget);
+        }
+    }
+
+    /// Share thread. Maps the newest filled slot once the GPU copy has finished and hands it to Nexus Camera.
+    void ShareLoop()
+    {
+        BoostPlayback();
+        while (Volatile.Read(ref running) != 0)
+        {
+            shareReady.WaitOne(100);
+            while (Volatile.Read(ref running) != 0)
+            {
+                var slot = ring.Take();
+                if (slot < 0)
+                {
+                    break;
+                }
+
+                try
+                {
+                    lock (shareLock)
+                    {
+                        ReadSlot(slot);
+                    }
+                }
+                finally
+                {
+                    ring.Done();
+                }
+            }
+        }
+    }
+
+    void ReadSlot(int slot)
+    {
+        var staging = shareSlots[slot];
+        var width = slotWidth[slot];
+        var height = slotHeight[slot];
+        if (staging == IntPtr.Zero || context == IntPtr.Zero)
         {
             return;
+        }
+
+        // Map without waiting, so the device lock is free for decoding and the preview while the copy finishes.
+        var until = NowMs() + 100;
+        IntPtr data;
+        int rowPitch;
+        while (!Com.TryMapRead(context, staging, out data, out rowPitch, out var stillDrawing))
+        {
+            if (!stillDrawing || NowMs() > until || Volatile.Read(ref running) == 0)
+            {
+                return;
+            }
+
+            Thread.Sleep(1);
         }
 
         try
         {
-            NexusCamera.Frame(data, rowPitch, pictureW, pictureH);
+            NexusCamera.Frame(data, rowPitch, width, height);
         }
         finally
         {
-            Com.Unmap(context, shareStaging);
+            Com.Unmap(context, staging);
         }
+    }
+
+    void ReleaseShare()
+    {
+        lock (shareLock)
+        {
+            for (var slot = 0; slot < ShareRing.Slots; slot++)
+            {
+                Com.Release(ref shareSlots[slot]);
+                slotWidth[slot] = 0;
+                slotHeight[slot] = 0;
+            }
+
+            ring.Clear();
+        }
+
+        ReleaseFit(keepTarget: false);
+        fitBroken = false;
+    }
+
+    /// Copies a decoded picture into a texture the preview owns, so the decoder can reuse its own at once.
+    IntPtr CopyForPreview(IntPtr texture, uint slice)
+    {
+        if (!Com.TextureSize(texture, out var width, out var height, out var format) || format != 103)
+        {
+            return IntPtr.Zero;
+        }
+
+        var copy = IntPtr.Zero;
+        lock (frameLock)
+        {
+            while (spareFrames.Count > 0 && copy == IntPtr.Zero)
+            {
+                var spare = spareFrames.Pop();
+                if (Com.TextureSize(spare, out var spareW, out var spareH, out _) && spareW == width && spareH == height)
+                {
+                    copy = spare;
+                }
+                else
+                {
+                    Com.Release(ref spare);
+                }
+            }
+        }
+
+        if (copy == IntPtr.Zero)
+        {
+            copy = Com.CreateColorTexture(device, width, height, 103, previewBind);
+            if (copy == IntPtr.Zero && previewBind != 0x8)
+            {
+                previewBind = 0x8;
+                copy = Com.CreateColorTexture(device, width, height, 103, previewBind);
+            }
+
+            if (copy == IntPtr.Zero)
+            {
+                return IntPtr.Zero;
+            }
+        }
+
+        Com.CopyBox(context, copy, texture, slice, width, height);
+        Com.Flush(context);
+        return copy;
+    }
+
+    /// Caller holds frameLock. Keeps a few textures for the next pictures and releases the rest.
+    void ReturnSpareLocked(IntPtr texture)
+    {
+        if (texture == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (spareFrames.Count < MaxQueuedPictures + 2)
+        {
+            spareFrames.Push(texture);
+            return;
+        }
+
+        Com.Release(ref texture);
     }
 
     void EnsureChain(int width, int height)
@@ -1126,8 +1382,11 @@ public sealed class CameraSurface : IDisposable
         }
     }
 
-    static IntPtr TextureOf(IntPtr sample)
+    /// The decoded picture's texture and its slice. The hardware decoder writes every picture into one texture array,
+    /// so slice 0 is just whichever picture last landed there: copying it showed old and repeated pictures.
+    static IntPtr TextureOf(IntPtr sample, out uint slice)
     {
+        slice = 0;
         var buffer = Com.Contiguous(sample);
         try
         {
@@ -1139,6 +1398,7 @@ public sealed class CameraSurface : IDisposable
 
             try
             {
+                slice = Com.SubresourceIndex(dxgi);
                 return Com.GetResource(dxgi, Mf.Texture2D);
             }
             finally

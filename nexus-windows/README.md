@@ -92,6 +92,8 @@ dotnet test Nexus.sln
 - Перетаскиваемые курсором файлы ждут в `%LOCALAPPDATA%\Nexus\pointer-drop` и удаляются через час.
 - Приватные ключи в журнал не пишутся.
 - Уведомления iPhone приходят, пока Nexus запущен (и в трее). Соединение держит Windows и восстанавливает само, когда iPhone снова рядом; тогда список собирается заново, а уведомления, бывшие на iPhone раньше, всплывающими не показываются. Выбор iPhone и переключатели лежат в `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
+- Пока идёт камера или микрофон телефона, Nexus выключает фоновое сканирование Wi-Fi: оно на доли секунды останавливало кадры. После остановки Windows возвращает его сама.
+- Nexus Camera отдаёт программам каждый кадр телефона в его ритме. Источник камеры живёт в службе Windows Camera Frame Server: после обновления Nexus новый `NexusCamera.dll` подхватывается, когда служба перезапустится (или после перезагрузки).
 - Виртуальный монитор появляется, когда Mac начинает его показывать, и пропадает, когда окно на Mac закрыто. Если winget нет, Install driver открывает страницу релизов драйвера.
 
 ## English
@@ -184,4 +186,6 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - Files dragged with the pointer wait in `%LOCALAPPDATA%\Nexus\pointer-drop` and are removed after an hour.
 - Private keys are never written to the log.
 - iPhone notifications arrive while Nexus runs (in the tray too). Windows keeps the connection and restores it by itself when the iPhone is near again; the list is then built again, and notifications that were on the iPhone before do not pop up. The chosen iPhone and the switches are kept in `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
+- While the phone camera or microphone runs, Nexus turns off background Wi-Fi scanning: it stalled frames for a fraction of a second. Windows turns it back on by itself after the stream stops.
+- Nexus Camera gives apps every phone frame at the phone's own pace. The camera source lives in the Windows Camera Frame Server service: after a Nexus update the new `NexusCamera.dll` is picked up once that service restarts (or after a reboot).
 - The virtual monitor appears when the Mac starts showing it and goes away when the Mac window closes. Without winget, Install driver opens the driver's releases page.
