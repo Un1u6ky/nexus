@@ -8,6 +8,7 @@ namespace Nexus.App;
 sealed class PhoneNotificationToasts : IDisposable
 {
     const string Group = "ancs";
+    const string RemoteGroup = "nexus";
     bool registered;
 
     /// The toast or one of its buttons was clicked: uid, and the action or null for the toast itself. Comes on a background thread.
@@ -79,6 +80,43 @@ sealed class PhoneNotificationToasts : IDisposable
         }
     }
 
+    /// A notification another device shared over Nexus. Clicking it opens the Notifications page.
+    public void Show(ReceivedNotification item)
+    {
+        if (!registered)
+        {
+            return;
+        }
+
+        try
+        {
+            var builder = new AppNotificationBuilder()
+                .AddArgument("nexus", "notifications")
+                .AddText(item.Title.Length > 0 ? item.Title : item.App)
+                .SetAttributionText(item.Caption);
+            if (!string.IsNullOrWhiteSpace(item.Body))
+            {
+                builder.AddText(item.Body);
+            }
+
+            var toast = builder.BuildNotification();
+            toast.Tag = item.Tag;
+            toast.Group = RemoteGroup;
+            AppNotificationManager.Default.Show(toast);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    public void Remove(ReceivedNotification item)
+    {
+        if (registered)
+        {
+            _ = Quiet(AppNotificationManager.Default.RemoveByTagAndGroupAsync(item.Tag, RemoteGroup).AsTask());
+        }
+    }
+
     public void Remove(PhoneNotification item)
     {
         if (registered)
@@ -95,6 +133,14 @@ sealed class PhoneNotificationToasts : IDisposable
         }
     }
 
+    public void RemoveAllRemote()
+    {
+        if (registered)
+        {
+            _ = Quiet(AppNotificationManager.Default.RemoveByGroupAsync(RemoteGroup).AsTask());
+        }
+    }
+
     static async Task Quiet(Task task)
     {
         try
@@ -108,6 +154,12 @@ sealed class PhoneNotificationToasts : IDisposable
 
     void OnInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
     {
+        if (args.Arguments.ContainsKey("nexus"))
+        {
+            Invoked?.Invoke(0, null);
+            return;
+        }
+
         if (!args.Arguments.TryGetValue("ancs", out var text) || !uint.TryParse(text, out var uid))
         {
             return;
@@ -129,6 +181,7 @@ sealed class PhoneNotificationToasts : IDisposable
         try
         {
             RemoveAll();
+            RemoveAllRemote();
             AppNotificationManager.Default.NotificationInvoked -= OnInvoked;
             AppNotificationManager.Default.Unregister();
         }

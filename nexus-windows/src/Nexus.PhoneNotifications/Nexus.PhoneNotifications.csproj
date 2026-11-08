@@ -8,6 +8,9 @@
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Nexus.FileTransfer\Nexus.FileTransfer.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Nexus.PhoneNotifications.Tests" />
   </ItemGroup>
 </Project>

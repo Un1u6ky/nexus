@@ -209,7 +209,7 @@ public sealed class DesktopController : IDisposable
                     }
                 }
 
-                Status = "Sharing " + display.Name + ".";
+                Status = $"Sharing {display.Name}.";
             }
             catch (Exception exception)
             {

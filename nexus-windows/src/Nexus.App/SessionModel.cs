@@ -156,6 +156,83 @@ public sealed class SessionModel : IDisposable
     }
 
     public event Action<NexusMedia>? Media;
+    /// A feature message from a trusted device: sender, feature, JSON. Comes on the core's thread.
+    public event Action<Guid, string, string>? FeatureArrived;
+    /// A trusted device was found, so a feature can greet it.
+    public event Action<Guid>? DeviceAppeared;
+    /// A Nexus advertisement over Bluetooth and its signal. Comes on the radio's thread.
+    public event Action<Guid, int>? Signal;
+    /// Whether an incoming transfer is one this PC asked for, so it is taken without a prompt.
+    public Func<Guid, bool>? TakesTransfer { get; set; }
+
+    public bool WatchSignal
+    {
+        get => radio?.WatchSignal ?? false;
+        set
+        {
+            if (radio is not null)
+            {
+                radio.WatchSignal = value;
+            }
+        }
+    }
+
+    /// Sends one feature message. A failure goes to the log, not to the window: the pages say what is missing.
+    public void SendFeature(Guid peer, string json)
+    {
+        try
+        {
+            client?.SendFeature(peer, json);
+        }
+        catch (NexusException exception)
+        {
+            Note($"[FEATURE] not sent: {exception.Message}");
+        }
+    }
+
+    /// Opens this PC's sound stream to a device on the LAN.
+    public bool OpenStream(Guid peer)
+    {
+        var device = Devices.FirstOrDefault(item => item.DeviceId == peer);
+        if (client is null || device?.Lan is not { Host: { Length: > 0 } host, Port: int port })
+        {
+            StatusMessage = "The phone is not on this network.";
+            Changed?.Invoke();
+            return false;
+        }
+
+        try
+        {
+            client.OpenStream(host, (ushort)port, 48_000, 2);
+            return true;
+        }
+        catch (NexusException exception)
+        {
+            StatusMessage = exception.UserMessage;
+            Changed?.Invoke();
+            return false;
+        }
+    }
+
+    public void SendStream(ulong timestampUs, byte[] bytes, int length)
+    {
+        try
+        {
+            client?.SendStream(timestampUs, bytes, length);
+        }
+        catch (NexusException)
+        {
+        }
+    }
+
+    public void StopStream() => client?.StopStream();
+
+    /// Clears the message line once it was read or closed.
+    public void ClearStatus()
+    {
+        StatusMessage = "";
+        Changed?.Invoke();
+    }
 
     public void OpenMedia(string host, int port, bool video, bool audio, int maxWidth, int maxHeight, int maxFps)
     {
@@ -181,7 +258,7 @@ public sealed class SessionModel : IDisposable
             dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
             details = new DeviceDetailStore(data);
-            core.SetCapabilities("file-transfer,clipboard,device-context,battery,find-device");
+            core.SetCapabilities("file-transfer,clipboard,device-context,battery,find-device," + string.Join(",", FeatureName.All));
             core.Event += OnEvent;
             core.Media += notice => Media?.Invoke(notice);
             core.Start();
@@ -192,6 +269,7 @@ public sealed class SessionModel : IDisposable
             radio = new BluetoothNearby(core);
             radio.OnDiagnostic = Note;
             radio.OnFind = ReceiveFind;
+            radio.OnSignal = (id, rssi) => Signal?.Invoke(id, rssi);
             radio.Start(identity.Id, identity.Name);
             Refresh();
             _ = PollAsync();
@@ -593,7 +671,14 @@ public sealed class SessionModel : IDisposable
         {
             case NexusEvent.DeviceFound found:
                 Note($"[DISCOVERY] {found.Name} · {found.Platform}");
-                dispatcher.TryEnqueue(Refresh);
+                dispatcher.TryEnqueue(() =>
+                {
+                    Refresh();
+                    DeviceAppeared?.Invoke(found.Id);
+                });
+                break;
+            case NexusEvent.Feature feature when feature.Json.Length > 0:
+                FeatureArrived?.Invoke(feature.PeerId, feature.Name, feature.Json);
                 break;
             case NexusEvent.DeviceLost:
                 Note("[DISCOVERY] a device left");
@@ -636,6 +721,20 @@ public sealed class SessionModel : IDisposable
                     TransferChime.Receiving();
                     Changed?.Invoke();
                 });
+                if (TakesTransfer?.Invoke(incoming.PeerId) == true)
+                {
+                    try
+                    {
+                        client?.DecideTransfer(incoming.TransferId, true);
+                    }
+                    catch (NexusException exception)
+                    {
+                        Post(exception.UserMessage);
+                    }
+
+                    break;
+                }
+
                 var decision = AskIncomingAsync(new IncomingOffer
                 {
                     TransferId = incoming.TransferId,

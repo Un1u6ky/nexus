@@ -1,0 +1,146 @@
+using System.Text.Json;
+using Nexus.Protocol;
+
+namespace Nexus.ActivityHandoff;
+
+/// One link or piece of text that went to or came from another device.
+public sealed record HandoffItem(string PeerName, bool Incoming, string? Url, string? Text, DateTimeOffset Date)
+{
+    public string Shown => Url ?? Text ?? "";
+}
+
+/// What to do with a handoff that arrived on this PC.
+public abstract record HandoffAction
+{
+    public sealed record Open(Uri Url) : HandoffAction;
+    public sealed record Copy(string Text) : HandoffAction;
+    public sealed record Ignore : HandoffAction;
+}
+
+public static class HandoffRule
+{
+    /// A link opens in its app when the person allows it, any other text goes to the clipboard.
+    public static HandoffAction Action(HandoffOpen message, bool openLinks)
+    {
+        if (message.Url is string raw && Uri.TryCreate(raw, UriKind.Absolute, out var url) && HandoffOpen.Schemes.Contains(url.Scheme.ToLowerInvariant()))
+        {
+            return openLinks ? new HandoffAction.Open(url) : new HandoffAction.Copy(raw);
+        }
+
+        if (!string.IsNullOrEmpty(message.Text))
+        {
+            return new HandoffAction.Copy(message.Text);
+        }
+
+        return new HandoffAction.Ignore();
+    }
+
+    /// The message for what the person typed: a link when it is one, plain text otherwise.
+    public static HandoffOpen? Message(string typed)
+    {
+        var trimmed = typed.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        if (HandoffOpen.Link(trimmed) is Uri url)
+        {
+            // The written form, not Uri's normalised one, which would add a slash after a bare host.
+            return HandoffOpen.ForUrl(url.OriginalString);
+        }
+
+        return HandoffOpen.ForText(trimmed.Length > 60_000 ? trimmed[..60_000] : trimmed);
+    }
+}
+
+/// The handoff page: what came and went, and whether links open by themselves.
+public sealed class HandoffModel
+{
+    readonly List<HandoffItem> history = new();
+    readonly string settingsFile;
+    bool openLinks = true;
+
+    public HandoffModel(string? dataDirectory = null)
+    {
+        settingsFile = Path.Combine(dataDirectory ?? Path.GetTempPath(), "handoff.json");
+        try
+        {
+            if (File.Exists(settingsFile))
+            {
+                openLinks = JsonSerializer.Deserialize<Saved>(File.ReadAllText(settingsFile))?.OpenLinks ?? true;
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    public IReadOnlyList<HandoffItem> History => history;
+    public string? Status { get; set; }
+    public event Action? Changed;
+
+    /// Opens a link with the system, and puts text on the clipboard. The app fills these in.
+    public Action<Uri>? OpenLink { get; set; }
+    public Action<string>? CopyText { get; set; }
+
+    public bool OpenLinks
+    {
+        get => openLinks;
+        set
+        {
+            openLinks = value;
+            try
+            {
+                File.WriteAllText(settingsFile, JsonSerializer.Serialize(new Saved { OpenLinks = value }));
+            }
+            catch (Exception)
+            {
+            }
+
+            Changed?.Invoke();
+        }
+    }
+
+    public void Receive(string json, string from)
+    {
+        if (FeatureWire.Decode<HandoffOpen>(json) is not { } message)
+        {
+            return;
+        }
+
+        Remember(new HandoffItem(from, true, message.Url, message.Text, DateTimeOffset.Now));
+        switch (HandoffRule.Action(message, OpenLinks))
+        {
+            case HandoffAction.Open open:
+                OpenLink?.Invoke(open.Url);
+                break;
+            case HandoffAction.Copy copy:
+                CopyText?.Invoke(copy.Text);
+                break;
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void Sent(HandoffOpen message, string to)
+    {
+        Remember(new HandoffItem(to, false, message.Url, message.Text, DateTimeOffset.Now));
+        Status = null;
+        Changed?.Invoke();
+    }
+
+    void Remember(HandoffItem item)
+    {
+        history.Insert(0, item);
+        if (history.Count > 50)
+        {
+            history.RemoveRange(50, history.Count - 50);
+        }
+    }
+
+    sealed class Saved
+    {
+        public bool OpenLinks { get; set; } = true;
+    }
+}

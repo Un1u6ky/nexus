@@ -29,7 +29,8 @@ public class BridgeTests
             var nearby = client.Devices().Single(device => device.Id == serverId.Id);
             Assert.True(nearby.Bluetooth);
             Assert.Equal("", nearby.Host);
-            Assert.Contains("file-transfer", nearby.Capabilities);
+            // A Bluetooth sight alone claims no features: they are known once a session has run.
+            Assert.Empty(nearby.Capabilities);
 
             var bad = Assert.Throws<NexusException>(() => client.Connect("", 1));
             Assert.Equal(4, bad.Status);

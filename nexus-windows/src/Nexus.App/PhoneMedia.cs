@@ -132,6 +132,9 @@ public sealed class PhoneMedia : IDisposable
             case NexusMedia.Audio audio:
                 Sound.Push(audio.Bytes);
                 return;
+            case NexusMedia.StreamOpened or NexusMedia.StreamAudio or NexusMedia.StreamStopped:
+                // The sound stream belongs to Sound on phone (FeatureHub), not to the camera and microphone.
+                return;
             default:
                 dispatcher.TryEnqueue(() => ApplyControl(media));
                 return;

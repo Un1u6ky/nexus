@@ -3,6 +3,7 @@ using Windows.Media;
 using Windows.Media.Audio;
 using Windows.Media.MediaProperties;
 using Windows.Media.Render;
+using WinRT;
 
 namespace Nexus.RemoteAudio;
 
@@ -75,10 +76,10 @@ public sealed class MicrophonePlayback : IDisposable
         }
 
         var ticket = Interlocked.Increment(ref startTicket);
-        var settings = new AudioGraphSettings(AudioRenderCategory.Media)
-        {
-            EncodingProperties = AudioEncodingProperties.CreatePcm(48000, 1, 16),
-        };
+        // AudioGraph mixes 32-bit float only: the graph keeps the speakers' format and the input node takes float.
+        var settings = new AudioGraphSettings(AudioRenderCategory.Media);
+        var encoding = AudioEncodingProperties.CreatePcm(48000, 1, 32);
+        encoding.Subtype = MediaEncodingSubtypes.Float;
         var created = await AudioGraph.CreateAsync(settings);
         if (ticket != Volatile.Read(ref startTicket) || disposed || created.Status != AudioGraphCreationStatus.Success || created.Graph is null)
         {
@@ -94,7 +95,7 @@ public sealed class MicrophonePlayback : IDisposable
         }
 
         graph = created.Graph;
-        input = graph.CreateFrameInputNode(settings.EncodingProperties);
+        input = graph.CreateFrameInputNode(encoding);
         input.AddOutgoingConnection(output.DeviceOutputNode);
         input.QuantumStarted += OnQuantum;
         graph.Start();
@@ -134,19 +135,20 @@ public sealed class MicrophonePlayback : IDisposable
             return;
         }
 
-        using var frame = new AudioFrame((uint)samples * 2);
+        using var frame = new AudioFrame((uint)samples * 4);
         using (var buffer = frame.LockBuffer(AudioBufferAccessMode.Write))
         using (var reference = buffer.CreateReference())
         {
-            var access = (IMemoryBufferByteAccess)reference;
+            // A plain cast to a [ComImport] interface throws on .NET with C#/WinRT; As<T>() works.
+            var access = reference.As<IMemoryBufferByteAccess>();
             access.GetBuffer(out var data, out _);
             lock (gate)
             {
                 var take = Math.Min(samples, pendingCount);
                 for (var index = 0; index < take; index++)
                 {
-                    var sample = pending[index];
-                    Marshal.WriteInt16(data, index * 2, sample);
+                    var sample = pending[index] / 32768f;
+                    Marshal.WriteInt32(data, index * 4, BitConverter.SingleToInt32Bits(sample));
                 }
 
                 if (take < pendingCount)
@@ -157,7 +159,7 @@ public sealed class MicrophonePlayback : IDisposable
                 pendingCount -= take;
                 for (var index = take; index < samples; index++)
                 {
-                    Marshal.WriteInt16(data, index * 2, 0);
+                    Marshal.WriteInt32(data, index * 4, 0);
                 }
             }
         }

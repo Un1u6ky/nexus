@@ -17,7 +17,8 @@ public enum DeviceLink {
         }
         if lan {
             if let host, let port, !host.isEmpty, port != 0 {
-                return "On the local network · \(host):\(port)"
+                let address = "\(host):\(port)"
+                return String(localized: "On the local network · \(address)")
             }
             return String(localized: "On the local network")
         }

@@ -10,7 +10,11 @@ public sealed record IphoneCandidate(string Id, string Name, bool Paired)
 {
     public bool LooksLikeIphone => IphoneFinder.LooksLikeIphone(Name);
 
-    public override string ToString() => Paired ? Name : $"{Name} (not paired)";
+    /// Puts the picker's English into the window's language. The app sets it.
+    public static Func<string, string> Translate { get; set; } = text => text;
+
+    /// The ComboBox shows this text as it is, so it is translated here and not by the window's walk.
+    public override string ToString() => Paired ? Name : Translate($"{Name} (not paired)");
 }
 
 /// <summary>
@@ -175,7 +179,8 @@ public static class IphoneFinder
                     DevicePairingResultStatus.Paired or DevicePairingResultStatus.AlreadyPaired => null,
                     DevicePairingResultStatus.RejectedByHandler or DevicePairingResultStatus.AuthenticationFailure => "The iPhone did not confirm pairing.",
                     DevicePairingResultStatus.AuthenticationTimeout or DevicePairingResultStatus.ConnectionRejected => "The iPhone did not answer. Unlock it and keep it near this PC.",
-                    _ => $"Pairing failed ({result.Status}). Pair the iPhone in Windows Settings › Bluetooth & devices.",
+                    // The status name (Failed, NoSupportedProfiles…) means nothing to a person, so it stays out of the text.
+                    _ => "Pairing failed. Pair the iPhone in Windows Settings › Bluetooth & devices.",
                 };
             }
             finally

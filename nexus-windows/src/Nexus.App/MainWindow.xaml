@@ -45,15 +45,22 @@
                 </NavigationViewItem>
                 <NavigationViewItem Content="Device info" Tag="device" />
                 <NavigationViewItem Content="Find device" Tag="find" />
+                <NavigationViewItem Content="Remote control" Tag="remote" />
                 <NavigationViewItemHeader Content="Share" />
                 <NavigationViewItem Content="File transfer" Tag="files" />
                 <NavigationViewItem Content="Clipboard sync" Tag="clipboard" />
+                <NavigationViewItem Content="Activity handoff" Tag="handoff" />
                 <NavigationViewItem Content="Remote desktop" Tag="desktop" />
                 <NavigationViewItem Content="Virtual display" Tag="display" />
                 <NavigationViewItem Content="Shared pointer" Tag="pointer" />
+                <NavigationViewItem Content="Sound on phone" Tag="sound" />
                 <NavigationViewItemHeader Content="Phone" />
                 <NavigationViewItem Content="Remote camera" Tag="camera" />
                 <NavigationViewItem Content="Remote audio" Tag="microphone" />
+                <NavigationViewItem Content="Photos" Tag="photos" />
+                <NavigationViewItem Content="Contacts" Tag="contacts" />
+                <NavigationViewItem Content="Calendar" Tag="calendar" />
+                <NavigationViewItem Content="Calls &amp; Messages" Tag="calls" />
                 <NavigationViewItem Content="Notifications" Tag="notifications" />
             </NavigationView.MenuItems>
 
@@ -68,18 +75,26 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <InfoBar
-                    x:Name="FindPlayingBar"
-                    Grid.ColumnSpan="3"
-                    Margin="16,12,16,0"
-                    IsOpen="False"
-                    IsClosable="False"
-                    Severity="Informational"
-                    Title="This PC is playing a sound.">
-                    <InfoBar.ActionButton>
-                        <Button Content="Stop" Click="StopFindHere" />
-                    </InfoBar.ActionButton>
-                </InfoBar>
+                <StackPanel Grid.ColumnSpan="3">
+                    <InfoBar
+                        x:Name="FindPlayingBar"
+                        Margin="16,12,16,0"
+                        IsOpen="False"
+                        IsClosable="False"
+                        Severity="Informational"
+                        Title="This PC is playing a sound.">
+                        <InfoBar.ActionButton>
+                            <Button Content="Stop" Click="StopFindHere" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                    <InfoBar
+                        x:Name="StatusBar"
+                        Margin="16,12,16,0"
+                        IsOpen="False"
+                        IsClosable="True"
+                        Severity="Error"
+                        CloseButtonClick="CloseStatus" />
+                </StackPanel>
 
                 <Grid x:Name="SidePane" Grid.Row="1" Visibility="Collapsed" Padding="16,20,16,16" RowSpacing="12">
                     <Grid.RowDefinitions>
@@ -263,7 +278,7 @@
                                     <Button Grid.Column="1" Content="Choose folder" Click="ChooseSaveFolder" VerticalAlignment="Center" />
                                 </Grid>
                             </Border>
-                            <TextBlock TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,12,0,0" Text="Devices are found on Wi-Fi, Ethernet, and mesh networks such as Tailscale." />
+                            <StackPanel x:Name="SettingsExtra" Spacing="8" />
                         </StackPanel>
                     </ScrollViewer>
                     <Grid x:Name="LogDetail" Visibility="Collapsed">
@@ -426,7 +441,7 @@
                     <ScrollViewer x:Name="NotificationsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
                             <TextBlock Text="Notifications" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,4" />
-                            <TextBlock Text="The iPhone's own notifications come over Bluetooth, the way an accessory gets them. Nexus does not need to run on the iPhone." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,0,0,8" />
+                            <TextBlock Text="The iPhone's own notifications come over Bluetooth, the way an accessory gets them. Nexus does not need to run on the iPhone. Notifications that a phone shares through Nexus, such as an Android phone's, show here too." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,0,0,8" />
                             <Border Style="{StaticResource SettingsCard}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -480,6 +495,7 @@
                             <StackPanel x:Name="PhoneNotificationCards" Spacing="8" />
                         </StackPanel>
                     </ScrollViewer>
+                    <Grid x:Name="FeatureHost" Visibility="Collapsed" />
                     <Grid x:Name="FindDetail" Visibility="Collapsed">
                         <StackPanel x:Name="FindEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
                             <TextBlock Text="Find device" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
@@ -497,5 +513,18 @@
                 </Grid>
             </Grid>
         </NavigationView>
+
+        <!-- Drag to make the page list wider or narrower. The width is kept for the next start. -->
+        <local:ResizeHandle
+            x:Name="PaneHandle"
+            Grid.Row="1"
+            Width="8"
+            Margin="236,0,0,0"
+            HorizontalAlignment="Left"
+            Background="Transparent"
+            PointerPressed="PaneHandlePressed"
+            PointerMoved="PaneHandleMoved"
+            PointerReleased="PaneHandleReleased"
+            PointerCanceled="PaneHandleReleased" />
     </Grid>
 </Window>

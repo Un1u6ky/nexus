@@ -8,6 +8,8 @@ namespace Nexus.App;
 public sealed partial class MainWindow
 {
     private readonly AncsClient ancs = new();
+    /// A classic Bluetooth link to a paired iPhone, for Lock when away.
+    private readonly ClassicIphoneLink classicIphone = new();
     private readonly PhoneNotificationList phoneNotifications = new();
     private readonly PhoneNotificationToasts phoneToasts = new();
     private PhoneNotificationSettings phoneSettings = new();
@@ -41,10 +43,12 @@ public sealed partial class MainWindow
         }
 
         _ = FindIphonesAsync(TimeSpan.Zero);
+        classicIphone.Start();
     }
 
     private void ClosePhoneNotifications()
     {
+        classicIphone.Dispose();
         ancs.Dispose();
         phoneToasts.Dispose();
     }
@@ -62,8 +66,10 @@ public sealed partial class MainWindow
         PhonePairText.Text = phoneNote;
         PhonePairText.Visibility = string.IsNullOrEmpty(phoneNote) ? Visibility.Collapsed : Visibility.Visible;
         var items = phoneNotifications.Items;
-        PhoneNotificationsEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        PhoneNotificationsClear.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var shared = hub.Notifications.Items;
+        var count = items.Count + shared.Count;
+        PhoneNotificationsEmpty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PhoneNotificationsClear.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (shownPhoneVersion == phoneVersion)
         {
             return;
@@ -71,9 +77,13 @@ public sealed partial class MainWindow
 
         shownPhoneVersion = phoneVersion;
         PhoneNotificationCards.Children.Clear();
-        foreach (var item in items)
+        // The iPhone's own (ANCS) and those a device shared over Nexus, newest first.
+        var cards = items.Select(item => (item.Date, Card: PhoneCard(item)))
+            .Concat(shared.Select(item => (item.Date, Card: SharedCard(item))))
+            .OrderByDescending(entry => entry.Date);
+        foreach (var entry in cards)
         {
-            PhoneNotificationCards.Children.Add(PhoneCard(item));
+            PhoneNotificationCards.Children.Add(entry.Card);
         }
     }
 
@@ -124,6 +134,31 @@ public sealed partial class MainWindow
             panel.Children.Add(buttons);
         }
 
+        return new Border { Style = (Style)Application.Current.Resources["SettingsCard"], Child = panel };
+    }
+
+    private static Border SharedCard(ReceivedNotification item)
+    {
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = item.Title.Length > 0 ? item.Title : item.App,
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+            TextWrapping = TextWrapping.WrapWholeWords,
+        });
+        if (!string.IsNullOrWhiteSpace(item.Body))
+        {
+            panel.Children.Add(new TextBlock { Text = item.Body, TextWrapping = TextWrapping.WrapWholeWords, MaxLines = 6, TextTrimming = TextTrimming.CharacterEllipsis });
+        }
+
+        var local = item.Date.ToLocalTime();
+        var when = local.Date == DateTime.Today ? local.ToString("t") : local.ToString("g");
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{item.Caption} · {when}",
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
         return new Border { Style = (Style)Application.Current.Resources["SettingsCard"], Child = panel };
     }
 
@@ -191,7 +226,12 @@ public sealed partial class MainWindow
         RenderPhoneNotifications();
     }
 
-    private void ClearPhoneNotifications(object sender, RoutedEventArgs e) => PhoneCleared();
+    private void ClearPhoneNotifications(object sender, RoutedEventArgs e)
+    {
+        hub.Notifications.Clear();
+        phoneToasts.RemoveAllRemote();
+        PhoneCleared();
+    }
 
     private void PhoneNotificationsToggled(object sender, RoutedEventArgs e)
     {
@@ -280,7 +320,25 @@ public sealed partial class MainWindow
         var list = found.ToList();
         if (phoneSettings.DeviceId is { } saved && list.All(item => item.Id != saved))
         {
-            list.Insert(0, new IphoneCandidate(saved, phoneSettings.DeviceName ?? "iPhone", true));
+            // Windows no longer has the pairing (it was removed, or the iPhone was paired again under a new
+            // address). Another paired iPhone takes its place; otherwise the old one shows as not paired, so
+            // Pair comes back instead of a silent "not paired" status.
+            var other = list.Where(item => item.Paired && item.LooksLikeIphone).ToList();
+            if (other.Count == 1)
+            {
+                phoneSettings.DeviceId = other[0].Id;
+                phoneSettings.DeviceName = other[0].Name;
+                phoneSettings.Save();
+                RestartAncs();
+            }
+            else
+            {
+                list.Insert(0, new IphoneCandidate(saved, phoneSettings.DeviceName ?? "iPhone", false));
+                if (scan == TimeSpan.Zero)
+                {
+                    phoneNote = "The pairing with this iPhone is gone. Press Search, open Settings › Bluetooth on the iPhone, then pick it and press Pair.";
+                }
+            }
         }
 
         iphones = list;
@@ -300,7 +358,8 @@ public sealed partial class MainWindow
     private void FillIphones()
     {
         syncingIphones = true;
-        var keep = (PhonePicker.SelectedItem as IphoneCandidate)?.Id ?? phoneSettings.DeviceId;
+        var selected = (PhonePicker.SelectedItem as IphoneCandidate)?.Id;
+        var keep = selected is not null && iphones.Any(item => item.Id == selected) ? selected : phoneSettings.DeviceId;
         PhonePicker.ItemsSource = iphones;
         PhonePicker.SelectedItem = iphones.FirstOrDefault(item => item.Id == keep);
         syncingIphones = false;

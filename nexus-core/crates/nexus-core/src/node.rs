@@ -1961,6 +1961,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
 
+    /// A phone answers a computer's thumbnail request with many full-size thumbnails at once, on the
+    /// computer's own connection. Every one of them arrives.
+    #[test]
+    fn a_burst_of_full_size_thumbnails_all_arrive() {
+        let caps = vec![Capability::FileTransfer, Capability::Photos];
+        let phone = temp_node("thumbs-phone", true);
+        phone.set_capabilities(caps.clone());
+        let port = phone.start().unwrap();
+        let computer = temp_node("thumbs-computer", true);
+        computer.set_capabilities(caps);
+        let id = computer.connect("127.0.0.1", port).unwrap();
+        let ask = r#"{"feature":"photos","kind":"thumbs","requestId":"r1","ids":["A/L0/001"]}"#;
+        computer.send_feature(id, ask).unwrap();
+        phone.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { feature, .. } if feature == "photos")).unwrap();
+        let jpeg = "A/".repeat(53_336 / 2);
+        for index in 0..24 {
+            let json = format!(r#"{{"feature":"photos","kind":"thumb","requestId":"r1","id":"A/L0/{index:03}","jpeg":"{jpeg}"}}"#);
+            phone.send_feature(computer.identity().device_id, &json).unwrap();
+        }
+        let mut got = 0;
+        while got < 24 {
+            computer
+                .wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { feature, .. } if feature == "photos"))
+                .unwrap();
+            got += 1;
+        }
+        let _ = std::fs::remove_dir_all(&phone.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&computer.inner.config.data_dir);
+    }
+
     #[test]
     fn a_peer_without_the_feature_gets_no_frame_and_the_session_lives() {
         let server = temp_node("feature-old-s", true);
@@ -1992,6 +2022,38 @@ mod tests {
         assert!(matches!(err, Err(NexusError::Timeout)));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    /// A slow link brings the stream's first message after the server stopped waiting for it. The
+    /// connection still becomes the stream instead of a file session that drops it as unexpected.
+    #[test]
+    fn a_late_stream_open_still_plays() {
+        session::LATE_STREAM_OPEN_MS.store(400, std::sync::atomic::Ordering::SeqCst);
+        let caps = vec![Capability::FileTransfer, Capability::MediaStreaming];
+        let computer = temp_node("late-stream-computer", true);
+        computer.set_capabilities(caps.clone());
+        let port = computer.start().unwrap();
+        let (tx, rx) = mpsc::channel();
+        computer.set_media_hook(Some(Arc::new(move |notice| {
+            let _ = tx.send(notice);
+        })));
+        let phone = temp_node("late-stream-phone", true);
+        phone.set_capabilities(caps);
+        phone.connect("127.0.0.1", port).unwrap();
+        phone.open_stream("127.0.0.1", port, 44_100, 2).unwrap();
+        phone.send_stream(7, vec![1u8; 8_000]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut heard = None;
+        while heard.is_none() && Instant::now() < deadline {
+            if let Ok(MediaNotice::StreamAudio { timestamp_us, bytes }) = rx.recv_timeout(Duration::from_millis(200)) {
+                heard = Some((timestamp_us, bytes.len()));
+            }
+        }
+        session::LATE_STREAM_OPEN_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(heard, Some((7, 8_000)));
+        phone.stop_stream();
+        let _ = std::fs::remove_dir_all(&phone.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&computer.inner.config.data_dir);
     }
 
     /// The opener sends and the other end plays, whichever is the phone: a Mac playing its sound on an

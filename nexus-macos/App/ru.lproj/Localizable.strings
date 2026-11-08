@@ -19,6 +19,10 @@
 "%lld of %lld" = "%lld из %lld";
 "%lld s left" = "Осталось %lld с";
 "%lld selected" = "Выбрано: %lld";
+"120 Hz" = "120 Гц";
+"120 fps" = "120 кадр/с";
+"60 Hz" = "60 Гц";
+"60 fps" = "60 кадр/с";
 "A Mac is viewing this screen." = "Mac смотрит этот экран.";
 "A Mac plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the Mac." = "Mac играет здесь свой звук со страницы «Звук на телефоне». Звук идёт и с выключенным экраном, а пауза и перемотка на экране блокировки уходят на Mac.";
 "A Mac starts this from its Sound on phone page." = "Mac включает это на странице «Звук на телефоне».";
@@ -220,6 +224,7 @@
 "Not built yet." = "Пока не сделано.";
 "Not connected" = "Не подключено";
 "Not connected." = "Не подключено.";
+"Not heard for %@ s" = "Не слышно %@ с";
 "Not heard for %lld s" = "Не слышно %lld с";
 "Not heard yet" = "Пока не слышно";
 "Not offered as a display." = "Не предлагается как монитор.";

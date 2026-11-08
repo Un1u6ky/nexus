@@ -554,6 +554,10 @@ fn clear_stream(shared: &Shared, tx: &mpsc::UnboundedSender<StreamOut>) -> bool 
     }
 }
 
+/// Tests hold the stream's first message back this long, as a slow phone Wi-Fi link does.
+#[cfg(test)]
+pub(crate) static LATE_STREAM_OPEN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn stream_accepts(open: &nexus_protocol::StreamOpenBody) -> bool {
     open.version == 1 && matches!(open.sample_rate, 44_100 | 48_000) && (1..=2).contains(&open.channels)
 }
@@ -591,6 +595,13 @@ pub async fn stream_client_session(
             (shared.media_emit)(MediaNotice::StreamStopped { reason: "This device does not play sound from computers.".into() });
         }
         return;
+    }
+    #[cfg(test)]
+    {
+        let late = LATE_STREAM_OPEN_MS.load(Ordering::SeqCst);
+        if late > 0 {
+            tokio::time::sleep(Duration::from_millis(late)).await;
+        }
     }
     let mut reason = String::from("stop");
     if send_msg(&mut link, ProtocolMessage::StreamOpen(open)).await.is_err() {
@@ -1773,6 +1784,20 @@ async fn handle_server_message(
             shared.trust.lock().expect("trust").remove(peer.info.device_id);
             let _ = shared.trust.lock().expect("trust").save(&shared.trust_path);
             Ok(())
+        }
+        // The server waits only a moment for a stream's or the camera's first message before it treats the
+        // connection as a file session. Over a slow phone Wi-Fi link the message comes later and lands here;
+        // the connection still becomes that stream. Closing the command queue first sends file commands to a
+        // new connection instead of leaving them behind a stream that may run for an hour.
+        ProtocolMessage::StreamOpen(open) => {
+            commands.close();
+            stream_server(link, shared, peer, open).await;
+            Err(NexusError::Io("connection closed".into()))
+        }
+        ProtocolMessage::MediaOpen(open) => {
+            commands.close();
+            media_server(link, shared, peer, open).await;
+            Err(NexusError::Io("connection closed".into()))
         }
         ProtocolMessage::Error(body) => Err(NexusError::Protocol(body.message)),
         other => Err(NexusError::Protocol(format!("unexpected {}", other.message_type()))),

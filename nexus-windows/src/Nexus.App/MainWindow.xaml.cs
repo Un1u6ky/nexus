@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -21,6 +22,7 @@ using Nexus.SharedPointer;
 using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
 using Nexus.FindDevice;
+using Nexus.Localization;
 using Nexus.Pairing;
 using Nexus.PhoneNotifications;
 using Nexus.Protocol;
@@ -145,6 +147,7 @@ public sealed partial class MainWindow : Window
             camera.Dispose();
             wifi.Dispose();
             ClosePhoneNotifications();
+            hub.Dispose();
             SystemMicrophone.Close();
             model.Dispose();
         };
@@ -165,14 +168,20 @@ public sealed partial class MainWindow : Window
         // Screen sharing and the virtual display listen on the same port.
         desktop.WillShare += () => display.Stop();
         display.Desktop.WillShare += () => desktop.StopSharing();
-        DisplayList.ItemTemplate = RowTemplate(ComputerGlyph);
-        ClipboardList.ItemTemplate = RowTemplate(ComputerGlyph);
-        PointerList.ItemTemplate = RowTemplate(ComputerGlyph);
-        FindList.ItemTemplate = RowTemplate(DeviceGlyph);
-        CameraList.ItemTemplate = RowTemplate(PhoneGlyph);
-        MicrophoneList.ItemTemplate = RowTemplate(PhoneGlyph);
+        // Every device list draws its icon from the device's platform.
+        Application.Current.Resources[PlatformLook.Key] = new PlatformLook();
+        PlatformLook.Lookup = id => model.Devices.FirstOrDefault(item => item.DeviceId == id)?.Platform
+            ?? model.Trusted.FirstOrDefault(item => item.DeviceId == id)?.Platform;
+        DisplayList.ItemTemplate = RowTemplate();
+        ClipboardList.ItemTemplate = RowTemplate();
+        PointerList.ItemTemplate = RowTemplate();
+        FindList.ItemTemplate = RowTemplate();
+        CameraList.ItemTemplate = RowTemplate();
+        MicrophoneList.ItemTemplate = RowTemplate();
         DisplayList.ItemsSource = displayPeers;
         DisplayRateBox.SelectedIndex = display.FramesPerSecond >= 120 ? 1 : 0;
+        NearbyDevice.Translate = L.T;
+        IphoneCandidate.Translate = L.T;
         DeviceList.ItemTemplate = DeviceTemplate();
         DesktopList.ItemTemplate = DesktopTemplate();
         DesktopList.ItemsSource = desktopPeers;
@@ -186,7 +195,10 @@ public sealed partial class MainWindow : Window
         LoadAutostart();
         LoadPointerSwitch();
         LoadKeyboardSwitch();
+        LoadPaneWidth();
+        LoadFeatures();
         LoadPhoneNotifications();
+        UiText.Attach(Root);
         FindTone.Changed += () => DispatcherQueue.TryEnqueue(ShowFindPlaying);
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
         pointer.AnnouncedChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerAnnounced(items));
@@ -246,6 +258,30 @@ public sealed partial class MainWindow : Window
 
     public void ShowSend(IReadOnlyList<string> paths)
     {
+        // A tel: or sms: link opened with Nexus goes to Calls & Messages, not to Send.
+        var links = paths.Where(path => path.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) || path.StartsWith("sms:", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (links.Length > 0)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                foreach (var link in links)
+                {
+                    if (hub.Open(link) is string page)
+                    {
+                        ShowPage(page);
+                    }
+                }
+
+                AppWindow.Show();
+                Activate();
+            });
+            paths = paths.Except(links).ToArray();
+            if (paths.Count == 0)
+            {
+                return;
+            }
+        }
+
         var files = paths.ToArray();
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -315,6 +351,7 @@ public sealed partial class MainWindow : Window
     private async Task StartCore()
     {
         await model.StartAsync();
+        hub.Start();
         desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
         display.Desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
         Render();
@@ -365,6 +402,7 @@ public sealed partial class MainWindow : Window
         var deviceMode = mode == "device";
         var findMode = mode == "find";
         var notificationsMode = mode == "notifications";
+        var featureMode = FeatureMode;
         model.DevicePageOpen = deviceMode;
         var showDevice = !settingsOpen && files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = !settingsOpen && files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
@@ -416,7 +454,7 @@ public sealed partial class MainWindow : Window
         FindList.Visibility = findMode ? Visibility.Visible : Visibility.Collapsed;
         NotificationsDetail.Visibility = !settingsOpen && notificationsMode ? Visibility.Visible : Visibility.Collapsed;
         // Settings, Confirm devices, Device info, and Notifications use the whole width.
-        var sideList = !settingsOpen && !devicesMode && !deviceMode && !notificationsMode;
+        var sideList = !settingsOpen && !devicesMode && !deviceMode && !notificationsMode && !featureMode;
         SidePane.Visibility = sideList ? Visibility.Visible : Visibility.Collapsed;
         Splitter.Visibility = SidePane.Visibility;
         SideColumn.Width = new GridLength(sideList ? sideWidth : 0);
@@ -435,6 +473,8 @@ public sealed partial class MainWindow : Window
         RenderDesktop();
         RenderPhone();
         RenderPhoneNotifications();
+        RenderFeatures();
+        RenderSettingsExtra();
         if (device is not null && showDevice)
         {
             if ((DeviceList.SelectedItem as NearbyDevice)?.DeviceId != device.DeviceId)
@@ -449,8 +489,50 @@ public sealed partial class MainWindow : Window
         }
 
         SyncProgress();
-        ErrorText.Text = string.IsNullOrEmpty(model.StatusMessage) ? model.StartupError : model.StatusMessage;
+        ErrorText.Text = model.StartupError;
+        RenderStatus();
+        UiText.Translate(Root);
     }
+
+    private string statusShown = "";
+    private DispatcherQueueTimer? statusTimer;
+
+    /// The last error, closable, on every page. It goes away by itself after ten seconds.
+    private void RenderStatus()
+    {
+        var text = model.StatusMessage;
+        if (text == statusShown)
+        {
+            return;
+        }
+
+        statusShown = text;
+        StatusBar.Title = L.T(text);
+        StatusBar.IsOpen = text.Length > 0;
+        // The Confirm devices page already says it in its own line.
+        StatusBar.Visibility = mode == "devices" && !settingsOpen ? Visibility.Collapsed : Visibility.Visible;
+        statusTimer?.Stop();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        statusTimer = DispatcherQueue.CreateTimer();
+        statusTimer.Interval = TimeSpan.FromSeconds(10);
+        statusTimer.IsRepeating = false;
+        statusTimer.Tick += (_, _) =>
+        {
+            if (model.StatusMessage == text)
+            {
+                model.ClearStatus();
+            }
+        };
+        statusTimer.Start();
+    }
+
+    private void CloseStatus(InfoBar sender, object args) => model.ClearStatus();
+
+    private static ContentDialog Localized(ContentDialog dialog) => UiText.Localize(dialog);
 
     private void SyncProgress()
     {
@@ -508,11 +590,31 @@ public sealed partial class MainWindow : Window
             button.Click += cancel;
             var close = new Button { Content = "\u00D7", Tag = id, Visibility = Visibility.Collapsed, Padding = new Thickness(10, 2, 10, 2) };
             close.Click += dismiss;
-            var header = new Grid();
+            var header = new Grid { ColumnSpacing = 10 };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // A document glyph on a small accent tile, as each transfer row on the Mac starts with the file's icon.
+            var icon = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(6),
+                Background = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    Glyph = "\uE8A5",
+                    FontSize = 14,
+                    Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+            header.Children.Add(icon);
+            Grid.SetColumn(name, 1);
             header.Children.Add(name);
-            Grid.SetColumn(close, 1);
+            Grid.SetColumn(close, 2);
             header.Children.Add(close);
             var panel = new StackPanel { Spacing = 4 };
             panel.Children.Add(header);
@@ -631,6 +733,13 @@ public sealed partial class MainWindow : Window
         "camera" => (Rgb(255, 45, 85), "\uE722"),
         "microphone" => (Rgb(255, 59, 48), "\uE720"),
         "notifications" => (Rgb(255, 59, 48), "\uEA8F"),
+        "remote" => (Rgb(88, 86, 214), "\uE8B0"),
+        "handoff" => (Rgb(0, 122, 255), "\uE8A7"),
+        "sound" => (Rgb(255, 45, 85), "\uE767"),
+        "photos" => (Rgb(255, 149, 0), "\uEB9F"),
+        "contacts" => (Rgb(162, 132, 94), "\uE77B"),
+        "calendar" => (Rgb(255, 59, 48), "\uE787"),
+        "calls" => (Rgb(52, 199, 89), "\uE717"),
         _ => (Rgb(142, 142, 147), "\uE713"),
     };
 
@@ -678,6 +787,7 @@ public sealed partial class MainWindow : Window
         if (Nav.SettingsItem is NavigationViewItem settings)
         {
             DressNavItem(settings, "Settings", "settings");
+            UiText.Translate(settings);
         }
     }
 
@@ -767,6 +877,66 @@ public sealed partial class MainWindow : Window
     }
 
     private bool splitting;
+    private bool paneResizing;
+    private const double PaneMin = 180;
+    private const double PaneMax = 420;
+
+    private static string PaneWidthFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "pane-width.txt");
+
+    private void LoadPaneWidth()
+    {
+        try
+        {
+            if (File.Exists(PaneWidthFile) && double.TryParse(File.ReadAllText(PaneWidthFile), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var width))
+            {
+                SetPaneWidth(width);
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void SetPaneWidth(double width)
+    {
+        width = Math.Round(Math.Clamp(width, PaneMin, PaneMax));
+        Nav.OpenPaneLength = width;
+        PaneHandle.Margin = new Thickness(width - 4, 0, 0, 0);
+    }
+
+    private void PaneHandlePressed(object sender, PointerRoutedEventArgs e)
+    {
+        paneResizing = true;
+        PaneHandle.CapturePointer(e.Pointer);
+    }
+
+    private void PaneHandleMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (paneResizing)
+        {
+            SetPaneWidth(e.GetCurrentPoint(Root).Position.X);
+        }
+    }
+
+    private void PaneHandleReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!paneResizing)
+        {
+            return;
+        }
+
+        paneResizing = false;
+        SetPaneWidth(e.GetCurrentPoint(Root).Position.X);
+        PaneHandle.ReleasePointerCapture(e.Pointer);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(PaneWidthFile)!);
+            File.WriteAllText(PaneWidthFile, Nav.OpenPaneLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (Exception)
+        {
+        }
+    }
 
     private void SplitterPressed(object sender, PointerRoutedEventArgs e)
     {
@@ -965,7 +1135,7 @@ public sealed partial class MainWindow : Window
                 deferral.Complete();
             }
         };
-        var result = await dialog.ShowAsync();
+        var result = await Localized(dialog).ShowAsync();
         return result == ContentDialogResult.Primary;
     }
 
@@ -990,7 +1160,7 @@ public sealed partial class MainWindow : Window
             XamlRoot = Content.XamlRoot,
             DefaultButton = ContentDialogButton.Close,
         };
-        var result = await dialog.ShowAsync();
+        var result = await Localized(dialog).ShowAsync();
         return new IncomingDecision
         {
             Accepted = result == ContentDialogResult.Primary,
@@ -1046,10 +1216,15 @@ public sealed partial class MainWindow : Window
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon Glyph="{Binding Glyph}" FontSize="20" VerticalAlignment="Center" />
+                    <Grid Width="36" Height="36" VerticalAlignment="Center">
+                        <Ellipse Fill="{Binding Platform, Converter={StaticResource PlatformLook}, ConverterParameter=brush}" Opacity="{Binding TileOpacity}" />
+                        <FontIcon Glyph="{Binding Platform, Converter={StaticResource PlatformLook}}" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Ellipse Width="11" Height="11" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-1,-1"
+                                 Fill="#34C759" Stroke="{ThemeResource SolidBackgroundFillColorBaseBrush}" StrokeThickness="2" Opacity="{Binding OnlineDot}" />
+                    </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding Summary}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Text="{Binding Caption}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </Grid>
             </DataTemplate>
@@ -1072,6 +1247,13 @@ public sealed partial class MainWindow : Window
             "device" => "Device info",
             "find" => "Find device",
             "notifications" => "Notifications",
+            "remote" => "Remote control",
+            "handoff" => "Activity handoff",
+            "sound" => "Sound on phone",
+            "photos" => "Photos",
+            "contacts" => "Contacts",
+            "calendar" => "Calendar",
+            "calls" => "Calls & Messages",
             _ => "File transfer",
         };
         SyncDesktopPeers();
@@ -1239,7 +1421,7 @@ public sealed partial class MainWindow : Window
                 XamlRoot = Content.XamlRoot,
                 DefaultButton = ContentDialogButton.Close,
             };
-            var result = await dialog.ShowAsync();
+            var result = await Localized(dialog).ShowAsync();
             if (result == ContentDialogResult.Primary)
             {
                 display.Desktop.Allow();
@@ -1327,7 +1509,7 @@ public sealed partial class MainWindow : Window
             .OrderBy(record => record.DeviceName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var shown = string.Join("|", waiting.Select(item => $"w{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{item.Lan?.Host}"))
-            + string.Join("|", confirmed.Select(record => $"c{record.DeviceId}{record.DeviceName}{Online(record.DeviceId)}"))
+            + string.Join("|", confirmed.Select(record => $"c{record.DeviceId}{record.DeviceName}{Online(record.DeviceId)}{hub.Presence.Label(record.DeviceId)}"))
             + string.Join("|", blocked.Select(record => $"b{record.DeviceId}{record.DeviceName}"))
             + model.Trusting;
         if (shown == devicesShown)
@@ -1370,6 +1552,10 @@ public sealed partial class MainWindow : Window
             var block = new Button { Content = "Block" };
             block.Click += (_, _) => model.Block(id);
             var caption = PlatformName(record.Platform) + (Online(id) ? " · Online" : " · Offline");
+            if (Online(id) && hub.Presence.Label(id) is { Length: > 0 } presence)
+            {
+                caption += " · " + presence;
+            }
             DevicesPanel.Children.Add(Card(record.DeviceName, caption, remove, block));
         }
 
@@ -1482,8 +1668,8 @@ public sealed partial class MainWindow : Window
         if (cameraPhone is not null)
         {
             CameraPhoneName.Text = cameraPhone.DeviceName;
-            CameraConnectionText.Text = $"Connection: {phone.CameraConnection}";
-            CameraStateText.Text = phone.CameraState;
+            CameraConnectionText.Text = L.F("Connection: {0}", L.T(phone.CameraConnection));
+            CameraStateText.Text = L.T(phone.CameraState);
             CameraNotice.Text = phone.Notice;
             CameraStartButton.IsEnabled = phone.CanStartCamera;
             CameraStopButton.IsEnabled = phone.CanStopCamera;
@@ -1492,9 +1678,9 @@ public sealed partial class MainWindow : Window
         if (audioPhone is not null)
         {
             MicrophonePhoneName.Text = audioPhone.DeviceName;
-            MicrophoneConnectionText.Text = $"Connection: {phone.AudioConnection}";
+            MicrophoneConnectionText.Text = L.F("Connection: {0}", L.T(phone.AudioConnection));
             var input = phone.Sound.SystemInput;
-            MicrophoneStateText.Text = input.Length == 0 ? phone.MicrophoneState : $"{phone.MicrophoneState}\nSystem input: {input}";
+            MicrophoneStateText.Text = input.Length == 0 ? L.T(phone.MicrophoneState) : $"{L.T(phone.MicrophoneState)}\n{L.F("System input: {0}", input)}";
             MicrophoneNotice.Text = phone.Notice;
             MicrophoneStartButton.IsEnabled = phone.CanStartAudio;
             MicrophoneStopButton.IsEnabled = phone.CanStopAudio;
@@ -2526,7 +2712,7 @@ public sealed partial class MainWindow : Window
                 XamlRoot = Content.XamlRoot,
                 DefaultButton = ContentDialogButton.Close,
             };
-            var result = await dialog.ShowAsync();
+            var result = await Localized(dialog).ShowAsync();
             if (result == ContentDialogResult.Primary)
             {
                 desktop.Allow();
@@ -2559,7 +2745,7 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = "OK",
                 XamlRoot = Content.XamlRoot,
             };
-            await dialog.ShowAsync();
+            await Localized(dialog).ShowAsync();
         }
         catch (Exception)
         {
@@ -2567,21 +2753,20 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    const string ComputerGlyph = "&#xE977;";
-    const string PhoneGlyph = "&#xE8EA;";
-    const string DeviceGlyph = "&#xE772;";
-
-    /// One row with an icon and the item's Name, for the lists that only show a name.
-    private static DataTemplate RowTemplate(string glyph)
+    /// One row with the device's platform icon and the item's Name, for the lists that only show a name.
+    private static DataTemplate RowTemplate()
     {
-        var xaml = $$"""
+        var xaml = """
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
                 <Grid Padding="0,10" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon Glyph="{{glyph}}" FontSize="20" VerticalAlignment="Center" />
+                    <Grid Width="36" Height="36" VerticalAlignment="Center">
+                        <Ellipse Fill="{Binding Id, Converter={StaticResource PlatformLook}, ConverterParameter=brush}" />
+                        <FontIcon Glyph="{Binding Id, Converter={StaticResource PlatformLook}}" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                     <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </Grid>
             </DataTemplate>
@@ -2598,7 +2783,10 @@ public sealed partial class MainWindow : Window
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon Glyph="&#xE7F4;" FontSize="20" VerticalAlignment="Center" />
+                    <Grid Width="36" Height="36" VerticalAlignment="Center">
+                        <Ellipse Fill="{Binding Id, Converter={StaticResource PlatformLook}, ConverterParameter=brush}" />
+                        <FontIcon Glyph="{Binding Id, Converter={StaticResource PlatformLook}}" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Host}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />

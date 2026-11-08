@@ -5,7 +5,10 @@ namespace Nexus.App;
 sealed class NexusTray : IDisposable
 {
     const uint NimAdd = 0;
+    const uint NimModify = 1;
     const uint NimDelete = 2;
+    const uint Timer = 0x0113;
+    const nuint RetryTimer = 1;
     const uint NifMessage = 1;
     const uint NifIcon = 2;
     const uint NifTip = 4;
@@ -22,7 +25,9 @@ sealed class NexusTray : IDisposable
     readonly WndProc proc;
     readonly IntPtr window;
     readonly IntPtr icon;
+    readonly uint taskbarCreated;
     bool disposed;
+    bool shown;
 
     NexusTray(string iconPath, Action open, Action exit)
     {
@@ -35,22 +40,47 @@ sealed class NexusTray : IDisposable
             ClassName = "NexusTrayWindow",
         };
         RegisterClass(ref klass);
-        window = CreateWindowEx(0, klass.ClassName, "", 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-        icon = LoadImage(IntPtr.Zero, iconPath, ImageIcon, 0, 0, LoadFromFile);
-        var data = Data();
-        if (!Shell_NotifyIcon(NimAdd, ref data))
+        // A hidden top-level window, not a message-only one: only top-level windows hear TaskbarCreated,
+        // which Explorer sends when it starts again, and the icon has to be added anew then.
+        window = CreateWindowEx(0, klass.ClassName, "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (window == IntPtr.Zero)
         {
-            throw new InvalidOperationException("The tray icon could not be created.");
+            throw new InvalidOperationException("The tray window could not be created.");
+        }
+
+        taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+        // The portable app unpacks its files into a temporary folder that Windows may clean up; the icon
+        // inside the exe is always there.
+        icon = File.Exists(iconPath) ? LoadImage(IntPtr.Zero, iconPath, ImageIcon, 0, 0, LoadFromFile) : IntPtr.Zero;
+        if (icon == IntPtr.Zero && Environment.ProcessPath is string exe)
+        {
+            ExtractIconEx(exe, 0, out var large, out icon, 1);
+            if (large != IntPtr.Zero)
+            {
+                DestroyIcon(large);
+            }
+        }
+
+        Show();
+    }
+
+    /// Adds the icon. At sign-in the taskbar may not be ready yet, so a failure is tried again every few seconds.
+    void Show()
+    {
+        var data = Data();
+        shown = Shell_NotifyIcon(NimAdd, ref data) || Shell_NotifyIcon(NimModify, ref data);
+        if (shown)
+        {
+            KillTimer(window, RetryTimer);
+        }
+        else
+        {
+            SetTimer(window, RetryTimer, 3000, IntPtr.Zero);
         }
     }
 
     public static NexusTray? TryCreate(string iconPath, Action open, Action exit)
     {
-        if (!File.Exists(iconPath))
-        {
-            return null;
-        }
-
         try
         {
             return new NexusTray(iconPath, open, exit);
@@ -69,6 +99,7 @@ sealed class NexusTray : IDisposable
         }
 
         disposed = true;
+        KillTimer(window, RetryTimer);
         var data = Data();
         Shell_NotifyIcon(NimDelete, ref data);
         if (icon != IntPtr.Zero)
@@ -95,6 +126,24 @@ sealed class NexusTray : IDisposable
 
     IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
+        if (disposed)
+        {
+            return DefWindowProc(hwnd, message, wParam, lParam);
+        }
+
+        if (message == taskbarCreated && taskbarCreated != 0)
+        {
+            // Explorer started again (after a crash, an update, or a sign-in): its new taskbar has no icons.
+            Show();
+            return IntPtr.Zero;
+        }
+
+        if (message == Timer && wParam == (IntPtr)RetryTimer)
+        {
+            Show();
+            return IntPtr.Zero;
+        }
+
         if (message == Callback)
         {
             var click = lParam.ToInt32();
@@ -111,11 +160,25 @@ sealed class NexusTray : IDisposable
         return DefWindowProc(hwnd, message, wParam, lParam);
     }
 
+    /// The devices Open Browser Tab On offers, and what to do when one is picked. The window fills them in.
+    public Func<IReadOnlyList<(Guid Id, string Name)>>? BrowserTargets { get; set; }
+    public Action<Guid>? SendBrowserTab { get; set; }
+
     void ShowMenu(IntPtr hwnd)
     {
+        const uint popup = 0x10;
+        const uint disabled = 0x2;
         var menu = CreatePopupMenu();
-        AppendMenu(menu, StringItem, 1, "Open");
-        AppendMenu(menu, StringItem, 2, "Exit");
+        AppendMenu(menu, StringItem, 1, Nexus.Localization.L.T("Open"));
+        var targets = BrowserTargets?.Invoke() ?? Array.Empty<(Guid Id, string Name)>();
+        var submenu = CreatePopupMenu();
+        for (var index = 0; index < targets.Count; index++)
+        {
+            AppendMenu(submenu, StringItem, (nuint)(100 + index), targets[index].Name);
+        }
+
+        AppendMenu(menu, popup | (targets.Count == 0 ? disabled : 0), (nuint)submenu, Nexus.Localization.L.T("Open Browser Tab On"));
+        AppendMenu(menu, StringItem, 2, Nexus.Localization.L.T("Exit"));
         GetCursorPos(out var point);
         SetForegroundWindow(hwnd);
         var command = TrackPopupMenu(menu, ReturnCommand, point.X, point.Y, 0, hwnd, IntPtr.Zero);
@@ -127,6 +190,10 @@ sealed class NexusTray : IDisposable
         else if (command == 2)
         {
             exit();
+        }
+        else if (command >= 100 && command - 100 < targets.Count)
+        {
+            SendBrowserTab?.Invoke(targets[command - 100].Id);
         }
     }
 
@@ -205,4 +272,16 @@ sealed class NexusTray : IDisposable
 
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern uint RegisterWindowMessage(string name);
+
+    [DllImport("user32.dll")]
+    static extern nuint SetTimer(IntPtr window, nuint id, uint milliseconds, IntPtr callback);
+
+    [DllImport("user32.dll")]
+    static extern bool KillTimer(IntPtr window, nuint id);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern uint ExtractIconEx(string file, int index, out IntPtr large, out IntPtr small, uint count);
 }

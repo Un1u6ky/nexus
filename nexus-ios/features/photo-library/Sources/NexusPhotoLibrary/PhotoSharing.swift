@@ -86,12 +86,27 @@ final class PhotoSharing {
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = true
         options.isSynchronous = false
+        // When iCloud cannot give the full picture, the small copy kept on the phone still makes a thumbnail.
+        let local = PHImageRequestOptions()
+        local.deliveryMode = .fastFormat
+        local.resizeMode = .fast
+        local.isNetworkAccessAllowed = false
+        local.isSynchronous = false
+        let size = CGSize(width: 320, height: 320)
+        let manager = images
         assets.enumerateObjects { asset, _, _ in
-            self.images.requestImage(for: asset, targetSize: CGSize(width: 320, height: 320), contentMode: .aspectFill, options: options) { [weak self] image, _ in
-                guard let image, let jpeg = Self.jpeg(image) else { return }
+            let send: (UIImage?) -> Bool = { [weak self] image in
+                guard let image, let jpeg = Self.jpeg(image) else { return false }
                 let thumb = PhotoThumb(requestId: request.requestId, id: asset.localIdentifier, jpeg: jpeg)
                 Task { @MainActor in
                     if let json = FeatureWire.encode(thumb) { self?.reply?(json, peer) }
+                }
+                return true
+            }
+            manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: options) { image, _ in
+                if send(image) { return }
+                manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: local) { image, _ in
+                    _ = send(image)
                 }
             }
         }

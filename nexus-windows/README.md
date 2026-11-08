@@ -20,7 +20,14 @@
 - **Микрофон телефона.** Звук телефона уходит в уже установленный виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/): другие программы выбирают его запись как микрофон. Своего драйвера микрофона на Windows у Nexus нет: Windows ставит звуковой драйвер, только если он подписан через платную подписку (EV-сертификат и подпись Microsoft). Без виртуального микрофона звук играет в динамики.
 - **Найти устройство.** ПК пищит по команде с другого устройства, и пока пищит, в окне видна полоса «This PC is playing a sound.» с кнопкой Stop. Сам ПК тоже может вызвать звук на другом устройстве. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого ПК и доверенных устройств рядом.
-- **Уведомления iPhone.** Страница Notifications в группе Phone показывает системные уведомления iPhone (всех приложений) списком и уведомлениями Windows. Они идут по Bluetooth LE через ANCS — открытый протокол Apple для аксессуаров, как у Phone Link; Nexus на iPhone не нужен. Кнопки ANCS работают в списке и в уведомлении: ответить или отклонить звонок, убрать уведомление с iPhone.
+- **Уведомления iPhone.** Страница Notifications в группе Phone показывает системные уведомления iPhone (всех приложений) списком и уведомлениями Windows. Они идут по Bluetooth LE через ANCS — открытый протокол Apple для аксессуаров, как у Phone Link; Nexus на iPhone не нужен. Кнопки ANCS работают в списке и в уведомлении: ответить или отклонить звонок, убрать уведомление с iPhone. Там же видны уведомления, которыми телефон делится через Nexus (например, Android). Если Windows потеряла сопряжение с iPhone, страница показывает кнопку Pair: нажмите Search, откройте на iPhone «Настройки › Bluetooth» и сопрягите его заново.
+- **Продолжение (Activity handoff).** Ссылка или текст уходит на другое устройство и открывается там; ссылка с доверенного устройства открывается в браузере ПК или ложится в буфер. Send Browser Tab берёт адрес передней вкладки Edge, Chrome, Brave, Opera, Vivaldi или Firefox; то же есть в меню значка в трее — Open Browser Tab On.
+- **Пульт (Remote control).** Вкладка Remote на iPhone блокирует ПК, усыпляет его или экран, меняет громкость и жмёт медиаклавиши Play/Pause, Next, Previous. Выключается переключателем на странице.
+- **Звонки и сообщения.** Страница Calls & Messages просит телефон набрать номер или открыть готовое сообщение; на телефоне остаётся нажать «Позвонить» или «Отправить».
+- **Фото, контакты и календарь телефона.** Страницы Photos (миниатюры и Download оригиналов), Contacts (поиск, звонок и сообщение) и Calendar (14 дней). Nexus должен быть открыт на iPhone.
+- **Звук.** Sound on phone играет звук ПК на телефоне (в Windows 11 — без звуков самого Nexus) и звук iPhone, пущенный трансляцией с вкладки Media, на ПК. Можно глушить ПК, пока играет телефон.
+- **Присутствие и блокировка.** ПК сообщает доверенным устройствам, занят он, простаивает или заблокирован, и показывает их состояние на Confirm devices. Settings › Lock when away блокирует ПК, когда выбранный телефон уходит, как динамическая блокировка.
+- **Русский язык.** Settings › Language: System, English или Русский, после перезапуска Nexus.
 
 ### Что нужно
 
@@ -76,11 +83,16 @@ dotnet test Nexus.sln
 - Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
 - Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка драйвера Nexus Display для виртуального монитора: Windows один раз спросит администратора. Установка добавляет самоподписанный сертификат драйвера в доверенные (`Root` и `TrustedPublisher` компьютера); антивирус может об этом предупредить. Удалить: `NexusDisplay\NexusDisplaySetup.exe uninstall <папка NexusDisplay>` от администратора.
 - Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
+- Пульт, звонки, фото, контакты, календарь и звук не просят у Windows разрешений. На iPhone нужен открытый Nexus и включённые разделы в Settings › Share from this iPhone.
+- Чтобы номер или ссылка `sms:` в других программах открывали Calls & Messages, выберите Nexus для `tel:` и `sms:` в «Параметры › Приложения › Приложения по умолчанию».
 - Уведомления iPhone: на странице Notifications включите Show iPhone notifications и выберите iPhone. Если его нет в списке, откройте на iPhone «Настройки › Bluetooth» или Nexus, нажмите Search, затем Pair и подтвердите сопряжение на iPhone. iPhone один раз спросит, давать ли уведомления этому ПК: разрешите. Если не спросил, на iPhone в «Настройки › Bluetooth» нажмите ⓘ у ПК и включите Share System Notifications.
 
 ### Полезно знать
 
-- Разделы — в панели слева, сгруппированы как на Mac: Devices, Share и Phone, с цветными иконками. У Confirm devices стоит число устройств, ждущих подтверждения. Имя ПК, запуск с Windows и папка для файлов — в Settings внизу панели. Окно на Mica и следует теме системы.
+- Разделы — в панели слева, сгруппированы как на Mac: Devices, Share и Phone, с цветными иконками. В списках устройств у каждой платформы свой цветной значок (Mac, Windows, Linux, iPhone, Android), а под именем только платформа или «Не в сети». У Confirm devices стоит число устройств, ждущих подтверждения. Имя ПК, запуск с Windows, папка для файлов, язык и Lock when away — в Settings внизу панели. Ширину панели можно менять, потянув за её правый край; она запоминается. Окно на Mica и следует теме системы. Ошибка показывается полосой сверху на любой странице: её можно закрыть, через 10 секунд она уходит сама.
+- Lock when away слышит телефон по Bluetooth, пока на нём открыт Nexus; iPhone в фоне Windows не слышит. iPhone, сопряжённый на странице Notifications, считается рядом, пока подключён. Так же считается iPhone, подключённый к ПК по обычному Bluetooth (звонки, музыка, Phone Link), — как в динамической блокировке Windows. Пока Lock when away включён, Bluetooth сканирует без минутных пауз.
+- В Windows 10 Sound on phone отправляет весь звук ПК, со звуками самого Nexus: захват без своего процесса есть только с Windows 11 (сборка 20348).
+- Русские строки собирает `python3 assets/localization/localize.py` из `ru.py` и `ru_windows.py` в `src\Nexus.Localization\ru.json`; `--check-windows` показывает строки без перевода.
 - Команда без окна, для проверки с Mac:
 
   ```powershell
@@ -92,6 +104,7 @@ dotnet test Nexus.sln
 - Bluetooth на ПК сканирует коротко, раз в минуту. Пока он сканирует, его служба Bluetooth не отвечает, поэтому звук «найти устройство» с телефона и Mac доходит примерно за секунду, а не сразу во время сканирования.
 - Перетаскиваемые курсором файлы ждут в `%LOCALAPPDATA%\Nexus\pointer-drop` и удаляются через час.
 - Приватные ключи в журнал не пишутся.
+- Значок в трее возвращается сам, если Проводник перезапустился или после входа в систему ещё не был готов. Иконку значка Nexus берёт из своего exe, поэтому портабл-версии не мешает очистка временной папки.
 - Уведомления iPhone приходят, пока Nexus запущен (и в трее). Соединение держит Windows и восстанавливает само, когда iPhone снова рядом; тогда список собирается заново, а уведомления, бывшие на iPhone раньше, всплывающими не показываются. Выбор iPhone и переключатели лежат в `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
 - Пока идёт камера или микрофон телефона, Nexus выключает фоновое сканирование Wi-Fi: оно на доли секунды останавливало кадры. После остановки Windows возвращает его сама.
 - Nexus Camera отдаёт программам каждый кадр телефона в его ритме. Источник камеры живёт в службе Windows Camera Frame Server: после обновления Nexus новый `NexusCamera.dll` подхватывается, когда служба перезапустится (или после перезагрузки).
@@ -115,7 +128,14 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Phone microphone.** The phone sound goes to an already installed virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/), so other apps can pick its recording side as a microphone. Nexus has no microphone driver of its own on Windows: Windows installs an audio driver only when it is signed through a paid subscription (an EV certificate and Microsoft signing). Without a virtual microphone, the sound plays through the speakers.
 - **Find device.** The PC beeps on another device's command, and while it plays the window shows a "This PC is playing a sound." bar with Stop. The PC can ring other devices too. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this PC and of trusted devices nearby.
-- **iPhone notifications.** The Notifications page in the Phone group shows an iPhone's system notifications (of every app) as a list and as Windows notifications. They come over Bluetooth LE through ANCS, Apple's open protocol for accessories, as with Phone Link; Nexus on the iPhone is not needed. The ANCS buttons work in the list and in the notification: answer or decline a call, clear a notification from the iPhone.
+- **iPhone notifications.** The Notifications page in the Phone group shows an iPhone's system notifications (of every app) as a list and as Windows notifications. They come over Bluetooth LE through ANCS, Apple's open protocol for accessories, as with Phone Link; Nexus on the iPhone is not needed. The ANCS buttons work in the list and in the notification: answer or decline a call, clear a notification from the iPhone. Notifications that a phone shares through Nexus (an Android phone, for example) show there too. When Windows lost the pairing with the iPhone, the page shows Pair: press Search, open Settings › Bluetooth on the iPhone, and pair it again.
+- **Activity handoff.** A link or text goes to another device and opens there; a link from a trusted device opens in the PC's browser or goes to the clipboard. Send Browser Tab takes the front tab of Edge, Chrome, Brave, Opera, Vivaldi, or Firefox; the tray icon's menu has the same as Open Browser Tab On.
+- **Remote control.** The Remote tab on an iPhone locks the PC, puts it or its display to sleep, sets the volume, and presses the Play/Pause, Next, and Previous media keys. A switch on the page turns it off.
+- **Calls and messages.** The Calls & Messages page asks the phone to dial a number or open a ready message; on the phone you tap Call or Send.
+- **The phone's photos, contacts, and calendar.** The Photos (thumbnails, and Download for the originals), Contacts (search, call, message), and Calendar (14 days) pages. Nexus has to be open on the iPhone.
+- **Sound.** Sound on phone plays the PC's sound on the phone (on Windows 11 without Nexus's own sounds), and plays on the PC the iPhone sound that its Media tab broadcasts. The PC can be muted while the phone plays.
+- **Presence and lock.** The PC tells trusted devices whether it is in use, idle, or locked, and shows theirs on Confirm devices. Settings › Lock when away locks the PC when the chosen phone goes away, like Dynamic Lock.
+- **Russian.** Settings › Language: System, English, or Русский, after Nexus restarts.
 
 ### Requirements
 
@@ -171,11 +191,16 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
 - Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing the Nexus Display driver for the virtual display: Windows asks for an administrator once. The install trusts the driver's self-signed certificate (the machine's `Root` and `TrustedPublisher` stores); an antivirus may warn about it. To remove it, run `NexusDisplay\NexusDisplaySetup.exe uninstall <NexusDisplay folder>` as an administrator.
 - Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
+- Remote control, calls, photos, contacts, calendar, and sound ask Windows for no permission. The iPhone needs Nexus open and the matching switches on under Settings › Share from this iPhone.
+- For numbers and `sms:` links in other apps to open Calls & Messages, pick Nexus for `tel:` and `sms:` in Settings › Apps › Default apps.
 - iPhone notifications: on the Notifications page turn on Show iPhone notifications and pick the iPhone. If it is not listed, open Settings › Bluetooth or Nexus on the iPhone, press Search, then Pair, and confirm pairing on the iPhone. The iPhone asks once whether to share notifications with this PC: allow it. If it did not ask, tap ⓘ next to the PC in Settings › Bluetooth on the iPhone and turn on Share System Notifications.
 
 ### Good to know
 
-- The pages are in the pane on the left, grouped as on the Mac into Devices, Share, and Phone, with coloured icons. Confirm devices shows how many devices wait for confirmation. The PC name, Start with Windows, and the save folder are in Settings at the bottom of the pane. The window uses Mica and follows the system theme.
+- The pages are in the pane on the left, grouped as on the Mac into Devices, Share, and Phone, with coloured icons. In the device lists each platform has its own coloured mark (Mac, Windows, Linux, iPhone, Android), and under the name only the platform or Offline. Confirm devices shows how many devices wait for confirmation. The PC name, Start with Windows, the save folder, the language, and Lock when away are in Settings at the bottom of the pane. Drag the pane's right edge to change its width; the width is kept. The window uses Mica and follows the system theme. An error shows as a bar at the top of every page: it can be closed and goes away by itself after 10 seconds.
+- Lock when away hears the phone over Bluetooth while Nexus is open on it; Windows does not hear an iPhone in the background. An iPhone paired on the Notifications page counts as near while it is connected. So does an iPhone connected to the PC over classic Bluetooth (calls, music, Phone Link), as with Windows Dynamic Lock. While Lock when away is on, Bluetooth scans without the one-minute pauses.
+- On Windows 10 Sound on phone sends all of the PC's sound, Nexus's own sounds too: capture without its own process exists only from Windows 11 (build 20348).
+- `python3 assets/localization/localize.py` builds the Russian strings from `ru.py` and `ru_windows.py` into `src\Nexus.Localization\ru.json`; `--check-windows` lists the strings without a translation.
 - A command without the window, for a check with a Mac:
 
   ```powershell
@@ -187,6 +212,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - Bluetooth on the PC scans briefly once a minute. While it scans, its Bluetooth service does not answer, so a Find device sound from a phone or a Mac arrives in about a second rather than instantly during a scan.
 - Files dragged with the pointer wait in `%LOCALAPPDATA%\Nexus\pointer-drop` and are removed after an hour.
 - Private keys are never written to the log.
+- The tray icon comes back by itself when Explorer restarts or was not ready yet after sign-in. Nexus takes the icon from its own exe, so a cleaned temporary folder does not affect the portable app.
 - iPhone notifications arrive while Nexus runs (in the tray too). Windows keeps the connection and restores it by itself when the iPhone is near again; the list is then built again, and notifications that were on the iPhone before do not pop up. The chosen iPhone and the switches are kept in `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
 - While the phone camera or microphone runs, Nexus turns off background Wi-Fi scanning: it stalled frames for a fraction of a second. Windows turns it back on by itself after the stream stops.
 - Nexus Camera gives apps every phone frame at the phone's own pace. The camera source lives in the Windows Camera Frame Server service: after a Nexus update the new `NexusCamera.dll` is picked up once that service restarts (or after a reboot).

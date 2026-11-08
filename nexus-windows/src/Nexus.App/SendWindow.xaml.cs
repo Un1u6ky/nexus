@@ -26,6 +26,11 @@ public sealed partial class SendWindow : Window
     {
         this.model = model;
         InitializeComponent();
+        if (Content is FrameworkElement root)
+        {
+            UiText.Attach(root);
+        }
+
         Devices.ItemsSource = targets;
         AppWindow.Resize(new SizeInt32(680, 420));
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "Nexus.ico");
@@ -115,7 +120,7 @@ public sealed partial class SendWindow : Window
         }
 
         sending = true;
-        Status.Text = "Sending to " + target.Name + ".";
+        Status.Text = $"Sending to {target.Name}.";
         model.Select(target.Device);
         await model.SendAsync(paths);
         Close();

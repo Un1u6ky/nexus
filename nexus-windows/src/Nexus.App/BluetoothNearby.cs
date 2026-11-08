@@ -37,6 +37,11 @@ sealed class BluetoothNearby : IDisposable
 
     public Action<string>? OnDiagnostic { get; set; }
     public Action<byte[]>? OnFind { get; set; }
+    /// A Nexus device's advertisement and its signal in dBm, for Lock when away.
+    public Action<Guid, int>? OnSignal { get; set; }
+    /// Scans without the once-a-minute pause while Lock when away follows a phone's signal.
+    public bool WatchSignal { get; set; }
+    Guid? noted;
 
     public void Ring(Guid id, byte[] packet)
     {
@@ -91,7 +96,7 @@ sealed class BluetoothNearby : IDisposable
         while (!stop.IsCancellationRequested)
         {
             var now = Environment.TickCount64;
-            var searching = Interlocked.Read(ref scanUntil) > now;
+            var searching = Interlocked.Read(ref scanUntil) > now || WatchSignal;
             if (Volatile.Read(ref busy) == 0)
             {
                 // Windows can drop the advertisement around a connection. A Mac or a phone then cannot find this PC.
@@ -598,9 +603,14 @@ sealed class BluetoothNearby : IDisposable
 
             CryptographicBuffer.CopyToByteArray(item.Data, out byte[] data);
             var addressType = AddressType(args);
+            noted = null;
             if (TryNote(data, args.Advertisement.LocalName, args.BluetoothAddress, addressType, out var pending))
             {
                 NoteHeard(args.BluetoothAddress);
+                if (noted is Guid heardId && args.RawSignalStrengthInDBm is < 0 and > -127)
+                {
+                    OnSignal?.Invoke(heardId, args.RawSignalStrengthInDBm);
+                }
                 if (pending is not null)
                 {
                     _ = WriteFind(new Radio(args.BluetoothAddress, addressType), pending);
@@ -759,6 +769,8 @@ sealed class BluetoothNearby : IDisposable
                 return true;
             }
 
+            noted = id;
+
             pending = Remember(id, address, addressType);
 
             var hosts = new List<string>();
@@ -794,6 +806,8 @@ sealed class BluetoothNearby : IDisposable
         {
             return true;
         }
+
+        noted = legacyId;
 
         pending = Remember(legacyId, address, addressType);
 

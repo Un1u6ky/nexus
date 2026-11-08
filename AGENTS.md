@@ -20,6 +20,16 @@ Whenever a feature is implemented or updated, the corresponding documentation in
 
 The same applies to the READMEs: the main [README.md](README.md) and the one for each operating system (`nexus-macos/README.md`, `nexus-windows/README.md`, `nexus-ios/README.md`, `nexus-android/README.md`, `nexus-linux/README.md`). When a change affects what a README says, such as what an app can do, the requirements, the build, install, or test steps, or the first-launch permissions, update every README it touches in the same task. The main README describes what Nexus does and where each app builds. Each OS README keeps the same sections, in Russian and in English: what it is, what it does, requirements, build, install and run, tests, first launch, good to know.
 
+## Russian translations (MANDATORY)
+
+Every user-visible string gets its Russian in the same change, without being asked. That covers new and changed UI text, status and error lines, notifications, tooltips, and texts that a library or a `ToString()` hands to the window.
+
+- Shared text (Mac, iPhone, Windows) goes into `assets/localization/ru.py`; Windows-only text into `assets/localization/ru_windows.py`. Holes are `%@` and `%lld`.
+- Then run `python3 assets/localization/localize.py` to write the Mac and iPhone `Localizable.strings` and Windows `ru.json`, and check with `--check` and `--check-windows`. Neither may list a string the change added. The checks only see literals in the usual places (`Text =`, `L.T(`, `Text("…")`…), so also look at the strings the change builds elsewhere.
+- Text has to pass through translation where it is shown: `L.T` / `L.F` on Windows (or a `Translate` hook set by the app in a library), `String(localized:)` for a Swift `String`. Text a control draws on its own, such as a ComboBox item's `ToString()` or a binding, is not reached by the Windows window walk.
+- Put no enum names, exception type names, or other English identifiers into a sentence; say what happened in words.
+- Note in the final report which strings were added to the tables.
+
 ## Project map
 
 ```text
@@ -56,7 +66,11 @@ nexus/
 │       ├── Nexus.Battery/
 │       ├── Nexus.DeviceContext/
 │       ├── Nexus.SecureApproval/
-│       └── Nexus.FindDevice/
+│       ├── Nexus.FindDevice/
+│       ├── Nexus.PhoneNotifications/  iPhone notifications over ANCS, and those shared over Nexus
+│       ├── Nexus.ActivityHandoff/, Nexus.Calls/, Nexus.Messages/, Nexus.DeviceControl/, Nexus.MediaControl/
+│       ├── Nexus.Presence/, Nexus.PhotoLibrary/, Nexus.Contacts/, Nexus.Calendar/, Nexus.MediaStreaming/
+│       └── Nexus.Localization/  Russian for the window, ru.json from assets/localization
 ├── nexus-ios/           SwiftUI app. Xcode project. Links the Rust core
 │   ├── Nexus.xcodeproj
 │   ├── nexus-app/       Window, session, NexusFFI, device list

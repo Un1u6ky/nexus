@@ -28,12 +28,36 @@ public sealed class NearbyDevice
     public required DateTimeOffset LastSeen { get; init; }
     public bool Online { get; init; } = true;
 
-    /// Segoe icon for the device row: a laptop for a Mac, a PC for Windows and Linux, a phone otherwise.
+    /// Segoe icon for the device row, as the Mac's platform marks: a laptop for a Mac, a PC for Windows,
+    /// a monitor for Linux, a phone for iPhone and Android.
     public string Glyph => Platform switch
     {
-        DevicePlatform.Macos => "",
-        DevicePlatform.Windows or DevicePlatform.Linux => "",
-        _ => "",
+        DevicePlatform.Macos => "\uE7F8",
+        DevicePlatform.Windows => "\uE977",
+        DevicePlatform.Linux => "\uE7F4",
+        _ => "\uE8EA",
+    };
+
+    /// The device row dims the tile of an offline device, as the Mac greys it out.
+    public double TileOpacity => Online ? 1 : 0.4;
+
+    /// The green dot on the tile shows only while the device is online.
+    public double OnlineDot => Online ? 1 : 0;
+
+    /// Turns an English line into the window's language. The app sets it; the library has no strings table.
+    public static Func<string, string> Translate { get; set; } = text => text;
+
+    /// The second line of the device row, short as on the Mac tiles: the platform while online, Offline otherwise.
+    public string Caption => Translate(Online ? PlatformLabel(Platform) : "Offline");
+
+    public static string PlatformLabel(DevicePlatform platform) => platform switch
+    {
+        DevicePlatform.Macos => "Mac",
+        DevicePlatform.Windows => "Windows",
+        DevicePlatform.Linux => "Linux",
+        DevicePlatform.Ios => "iOS",
+        DevicePlatform.Android => "Android",
+        _ => platform.ToWire(),
     };
 
     public string Summary

@@ -67,6 +67,17 @@
     <ProjectReference Include="..\Nexus.FindDevice\Nexus.FindDevice.csproj" />
     <ProjectReference Include="..\Nexus.VirtualDisplay\Nexus.VirtualDisplay.csproj" />
     <ProjectReference Include="..\Nexus.PhoneNotifications\Nexus.PhoneNotifications.csproj" />
+    <ProjectReference Include="..\Nexus.ActivityHandoff\Nexus.ActivityHandoff.csproj" />
+    <ProjectReference Include="..\Nexus.Calls\Nexus.Calls.csproj" />
+    <ProjectReference Include="..\Nexus.Messages\Nexus.Messages.csproj" />
+    <ProjectReference Include="..\Nexus.DeviceControl\Nexus.DeviceControl.csproj" />
+    <ProjectReference Include="..\Nexus.MediaControl\Nexus.MediaControl.csproj" />
+    <ProjectReference Include="..\Nexus.Presence\Nexus.Presence.csproj" />
+    <ProjectReference Include="..\Nexus.PhotoLibrary\Nexus.PhotoLibrary.csproj" />
+    <ProjectReference Include="..\Nexus.Contacts\Nexus.Contacts.csproj" />
+    <ProjectReference Include="..\Nexus.Calendar\Nexus.Calendar.csproj" />
+    <ProjectReference Include="..\Nexus.MediaStreaming\Nexus.MediaStreaming.csproj" />
+    <ProjectReference Include="..\Nexus.Localization\Nexus.Localization.csproj" />
     <ProjectReference Include="..\Nexus.Shell\Nexus.Shell.csproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>

@@ -55,7 +55,7 @@ public static extern IntPtr nexus_core_create(
 public static extern void nexus_core_destroy(IntPtr core);
 ```
 
-Тот же заголовок подходит для CsWin32. Окна Mac, Windows и Linux уже вызывают его.
+Тот же заголовок подходит для CsWin32. Окна Mac, Windows и Linux уже вызывают его. В Windows-обёртке есть и `nexus_send_feature`, `nexus_stream_open`, `nexus_stream_send`, `nexus_stream_stop`: `NexusClient.SendFeature`, `OpenStream`, `SendStream`, `StopStream`.
 
 ## Где сохранён полученный файл
 
@@ -89,7 +89,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 ## Сообщения фич
 
-`nexus_send_feature(core, peer, json)` отправляет одно сообщение фичи (UTF-8 JSON, схемы — в `protocol.md`) доверенному устройству и сразу возвращается: ядро берёт живую сессию или само подключается по LAN. Сообщение не по схеме даёт `NEXUS_INVALID_ARGUMENT`. Если эта сторона не объявила фичу, тоже `NEXUS_INVALID_ARGUMENT`. Если устройство её не объявило, `NEXUS_UNSUPPORTED`. На принимающей стороне приходит событие `NEXUS_EVENT_FEATURE` (`19`): `device_id` — отправитель, `name` — фича, `message` — JSON, уже проверенный по схеме. Раскладка `NexusEvent` не изменилась, поэтому старые обёртки C# и JNI видят `19` как неизвестное событие и пропускают его.
+`nexus_send_feature(core, peer, json)` отправляет одно сообщение фичи (UTF-8 JSON, схемы — в `protocol.md`) доверенному устройству и сразу возвращается: ядро берёт живую сессию или само подключается по LAN. Сообщение не по схеме даёт `NEXUS_INVALID_ARGUMENT`. Если эта сторона не объявила фичу, тоже `NEXUS_INVALID_ARGUMENT`. Если устройство её не объявило, `NEXUS_UNSUPPORTED`. На принимающей стороне приходит событие `NEXUS_EVENT_FEATURE` (`19`): `device_id` — отправитель, `name` — фича, `message` — JSON, уже проверенный по схеме. Раскладка `NexusEvent` не изменилась, поэтому старые обёртки видят `19` как неизвестное событие и пропускают его. Обёртка Windows (`nexus-windows/src/Nexus.FFI/NexusClient.cs`) превращает `19` в `NexusEvent.Feature`, а медиа `7`, `8` и `9` — в `NexusMedia.StreamOpened`, `StreamAudio` и `StreamStopped`; JNI на Android их пока пропускает.
 
 ## Звук компьютера на телефоне
 

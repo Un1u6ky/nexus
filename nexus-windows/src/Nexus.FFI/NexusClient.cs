@@ -63,6 +63,8 @@ public abstract record NexusEvent
     public sealed record DragFiles(Guid PeerId, Guid DragId, string[] Paths) : NexusEvent;
     public sealed record DeviceStatusRequested(Guid Id) : NexusEvent;
     public sealed record DeviceStatus(Guid Id, string Model, string SystemName, string BatteryState, int BatteryPercent) : NexusEvent;
+    /// A FEATURE_MESSAGE from a trusted device. Feature is the feature name, Json the checked body.
+    public sealed record Feature(Guid PeerId, string Name, string Json) : NexusEvent;
     public sealed record Other : NexusEvent;
 }
 
@@ -106,6 +108,12 @@ public abstract record NexusMedia
     public sealed record Video(ulong TimestampUs, bool Keyframe, byte[] Bytes) : NexusMedia;
     public sealed record Audio(ulong TimestampUs, byte[] Bytes) : NexusMedia;
     public sealed record Stopped : NexusMedia;
+    /// Another device opened a sound stream to this PC (its computer sound or a phone's broadcast).
+    public sealed record StreamOpened(uint SampleRate, uint Channels) : NexusMedia;
+    /// Int16 little-endian interleaved PCM of the sound stream.
+    public sealed record StreamAudio(ulong TimestampUs, byte[] Bytes) : NexusMedia;
+    /// The sound stream ended. Reason "stop" is a normal stop.
+    public sealed record StreamStopped(string Reason) : NexusMedia;
 }
 
 public sealed class NexusClient : IDisposable
@@ -395,6 +403,29 @@ public sealed class NexusClient : IDisposable
         }
     }
 
+    /// Sends one feature message. The core checks the JSON against the schema and both sides' capabilities.
+    public void SendFeature(Guid peer, string json)
+    {
+        var id = NexusNative.WriteUuid(peer);
+        Check(NexusNative.SendFeature(Handle, ref id, json));
+    }
+
+    /// Opens this PC's sound stream to another device. This side sends, the other plays.
+    public void OpenStream(string host, ushort port, uint sampleRate, ushort channels) =>
+        Check(NexusNative.StreamOpen(Handle, host, port, sampleRate, channels));
+
+    /// Sends one block of Int16 interleaved PCM on the open sound stream.
+    public void SendStream(ulong timestampUs, byte[] bytes, int length) =>
+        Check(NexusNative.StreamSend(Handle, timestampUs, bytes, (nuint)length));
+
+    public void StopStream()
+    {
+        if (!disposed && !handle.IsInvalid)
+        {
+            NexusNative.StreamStop(Handle);
+        }
+    }
+
     public MediaPace ReadMediaPace()
     {
         NexusNative.MediaPace(out var pace);
@@ -413,6 +444,7 @@ public sealed class NexusClient : IDisposable
         {
             NexusNative.SetMediaCallback(handle.DangerousGetHandle(), null, IntPtr.Zero);
             NexusNative.MediaStop(handle.DangerousGetHandle());
+            NexusNative.StreamStop(handle.DangerousGetHandle());
             NexusNative.SetCallback(handle.DangerousGetHandle(), null, IntPtr.Zero);
             var stopped = NexusNative.Stop(handle.DangerousGetHandle());
             if (stopped.message != IntPtr.Zero)
@@ -477,6 +509,7 @@ public sealed class NexusClient : IDisposable
             18 => new NexusEvent.Find(device, Convert.FromHexString(message.Length % 2 == 0 ? message : "")),
             17 => new NexusEvent.DragFiles(device, transfer, message.Split('\n', StringSplitOptions.RemoveEmptyEntries)),
             16 => new NexusEvent.DeviceStatus(device, NexusNative.Read(native.model), NexusNative.Read(native.system_name), NexusNative.Read(native.battery_state), native.battery_percent),
+            19 => new NexusEvent.Feature(device, name, message),
             _ => new NexusEvent.Other(),
         };
         try
@@ -510,6 +543,9 @@ public sealed class NexusClient : IDisposable
             3 => new NexusMedia.Video(native.timestamp_us, (native.flags & 1) != 0, bytes),
             4 => new NexusMedia.Audio(native.timestamp_us, bytes),
             5 => new NexusMedia.Stopped(),
+            7 => new NexusMedia.StreamOpened(native.sample_rate, native.channels),
+            8 => new NexusMedia.StreamAudio(native.timestamp_us, bytes),
+            9 => new NexusMedia.StreamStopped(System.Text.Encoding.UTF8.GetString(bytes)),
             _ => null,
         };
         if (managed is null)
@@ -805,6 +841,18 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_open")]
     public static extern Result FindOpen(IntPtr core, byte[] packet, nuint length, out int play);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_feature")]
+    public static extern Result SendFeature(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_stream_open")]
+    public static extern Result StreamOpen(IntPtr core, [MarshalAs(UnmanagedType.LPUTF8Str)] string host, ushort port, uint sampleRate, ushort channels);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_stream_send")]
+    public static extern Result StreamSend(IntPtr core, ulong timestampUs, byte[] bytes, nuint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_stream_stop")]
+    public static extern void StreamStop(IntPtr core);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_cancel")]
     public static extern void Cancel(IntPtr core);

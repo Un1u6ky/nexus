@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Writes ru.lproj/Localizable.strings for the Mac and iPhone apps from ru.py, and with --wrap marks the
-human-readable message strings in model code with String(localized:) so they follow the app language.
+"""Writes ru.lproj/Localizable.strings for the Mac and iPhone apps from ru.py, and ru.json for Windows from
+ru.py and ru_windows.py. With --wrap it marks the human-readable message strings in Swift model code with
+String(localized:) so they follow the app language.
 
-    python3 assets/localization/localize.py          # write the .strings files
-    python3 assets/localization/localize.py --check  # list UI strings that have no Russian yet
+    python3 assets/localization/localize.py                  # write the .strings files and ru.json
+    python3 assets/localization/localize.py --check          # Mac and iPhone UI strings that have no Russian yet
+    python3 assets/localization/localize.py --check-windows  # the same for the Windows app
 """
 import glob
 import os
@@ -14,6 +16,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from ru import RU  # noqa: E402
+from ru_windows import RU_WINDOWS  # noqa: E402
+
+WINDOWS_TARGET = os.path.join(ROOT, "nexus-windows/src/Nexus.Localization/ru.json")
+WINDOWS_SOURCES = [
+    "nexus-windows/src/Nexus.App/*.xaml",
+    "nexus-windows/src/Nexus.App/*.cs",
+    "nexus-windows/src/Nexus.*/*.cs",
+    "nexus-windows/src/Nexus.*/**/*.cs",
+]
+WINDOWS_SKIP = re.compile(r"Nexus\.(Cli|FFI|Shell|Menu)[/\\]")
 
 TARGETS = [
     os.path.join(ROOT, "nexus-macos/App/ru.lproj/Localizable.strings"),
@@ -62,6 +74,80 @@ def write():
         with open(target, "w", encoding="utf-8") as handle:
             handle.write(body)
     print(f"wrote {len(RU)} strings to {len(TARGETS)} files")
+
+
+def windows_key(text):
+    """Swift's %@ and %lld become {0}, {1}, … in the order they come, as string.Format wants."""
+    count = [0]
+
+    def hole(_match):
+        count[0] += 1
+        return "{%d}" % (count[0] - 1)
+
+    return re.sub(r"%@|%lld", hole, text)
+
+
+def write_windows():
+    import json
+
+    table = {windows_key(k): windows_key(v) for k, v in RU.items()}
+    table.update({windows_key(k): windows_key(v) for k, v in RU_WINDOWS.items()})
+    os.makedirs(os.path.dirname(WINDOWS_TARGET), exist_ok=True)
+    with open(WINDOWS_TARGET, "w", encoding="utf-8") as handle:
+        json.dump(dict(sorted(table.items())), handle, ensure_ascii=False, indent=1)
+        handle.write("\n")
+    print(f"wrote {len(table)} strings to {os.path.relpath(WINDOWS_TARGET, ROOT)}")
+
+
+XAML_TEXT = re.compile(r'\b(?:Text|Content|Header|PlaceholderText|Title|ToolTipService\.ToolTip|OnContent|OffContent)="([^"{]+)"')
+CS_TEXT = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+CS_UI = re.compile(
+    r"(?:Text|Content|Header|PlaceholderText|Title|Status|Note|Hint|Message|Notice|State|Connection|Caption|Reason)\s*=\s*\$?$|"
+    r"(?:L\.T|L\.F|Note|Small|Strong|PageTitle|SectionTitle|Card|Accent|ToggleCard|PeerPicker|Post|Fail|Explain|Error)\(\s*\$?$|"
+    r"(?:=>|return|\?|:)\s*\$?$"
+)
+
+
+def check_windows():
+    table = {windows_key(k) for k in RU} | {windows_key(k) for k in RU_WINDOWS}
+    missing = {}
+    paths = sorted({p for g in WINDOWS_SOURCES for p in glob.glob(os.path.join(ROOT, g), recursive=True)})
+    for path in paths:
+        rel = os.path.relpath(path, ROOT)
+        if WINDOWS_SKIP.search(rel) or "/obj/" in rel or "/bin/" in rel:
+            continue
+        for number, line in enumerate(open(path, encoding="utf-8"), 1):
+            if path.endswith(".xaml"):
+                found = [m.group(1) for m in XAML_TEXT.finditer(line)]
+            else:
+                if line.strip().startswith("//") or "DllImport" in line or "Guid(" in line or "[" in line.split('"')[0][-1:]:
+                    continue
+                found = []
+                for m in CS_TEXT.finditer(line):
+                    before = line[: m.start()]
+                    if before.count('"') % 2 == 1 or not CS_UI.search(before.rstrip()):
+                        continue
+                    text = m.group(1)
+                    if before.rstrip().endswith("$"):
+                        text = re.sub(r"\{[^{}]+\}", "{0}", text)
+                        count = [0]
+
+                        def renumber(_m):
+                            count[0] += 1
+                            return "{%d}" % (count[0] - 1)
+
+                        text = re.sub(r"\{0\}", renumber, text)
+                    found.append(text.replace('\\"', '"'))
+            for text in found:
+                text = text.replace("&amp;", "&").replace("&#x2019;", "’")
+                if text in table or not re.search(r"[A-Za-z]{2}", text) or re.fullmatch(r"[a-z0-9.\-_:/]+", text):
+                    continue
+                if re.fullmatch(r"[A-Z][A-Za-z]+[A-Z][A-Za-z]*", text) or text.startswith(("http", "[", "_", "Nexus.")):
+                    continue
+                missing.setdefault(text, f"{rel}:{number}")
+    for key in sorted(missing):
+        print(f"{key!r}  # {missing[key]}")
+    print(f"{len(missing)} Windows UI strings without Russian")
 
 
 def literals():
@@ -127,7 +213,10 @@ def wrap():
 if __name__ == "__main__":
     if "--wrap" in sys.argv:
         wrap()
+    elif "--check-windows" in sys.argv:
+        check_windows()
     elif "--check" in sys.argv:
         check()
     else:
         write()
+        write_windows()
