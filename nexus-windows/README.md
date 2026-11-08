@@ -20,6 +20,7 @@
 - **Микрофон телефона.** Звук телефона уходит в уже установленный виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/): другие программы выбирают его запись как микрофон. Своего драйвера микрофона на Windows у Nexus нет: Windows ставит звуковой драйвер, только если он подписан через платную подписку (EV-сертификат и подпись Microsoft). Без виртуального микрофона звук играет в динамики.
 - **Найти устройство.** ПК пищит по команде с другого устройства, и пока пищит, в окне видна полоса «This PC is playing a sound.» с кнопкой Stop. Сам ПК тоже может вызвать звук на другом устройстве. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого ПК и доверенных устройств рядом.
+- **Уведомления iPhone.** Страница Notifications в группе Phone показывает системные уведомления iPhone (всех приложений) списком и уведомлениями Windows. Они идут по Bluetooth LE через ANCS — открытый протокол Apple для аксессуаров, как у Phone Link; Nexus на iPhone не нужен. Кнопки ANCS работают в списке и в уведомлении: ответить или отклонить звонок, убрать уведомление с iPhone.
 
 ### Что нужно
 
@@ -27,6 +28,7 @@
 - .NET SDK 10. Окно использует установленный Windows App Runtime.
 - Rust ([rustup](https://rustup.rs)) с инструментами сборки MSVC: только для `nexus_ffi.dll`. ПК, где окно лишь запускают, Rust не нужен.
 - Для микрофона телефона в других программах: виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/).
+- Для уведомлений iPhone: Bluetooth 4.0 (LE) на ПК.
 
 ### Сборка
 
@@ -73,6 +75,7 @@ dotnet test Nexus.sln
 - Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
 - Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка Virtual Display Driver для виртуального монитора: Windows один раз спросит администратора. Заодно Nexus получает право менять `C:\VirtualDisplayDriver\vdd_settings.xml`.
 - Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
+- Уведомления iPhone: на странице Notifications включите Show iPhone notifications и выберите iPhone. Если его нет в списке, откройте на iPhone «Настройки › Bluetooth» или Nexus, нажмите Search, затем Pair и подтвердите сопряжение на iPhone. iPhone один раз спросит, давать ли уведомления этому ПК: разрешите. Если не спросил, на iPhone в «Настройки › Bluetooth» нажмите ⓘ у ПК и включите Share System Notifications.
 
 ### Полезно знать
 
@@ -88,6 +91,7 @@ dotnet test Nexus.sln
 - Bluetooth на ПК сканирует коротко, раз в минуту. Пока он сканирует, его служба Bluetooth не отвечает, поэтому звук «найти устройство» с телефона и Mac доходит примерно за секунду, а не сразу во время сканирования.
 - Перетаскиваемые курсором файлы ждут в `%LOCALAPPDATA%\Nexus\pointer-drop` и удаляются через час.
 - Приватные ключи в журнал не пишутся.
+- Уведомления iPhone приходят, пока Nexus запущен (и в трее). Соединение держит Windows и восстанавливает само, когда iPhone снова рядом; тогда список собирается заново, а уведомления, бывшие на iPhone раньше, всплывающими не показываются. Выбор iPhone и переключатели лежат в `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
 - Виртуальный монитор появляется, когда Mac начинает его показывать, и пропадает, когда окно на Mac закрыто. Если winget нет, Install driver открывает страницу релизов драйвера.
 
 ## English
@@ -108,6 +112,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Phone microphone.** The phone sound goes to an already installed virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/), so other apps can pick its recording side as a microphone. Nexus has no microphone driver of its own on Windows: Windows installs an audio driver only when it is signed through a paid subscription (an EV certificate and Microsoft signing). Without a virtual microphone, the sound plays through the speakers.
 - **Find device.** The PC beeps on another device's command, and while it plays the window shows a "This PC is playing a sound." bar with Stop. The PC can ring other devices too. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this PC and of trusted devices nearby.
+- **iPhone notifications.** The Notifications page in the Phone group shows an iPhone's system notifications (of every app) as a list and as Windows notifications. They come over Bluetooth LE through ANCS, Apple's open protocol for accessories, as with Phone Link; Nexus on the iPhone is not needed. The ANCS buttons work in the list and in the notification: answer or decline a call, clear a notification from the iPhone.
 
 ### Requirements
 
@@ -115,6 +120,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - .NET SDK 10. The window uses the installed Windows App Runtime.
 - Rust ([rustup](https://rustup.rs)) with the MSVC build tools, only for `nexus_ffi.dll`. A PC that only runs the window does not need Rust.
 - For the phone microphone in other apps: a virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/).
+- For iPhone notifications: Bluetooth 4.0 (LE) on the PC.
 
 ### Build
 
@@ -161,6 +167,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
 - Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing Virtual Display Driver for the virtual display: Windows asks for an administrator once. That step also lets Nexus change `C:\VirtualDisplayDriver\vdd_settings.xml`.
 - Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
+- iPhone notifications: on the Notifications page turn on Show iPhone notifications and pick the iPhone. If it is not listed, open Settings › Bluetooth or Nexus on the iPhone, press Search, then Pair, and confirm pairing on the iPhone. The iPhone asks once whether to share notifications with this PC: allow it. If it did not ask, tap ⓘ next to the PC in Settings › Bluetooth on the iPhone and turn on Share System Notifications.
 
 ### Good to know
 
@@ -176,4 +183,5 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - Bluetooth on the PC scans briefly once a minute. While it scans, its Bluetooth service does not answer, so a Find device sound from a phone or a Mac arrives in about a second rather than instantly during a scan.
 - Files dragged with the pointer wait in `%LOCALAPPDATA%\Nexus\pointer-drop` and are removed after an hour.
 - Private keys are never written to the log.
+- iPhone notifications arrive while Nexus runs (in the tray too). Windows keeps the connection and restores it by itself when the iPhone is near again; the list is then built again, and notifications that were on the iPhone before do not pop up. The chosen iPhone and the switches are kept in `%LOCALAPPDATA%\Nexus\phone-notifications.json`.
 - The virtual monitor appears when the Mac starts showing it and goes away when the Mac window closes. Without winget, Install driver opens the driver's releases page.

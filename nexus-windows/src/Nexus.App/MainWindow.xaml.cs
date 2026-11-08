@@ -22,6 +22,7 @@ using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
 using Nexus.FindDevice;
 using Nexus.Pairing;
+using Nexus.PhoneNotifications;
 using Nexus.Protocol;
 using Nexus.RemoteAudio;
 using Nexus.RemoteCamera;
@@ -140,6 +141,7 @@ public sealed partial class MainWindow : Window
             pointer.Dispose();
             phone.Dispose();
             camera.Dispose();
+            ClosePhoneNotifications();
             SystemMicrophone.Close();
             model.Dispose();
         };
@@ -180,6 +182,7 @@ public sealed partial class MainWindow : Window
         LoadAutostart();
         LoadPointerSwitch();
         LoadKeyboardSwitch();
+        LoadPhoneNotifications();
         FindTone.Changed += () => DispatcherQueue.TryEnqueue(ShowFindPlaying);
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
         pointer.AnnouncedChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerAnnounced(items));
@@ -337,6 +340,7 @@ public sealed partial class MainWindow : Window
         var microphoneMode = mode == "microphone";
         var deviceMode = mode == "device";
         var findMode = mode == "find";
+        var notificationsMode = mode == "notifications";
         model.DevicePageOpen = deviceMode;
         var showDevice = !settingsOpen && files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
         EmptyState.Visibility = !settingsOpen && files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
@@ -386,8 +390,9 @@ public sealed partial class MainWindow : Window
         DeviceDetail.Visibility = !settingsOpen && deviceMode ? Visibility.Visible : Visibility.Collapsed;
         FindDetail.Visibility = !settingsOpen && findMode ? Visibility.Visible : Visibility.Collapsed;
         FindList.Visibility = findMode ? Visibility.Visible : Visibility.Collapsed;
-        // Settings, Confirm devices, and Device info use the whole width.
-        var sideList = !settingsOpen && !devicesMode && !deviceMode;
+        NotificationsDetail.Visibility = !settingsOpen && notificationsMode ? Visibility.Visible : Visibility.Collapsed;
+        // Settings, Confirm devices, Device info, and Notifications use the whole width.
+        var sideList = !settingsOpen && !devicesMode && !deviceMode && !notificationsMode;
         SidePane.Visibility = sideList ? Visibility.Visible : Visibility.Collapsed;
         Splitter.Visibility = SidePane.Visibility;
         SideColumn.Width = new GridLength(sideList ? sideWidth : 0);
@@ -405,6 +410,7 @@ public sealed partial class MainWindow : Window
         RenderFind();
         RenderDesktop();
         RenderPhone();
+        RenderPhoneNotifications();
         if (device is not null && showDevice)
         {
             if ((DeviceList.SelectedItem as NearbyDevice)?.DeviceId != device.DeviceId)
@@ -600,6 +606,7 @@ public sealed partial class MainWindow : Window
         "pointer" => (Rgb(175, 82, 222), "\uE7C9"),
         "camera" => (Rgb(255, 45, 85), "\uE722"),
         "microphone" => (Rgb(255, 59, 48), "\uE720"),
+        "notifications" => (Rgb(255, 59, 48), "\uEA8F"),
         _ => (Rgb(142, 142, 147), "\uE713"),
     };
 
@@ -1040,6 +1047,7 @@ public sealed partial class MainWindow : Window
             "devices" => "Confirm devices",
             "device" => "Device info",
             "find" => "Find device",
+            "notifications" => "Notifications",
             _ => "File transfer",
         };
         SyncDesktopPeers();

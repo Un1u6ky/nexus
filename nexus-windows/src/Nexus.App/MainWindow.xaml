@@ -54,6 +54,7 @@
                 <NavigationViewItemHeader Content="Phone" />
                 <NavigationViewItem Content="Remote camera" Tag="camera" />
                 <NavigationViewItem Content="Remote audio" Tag="microphone" />
+                <NavigationViewItem Content="Notifications" Tag="notifications" />
             </NavigationView.MenuItems>
 
             <Grid x:Name="Body">
@@ -420,6 +421,63 @@
                             <TextBlock Text="Device info" Style="{StaticResource TitleTextBlockStyle}" />
                             <TextBlock Text="Model, system, and battery of this PC and of paired devices nearby." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
                             <StackPanel x:Name="DeviceCards" Spacing="12" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="NotificationsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
+                            <TextBlock Text="Notifications" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,4" />
+                            <TextBlock Text="The iPhone's own notifications come over Bluetooth, the way an accessory gets them. Nexus does not need to run on the iPhone." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,0,0,8" />
+                            <Border Style="{StaticResource SettingsCard}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Show iPhone notifications" />
+                                        <TextBlock x:Name="PhoneNotificationsStatus" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PhoneNotificationsEnabled" Grid.Column="1" Toggled="PhoneNotificationsToggled" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Show iPhone notifications" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource SettingsCard}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="iPhone" />
+                                    <TextBlock x:Name="PhonePickerHint" Text="Pick the iPhone. One that is not paired yet shows up while its Bluetooth settings or Nexus is open on it." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="PhonePicker" HorizontalAlignment="Stretch" PlaceholderText="No iPhone chosen" SelectionChanged="PhonePicked" AutomationProperties.Name="iPhone" />
+                                        <Button x:Name="PhoneSearchButton" Grid.Column="1" Content="Search" Click="SearchIphones" />
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="PhonePairButton" Content="Pair" Click="PairIphone" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed" />
+                                        <Button Content="Bluetooth settings" Click="OpenBluetoothSettings" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="PhonePairText" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SettingsCard}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Show as Windows notifications" />
+                                        <TextBlock Text="A new iPhone notification also pops up on this PC, with its buttons such as Answer and Decline." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PhoneToastsEnabled" Grid.Column="1" IsOn="True" Toggled="PhoneToastsToggled" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Show as Windows notifications" />
+                                </Grid>
+                            </Border>
+                            <Grid Margin="0,12,0,0">
+                                <TextBlock Text="Received" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                <Button x:Name="PhoneNotificationsClear" Content="Clear" Click="ClearPhoneNotifications" HorizontalAlignment="Right" Visibility="Collapsed" />
+                            </Grid>
+                            <TextBlock x:Name="PhoneNotificationsEmpty" Text="No notifications yet." Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel x:Name="PhoneNotificationCards" Spacing="8" />
                         </StackPanel>
                     </ScrollViewer>
                     <Grid x:Name="FindDetail" Visibility="Collapsed">

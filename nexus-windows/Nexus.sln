@@ -63,6 +63,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.VirtualDisplay", "src
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.VirtualDisplay.Tests", "tests\Nexus.VirtualDisplay.Tests\Nexus.VirtualDisplay.Tests.csproj", "{8E2B7C3F-1A48-4D69-B2F3-6A8D1C4E0B72}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.PhoneNotifications", "src\Nexus.PhoneNotifications\Nexus.PhoneNotifications.csproj", "{5A3C9E71-2B84-4F06-9D1A-7E6B0C4F2A93}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.PhoneNotifications.Tests", "tests\Nexus.PhoneNotifications.Tests\Nexus.PhoneNotifications.Tests.csproj", "{6B4DAF82-3C95-4017-AE2B-8F7C1D5A3BA4}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -184,6 +188,14 @@ Global
 		{8E2B7C3F-1A48-4D69-B2F3-6A8D1C4E0B72}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8E2B7C3F-1A48-4D69-B2F3-6A8D1C4E0B72}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{8E2B7C3F-1A48-4D69-B2F3-6A8D1C4E0B72}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5A3C9E71-2B84-4F06-9D1A-7E6B0C4F2A93}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5A3C9E71-2B84-4F06-9D1A-7E6B0C4F2A93}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5A3C9E71-2B84-4F06-9D1A-7E6B0C4F2A93}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5A3C9E71-2B84-4F06-9D1A-7E6B0C4F2A93}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6B4DAF82-3C95-4017-AE2B-8F7C1D5A3BA4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6B4DAF82-3C95-4017-AE2B-8F7C1D5A3BA4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6B4DAF82-3C95-4017-AE2B-8F7C1D5A3BA4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6B4DAF82-3C95-4017-AE2B-8F7C1D5A3BA4}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{DCECE942-C3F1-49F1-9848-1C3A32069CE7} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}
@@ -214,5 +226,7 @@ Global
 		{51DA1563-679A-483F-A4DA-0FCD6AA13144} = {66F0BAEC-9D00-4268-8587-6BD5E1BEE450}
 		{4D1F6A2E-9B37-4C58-A1E2-5F7C0B3D9A61} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}
 		{8E2B7C3F-1A48-4D69-B2F3-6A8D1C4E0B72} = {66F0BAEC-9D00-4268-8587-6BD5E1BEE450}
+		{5A3C9E71-2B84-4F06-9D1A-7E6B0C4F2A93} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}
+		{6B4DAF82-3C95-4017-AE2B-8F7C1D5A3BA4} = {66F0BAEC-9D00-4268-8587-6BD5E1BEE450}
 	EndGlobalSection
 EndGlobal
