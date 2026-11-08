@@ -524,7 +524,7 @@ public sealed class DesktopCapture : IDisposable
         composed.CloseAnchor();
     }
 
-    public void PlacePointer(int x, int y) => cursor.Place(x, y);
+    public void PlacePointer(int x, int y) => cursor.Place(x, y, Monitor);
 
     public void ExpectChange()
     {

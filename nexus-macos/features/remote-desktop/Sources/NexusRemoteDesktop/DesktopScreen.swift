@@ -155,6 +155,17 @@ private struct DesktopPlayback: View {
     }
 }
 
+/// Control-Option-Shift-D leaves a full-screen picture.
+public enum DesktopExitKey {
+    /// The physical D key, so the chord works on any keyboard layout (on Russian it types "в").
+    public static let keyCode: UInt16 = 0x02
+
+    public static func matches(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        let held = flags.intersection([.control, .option, .shift, .command])
+        return keyCode == Self.keyCode && held == [.control, .option, .shift]
+    }
+}
+
 public final class DesktopWindow: NSObject, NSWindowDelegate {
     public static let shared = DesktopWindow()
     public static var showMain: () -> Void = {}
@@ -231,9 +242,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         if fullScreen {
             window.toggleFullScreen(nil)
             exitMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                let wanted: NSEvent.ModifierFlags = [.control, .option, .shift]
-                let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
-                guard flags == wanted, event.charactersIgnoringModifiers?.lowercased() == "d",
+                guard DesktopExitKey.matches(keyCode: event.keyCode, flags: event.modifierFlags),
                       let window = self?.window, event.window === window else { return event }
                 // Control, Option and Shift already went to the other computer. Let them go there before closing.
                 for code: UInt16 in [0x3B, 0x3A, 0x38] {

@@ -19,6 +19,8 @@ public struct DesktopScreen: NSViewRepresentable {
         view.delegate = view
         view.enableSetNeedsDisplay = false
         view.isPaused = false
+        // MTKView draws at 60 by default. A 120 Hz picture needs the screen's own rate.
+        view.preferredFramesPerSecond = DesktopMTKView.fastestRate
         return view
     }
 
@@ -40,6 +42,9 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
     private var commandQueue: MTLCommandQueue?
 
     public override var acceptsFirstResponder: Bool { true }
+    /// The fastest screen on this Mac. A slower screen still syncs to its own rate.
+    static var fastestRate: Int { max(NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60, 60) }
+
     private var globeTap: CFMachPort?
     private var globeSource: CFRunLoopSource?
     private var heldModifiers = Set<UInt16>()

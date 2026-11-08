@@ -107,8 +107,12 @@ sealed class DesktopCursor : IDisposable
 
     public bool Pending => visible && pixels is not null && (pointerX != drawnX || pointerY != drawnY);
 
-    public void Place(int x, int y)
+    /// The pointer is kept relative to the shared monitor, as DXGI and `Poll` report it and `Draw` uses it.
+    /// `x` and `y` are desktop coordinates; `monitor` is where the shared monitor sits on the desktop.
+    public void Place(int desktopX, int desktopY, DesktopRect monitor)
     {
+        var x = desktopX - (int)monitor.X;
+        var y = desktopY - (int)monitor.Y;
         lock (state)
         {
             if (pointerX != x || pointerY != y || !visible)
@@ -340,8 +344,8 @@ sealed class DesktopCursor : IDisposable
                 PositionChanged = true,
                 ShapeChanged = includeShape,
                 Visible = visible,
-                X = Scale(pointerX, monitor.X, monitor.Width, frameWidth),
-                Y = Scale(pointerY, monitor.Y, monitor.Height, frameHeight),
+                X = Scale(pointerX, monitor.Width, frameWidth),
+                Y = Scale(pointerY, monitor.Height, frameHeight),
                 HotX = (short)Math.Clamp(hotX, (int)short.MinValue, (int)short.MaxValue),
                 HotY = (short)Math.Clamp(hotY, (int)short.MinValue, (int)short.MaxValue),
                 Width = (ushort)Math.Clamp(cursorWidth, 0, ushort.MaxValue),
@@ -500,14 +504,15 @@ sealed class DesktopCursor : IDisposable
         return masked;
     }
 
-    static int Scale(int desktop, double origin, double span, int frame)
+    /// `pointer` is already relative to the monitor, so only the size is scaled.
+    static int Scale(int pointer, double span, int frame)
     {
         if (span < 1 || frame < 1)
         {
             return 0;
         }
 
-        return (int)Math.Round((desktop - origin) * frame / span);
+        return (int)Math.Round(pointer * frame / span);
     }
 
     public void Draw(IntPtr device, IntPtr context, IntPtr desktop, IntPtr target, int width, int height)

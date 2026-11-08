@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import NexusRemoteDesktop
@@ -172,5 +173,11 @@ for _ in 1..<59 {
 check(meter.advance(1000) == 60, "60 frames in 1000 ms are 60 fps")
 check(meter.advance(1500) == nil, "a frame inside the next second stays quiet")
 check(meter.advance(2000) == 2, "the next second counts only its own frames")
+
+check(DesktopExitKey.matches(keyCode: 0x02, flags: [.control, .option, .shift]), "Control-Option-Shift-D leaves full screen")
+check(DesktopExitKey.matches(keyCode: 0x02, flags: [.control, .option, .shift, .capsLock]), "Caps Lock does not block leaving")
+check(!DesktopExitKey.matches(keyCode: 0x02, flags: [.control, .option, .shift, .command]), "Command added is sent on instead")
+check(!DesktopExitKey.matches(keyCode: 0x02, flags: [.control, .shift]), "Option is needed")
+check(!DesktopExitKey.matches(keyCode: 0x03, flags: [.control, .option, .shift]), "another key does not leave")
 
 print("remote desktop packet tests passed")
