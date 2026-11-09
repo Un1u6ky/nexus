@@ -60,6 +60,14 @@ public sealed class ContactsBrowserModel
 
     public void Load(Guid phone)
     {
+        // Another phone's list must not stay on screen as if it were this one's.
+        if (Phone != phone)
+        {
+            Items = Array.Empty<ContactItem>();
+            Updated = null;
+            Status = null;
+        }
+
         Phone = phone;
         incoming.Clear();
         Ask(0);
@@ -144,8 +152,8 @@ public sealed class ContactsBrowserModel
 
     public static string Explain(string reason) => reason switch
     {
-        "disabled" => "Contacts are not shared on the phone. Turn on Contacts under Settings › Share from this iPhone.",
-        "denied" => "The phone has no access to Contacts. Allow it in iOS Settings › Nexus › Contacts.",
+        "disabled" => "Contacts are not shared on the phone. Turn on Contacts in Nexus on the phone, under Settings › Share from this phone.",
+        "denied" => "The phone has no access to Contacts. Allow it on an iPhone in Settings › Nexus › Contacts, on Android in Settings › Apps › Nexus › Permissions.",
         _ => reason,
     };
 

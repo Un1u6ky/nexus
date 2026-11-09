@@ -57,6 +57,8 @@ sealed class NexusEvent {
     class Find(val device: UUID, val packet: ByteArray) : NexusEvent()
     data class DeviceStatusRequested(val device: UUID) : NexusEvent()
     data class DeviceStatus(val device: UUID, val model: String, val system: String, val state: String, val percent: Int) : NexusEvent()
+    /** A feature message from a trusted device. feature is its name, json the message the core already checked. */
+    data class Feature(val device: UUID, val feature: String, val json: String) : NexusEvent()
     data class Error(val message: String) : NexusEvent()
     data object Other : NexusEvent()
 }
@@ -65,6 +67,10 @@ sealed class NexusMedia {
     data class Opened(val video: Boolean, val audio: Boolean, val maxWidth: Int, val maxHeight: Int, val maxFps: Int) : NexusMedia()
     data object Stopped : NexusMedia()
     data object KeyframeWanted : NexusMedia()
+    /** A computer starts playing its sound on this phone. */
+    data class StreamOpened(val sampleRate: Int, val channels: Int) : NexusMedia()
+    class StreamAudio(val timestampUs: Long, val bytes: ByteArray) : NexusMedia()
+    data class StreamStopped(val reason: String) : NexusMedia()
     data object Other : NexusMedia()
 }
 

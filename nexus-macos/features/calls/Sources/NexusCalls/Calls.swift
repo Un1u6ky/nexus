@@ -82,7 +82,7 @@ public struct CallsSection: View {
         } header: {
             Text("Call from the phone")
         } footer: {
-            Text("The phone shows its own Call prompt and you tap Call there: iOS does not let an app place a call by itself. Phone numbers clicked in other apps can open Nexus too: make Nexus the app for tel: links.")
+            Text("The phone shows its own Call prompt or dialer and you tap Call there: Nexus places no call by itself, and iOS lets no app do it. Phone numbers clicked in other apps can open Nexus too: make Nexus the app for tel: links.")
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

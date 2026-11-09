@@ -8,22 +8,30 @@
 
 Приложение Nexus для телефона на Android, на Kotlin. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`. Сборка сама собирает ядро под телефон (`libnexus_ffi.so`). Общее описание проекта: [README.md](../README.md).
 
-Исходники окна — в `nexus-app`, вызовы ядра через JNI — в `core`, экраны — в `features`.
+Исходники окна и `FeatureHub` (сообщения фич) — в `nexus-app`, вызовы ядра через JNI, схемы сообщений и русский перевод (`L`) — в `core`, общие детали Material 3 — в `ui`, каждая возможность — в своей папке `features/<name>`.
 
 ### Что умеет
 
 - **Устройства.** Вкладка Devices: подтвердить, заблокировать или убрать устройство. Кнопка ⓘ вверху открывает Device info. Новое сопряжение подтверждается отпечатком, лицом или паролем экрана блокировки.
 - **Работа в фоне.** Включается в настройках: «Keep running in the background», по умолчанию выключено. Тогда Nexus работает и когда закрыт: в шторке висит уведомление, а ядро, сеть и Bluetooth не засыпают, в том числе после перезагрузки телефона.
 - **Файлы** в обе стороны, в том числе когда Nexus закрыт. Полученный файл сохраняется в «Загрузки/Nexus» или в выбранную папку, а кнопка Show in folder открывает эту папку в «Файлах». Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
-- **Буфер обмена** с компьютерами и iPhone: текст и фото. С компьютера на телефон он приходит всегда, сам. С телефона уходит кнопкой Paste в приложении или кнопкой Send clipboard прямо в уведомлении Nexus: читать буфер в фоне Android не даёт никому, поэтому нужно одно касание.
+- **Буфер обмена** с компьютерами и iPhone: текст и фото. С компьютера на телефон он приходит всегда, сам. С телефона уходит кнопкой Paste в приложении или кнопкой Send clipboard прямо в уведомлении Nexus: читать буфер в фоне Android не даёт никому, поэтому нужно одно касание. Фото из буфера компьютера лежит только во временной папке Nexus, не в «Загрузках».
 - **Камера и микрофон для компьютера.** Телефон снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
 - **Найти устройство.** Телефон пищит по команде с другого устройства в любой момент, пока включена работа в фоне, и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого телефона и доверенных устройств рядом.
+- **Ссылки.** Share › Links: ссылка откроется в браузере компьютера, другой текст попадёт в его буфер. То же из любого приложения: «Поделиться» → Nexus. Ссылка с компьютера открывается на телефоне.
+- **Пульт.** Вкладка Remote: медиаклавиши, громкость, блокировка, выключение экрана и сон доверенного компьютера.
+- **Входящие и звонки с сообщениями с компьютера.** Ссылки, номера и сообщения с компьютера собираются на вкладке Inbox. Номер открывается в наборе номера, сообщение — в «Сообщениях» с текстом. Позвонить и отправить нужно самому. Пока Nexus не на экране, они ждут уведомлением.
+- **Уведомления телефона на компьютере.** Включаются в настройках, Share from this phone › Notifications, после доступа к уведомлениям в настройках Android. Компьютер показывает их и убирает, когда их смахнули на телефоне. Уведомления компьютера телефон не показывает.
+- **Фото, контакты и календарь для компьютера.** Каждый — свой переключатель в Share from this phone, Android один раз спрашивает разрешение.
+- **Звук.** Компьютер может играть свой звук на телефоне, с кнопками на экране блокировки. Телефон может отправить свой звук на выбранный компьютер (Android 10 и новее, после запроса Android) и на это время приглушить себя.
+- **Присутствие.** Телефон сообщает компьютерам, на экране ли Nexus, в фоне или телефон заблокирован, и показывает то же о компьютерах.
+- **Русский язык.** Следует языку системы; в настройках можно выбрать System, English или Русский.
 
 ### Что нужно
 
 - Телефон с Android 8 или новее.
-- JDK 17 или новее.
+- JDK 17 или новее. Первая сборка тестов скачивает `org.json` для тестов из Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1` и Platform-Tools. Их ставит Android Studio или одни command-line tools: Studio не обязательна.
 - Rust ([rustup](https://rustup.rs)) с целями `aarch64-linux-android` и `x86_64-linux-android`.
 - [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). Скрипта `gradlew` в каталоге нет, нужная версия записана в `gradle/wrapper/gradle-wrapper.properties`.
@@ -87,21 +95,24 @@ adb install -r app/Nexus.apk
 
 ### Тесты
 
-Тесты каждой возможности лежат в `features/<name>/src/test`:
+Тесты каждой возможности лежат в `features/<name>/src/test`, тесты схем сообщений и перевода — в `core/src/test`. Все сразу:
 
 ```bash
-~/.gradle/gradle-9.3.1/bin/gradle :file-transfer:test :find-device:test :remote-camera:test :device:test
+~/.gradle/gradle-9.3.1/bin/gradle testDebugUnitTest
 ```
 
 ### Первый запуск
 
 Разрешите камеру, микрофон, устройства поблизости, Bluetooth и уведомления. Без них не будет камеры, микрофона, «найти устройство» и работы в фоне.
 
+Фото, контакты, календарь и уведомления Nexus не трогает, пока их не включить в настройках, Share from this phone. Тогда Android спросит доступ к фото и видео, контактам или календарю, а для уведомлений откроет страницу «Доступ к уведомлениям», где нужно включить Nexus. Звук телефона на компьютер Android каждый раз разрешает отдельным окном.
+
 Если включили работу в фоне, в настройках Nexus нажмите «Allow background work»: Android перестанет усыплять сеть Nexus. На Xiaomi, Redmi и POCO ещё нажмите «Open app settings», включите «Автозапуск» и в «Контроле активности» выберите «Нет ограничений», иначе MIUI всё равно закроет Nexus.
 
 ### Полезно знать
 
-- Разделы — вкладки внизу экрана: Devices, Files, Clipboard, Media (камера и микрофон) и Find. Настройки — шестерёнка справа вверху, они выезжают снизу. Тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
+- Разделы — вкладки внизу экрана, как на iPhone: Devices (с Find device), Share (Files с журналом Log, Clipboard, Links), Media (камера, микрофон и звук), Remote и Inbox. Каждая вкладка прокручивается целиком. Настройки — шестерёнка справа вверху, они выезжают снизу. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
+- Фото, контакты, календарь и уведомления уходят на компьютер, только пока Nexus работает. Свой звук телефон отдаёт только из приложений, которые это разрешают: звонки и защищённый звук остаются на телефоне.
 - Камера и микрофон работают только на экране: Android не даёт включать их из фона.
 - В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
 - Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия.
@@ -113,22 +124,30 @@ adb install -r app/Nexus.apk
 
 The Nexus app for an Android phone, in Kotlin. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`. The build compiles the core for the phone itself (`libnexus_ffi.so`). Project overview: [README.md](../README.md).
 
-The window sources live in `nexus-app`, the JNI calls into the core in `core`, and the screens in `features`.
+The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI calls into the core, the message schemas, and the Russian lookup (`L`) in `core`; the shared Material 3 pieces in `ui`; and each feature in its own `features/<name>` folder.
 
 ### What it does
 
 - **Devices.** The Devices tab trusts, blocks, or removes a device. The ⓘ button at the top opens Device info. A new pairing is confirmed with a fingerprint, face, or the lock-screen passcode.
 - **Background work.** Turned on in Settings: Keep running in the background, off by default. Nexus then keeps working when it is closed: a notification stays in the shade, and the core, the network, and Bluetooth stay awake, also after the phone restarts.
 - **Files** both ways, also while Nexus is closed. A received file is saved to Download/Nexus or a chosen folder, and Show in folder opens that folder in the Files app. From the system Share sheet, Nexus takes a file and asks which computer should get it.
-- **Clipboard** with computers and an iPhone: text and photos. From a computer it always arrives on the phone by itself. From the phone it leaves with Paste in the app or with Send clipboard right in the Nexus notification: Android lets no app read the clipboard in the background, so it takes one tap.
+- **Clipboard** with computers and an iPhone: text and photos. From a computer it always arrives on the phone by itself. From the phone it leaves with Paste in the app or with Send clipboard right in the Nexus notification: Android lets no app read the clipboard in the background, so it takes one tap. A photo from a computer's clipboard stays only in Nexus's temporary folder, not in Downloads.
 - **Camera and microphone for a computer.** The phone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
 - **Find device.** The phone beeps on another device's command at any time while background work is on, and rings other devices. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this phone and of trusted devices nearby.
+- **Links.** Share › Links: a link opens in the computer's browser, other text lands on its clipboard. The same from any app: Share → Nexus. A link from a computer opens on the phone.
+- **Remote.** The Remote tab: media keys, volume, lock, display off, and sleep of a trusted computer.
+- **Inbox, and calls and messages from a computer.** Links, numbers, and messages from a computer collect on the Inbox tab. A number opens in the dialer, a message in Messages with its text. You place the call and send the message yourself. While Nexus is off screen they wait as a notification.
+- **Phone notifications on a computer.** Turned on in Settings, Share from this phone › Notifications, after notification access in Android settings. The computer shows them and removes them when they are swiped away on the phone. The phone does not show a computer's notifications.
+- **Photos, contacts, and calendar for a computer.** Each has its own switch in Share from this phone; Android asks once.
+- **Sound.** A computer can play its sound on the phone, with buttons on the lock screen. The phone can send its own sound to a chosen computer (Android 10 and newer, after Android asks) and mute itself meanwhile.
+- **Presence.** The phone tells computers whether Nexus is on screen, in the background, or the phone is locked, and shows the same about computers.
+- **Russian.** Follows the system language; Settings can pick System, English, or Русский.
 
 ### Requirements
 
 - A phone with Android 8 or newer.
-- JDK 17 or newer.
+- JDK 17 or newer. The first test build downloads `org.json` for the tests from Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1`, and Platform-Tools. Android Studio installs them, or the command-line tools alone do: Studio is optional.
 - Rust ([rustup](https://rustup.rs)) with the `aarch64-linux-android` and `x86_64-linux-android` targets.
 - [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). There is no `gradlew` script in the folder; the version is recorded in `gradle/wrapper/gradle-wrapper.properties`.
@@ -192,21 +211,24 @@ From Android Studio: pick the phone at the top of the window and press Run. Emul
 
 ### Tests
 
-Each feature's tests live in `features/<name>/src/test`:
+Each feature's tests live in `features/<name>/src/test`, the message schema and translation tests in `core/src/test`. All at once:
 
 ```bash
-~/.gradle/gradle-9.3.1/bin/gradle :file-transfer:test :find-device:test :remote-camera:test :device:test
+~/.gradle/gradle-9.3.1/bin/gradle testDebugUnitTest
 ```
 
 ### First launch
 
 Allow the camera, microphone, nearby devices, Bluetooth, and notifications. Without them there is no camera, microphone, Find device, or background work.
 
+Nexus does not touch photos, contacts, the calendar, or notifications until you turn them on in Settings, Share from this phone. Android then asks for photos and videos, contacts, or the calendar, and for notifications it opens Notification access, where you turn Nexus on. Android allows the phone's sound on a computer in its own dialog each time.
+
 With background work on, tap Allow background work in Nexus Settings: Android then stops putting the Nexus network to sleep. On Xiaomi, Redmi, and POCO also tap Open app settings, turn on Autostart, and set Battery saver to No restrictions, or MIUI still closes Nexus.
 
 ### Good to know
 
-- The sections are tabs at the bottom of the screen: Devices, Files, Clipboard, Media (camera and microphone), and Find. Settings is the gear at the top right and slides up from the bottom. The theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
+- The sections are tabs at the bottom of the screen, as on the iPhone: Devices (with Find device), Share (Files with its Log, Clipboard, Links), Media (camera, microphone, and sound), Remote, and Inbox. Each tab scrolls as a whole. Settings is the gear at the top right and slides up from the bottom. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
+- Photos, contacts, the calendar, and notifications reach a computer only while Nexus runs. The phone sends its own sound only from apps that allow it: calls and protected sound stay on the phone.
 - The camera and the microphone work only on screen: Android does not let an app start them from the background.
 - In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.
 - With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again.

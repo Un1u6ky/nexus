@@ -1,24 +1,40 @@
 package nexus.android.clipboard
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import nexus.android.ui.IconBadge
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.outlined.TextSnippet
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.util.UUID
+import nexus.android.core.L
+import nexus.android.ui.Banner
+import nexus.android.ui.Group
+import nexus.android.ui.ItemRow
+import nexus.android.ui.Note
+import nexus.android.ui.Page
+import nexus.android.ui.SectionTitle
+import nexus.android.ui.ToggleRow
 
 class ClipboardItem(val id: UUID, val text: String?, val image: ByteArray?)
 
@@ -33,31 +49,68 @@ fun ClipboardScreen(
     onPaste: () -> Unit,
     onCopy: (UUID) -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Sync clipboard", style = MaterialTheme.typography.titleMedium)
-            Switch(checked = enabled, onCheckedChange = onEnabled)
+    Page {
+        item {
+            Group(1) { ToggleRow(L.t("Sync clipboard"), peerNames.joinToString(", ").ifBlank { null }, enabled, icon = Icons.Filled.Sync, onChange = onEnabled) }
         }
-        Button(onClick = onPaste, enabled = enabled && peerNames.isNotEmpty()) { Text("Paste") }
-        Text(footer, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (status != null) Text(status)
-        Text("Recent", style = MaterialTheme.typography.titleMedium)
+        item {
+            Button(onClick = onPaste, enabled = enabled && peerNames.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                Icon(Icons.Filled.ContentPaste, contentDescription = null)
+                Text(L.t("Paste"), modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+        item { Note(footer) }
+        item { Banner(status) }
+        item { SectionTitle(L.t("Recent")) }
         if (history.isEmpty()) {
-            Text("Nothing copied yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item { Note(L.t("Nothing copied yet.")) }
         } else {
-            history.forEachIndexed { index, item ->
-                if (index > 0) HorizontalDivider()
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.text ?: "Photo", modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onCopy(item.id) }) { Text("Copy") }
+            item {
+                Group(history.size) { index ->
+                    val entry = history[index]
+                    val image = entry.image
+                    ItemRow(
+                        title = entry.text?.lineSequence()?.take(3)?.joinToString("\n") ?: L.t("Photo"),
+                        icon = if (image != null) Icons.Filled.Image else Icons.Outlined.TextSnippet,
+                        leading = if (image != null) ({ Thumbnail(entry.id, image) }) else null,
+                        trailing = {
+                            IconButton(onClick = { onCopy(entry.id) }) { Icon(Icons.Filled.ContentCopy, contentDescription = L.t("Copy")) }
+                        },
+                    )
                 }
             }
         }
     }
+}
+
+/** A small square picture of a copied photo. It is decoded once, scaled down, and kept with the item. */
+@Composable
+private fun Thumbnail(id: UUID, bytes: ByteArray) {
+    val picture = remember(id) { thumbnail(bytes, 160)?.asImageBitmap() }
+    if (picture == null) {
+        IconBadge(Icons.Filled.Image)
+        return
+    }
+    Image(
+        bitmap = picture,
+        contentDescription = L.t("Photo"),
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.size(56.dp).clip(MaterialTheme.shapes.medium),
+    )
+}
+
+/** Reads only as much of the photo as a thumbnail needs, so a large copy does not fill the memory. */
+fun thumbnail(bytes: ByteArray, size: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, size) }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+}
+
+/** The largest power of two that keeps the short side at least size pixels. */
+fun sampleSize(width: Int, height: Int, size: Int): Int {
+    var sample = 1
+    while (minOf(width, height) / (sample * 2) >= size) sample *= 2
+    return sample
 }

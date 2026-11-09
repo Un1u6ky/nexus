@@ -201,7 +201,7 @@ public struct RemoteControlScreen: View {
             Section {
                 Toggle("Let trusted phones control this Mac", isOn: $model.allowed)
             } footer: {
-                Text("The Remote tab on a trusted iPhone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone.")
+                Text("The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone.")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

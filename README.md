@@ -34,16 +34,16 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Найти устройство (звук) | да | да | да | да | да |
 | Сведения об устройстве: модель, система, батарея | да | да | да | да | да |
 | Подтверждение сопряжения биометрией | да | да | да | да | паролем |
-| Ссылка или текст на другом устройстве (handoff) | да | да | да | — | — |
-| iPhone как пульт: медиаклавиши, громкость, блокировка, сон | управляется | управляется | пульт | — | — |
-| Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | — | — |
-| Звонок и SMS через телефон (касание на телефоне) | просит | просит | показывает | — | — |
-| Уведомления телефона на компьютере | принимает | принимает; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows | — | — |
-| Звук компьютера на телефоне | отдаёт | отдаёт | играет | — | — |
-| Звук телефона на компьютере (трансляция iOS) | играет | играет | отдаёт | — | — |
-| Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | — | — |
+| Ссылка или текст на другом устройстве (handoff) | да | да | да | да | — |
+| Телефон как пульт: медиаклавиши, громкость, блокировка, сон | управляется | управляется | пульт | пульт | — |
+| Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт | — |
+| Звонок и SMS через телефон (касание на телефоне) | просит | просит | показывает | показывает | — |
+| Уведомления телефона на компьютере | принимает | принимает; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows | отдаёт | — |
+| Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет | — |
+| Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт | — |
+| Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | — |
 
-«Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. Новые строки внизу таблицы сделаны для Mac, Windows и iPhone; протокол у них общий, Android и Linux подключатся без изменения ядра. Приложения Mac, Windows и iPhone есть и на русском: язык выбирается в настройках. iOS не даёт ни одному приложению звонить и отправлять SMS без касания, читать SMS, iMessage и чужие уведомления, поэтому этих частей нет. Исключение — Windows: она берёт все уведомления iPhone прямо у системы по Bluetooth через ANCS, открытый протокол Apple для аксессуаров, как Phone Link; Nexus на iPhone для этого не нужен. Звук iPhone уходит только через системную трансляцию, без защищённого звука вроде Apple Music. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux камера и микрофон телефона видны другим программам как Nexus Camera и Nexus Microphone без драйверов от Nexus: камера через модуль v4l2loopback, микрофон через PipeWire. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
+«Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. Новые строки внизу таблицы сделаны для Mac, Windows, iPhone и Android; протокол у них общий, Linux подключится без изменения ядра. Приложения Mac, Windows, iPhone и Android есть и на русском: язык выбирается в настройках. Android отдаёт свои уведомления на компьютер через доступ к уведомлениям, а свой звук — только из приложений, которые это разрешают. iOS не даёт ни одному приложению звонить и отправлять SMS без касания, читать SMS, iMessage и чужие уведомления, поэтому этих частей нет. Исключение — Windows: она берёт все уведомления iPhone прямо у системы по Bluetooth через ANCS, открытый протокол Apple для аксессуаров, как Phone Link; Nexus на iPhone для этого не нужен. Звук iPhone уходит только через системную трансляцию, без защищённого звука вроде Apple Music. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux камера и микрофон телефона видны другим программам как Nexus Camera и Nexus Microphone без драйверов от Nexus: камера через модуль v4l2loopback, микрофон через PipeWire. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
 ### Как это работает
 
@@ -114,16 +114,16 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Find device (a sound) | yes | yes | yes | yes | yes |
 | Device details: model, system, battery | yes | yes | yes | yes | yes |
 | Biometric pairing confirmation | yes | yes | yes | yes | password |
-| A link or text on another device (handoff) | yes | yes | yes | — | — |
-| iPhone as a remote: media keys, volume, lock, sleep | controlled | controlled | remote | — | — |
-| The phone's photos, contacts, and calendar on a computer | views | views | shares | — | — |
-| A call or SMS through the phone (a tap on the phone) | asks | asks | shows | — | — |
-| A phone's notifications on a computer | receives | receives; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows | — | — |
-| A computer's sound on the phone | sends | sends | plays | — | — |
-| The phone's sound on a computer (iOS broadcast) | plays | plays | sends | — | — |
-| Presence, and locking the computer when the phone goes away | yes | yes | yes | — | — |
+| A link or text on another device (handoff) | yes | yes | yes | yes | — |
+| A phone as a remote: media keys, volume, lock, sleep | controlled | controlled | remote | remote | — |
+| The phone's photos, contacts, and calendar on a computer | views | views | shares | shares | — |
+| A call or SMS through the phone (a tap on the phone) | asks | asks | shows | shows | — |
+| A phone's notifications on a computer | receives | receives; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows | sends | — |
+| A computer's sound on the phone | sends | sends | plays | plays | — |
+| The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends | — |
+| Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | — |
 
-"Sends" means the phone captures the camera or microphone and sends it to a computer. The new rows at the bottom are built for Mac, Windows, and iPhone; they share one protocol, so Android and Linux can join without core changes. The Mac, Windows, and iPhone apps also come in Russian: the language is picked in their settings. iOS lets no app place a call or send an SMS without a tap, or read SMS, iMessage, or other apps' notifications, so those parts do not exist. Windows is the exception: it takes all of an iPhone's notifications straight from the system over Bluetooth through ANCS, Apple's open protocol for accessories, as Phone Link does; Nexus on the iPhone is not needed for that. The iPhone's sound leaves only through the system broadcast, without protected sound such as Apple Music. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. On Linux the phone camera and microphone show in other apps as the Nexus Camera and the Nexus Microphone with no driver of Nexus's own: the camera through the v4l2loopback module, the microphone through PipeWire. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
+"Sends" means the phone captures the camera or microphone and sends it to a computer. The new rows at the bottom are built for Mac, Windows, iPhone, and Android; they share one protocol, so Linux can join without core changes. The Mac, Windows, iPhone, and Android apps also come in Russian: the language is picked in their settings. Android sends its notifications to a computer through notification access, and its own sound only from apps that allow it. iOS lets no app place a call or send an SMS without a tap, or read SMS, iMessage, or other apps' notifications, so those parts do not exist. Windows is the exception: it takes all of an iPhone's notifications straight from the system over Bluetooth through ANCS, Apple's open protocol for accessories, as Phone Link does; Nexus on the iPhone is not needed for that. The iPhone's sound leaves only through the system broadcast, without protected sound such as Apple Music. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. On Linux the phone camera and microphone show in other apps as the Nexus Camera and the Nexus Microphone with no driver of Nexus's own: the camera through the v4l2loopback module, the microphone through PipeWire. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
 ### How it works
 

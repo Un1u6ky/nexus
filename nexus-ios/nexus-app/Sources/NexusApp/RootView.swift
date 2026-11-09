@@ -278,7 +278,7 @@ struct RootView: View {
             } header: {
                 Text("Sound from a computer")
             } footer: {
-                Text("A Mac plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the Mac.")
+                Text("A Mac or a Windows PC plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the computer.")
             }
             Section {
                 PhoneSoundView(
@@ -659,7 +659,7 @@ private struct ShareSettings: View {
         } header: {
             Text("Share from this iPhone")
         } footer: {
-            Text("A trusted Mac shows these on its Photos, Contacts, and Calendar pages while Nexus is open here. iOS asks once for each. Messages, call history, and other apps' notifications stay private: iOS gives them to no app.")
+            Text("A trusted Mac or Windows PC shows these on its Photos, Contacts, and Calendar pages while Nexus is open here. iOS asks once for each. Messages, call history, and other apps' notifications stay private: iOS gives them to no app.")
         }
     }
 }

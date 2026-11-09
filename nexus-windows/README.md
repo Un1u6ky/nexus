@@ -22,10 +22,10 @@
 - **Device.** Модель, система и батарея этого ПК и доверенных устройств рядом.
 - **Уведомления iPhone.** Страница Notifications в группе Phone показывает системные уведомления iPhone (всех приложений) списком и уведомлениями Windows. Они идут по Bluetooth LE через ANCS — открытый протокол Apple для аксессуаров, как у Phone Link; Nexus на iPhone не нужен. Кнопки ANCS работают в списке и в уведомлении: ответить или отклонить звонок, убрать уведомление с iPhone. Там же видны уведомления, которыми телефон делится через Nexus (например, Android). Если Windows потеряла сопряжение с iPhone, страница показывает кнопку Pair: нажмите Search, откройте на iPhone «Настройки › Bluetooth» и сопрягите его заново.
 - **Продолжение (Activity handoff).** Ссылка или текст уходит на другое устройство и открывается там; ссылка с доверенного устройства открывается в браузере ПК или ложится в буфер. Send Browser Tab берёт адрес передней вкладки Edge, Chrome, Brave, Opera, Vivaldi или Firefox; то же есть в меню значка в трее — Open Browser Tab On.
-- **Пульт (Remote control).** Вкладка Remote на iPhone блокирует ПК, усыпляет его или экран, меняет громкость и жмёт медиаклавиши Play/Pause, Next, Previous. Выключается переключателем на странице.
+- **Пульт (Remote control).** Вкладка Remote на iPhone или телефоне на Android блокирует ПК, усыпляет его или экран, меняет громкость и жмёт медиаклавиши Play/Pause, Next, Previous. Выключается переключателем на странице.
 - **Звонки и сообщения.** Страница Calls & Messages просит телефон набрать номер или открыть готовое сообщение; на телефоне остаётся нажать «Позвонить» или «Отправить».
 - **Фото, контакты и календарь телефона.** Страницы Photos (миниатюры и Download оригиналов), Contacts (поиск, звонок и сообщение) и Calendar (14 дней). Nexus должен быть открыт на iPhone.
-- **Звук.** Sound on phone играет звук ПК на телефоне (в Windows 11 — без звуков самого Nexus) и звук iPhone, пущенный трансляцией с вкладки Media, на ПК. Можно глушить ПК, пока играет телефон.
+- **Звук.** Sound on phone играет звук ПК на телефоне (в Windows 11 — без звуков самого Nexus) и звук iPhone или телефона на Android, пущенный с вкладки Media, на ПК. Можно глушить ПК, пока играет телефон.
 - **Присутствие и блокировка.** ПК сообщает доверенным устройствам, занят он, простаивает или заблокирован, и показывает их состояние на Confirm devices. Settings › Lock when away блокирует ПК, когда выбранный телефон уходит, как динамическая блокировка.
 - **Русский язык.** Settings › Language: System, English или Русский, после перезапуска Nexus.
 
@@ -83,7 +83,7 @@ dotnet test Nexus.sln
 - Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
 - Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка драйвера Nexus Display для виртуального монитора: Windows один раз спросит администратора. Установка добавляет самоподписанный сертификат драйвера в доверенные (`Root` и `TrustedPublisher` компьютера); антивирус может об этом предупредить. Удалить: `NexusDisplay\NexusDisplaySetup.exe uninstall <папка NexusDisplay>` от администратора.
 - Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
-- Пульт, звонки, фото, контакты, календарь и звук не просят у Windows разрешений. На iPhone нужен открытый Nexus и включённые разделы в Settings › Share from this iPhone.
+- Пульт, звонки, фото, контакты, календарь и звук не просят у Windows разрешений. На телефоне нужен работающий Nexus и включённые разделы в Settings › Share from this iPhone (на Android — Share from this phone).
 - Чтобы номер или ссылка `sms:` в других программах открывали Calls & Messages, выберите Nexus для `tel:` и `sms:` в «Параметры › Приложения › Приложения по умолчанию».
 - Уведомления iPhone: на странице Notifications включите Show iPhone notifications и выберите iPhone. Если его нет в списке, откройте на iPhone «Настройки › Bluetooth» или Nexus, нажмите Search, затем Pair и подтвердите сопряжение на iPhone. iPhone один раз спросит, давать ли уведомления этому ПК: разрешите. Если не спросил, на iPhone в «Настройки › Bluetooth» нажмите ⓘ у ПК и включите Share System Notifications.
 
@@ -130,10 +130,10 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Device.** Model, system, and battery of this PC and of trusted devices nearby.
 - **iPhone notifications.** The Notifications page in the Phone group shows an iPhone's system notifications (of every app) as a list and as Windows notifications. They come over Bluetooth LE through ANCS, Apple's open protocol for accessories, as with Phone Link; Nexus on the iPhone is not needed. The ANCS buttons work in the list and in the notification: answer or decline a call, clear a notification from the iPhone. Notifications that a phone shares through Nexus (an Android phone, for example) show there too. When Windows lost the pairing with the iPhone, the page shows Pair: press Search, open Settings › Bluetooth on the iPhone, and pair it again.
 - **Activity handoff.** A link or text goes to another device and opens there; a link from a trusted device opens in the PC's browser or goes to the clipboard. Send Browser Tab takes the front tab of Edge, Chrome, Brave, Opera, Vivaldi, or Firefox; the tray icon's menu has the same as Open Browser Tab On.
-- **Remote control.** The Remote tab on an iPhone locks the PC, puts it or its display to sleep, sets the volume, and presses the Play/Pause, Next, and Previous media keys. A switch on the page turns it off.
+- **Remote control.** The Remote tab on an iPhone or an Android phone locks the PC, puts it or its display to sleep, sets the volume, and presses the Play/Pause, Next, and Previous media keys. A switch on the page turns it off.
 - **Calls and messages.** The Calls & Messages page asks the phone to dial a number or open a ready message; on the phone you tap Call or Send.
 - **The phone's photos, contacts, and calendar.** The Photos (thumbnails, and Download for the originals), Contacts (search, call, message), and Calendar (14 days) pages. Nexus has to be open on the iPhone.
-- **Sound.** Sound on phone plays the PC's sound on the phone (on Windows 11 without Nexus's own sounds), and plays on the PC the iPhone sound that its Media tab broadcasts. The PC can be muted while the phone plays.
+- **Sound.** Sound on phone plays the PC's sound on the phone (on Windows 11 without Nexus's own sounds), and plays on the PC the sound an iPhone or an Android phone sends from its Media tab. The PC can be muted while the phone plays.
 - **Presence and lock.** The PC tells trusted devices whether it is in use, idle, or locked, and shows theirs on Confirm devices. Settings › Lock when away locks the PC when the chosen phone goes away, like Dynamic Lock.
 - **Russian.** Settings › Language: System, English, or Русский, after Nexus restarts.
 
@@ -191,7 +191,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 - Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
 - Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing the Nexus Display driver for the virtual display: Windows asks for an administrator once. The install trusts the driver's self-signed certificate (the machine's `Root` and `TrustedPublisher` stores); an antivirus may warn about it. To remove it, run `NexusDisplay\NexusDisplaySetup.exe uninstall <NexusDisplay folder>` as an administrator.
 - Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
-- Remote control, calls, photos, contacts, calendar, and sound ask Windows for no permission. The iPhone needs Nexus open and the matching switches on under Settings › Share from this iPhone.
+- Remote control, calls, photos, contacts, calendar, and sound ask Windows for no permission. The phone needs Nexus running and the matching switches on under Settings › Share from this iPhone (Share from this phone on Android).
 - For numbers and `sms:` links in other apps to open Calls & Messages, pick Nexus for `tel:` and `sms:` in Settings › Apps › Default apps.
 - iPhone notifications: on the Notifications page turn on Show iPhone notifications and pick the iPhone. If it is not listed, open Settings › Bluetooth or Nexus on the iPhone, press Search, then Pair, and confirm pairing on the iPhone. The iPhone asks once whether to share notifications with this PC: allow it. If it did not ask, tap ⓘ next to the PC in Settings › Bluetooth on the iPhone and turn on Share System Notifications.
 

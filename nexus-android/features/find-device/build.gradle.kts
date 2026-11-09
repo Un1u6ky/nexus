@@ -22,6 +22,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":ui"))
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.compose.material3:material3:1.5.0-beta02")
     implementation("androidx.compose.ui:ui")

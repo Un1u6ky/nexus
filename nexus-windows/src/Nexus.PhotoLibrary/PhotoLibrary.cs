@@ -233,8 +233,8 @@ public sealed class PhotoBrowserModel
 
     public static string Explain(string reason) => reason switch
     {
-        "disabled" => "Photos are not shared on the phone. Turn on Photos under Settings › Share from this iPhone.",
-        "denied" => "The phone has no access to Photos. Allow it in iOS Settings › Nexus › Photos.",
+        "disabled" => "Photos are not shared on the phone. Turn on Photos in Nexus on the phone, under Settings › Share from this phone.",
+        "denied" => "The phone has no access to Photos. Allow it on an iPhone in Settings › Nexus › Photos, on Android in Settings › Apps › Nexus › Permissions.",
         _ => reason,
     };
 }

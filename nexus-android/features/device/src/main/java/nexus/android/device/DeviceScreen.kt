@@ -39,6 +39,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
+import androidx.compose.foundation.lazy.items
+import nexus.android.core.L
+import nexus.android.ui.Card
+import nexus.android.ui.IconBadge
+import nexus.android.ui.Note
+import nexus.android.ui.Page
+import nexus.android.ui.SectionTitle
 
 data class DeviceFacts(val model: String, val system: String, val percent: Int, val state: String)
 
@@ -118,22 +125,16 @@ private fun systemProperty(key: String): String {
 
 @Composable
 fun DeviceScreen(localName: String, local: DeviceFacts, peers: List<DeviceCard>) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            "Model, system, and battery of this phone and of paired devices nearby.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FactCard(local.model, "This phone", "android", local, System.currentTimeMillis(), localName)
+    Page {
+        item { Note(L.t("Model, system, and battery of this phone and of paired devices nearby.")) }
+        item { SectionTitle(L.t("This phone")) }
+        item { FactCard(local.model, L.t("This phone"), "android", local, System.currentTimeMillis(), localName) }
+        item { SectionTitle(L.t("Nearby")) }
         if (peers.isEmpty()) {
-            Text("No paired device is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item { Note(L.t("No paired device is nearby.")) }
         } else {
-            peers.forEach { peer ->
+            items(peers.size) { index ->
+                val peer = peers[index]
                 when {
                     peer.details != null -> FactCard(
                         peer.details.model,
@@ -143,9 +144,9 @@ fun DeviceScreen(localName: String, local: DeviceFacts, peers: List<DeviceCard>)
                         peer.updated,
                         peer.name,
                     )
-                    peer.shares && peer.online -> NoteCard(peer.name, peer.platform, "Waiting for details.")
-                    peer.online -> NoteCard(peer.name, peer.platform, "This device does not share its details.")
-                    else -> NoteCard(peer.name, peer.platform, "Offline")
+                    peer.shares && peer.online -> NoteCard(peer.name, peer.platform, L.t("Waiting for details."))
+                    peer.online -> NoteCard(peer.name, peer.platform, L.t("This device does not share its details."))
+                    else -> NoteCard(peer.name, peer.platform, L.t("Offline"))
                 }
             }
         }
@@ -156,8 +157,8 @@ private fun caption(name: String, model: String): String? = if (name.isNotBlank(
 
 @Composable
 private fun FactCard(model: String, caption: String?, platform: String, facts: DeviceFacts, updated: Long, fallbackName: String) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Card {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val headline = modelHeadline(model, fallbackName)
             val secondary = when {
                 !caption.isNullOrBlank() && caption != headline -> caption
@@ -166,16 +167,7 @@ private fun FactCard(model: String, caption: String?, platform: String, facts: D
                 else -> null
             }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    glyph(platform, facts.system, headline),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                        .padding(10.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                IconBadge(glyph(platform, facts.system, headline))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(headline, style = MaterialTheme.typography.titleMedium)
                     if (!secondary.isNullOrBlank()) {
@@ -191,18 +183,9 @@ private fun FactCard(model: String, caption: String?, platform: String, facts: D
 
 @Composable
 private fun NoteCard(name: String, platform: String, message: String) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                glyph(platform, "", name),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                    .padding(10.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
+    Card {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(glyph(platform, "", name))
             Column {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -216,7 +199,7 @@ private fun BatteryLine(facts: DeviceFacts, updated: Long) {
     val tint = batteryTint(facts)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (facts.state == "none") {
-            Text("No battery", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(L.t("No battery"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Box(
                 Modifier
@@ -235,7 +218,7 @@ private fun BatteryLine(facts: DeviceFacts, updated: Long) {
             }
             Text(battery(facts), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
-        Text("Updated ${stamp(updated)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Text(L.f("Updated %@", stamp(updated)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -249,10 +232,10 @@ private fun batteryTint(facts: DeviceFacts): Color {
 }
 
 private fun battery(facts: DeviceFacts): String = when (facts.state) {
-    "none" -> "No battery"
-    "charging" -> if (facts.percent < 0) "Charging" else "${facts.percent}% · charging"
-    "full" -> if (facts.percent < 0) "Full" else "${facts.percent}% · full"
-    else -> if (facts.percent < 0) "Battery unknown" else "${facts.percent}%"
+    "none" -> L.t("No battery")
+    "charging" -> if (facts.percent < 0) L.t("Charging") else L.f("%lld% · charging", facts.percent)
+    "full" -> if (facts.percent < 0) L.t("Full") else L.f("%lld% · full", facts.percent)
+    else -> if (facts.percent < 0) L.t("Battery unknown") else "${facts.percent}%"
 }
 
 private fun glyph(platform: String, system: String, model: String): ImageVector {

@@ -256,7 +256,7 @@ public sealed class PhoneMedia : IDisposable
                 AudioConnection = "Not connected";
             }
 
-            Notice = exception is NexusException nexus ? nexus.UserMessage : "The iPhone media could not start.";
+            Notice = exception is NexusException nexus ? nexus.UserMessage : "The phone media could not start.";
         }
     }
 

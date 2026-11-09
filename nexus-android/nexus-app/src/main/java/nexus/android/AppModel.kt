@@ -36,6 +36,7 @@ import nexus.android.approval.ApprovalDecision
 import nexus.android.audio.AudioCapture
 import nexus.android.camera.CameraCapture
 import nexus.android.clipboard.ClipboardItem
+import nexus.android.core.L
 import nexus.android.core.NEARBY_BLUETOOTH
 import nexus.android.core.NexusClient
 import nexus.android.core.NexusDevice
@@ -65,6 +66,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var section by mutableStateOf("Send")
     var trusting by mutableStateOf<UUID?>(null)
     var settingsOpen by mutableStateOf(false)
+    /** The language in use (en or ru) and what was picked in Settings. The window keys on language. */
+    var language by mutableStateOf(L.language)
+        private set
+    var languageChoice by mutableStateOf(L.choice)
+        private set
+
+    fun chooseLanguage(choice: String) {
+        L.choose(getApplication(), choice)
+        languageChoice = L.choice
+        language = L.language
+    }
 
     /** Keep the core, the network, and Bluetooth running while Nexus is off screen, behind a notification. */
     var background by mutableStateOf(
@@ -78,7 +90,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var logs by mutableStateOf(listOf<String>())
     var selectedId by mutableStateOf<UUID?>(null)
     var transfers by mutableStateOf(mapOf<UUID, TransferRow>())
-    var status by mutableStateOf<String?>(null)
+    private var statusText by mutableStateOf<String?>(null)
+    /** The status line under the tabs. It goes away by itself after a few seconds, as on Mac and Windows. */
+    var status: String?
+        get() = statusText
+        set(value) {
+            statusText = value
+            main.removeCallbacks(clearStatus)
+            if (value != null) main.postDelayed(clearStatus, 6_000)
+        }
+    private val clearStatus = Runnable { statusText = null }
     var startupError by mutableStateOf<String?>(null)
     var pairing by mutableStateOf<PairingPrompt?>(null)
     var confirming by mutableStateOf(false)
@@ -128,6 +149,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val io = Executors.newSingleThreadExecutor()
     private val watch = Executors.newSingleThreadExecutor()
     private val watchBusy = AtomicBoolean(false)
+    /** Feature messages: links, the remote, presence, photos, contacts, calendar, notifications, and sound. */
+    val hub = FeatureHub(app, main, io)
+    private var onlineTrusted = setOf<UUID>()
     private val poll = object : Runnable {
         override fun run() {
             if (!active) return
@@ -195,9 +219,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             core.onEvent = { apply(it) }
             core.onMedia = { applyMedia(it) }
             core.open(data.absolutePath, phoneName(context), save.absolutePath)
-            core.setCapabilities("file-transfer,clipboard,device-context,battery,find-device")
+            core.setCapabilities((listOf("file-transfer", "clipboard", "device-context", "battery", "find-device") + FeatureHub.capabilities).joinToString(","))
             core.start()
             client = core
+            hub.client = core
+            hub.devices = { devices }
+            hub.isActive = { active }
+            hub.report = { status = it }
+            hub.foregroundChanged = { refreshForeground() }
+            hub.start()
             val identity = core.identity()
             selfId = identity.id
             deviceName = identity.name
@@ -256,6 +286,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             main.removeCallbacks(poll)
             if (background) keepRunning() else holdRadio()
         }
+        hub.presenceChanged()
     }
 
     /** Off screen with background work on: the radio saves the battery and the notification keeps Nexus alive. */
@@ -309,9 +340,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshForeground() {
         val context = getApplication<Application>()
+        val playback = hub.soundPlaying
+        val projection = hub.phoneSending
         when {
-            camera != null -> NexusForeground.show(context, camera = true, nearby = radioHeld) {}
-            radioHeld -> NexusForeground.show(context, camera = false, nearby = true) {}
+            camera != null || radioHeld || playback || projection ->
+                NexusForeground.show(context, camera = camera != null, nearby = radioHeld, projection = projection, playback = playback) {}
             else -> NexusForeground.hide(context)
         }
     }
@@ -325,7 +358,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val known = runCatching { core.trusted() }.getOrNull()
             main.post {
                 watchBusy.set(false)
-                if (found != null) devices = found
+                if (found != null) {
+                    devices = found
+                    greetNewcomers(found)
+                }
                 if (known != null) trusted = known
                 if (details) requestDetails()
             }
@@ -334,7 +370,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun select(area: String) {
         this.area = area
+        hub.inboxOpen = area == "Inbox"
         if (area == "Device info") requestDetails()
+        if (area == "Device control") hub.refreshRemote()
+    }
+
+    /** A trusted computer that just came online hears where this phone is. */
+    private fun greetNewcomers(found: List<NexusDevice>) {
+        val now = found.filter { it.trust == TRUST_TRUSTED && it.online && it.id != selfId }.map { it.id }.toSet()
+        (now - onlineTrusted).forEach { hub.greet(it) }
+        onlineTrusted = now
+    }
+
+    /** Text or a link another app shared to Nexus goes to the Links page. */
+    fun receiveText(text: String) {
+        hub.handoffDraft = text.trim()
+        select("Activity handoff")
     }
 
     fun trust(id: UUID) {
@@ -553,6 +604,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         radioHeld = false
         NexusForeground.hide(getApplication())
         radio?.stop()
+        hub.stop()
         client?.close()
         multicast?.takeIf { it.isHeld }?.release()
         io.shutdownNow()
@@ -614,6 +666,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 detailTick++
                 saveDetails()
             }
+            is NexusEvent.Feature -> hub.receive(event.device, event.feature, event.json)
             is NexusEvent.Error -> {
                 status = event.message
                 log(event.message)
@@ -635,6 +688,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (audioDetail == "Starting…" || audioDetail == "Connected.") audioDetail = "Not connected."
             }
             NexusMedia.KeyframeWanted -> camera?.requestKeyframe()
+            is NexusMedia.StreamOpened -> hub.soundOpened(event.sampleRate, event.channels)
+            is NexusMedia.StreamAudio -> Unit
+            is NexusMedia.StreamStopped -> hub.soundStopped(event.reason)
             NexusMedia.Other -> Unit
         }
     }
@@ -1137,28 +1193,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         clipboardHistory = next.take(10)
     }
 
+    /**
+     * A photo from a computer's clipboard. It goes on this phone's clipboard from the app's temporary folder
+     * (cache/clipboard), not into Downloads: Android may clear that folder when it needs the space.
+     */
     private fun rememberIncomingImage(path: String) {
         val file = File(path)
         if (!file.isFile) {
-            status = "The photo was received, but it could not be saved to Downloads/Nexus."
+            status = "The photo could not be received."
             return
         }
         val bytes = runCatching { if (file.length() <= 20L * 1024 * 1024) file.readBytes() else null }.getOrNull()
-        if (bytes != null) {
-            writeImage(bytes)
-            rememberImage(bytes)
+        // The core wrote it next to received files; leave nothing there for the copy into Downloads.
+        file.delete()
+        if (bytes == null) {
+            status = "That photo is too large to sync."
+            return
         }
-        io.execute {
-            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss", java.util.Locale.US).format(java.util.Date())
-            val named = File(file.parentFile, "Photo $stamp.jpg")
-            val target = if (!named.exists() && file.renameTo(named)) named else file
-            val saved = runCatching { insertDownload(target, "Download/Nexus/") }.isSuccess
-            target.delete()
-            file.delete()
-            main.post {
-                if (saved) log("Saved to Downloads/Nexus") else status = "The photo was received, but it could not be saved to Downloads/Nexus."
-            }
-        }
+        writeImage(bytes)
+        rememberImage(bytes)
     }
 
     private fun writeImage(bytes: ByteArray) {

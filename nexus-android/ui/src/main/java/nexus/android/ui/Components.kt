@@ -1,0 +1,208 @@
+package nexus.android.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import nexus.android.core.L
+
+/**
+ * One scrolling page. Everything on a tab goes in here, so a growing list (transfers, history) pushes the rest
+ * down and the page scrolls, instead of drawing over it.
+ */
+@Composable
+fun Page(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
+}
+
+/** A heading over a group, in the primary colour like the system Settings. */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.padding(start = 8.dp, top = 12.dp),
+    )
+}
+
+/** A line of help under or over a group. */
+@Composable
+fun Note(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(horizontal = 8.dp),
+    )
+}
+
+/** Big corners on the outside of a group, small ones between its rows: the Material 3 Expressive list look. */
+fun groupShape(index: Int, count: Int): Shape {
+    val big = 24.dp
+    val small = 6.dp
+    val top = if (index == 0) big else small
+    val bottom = if (index == count - 1) big else small
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+}
+
+/** Rows that belong together, each on its own tonal surface with a small gap. */
+@Composable
+fun Group(count: Int, modifier: Modifier = Modifier, row: @Composable (Int) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (index in 0 until count) {
+            Surface(shape = groupShape(index, count), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                row(index)
+            }
+        }
+    }
+}
+
+/** One card on its own. */
+@Composable
+fun Card(modifier: Modifier = Modifier, selected: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+/** A list row: icon, title, detail, and something on the right. */
+@Composable
+fun ItemRow(
+    title: String,
+    detail: String? = null,
+    icon: ImageVector? = null,
+    active: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    ListItem(
+        headlineContent = { Text(title, style = MaterialTheme.typography.titleMedium) },
+        supportingContent = detail?.let { { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+        leadingContent = leading ?: icon?.let { { IconBadge(it, active) } },
+        trailingContent = trailing,
+        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+    )
+}
+
+/** A row with a switch. The whole row toggles it. */
+@Composable
+fun ToggleRow(title: String, detail: String?, checked: Boolean, enabled: Boolean = true, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
+    ItemRow(
+        title = title,
+        detail = detail,
+        icon = icon,
+        active = checked,
+        onClick = if (enabled) ({ onChange(!checked) }) else null,
+        trailing = { Switch(checked = checked, onCheckedChange = onChange, enabled = enabled) },
+    )
+}
+
+/** A round tonal badge for a row icon. It fills in while the thing it stands for is on. */
+@Composable
+fun IconBadge(icon: ImageVector, active: Boolean = false, size: Int = 44) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(if (active) scheme.primary else scheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (active) scheme.onPrimary else scheme.onSecondaryContainer, modifier = Modifier.size((size / 2).dp))
+    }
+}
+
+/** A status line that slides in and out: what just happened, or what went wrong. */
+@Composable
+fun Banner(text: String?, error: Boolean = false) {
+    AnimatedVisibility(visible = !text.isNullOrBlank(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        val scheme = MaterialTheme.colorScheme
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = if (error) scheme.errorContainer else scheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    if (error) Icons.Outlined.ErrorOutline else Icons.Outlined.Info,
+                    contentDescription = null,
+                    tint = if (error) scheme.onErrorContainer else scheme.onSecondaryContainer,
+                )
+                Text(L.t(text.orEmpty()), color = if (error) scheme.onErrorContainer else scheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+/** What a page shows when it has nothing yet: a big icon and one or two lines. */
+@Composable
+fun Empty(icon: ImageVector, title: String, detail: String? = null) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp, horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        IconBadge(icon, size = 64)
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (detail != null) {
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}

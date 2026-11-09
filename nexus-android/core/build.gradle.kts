@@ -37,6 +37,11 @@ kotlin {
     }
 }
 
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
+
 val buildNexusCore = tasks.register<Exec>("buildNexusCore") {
     group = "build"
     description = "Build libnexus_ffi.so for arm64-v8a and x86_64"

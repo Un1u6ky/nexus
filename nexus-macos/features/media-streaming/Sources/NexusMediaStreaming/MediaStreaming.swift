@@ -351,7 +351,7 @@ public struct MediaStreamingScreen: View {
             } header: {
                 Text("Phone sound on this Mac")
             } footer: {
-                Text("On the iPhone, open the Media tab in Nexus, pick this Mac, and start the broadcast. The sound of the apps on the iPhone's screen plays here. iOS keeps Apple Music, Netflix, and other protected sound out of it.")
+                Text("On an iPhone or an Android phone, open the Media tab in Nexus, pick this Mac, and start sending. The sound of the phone's apps plays here. iOS keeps Apple Music, Netflix, and other protected sound out of it; Android sends only apps that allow it.")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

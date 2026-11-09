@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Writes ru.lproj/Localizable.strings for the Mac and iPhone apps from ru.py, and ru.json for Windows from
-ru.py and ru_windows.py. With --wrap it marks the human-readable message strings in Swift model code with
-String(localized:) so they follow the app language.
+"""Writes ru.lproj/Localizable.strings for the Mac and iPhone apps from ru.py, ru.json for Windows from
+ru.py and ru_windows.py, and ru.json for Android from ru.py and ru_android.py. With --wrap it marks the
+human-readable message strings in Swift model code with String(localized:) so they follow the app language.
 
-    python3 assets/localization/localize.py                  # write the .strings files and ru.json
+    python3 assets/localization/localize.py                  # write the .strings files and both ru.json
     python3 assets/localization/localize.py --check          # Mac and iPhone UI strings that have no Russian yet
     python3 assets/localization/localize.py --check-windows  # the same for the Windows app
+    python3 assets/localization/localize.py --check-android  # the same for the Android app, and literals not through L
 """
 import glob
 import os
@@ -17,6 +18,15 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from ru import RU  # noqa: E402
 from ru_windows import RU_WINDOWS  # noqa: E402
+from ru_android import RU_ANDROID  # noqa: E402
+
+ANDROID_TARGET = os.path.join(ROOT, "nexus-android/core/src/main/assets/ru.json")
+ANDROID_SOURCES = [
+    "nexus-android/nexus-app/src/main/java/**/*.kt",
+    "nexus-android/core/src/main/java/**/*.kt",
+    "nexus-android/ui/src/main/java/**/*.kt",
+    "nexus-android/features/*/src/main/java/**/*.kt",
+]
 
 WINDOWS_TARGET = os.path.join(ROOT, "nexus-windows/src/Nexus.Localization/ru.json")
 WINDOWS_SOURCES = [
@@ -210,13 +220,97 @@ def wrap():
     print(f"wrapped {changed} lines")
 
 
+def android_table():
+    """ru.py with the Android wording on top. Keys keep %@ and %lld: L.f fills them in order."""
+    table = dict(RU)
+    table.update(RU_ANDROID)
+    return table
+
+
+def write_android():
+    import json
+
+    table = android_table()
+    os.makedirs(os.path.dirname(ANDROID_TARGET), exist_ok=True)
+    with open(ANDROID_TARGET, "w", encoding="utf-8") as handle:
+        json.dump(dict(sorted(table.items())), handle, ensure_ascii=False, indent=1)
+        handle.write("\n")
+    print(f"wrote {len(table)} strings to {os.path.relpath(ANDROID_TARGET, ROOT)}")
+
+
+KT_TEXT = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+# Text that goes through L.t or L.f where it is drawn. The key must be in the table.
+KT_WRAPPED = re.compile(r"L\.[tf]\(\s*$")
+# Text kept in a model field or handed on, translated where it is drawn. The key must be in the table.
+KT_LATER = re.compile(
+    r"(?:status|Detail|detail|Note|note|startupError|remoteError|message|state|reason)\s*=\s*$|"
+    r"(?:report|log|blocked|fail|failed|stopPhoneMedia|stopCameraSide|stopMicrophoneSide|endPhoneSound|Exception)\(\s*$|"
+    r"(?:NexusException\(\d+,|sanitize\(message,|detail: String =)\s*$|"
+    r"(?:->|\?:|return)\s*$"
+)
+# Text drawn as it is: it has to go through L.
+KT_DRAWN = re.compile(r"(?:(?<![A-Za-z])Text|setContentTitle|setContentText|setTitle|setSubText|Toast\.makeText\([^,]+,)\(\s*$|contentDescription\s*=\s*$")
+
+
+def kt_key(text):
+    """A Kotlin template's $x and ${x} become %@, or %lld for a number."""
+    def hole(match):
+        expr = match.group(1) or match.group(2)
+        return "%lld" if INT_HINT.search(expr) else "%@"
+
+    return re.sub(r"\$\{([^}]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)", hole, text).replace('\\"', '"').replace("\\n", "\n")
+
+
+def check_android():
+    table = android_table()
+    missing, unwrapped, templated = {}, {}, {}
+    paths = sorted({p for g in ANDROID_SOURCES for p in glob.glob(os.path.join(ROOT, g), recursive=True)})
+    for path in paths:
+        rel = os.path.relpath(path, ROOT)
+        for number, line in enumerate(open(path, encoding="utf-8"), 1):
+            stripped = line.strip()
+            if stripped.startswith(("//", "*", "/*", "import ", "package ", "@")) or "Regex(" in line:
+                continue
+            for match in KT_TEXT.finditer(line):
+                before = line[: match.start()]
+                if before.count('"') % 2 == 1:
+                    continue
+                text = match.group(1)
+                if not re.search(r"[A-Za-z]{2}", re.sub(r"%@|%lld", "", kt_key(text))) or re.fullmatch(r"[a-z0-9.\-_:/%]+", text):
+                    continue
+                if text == "Nexus" or (re.fullmatch(r"[A-Za-z]+[A-Z][A-Za-z]*", text) and " " not in text):
+                    continue
+                where = f"{rel}:{number}"
+                head = before.rstrip()
+                if KT_WRAPPED.search(head):
+                    if "$" in text:
+                        templated.setdefault(text, where)
+                    elif kt_key(text) not in table:
+                        missing.setdefault(kt_key(text), where)
+                elif KT_DRAWN.search(head):
+                    unwrapped.setdefault(text, where)
+                elif KT_LATER.search(head) and (" " in text or head.endswith("state =")):
+                    if kt_key(text) not in table:
+                        missing.setdefault(kt_key(text), where)
+    for key in sorted(missing):
+        print(f"{key!r}  # {missing[key]}")
+    for key in sorted(unwrapped):
+        print(f"not through L: {key!r}  # {unwrapped[key]}")
+    for key in sorted(templated):
+        print(f"template inside L.t, use L.f: {key!r}  # {templated[key]}")
+    print(f"{len(missing)} Android UI strings without Russian, {len(unwrapped)} not through L, {len(templated)} templates in L.t")
+
+
 if __name__ == "__main__":
     if "--wrap" in sys.argv:
         wrap()
     elif "--check-windows" in sys.argv:
         check_windows()
+    elif "--check-android" in sys.argv:
+        check_android()
     elif "--check" in sys.argv:
         check()
     else:
         write()
         write_windows()
+        write_android()

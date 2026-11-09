@@ -644,3 +644,52 @@ JNIEXPORT jboolean JNICALL Java_nexus_android_core_NexusClient_nativeOpenFind(JN
     }
     return play ? JNI_TRUE : JNI_FALSE;
 }
+
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeSendFeature(JNIEnv *env, jobject thiz, jlong handle, jbyteArray id, jstring json) {
+    (void)thiz;
+    NexusUuid device;
+    if (!handle || !read_uuid(env, id, &device)) {
+        return;
+    }
+    const char *text = utf(env, json);
+    failed(env, nexus_send_feature(core_of(handle), &device, text));
+    release_utf(env, json, text);
+}
+
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStreamOpen(
+    JNIEnv *env,
+    jobject thiz,
+    jlong handle,
+    jstring host,
+    jint port,
+    jint rate,
+    jint channels) {
+    (void)thiz;
+    if (!handle) {
+        return;
+    }
+    const char *text = utf(env, host);
+    failed(env, nexus_stream_open(core_of(handle), text, (uint16_t)port, (uint32_t)rate, (uint16_t)channels));
+    release_utf(env, host, text);
+}
+
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStreamSend(JNIEnv *env, jobject thiz, jlong handle, jlong timestamp, jbyteArray bytes) {
+    (void)thiz;
+    if (!handle) {
+        return;
+    }
+    jsize len = bytes ? (*env)->GetArrayLength(env, bytes) : 0;
+    jbyte *raw = len ? (*env)->GetByteArrayElements(env, bytes, NULL) : NULL;
+    failed(env, nexus_stream_send(core_of(handle), (uint64_t)timestamp, (const uint8_t *)raw, (size_t)len));
+    if (raw) {
+        (*env)->ReleaseByteArrayElements(env, bytes, raw, JNI_ABORT);
+    }
+}
+
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStreamStop(JNIEnv *env, jobject thiz, jlong handle) {
+    (void)env;
+    (void)thiz;
+    if (handle) {
+        nexus_stream_stop(core_of(handle));
+    }
+}

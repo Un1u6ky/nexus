@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import nexus.android.core.L
 
 /** The Microphone as a card: state, what the computer asked for, the connection, and Stop. */
 @Composable
@@ -49,11 +50,11 @@ fun AudioScreen(detail: String, microphoneOn: Boolean, connected: Boolean, onSto
                     )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Microphone", style = MaterialTheme.typography.titleMedium)
-                    Text(detail, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Text(L.t("Microphone"), style = MaterialTheme.typography.titleMedium)
+                    Text(L.t(detail), color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
                 Text(
-                    if (microphoneOn) "On" else "Off",
+                    if (microphoneOn) L.t("On") else L.t("Off"),
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (microphoneOn) scheme.primary else scheme.onSurfaceVariant,
@@ -63,7 +64,7 @@ fun AudioScreen(detail: String, microphoneOn: Boolean, connected: Boolean, onSto
                 AssistChip(
                     onClick = {},
                     enabled = false,
-                    label = { Text(if (connected) "Connected" else "Not connected") },
+                    label = { Text(if (connected) L.t("Connected") else L.t("Not connected")) },
                     leadingIcon = {
                         Icon(if (connected) Icons.Filled.Link else Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
                     },
@@ -73,7 +74,7 @@ fun AudioScreen(detail: String, microphoneOn: Boolean, connected: Boolean, onSto
                     ),
                 )
                 Box(Modifier.weight(1f))
-                OutlinedButton(onClick = onStop, enabled = connected) { Text("Stop") }
+                OutlinedButton(onClick = onStop, enabled = connected) { Text(L.t("Stop")) }
             }
         }
     }

@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
+import nexus.android.handoff.HandoffIncoming
 
 class MainActivity : ComponentActivity() {
     private val model by lazy { nexus }
@@ -71,6 +72,12 @@ class MainActivity : ComponentActivity() {
 
     private fun share(intent: Intent?) {
         if (intent == null) return
+        val text = HandoffIncoming.shared(intent)
+        if (text != null && IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) == null) {
+            model.receiveText(text)
+            setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
         val uris = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()

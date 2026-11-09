@@ -421,7 +421,7 @@ public sealed partial class MainWindow
         {
             Root = Scrolling(content);
             content.Children.Add(PageTitle("Remote control"));
-            content.Children.Add(Note("The Remote tab on a trusted iPhone locks this PC, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone."));
+            content.Children.Add(Note("The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone."));
             allowed.IsOn = Hub.Remote.Allowed;
             allowed.Toggled += (_, _) => Hub.Remote.Allowed = allowed.IsOn;
             content.Children.Add(ToggleCard("Let trusted phones control this PC", "Windows asks for no permission for this.", allowed));
@@ -524,7 +524,7 @@ public sealed partial class MainWindow
             card.Children.Add(empty);
             card.Children.Add(form);
             content.Children.Add(Box(card));
-            content.Children.Add(Small("The phone shows its own Call prompt and you tap Call there: iOS does not let an app place a call by itself. Phone numbers clicked in other apps can open Nexus too: pick Nexus for tel: links in Windows Settings › Apps › Default apps."));
+            content.Children.Add(Small("The phone shows its own Call prompt or dialer and you tap Call there: Nexus places no call by itself, and iOS lets no app do it. Phone numbers clicked in other apps can open Nexus too: pick Nexus for tel: links in Windows Settings › Apps › Default apps."));
             content.Children.Add(Strong("Message from the phone"));
             var message = new StackPanel { Spacing = 8 };
             message.Children.Add(to);
@@ -547,7 +547,7 @@ public sealed partial class MainWindow
                 }
             };
             content.Children.Add(Box(message));
-            content.Children.Add(Small("iOS opens the message ready to send and you tap Send: no app can send or read SMS and iMessage on an iPhone."));
+            content.Children.Add(Small("The phone opens the message ready to send and you tap Send: Nexus sends no SMS by itself, and on an iPhone no app can read SMS and iMessage."));
         }
 
         public override FrameworkElement Root { get; }
@@ -681,7 +681,7 @@ public sealed partial class MainWindow
             hearCard.Children.Add(hearRow);
             hearCard.Children.Add(hearingStatus);
             content.Children.Add(Box(hearCard));
-            content.Children.Add(Small("On the iPhone, open the Media tab in Nexus, pick this PC, and start the broadcast. The sound of the apps on the iPhone's screen plays here. iOS keeps Apple Music, Netflix, and other protected sound out of it."));
+            content.Children.Add(Small("On an iPhone or an Android phone, open the Media tab in Nexus, pick this PC, and start sending. The sound of the phone's apps plays here. iOS keeps Apple Music, Netflix, and other protected sound out of it; Android sends only apps that allow it."));
             mute.IsOn = Hub.Streaming.MuteHere;
             mute.Toggled += (_, _) => Hub.Streaming.MuteHere = mute.IsOn;
             content.Children.Add(ToggleCard("Mute this PC while the phone plays", "The volume comes back when the stream stops.", mute));
@@ -722,7 +722,7 @@ public sealed partial class MainWindow
         readonly Button reload = new() { Content = "Reload" };
         readonly Button download = Accent("Download");
         readonly GridView grid = new() { SelectionMode = ListViewSelectionMode.Multiple, IsItemClickEnabled = false };
-        readonly TextBlock empty = Note("Open Nexus on a trusted iPhone to see its photos here.");
+        readonly TextBlock empty = Note("Open Nexus on a trusted iPhone or Android phone to see its photos here.");
         readonly TextBlock status = new() { TextWrapping = TextWrapping.WrapWholeWords, HorizontalAlignment = HorizontalAlignment.Center };
         readonly Dictionary<string, Image> images = new();
         bool syncingSelection;
@@ -920,7 +920,7 @@ public sealed partial class MainWindow
         readonly Button refresh = new() { Content = "Refresh" };
         readonly TextBox search = new() { PlaceholderText = "Name, number, or email" };
         readonly StackPanel list = new() { Spacing = 8 };
-        readonly TextBlock empty = Note("Open Nexus on a trusted iPhone, turn on Contacts in its Settings, then press Refresh.");
+        readonly TextBlock empty = Note("Open Nexus on a trusted iPhone or Android phone, turn on Contacts in its Settings, then press Refresh.");
         readonly TextBlock status = new() { TextWrapping = TextWrapping.WrapWholeWords, HorizontalAlignment = HorizontalAlignment.Center };
         string shown = "-";
 
@@ -955,7 +955,7 @@ public sealed partial class MainWindow
             root.Children.Add(empty);
             Grid.SetRow(status, 3);
             root.Children.Add(status);
-            picker.Picked += id => Hub.Contacts.Phone = id;
+            picker.Picked += id => Hub.Contacts.Load(id);
             refresh.Click += (_, _) =>
             {
                 if ((picker.Selected ?? Hub.Peers(FeatureName.Contacts, true).FirstOrDefault()?.Id) is Guid id)
@@ -1065,7 +1065,7 @@ public sealed partial class MainWindow
         readonly ProgressRing loading = new() { Width = 16, Height = 16, IsActive = false };
         readonly Button refresh = new() { Content = "Refresh" };
         readonly StackPanel days = new() { Spacing = 8, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Stretch };
-        readonly TextBlock empty = Note("Open Nexus on a trusted iPhone, turn on Calendar in its Settings, then press Refresh.");
+        readonly TextBlock empty = Note("Open Nexus on a trusted iPhone or Android phone, turn on Calendar in its Settings, then press Refresh.");
         readonly TextBlock status = new() { TextWrapping = TextWrapping.WrapWholeWords, HorizontalAlignment = HorizontalAlignment.Center };
         string shown = "-";
 

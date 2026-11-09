@@ -36,6 +36,12 @@ public final class CalendarBrowserModel: ObservableObject {
     public init() {}
 
     public func load(from phone: UUID) {
+        // Another phone's events must not stay on screen as if they were this one's.
+        if self.phone != phone {
+            events = []
+            updated = nil
+            status = nil
+        }
         self.phone = phone
         let message = CalendarRequest(from: Calendar.current.startOfDay(for: Date()), days: Self.days)
         request = message.requestId
@@ -68,8 +74,8 @@ public final class CalendarBrowserModel: ObservableObject {
 
     nonisolated public static func explain(_ reason: String) -> String {
         switch reason {
-        case "disabled": return String(localized: "The calendar is not shared on the phone. Turn on Calendar under Settings › Share from this iPhone.")
-        case "denied": return String(localized: "The phone has no access to Calendars. Allow it in iOS Settings › Nexus › Calendars.")
+        case "disabled": return String(localized: "The calendar is not shared on the phone. Turn on Calendar in Nexus on the phone, under Settings › Share from this phone.")
+        case "denied": return String(localized: "The phone has no access to Calendars. Allow it on an iPhone in Settings › Nexus › Calendars, on Android in Settings › Apps › Nexus › Permissions.")
         default: return reason
         }
     }
@@ -145,7 +151,7 @@ public struct CalendarScreen: View {
             }
             .overlay {
                 if model.events.isEmpty && !model.loading {
-                    ContentUnavailableView("No events", systemImage: "calendar", description: Text("Open Nexus on a trusted iPhone, turn on Calendar in its Settings, then press Refresh."))
+                    ContentUnavailableView("No events", systemImage: "calendar", description: Text("Open Nexus on a trusted iPhone or Android phone, turn on Calendar in its Settings, then press Refresh."))
                 }
             }
         }

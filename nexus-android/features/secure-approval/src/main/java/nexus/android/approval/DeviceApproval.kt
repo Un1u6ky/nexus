@@ -8,17 +8,18 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
 import java.util.concurrent.Executor
+import nexus.android.core.L
 
 object DeviceApproval {
     fun confirm(activity: FragmentActivity, reason: String, done: (ok: Boolean, message: String?) -> Unit) {
         val main = Handler(Looper.getMainLooper())
         val keyguard = activity.getSystemService(KeyguardManager::class.java)
         if (keyguard?.isDeviceSecure != true) {
-            main.post { done(false, ApprovalDecision.passcodeMessage) }
+            main.post { done(false, L.t(ApprovalDecision.passcodeMessage)) }
             return
         }
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Pairing")
+            .setTitle(L.t("Pairing"))
             .setSubtitle(reason)
         if (Build.VERSION.SDK_INT >= 30) {
             info.setAllowedAuthenticators(

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import nexus.android.core.L
 
 class NexusForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -18,17 +19,29 @@ class NexusForegroundService : Service() {
         // A null intent is Android bringing the service back after it stopped the process.
         val camera = intent?.getBooleanExtra(EXTRA_CAMERA, false) == true
         val nearby = intent == null || intent.getBooleanExtra(EXTRA_NEARBY, false)
-        if (!camera && !nearby) {
+        val projection = intent?.getBooleanExtra(EXTRA_PROJECTION, false) == true
+        val playback = intent?.getBooleanExtra(EXTRA_PLAYBACK, false) == true
+        if (!camera && !nearby && !projection && !playback) {
             NexusForeground.failed()
             stopSelf()
             return START_NOT_STICKY
         }
         NexusForeground.camera = camera
         NexusForeground.nearby = nearby
+        NexusForeground.projection = projection
+        NexusForeground.playback = playback
         try {
             val notification = NexusForeground.notification(this, camera)
             if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification, NexusForeground.types(camera, nearby))
+                try {
+                    startForeground(NOTIFICATION_ID, notification, NexusForeground.types(camera, nearby, projection, playback))
+                } catch (error: Exception) {
+                    // Android can refuse the sound types from the background. Keep the rest running instead of stopping it all.
+                    if ((!projection && !playback) || (!camera && !nearby)) throw error
+                    NexusForeground.projection = false
+                    NexusForeground.playback = false
+                    startForeground(NOTIFICATION_ID, notification, NexusForeground.types(camera, nearby))
+                }
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -50,6 +63,8 @@ class NexusForegroundService : Service() {
     companion object {
         const val EXTRA_CAMERA = "camera"
         const val EXTRA_NEARBY = "nearby"
+        const val EXTRA_PROJECTION = "projection"
+        const val EXTRA_PLAYBACK = "playback"
         const val NOTIFICATION_ID = 7
     }
 }
@@ -57,22 +72,39 @@ class NexusForegroundService : Service() {
 object NexusForeground {
     @Volatile var camera = false
     @Volatile var nearby = false
+    /** This phone's sound goes to a computer (a media projection). */
+    @Volatile var projection = false
+    /** A computer's sound plays on this phone. */
+    @Volatile var playback = false
+    /** The media session while a computer's sound plays, for the lock screen buttons. */
+    @Volatile var mediaToken: android.media.session.MediaSession.Token? = null
     @Volatile var running = false
     private val waiters = mutableListOf<(Boolean) -> Unit>()
 
-    fun show(context: Context, camera: Boolean, nearby: Boolean, then: (Boolean) -> Unit) {
-        if (!camera && !nearby) {
+    fun show(
+        context: Context,
+        camera: Boolean,
+        nearby: Boolean,
+        projection: Boolean = this.projection,
+        playback: Boolean = this.playback,
+        then: (Boolean) -> Unit,
+    ) {
+        if (!camera && !nearby && !projection && !playback) {
             hide(context)
             then(true)
             return
         }
         this.camera = camera
         this.nearby = nearby
+        this.projection = projection
+        this.playback = playback
         synchronized(waiters) { waiters.add(then) }
         val app = context.applicationContext
         val intent = Intent(app, NexusForegroundService::class.java)
             .putExtra(NexusForegroundService.EXTRA_CAMERA, camera)
             .putExtra(NexusForegroundService.EXTRA_NEARBY, nearby)
+            .putExtra(NexusForegroundService.EXTRA_PROJECTION, projection)
+            .putExtra(NexusForegroundService.EXTRA_PLAYBACK, playback)
         try {
             if (running) app.startService(intent)
             else if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent)
@@ -87,6 +119,8 @@ object NexusForeground {
     fun hide(context: Context) {
         camera = false
         nearby = false
+        projection = false
+        playback = false
         running = false
         context.applicationContext.stopService(Intent(context, NexusForegroundService::class.java))
         finish(false)
@@ -100,14 +134,18 @@ object NexusForeground {
     fun failed() {
         camera = false
         nearby = false
+        projection = false
+        playback = false
         running = false
         finish(false)
     }
 
-    fun types(camera: Boolean, nearby: Boolean): Int {
+    fun types(camera: Boolean, nearby: Boolean, projection: Boolean = false, playback: Boolean = false): Int {
         var type = 0
         if (nearby) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         if (camera && Build.VERSION.SDK_INT >= 30) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        if (projection) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        if (playback) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         if (type == 0) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         return type
     }
@@ -119,7 +157,12 @@ object NexusForeground {
                 NotificationChannel(CHANNEL, "Nexus", NotificationManager.IMPORTANCE_LOW),
             )
         }
-        val text = if (camera) "Nexus is using the camera" else "Nexus is running in the background"
+        val text = when {
+            camera -> L.t("Nexus is using the camera")
+            projection -> L.t("Nexus is sending this phone's sound")
+            playback -> L.t("Nexus is playing a computer's sound")
+            else -> L.t("Nexus is running in the background")
+        }
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(context, CHANNEL)
         } else {
@@ -133,14 +176,17 @@ object NexusForeground {
             Intent(context, ClipboardSendActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             flags,
         )
-        return builder
+        builder
             .setSmallIcon(android.R.drawable.ic_menu_upload)
             .setContentTitle("Nexus")
             .setContentText(text)
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Send clipboard", send).build())
+            .addAction(Notification.Action.Builder(null, L.t("Send clipboard"), send).build())
             .setOngoing(true)
-            .build()
+        // While a computer's sound plays, the shade and the lock screen show its media buttons.
+        val token = mediaToken
+        if (playback && token != null) builder.setStyle(Notification.MediaStyle().setMediaSession(token))
+        return builder.build()
     }
 
     private fun finish(ok: Boolean) {

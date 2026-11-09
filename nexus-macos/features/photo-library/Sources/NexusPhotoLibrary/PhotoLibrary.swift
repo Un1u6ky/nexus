@@ -104,8 +104,8 @@ public final class PhotoBrowserModel: ObservableObject {
 
     nonisolated public static func explain(_ reason: String) -> String {
         switch reason {
-        case "disabled": return String(localized: "Photos are not shared on the phone. Turn on Photos under Settings › Share from this iPhone.")
-        case "denied": return String(localized: "The phone has no access to Photos. Allow it in iOS Settings › Nexus › Photos.")
+        case "disabled": return String(localized: "Photos are not shared on the phone. Turn on Photos in Nexus on the phone, under Settings › Share from this phone.")
+        case "denied": return String(localized: "The phone has no access to Photos. Allow it on an iPhone in Settings › Nexus › Photos, on Android in Settings › Apps › Nexus › Permissions.")
         default: return reason
         }
     }
@@ -154,7 +154,7 @@ public struct PhotoBrowserScreen: View {
             .padding(12)
             Divider()
             if phones.isEmpty {
-                ContentUnavailableView("No phone nearby", systemImage: "iphone.slash", description: Text("Open Nexus on a trusted iPhone to see its photos here."))
+                ContentUnavailableView("No phone nearby", systemImage: "iphone.slash", description: Text("Open Nexus on a trusted iPhone or Android phone to see its photos here."))
                     .frame(maxHeight: .infinity)
             } else {
                 ScrollView {

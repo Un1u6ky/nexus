@@ -24,9 +24,11 @@ The same applies to the READMEs: the main [README.md](README.md) and the one for
 
 Every user-visible string gets its Russian in the same change, without being asked. That covers new and changed UI text, status and error lines, notifications, tooltips, and texts that a library or a `ToString()` hands to the window.
 
-- Shared text (Mac, iPhone, Windows) goes into `assets/localization/ru.py`; Windows-only text into `assets/localization/ru_windows.py`. Holes are `%@` and `%lld`.
-- Then run `python3 assets/localization/localize.py` to write the Mac and iPhone `Localizable.strings` and Windows `ru.json`, and check with `--check` and `--check-windows`. Neither may list a string the change added. The checks only see literals in the usual places (`Text =`, `L.T(`, `Text("…")`…), so also look at the strings the change builds elsewhere.
-- Text has to pass through translation where it is shown: `L.T` / `L.F` on Windows (or a `Translate` hook set by the app in a library), `String(localized:)` for a Swift `String`. Text a control draws on its own, such as a ComboBox item's `ToString()` or a binding, is not reached by the Windows window walk.
+- Shared text (Mac, iPhone, Windows, Android) goes into `assets/localization/ru.py`; Windows-only text into `assets/localization/ru_windows.py`; Android-only text (the phone wording, Android settings, Bluetooth and camera errors) into `assets/localization/ru_android.py`. Holes are `%@` and `%lld`. A key in `ru_windows.py` or `ru_android.py` overrides the same key in `ru.py` for that app.
+- Then run `python3 assets/localization/localize.py` to write the Mac and iPhone `Localizable.strings`, Windows `ru.json`, and Android `nexus-android/core/src/main/assets/ru.json`, and check with `--check`, `--check-windows`, and `--check-android`. None may list a string the change added. The checks only see literals in the usual places (`Text =`, `L.T(`, `Text("…")`, `L.t(`, `status =`…), so also look at the strings the change builds elsewhere.
+- Text has to pass through translation where it is shown: `L.T` / `L.F` on Windows (or a `Translate` hook set by the app in a library), `String(localized:)` for a Swift `String`, `L.t` / `L.f` on Android. Text a control draws on its own, such as a ComboBox item's `ToString()` or a binding, is not reached by the Windows window walk.
+- Android (`nexus-android/core/.../L.kt`): keys are the English text. `L.t("Settings")` for fixed text, `L.f("Send to %@", name)` for text with values, never `L.t("Send to $name")`: `--check-android` lists a Kotlin template inside `L.t`. A status line, a detail, or a log line kept in the model stays English and goes through `L.t` where it is drawn (`Banner`, the cards, the connection log). Area and tab names such as `"File transfer"`, transfer states such as `"Transferring"`, and wire values stay English and untranslated: the code compares them. The language follows the system; Settings › Language picks System, English, or Русский, and the window draws again at once.
+- Linux has no translation yet. When it gets one, it follows the same pattern: Linux-only text in `assets/localization/ru_linux.py` on top of `ru.py`, `localize.py` writes a `ru.json` that `nexus.qrc` embeds, a lookup like `L.t` / `L.f` runs inside the `nexus-app/ui/Ui.hpp` helpers (`pageTitle`, `sectionTitle`, `noteLabel`, `card`…) and on every `setText`, and `--check-linux` lists what is missing. Add that rule here in the same change.
 - Put no enum names, exception type names, or other English identifiers into a sentence; say what happened in words.
 - Note in the final report which strings were added to the tables.
 
@@ -89,9 +91,10 @@ nexus/
 │   ├── features/        One folder per feature, each with Tests/ registered in CTest
 │   ├── Scripts/install-deps.sh  One-time packages, v4l2loopback camera, polkit rule
 │   └── app/Nexus        Built binary. Gitignored
-├── nexus-android/       Kotlin app. Android Studio project. Links the Rust core for files, clipboard, camera, and microphone
-│   ├── nexus-app/       Window and session
-│   ├── core/            JNI
+├── nexus-android/       Kotlin app. Android Studio project. Links the Rust core for files, clipboard, camera, microphone, feature messages, and sound
+│   ├── nexus-app/       Window, session, FeatureHub for feature messages
+│   ├── core/            JNI, FeatureWire, L (Russian from assets/ru.json)
+│   ├── ui/              Shared Material 3 pieces: Page, Group, ItemRow, Banner
 │   ├── features/        One folder per feature
 │   └── app/             Built apk. Gitignored
 └── assets/

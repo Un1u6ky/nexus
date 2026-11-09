@@ -14,6 +14,8 @@ class NexusClient {
 
     @Volatile var onEvent: ((NexusEvent) -> Unit)? = null
     @Volatile var onMedia: ((NexusMedia) -> Unit)? = null
+    /** Sound from a computer, on the core's thread. */
+    @Volatile var onStreamAudio: ((NexusMedia.StreamAudio) -> Unit)? = null
 
     fun open(dataDir: String, deviceName: String, saveDir: String) {
         handle = nativeCreate(dataDir, deviceName, saveDir, 0, 0, 0)
@@ -129,6 +131,17 @@ class NexusClient {
     /** Sends a sealed Find device packet over the LAN session. Bluetooth sends the same packet on its own. */
     fun sendFind(id: UUID, packet: ByteArray) = nativeSendFind(handle, uuidBytes(id), packet)
 
+    /** One feature message (JSON, see protocol.md) to a trusted device that announced the feature. Returns at once. */
+    fun sendFeature(id: UUID, json: String) = nativeSendFeature(handle, uuidBytes(id), json)
+
+    /** Sends this phone's sound to a computer: PCM Int16 interleaved, 44100 or 48000 Hz, 1 or 2 channels. */
+    fun streamOpen(host: String, port: Int, sampleRate: Int, channels: Int) = nativeStreamOpen(handle, host, port, sampleRate, channels)
+
+    fun streamSend(timestampUs: Long, bytes: ByteArray) = nativeStreamSend(handle, timestampUs, bytes)
+
+    /** Ends the sound stream, whichever side opened it. */
+    fun streamStop() = nativeStreamStop(handle)
+
     @Suppress("unused")
     private fun onNativeEvent(
         kind: Int,
@@ -166,6 +179,7 @@ class NexusClient {
             15 -> NexusEvent.DeviceStatusRequested(deviceId)
             16 -> NexusEvent.DeviceStatus(deviceId, model, systemName, batteryState, batteryPercent)
             18 -> NexusEvent.Find(deviceId, hexBytes(message))
+            19 -> NexusEvent.Feature(deviceId, name, message)
             6 -> NexusEvent.Error(sanitize(message, "Something went wrong."))
             else -> NexusEvent.Other
         }
@@ -229,9 +243,17 @@ class NexusClient {
             1 -> NexusMedia.Opened(flags and 1 != 0, flags and 2 != 0, width, height, fps)
             5 -> NexusMedia.Stopped
             6 -> NexusMedia.KeyframeWanted
+            7 -> NexusMedia.StreamOpened(sampleRate, channels)
+            8 -> NexusMedia.StreamAudio(timestampUs, bytes)
+            9 -> NexusMedia.StreamStopped(bytes.decodeToString())
             else -> NexusMedia.Other
         }
         val handler = onMedia
+        // Sound blocks go straight to the player's own queue. The main thread would add its own delay.
+        if (event is NexusMedia.StreamAudio) {
+            onStreamAudio?.invoke(event) ?: main.post { handler?.invoke(event) }
+            return
+        }
         main.post { handler?.invoke(event) }
     }
 
@@ -265,6 +287,10 @@ class NexusClient {
     private external fun nativeSealFind(handle: Long, play: Int): ByteArray
     private external fun nativeOpenFind(handle: Long, packet: ByteArray): Boolean
     private external fun nativeSendFind(handle: Long, id: ByteArray, packet: ByteArray)
+    private external fun nativeSendFeature(handle: Long, id: ByteArray, json: String)
+    private external fun nativeStreamOpen(handle: Long, host: String, port: Int, rate: Int, channels: Int)
+    private external fun nativeStreamSend(handle: Long, timestamp: Long, bytes: ByteArray)
+    private external fun nativeStreamStop(handle: Long)
 
     companion object {
         init {

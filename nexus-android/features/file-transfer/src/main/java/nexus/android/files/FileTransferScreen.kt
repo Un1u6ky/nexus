@@ -30,6 +30,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +55,29 @@ import nexus.android.core.NexusDevice
 import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
 import nexus.android.core.TrustedDevice
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import nexus.android.core.L
+import nexus.android.ui.Banner
+import nexus.android.ui.Card
+import nexus.android.ui.Empty
+import nexus.android.ui.Group
+import nexus.android.ui.ItemRow
+import nexus.android.ui.Note
+import nexus.android.ui.Page
+import nexus.android.ui.SectionTitle
 
 data class TransferRow(
     val id: UUID,
@@ -70,8 +95,8 @@ data class TransferRow(
 fun FileTransferScreen(
     section: String,
     onSection: (String) -> Unit,
-    devices: List<NexusDevice>,
     logs: List<String>,
+    devices: List<NexusDevice>,
     selectedId: UUID?,
     onSelect: (UUID) -> Unit,
     transfers: List<TransferRow>,
@@ -84,58 +109,96 @@ fun FileTransferScreen(
     onDismiss: (UUID) -> Unit,
     onOpen: (UUID) -> Unit = {},
 ) {
-    val sections = listOf("Send", "Log")
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            sections.forEachIndexed { index, name ->
-                SegmentedButton(
-                    selected = section == name,
-                    onClick = { onSection(name) },
-                    shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, sections.size),
-                ) { Text(name) }
-            }
-        }
-        if (startupError != null) Text(startupError, color = MaterialTheme.colorScheme.error)
-        if (status != null) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            when (section) {
-                "Log" -> if (logs.isEmpty()) {
-                    Text("Connection messages will show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    logs.forEach { Text(it) }
+    val nearby = devices.filter { it.trust == TRUST_TRUSTED }
+    val canSend = devices.any { it.id == selectedId && it.canSendFiles }
+    // One scrolling list: the computers, the buttons, then the transfers. New transfers push the page down
+    // and it scrolls, instead of being drawn over the computers.
+    Page {
+        // Send and Log switch at the top of Files, as on the iPhone. The names stay English: they are keys.
+        item {
+            val sections = listOf("Send", "Log")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                sections.forEachIndexed { index, name ->
+                    SegmentedButton(
+                        selected = section == name,
+                        onClick = { onSection(name) },
+                        shape = SegmentedButtonDefaults.itemShape(index, sections.size),
+                        icon = {},
+                    ) { Text(L.t(name)) }
                 }
-                else -> NearbyList(devices, selectedId, onSelect, onSend, onSendPhotos, bluetoothNote)
             }
         }
-        transfers.forEach { row ->
-            androidx.compose.runtime.key(row.id) {
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (section == "Log") {
+            if (logs.isEmpty()) {
+                item { Empty(Icons.Filled.Devices, L.t("No messages yet"), L.t("Connection messages will show up here.")) }
+            } else {
+                item {
+                    Card {
+                        logs.reversed().forEach { line ->
+                            Text(L.t(line), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+                        }
+                    }
+                }
+            }
+            return@Page
+        }
+        if (startupError != null) item { Banner(startupError, error = true) }
+        if (bluetoothNote != null) item { Banner(bluetoothNote, error = true) }
+        item { Banner(status) }
+        item { SectionTitle(L.t("Send to")) }
+        if (nearby.isEmpty()) {
+            item { Empty(Icons.Filled.Devices, L.t("No computer yet"), L.t("Confirm a device on the Devices tab. It shows up here when it is nearby.")) }
+        } else {
+            item {
+                Group(nearby.size) { index ->
+                    val device = nearby[index]
+                    val selected = device.id == selectedId
+                    ItemRow(
+                        title = device.name,
+                        detail = listOfNotNull(device.host.takeIf { it.isNotEmpty() }, deviceLine(device)).joinToString("\n"),
+                        icon = platformIcon(device.platform),
+                        active = selected,
+                        onClick = { onSelect(device.id) },
+                        trailing = { RadioButton(selected = selected, onClick = { onSelect(device.id) }) },
+                    )
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onSend, enabled = canSend, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.AttachFile, contentDescription = null)
+                        Text(L.t("Send files"), modifier = Modifier.padding(start = 8.dp))
+                    }
+                    FilledTonalButton(onClick = onSendPhotos, enabled = canSend, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Photo, contentDescription = null)
+                        Text(L.t("Send photos"), modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+            if (selectedId == null) item { Note(L.t("Choose a computer first.")) }
+        }
+        if (transfers.isNotEmpty()) {
+            item { SectionTitle(L.t("Transfers")) }
+            items(transfers, key = { it.id }) { row ->
+                Card(modifier = Modifier.animateItem()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         TransferMark(row)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(row.file, fontWeight = FontWeight.Medium)
-                            Text("${formatBytes(row.done)} / ${formatBytes(row.total)} · ${row.state}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(row.file, fontWeight = FontWeight.Medium, maxLines = 2)
+                            Text(
+                                "${formatBytes(row.done)} / ${formatBytes(row.total)} · ${L.t(row.state)}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                             TransferBar(row)
                         }
                     }
                     Row {
-                        row.opens?.let { label -> TextButton(onClick = { onOpen(row.id) }) { Text(label) } }
-                        TextButton(onClick = { onCancel(row.id) }) { Text("Cancel") }
-                        TextButton(onClick = { onDismiss(row.id) }) { Text("Dismiss") }
+                        row.opens?.let { label -> TextButton(onClick = { onOpen(row.id) }) { Text(L.t(label)) } }
+                        if (row.state == "Transferring") TextButton(onClick = { onCancel(row.id) }) { Text(L.t("Cancel")) }
+                        TextButton(onClick = { onDismiss(row.id) }) { Text(L.t("Dismiss")) }
                     }
                 }
-            }
             }
         }
     }
@@ -151,7 +214,7 @@ fun transferFraction(done: Long, total: Long, state: String): Float {
 private fun TransferMark(row: TransferRow) {
     val fraction = transferFraction(row.done, row.total, row.state)
     val color = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.outline
+    val track = MaterialTheme.colorScheme.secondaryContainer
     Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(52.dp)) {
             val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
@@ -181,98 +244,12 @@ private fun TransferBar(row: TransferRow) {
         progress = { fraction },
         modifier = Modifier
             .fillMaxWidth()
-            .height(12.dp)
-            .clip(RoundedCornerShape(6.dp)),
+            .height(8.dp)
+            .clip(RoundedCornerShape(4.dp)),
         color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+        trackColor = MaterialTheme.colorScheme.secondaryContainer,
         drawStopIndicator = {},
     )
-}
-
-@Composable
-private fun NearbyList(
-    devices: List<NexusDevice>,
-    selectedId: UUID?,
-    onSelect: (UUID) -> Unit,
-    onSend: () -> Unit,
-    onSendPhotos: () -> Unit,
-    bluetoothNote: String?,
-) {
-    if (bluetoothNote != null) {
-        Text(bluetoothNote, color = MaterialTheme.colorScheme.error)
-    }
-    val nearby = devices.filter { it.trust == TRUST_TRUSTED }
-    if (nearby.isEmpty()) {
-        if (bluetoothNote == null) {
-            Text("Confirm a device on the Devices tab. It shows up here when it is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-    nearby.forEach { device ->
-        val selected = device.id == selectedId
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onSelect(device.id) },
-        ) {
-            Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                DeviceGlyph(device.platform)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(device.name, style = MaterialTheme.typography.titleMedium)
-                    if (device.host.isNotEmpty()) {
-                        Text(device.host, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(deviceLine(device), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-    }
-    val canSend = devices.any { it.id == selectedId && it.canSendFiles }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onSend, enabled = canSend) { Text("Send files") }
-        OutlinedButton(onClick = onSendPhotos, enabled = canSend) { Text("Send photos") }
-    }
-}
-
-@Composable
-private fun TrustedList(trusted: List<TrustedDevice>, onRemove: (UUID) -> Unit, onBlock: (UUID) -> Unit) {
-    val rows = trusted.filter { it.trust == TRUST_TRUSTED }
-    if (rows.isEmpty()) {
-        Text("Confirmed devices can be used from the other tabs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    rows.forEach { device ->
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(device.name, fontWeight = FontWeight.Medium)
-                Text(platformLabel(device.platform), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row {
-                    TextButton(onClick = { onRemove(device.id) }) { Text("Remove") }
-                    TextButton(onClick = { onBlock(device.id) }) { Text("Block") }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BlockedList(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
-    val rows = trusted.filter { it.trust == TRUST_BLOCKED }
-    if (rows.isEmpty()) {
-        Text("Blocked devices stay off the other tabs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    rows.forEach { device ->
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(device.name.ifBlank { "Blocked device" }, fontWeight = FontWeight.Medium)
-                Text(platformLabel(device.platform), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { onUnblock(device.id) }) { Text("Unblock") }
-            }
-        }
-    }
 }
 
 @Composable
@@ -284,51 +261,87 @@ fun DevicesScreen(
     onTrust: (UUID) -> Unit,
     onRemove: (UUID) -> Unit,
     onBlock: (UUID) -> Unit,
+    presence: (UUID) -> String? = { null },
+    top: LazyListScope.() -> Unit = {},
+    afterConfirmed: LazyListScope.() -> Unit = {},
 ) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            "Confirm a device here before using it from the other tabs.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (status != null) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Waiting", style = MaterialTheme.typography.titleMedium)
-        TrustNearbyList(devices, trusting, onTrust)
-        Text("Confirmed", style = MaterialTheme.typography.titleMedium)
-        TrustedList(trusted, onRemove, onBlock)
-        Text("Blocked", style = MaterialTheme.typography.titleMedium)
-        BlockedList(trusted, onRemove)
-    }
-}
-
-@Composable
-private fun TrustNearbyList(
-    devices: List<NexusDevice>,
-    trusting: UUID?,
-    onTrust: (UUID) -> Unit,
-) {
-    val nearby = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
-    if (nearby.isEmpty()) {
-        Text("Devices on this network that still need confirmation show up here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    nearby.forEach { device ->
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                DeviceGlyph(device.platform)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(device.name, style = MaterialTheme.typography.titleMedium)
-                    Text(deviceLine(device), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    val waiting = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
+    val confirmed = trusted.filter { it.trust == TRUST_TRUSTED }
+    val blocked = trusted.filter { it.trust == TRUST_BLOCKED }
+    val online = devices.associateBy { it.id }
+    Page {
+        top()
+        item { Note(L.t("Confirm a device here before using it from the other tabs.")) }
+        item { Banner(status) }
+        item { SectionTitle(L.t("Waiting")) }
+        if (waiting.isEmpty()) {
+            item { Note(L.t("Devices on this network that still need confirmation show up here.")) }
+        } else {
+            item {
+                Group(waiting.size) { index ->
+                    val device = waiting[index]
+                    ItemRow(
+                        title = device.name,
+                        detail = deviceLine(device),
+                        icon = platformIcon(device.platform),
+                        trailing = if (device.canSendFiles) {
+                            {
+                                Button(onClick = { onTrust(device.id) }, enabled = trusting != device.id) {
+                                    Text(if (trusting == device.id) L.t("Waiting") else L.t("Confirm"))
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
                 }
-                if (device.trust != TRUST_TRUSTED && device.canSendFiles) {
-                    Button(onClick = { onTrust(device.id) }, enabled = trusting != device.id) {
-                        Text(if (trusting == device.id) "Waiting" else "Confirm")
-                    }
+            }
+        }
+        item { SectionTitle(L.t("Confirmed")) }
+        if (confirmed.isEmpty()) {
+            item { Note(L.t("Confirmed devices can be used from the other tabs.")) }
+        } else {
+            item {
+                Group(confirmed.size) { index ->
+                    val device = confirmed[index]
+                    val live = online[device.id]
+                    val line = listOfNotNull(
+                        live?.let(::deviceLine) ?: L.t(platformLabel(device.platform)),
+                        presence(device.id),
+                    ).joinToString(" · ")
+                    var menu by remember { mutableStateOf(false) }
+                    ItemRow(
+                        title = device.name,
+                        detail = line,
+                        icon = platformIcon(device.platform),
+                        active = live?.online == true,
+                        trailing = {
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = L.t("More")) }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text(L.t("Remove")) }, onClick = { menu = false; onRemove(device.id) })
+                                    DropdownMenuItem(text = { Text(L.t("Block")) }, onClick = { menu = false; onBlock(device.id) })
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        afterConfirmed()
+        item { SectionTitle(L.t("Blocked")) }
+        if (blocked.isEmpty()) {
+            item { Note(L.t("Blocked devices stay off the other tabs.")) }
+        } else {
+            item {
+                Group(blocked.size) { index ->
+                    val device = blocked[index]
+                    ItemRow(
+                        title = device.name.ifBlank { L.t("Blocked device") },
+                        detail = L.t(platformLabel(device.platform)),
+                        icon = platformIcon(device.platform),
+                        trailing = { TextButton(onClick = { onRemove(device.id) }) { Text(L.t("Unblock")) } },
+                    )
                 }
             }
         }
@@ -341,8 +354,8 @@ private fun deviceLine(device: NexusDevice): String {
         device.bluetooth -> "Bluetooth"
         else -> null
     }
-    val presence = if (device.online) "Online" else "Offline"
-    return listOfNotNull(platformLabel(device.platform), link, presence).joinToString(" · ")
+    val presence = if (device.online) L.t("Online") else L.t("Offline")
+    return listOfNotNull(L.t(platformLabel(device.platform)), link?.let { L.t(it) }, presence).joinToString(" · ")
 }
 
 fun platformLabel(platform: String): String = when (platform.lowercase()) {
@@ -352,17 +365,6 @@ fun platformLabel(platform: String): String = when (platform.lowercase()) {
     "android" -> "Android"
     "linux" -> "Linux"
     else -> if (platform.isBlank()) "Nexus" else platform.replaceFirstChar { it.titlecase() }
-}
-
-@Composable
-private fun DeviceGlyph(platform: String) {
-    val modifier = Modifier
-        .size(44.dp)
-        .clip(RoundedCornerShape(14.dp))
-        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-        .padding(10.dp)
-    val tint = MaterialTheme.colorScheme.primary
-    Icon(platformIcon(platform), contentDescription = null, modifier = modifier, tint = tint)
 }
 
 fun platformIcon(platform: String): ImageVector = when (platform.lowercase()) {

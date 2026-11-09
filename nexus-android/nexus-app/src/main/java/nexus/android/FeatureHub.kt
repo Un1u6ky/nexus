@@ -1,0 +1,537 @@
+package nexus.android
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ExecutorService
+import nexus.android.calendar.CalendarSharing
+import nexus.android.calls.PhoneDial
+import nexus.android.contacts.ContactSharing
+import nexus.android.core.Control
+import nexus.android.core.ControlState
+import nexus.android.core.FeatureName
+import nexus.android.core.FeatureWire
+import nexus.android.core.Handoff
+import nexus.android.core.L
+import nexus.android.core.Messages
+import nexus.android.core.NexusClient
+import nexus.android.core.NexusDevice
+import nexus.android.core.NexusException
+import nexus.android.core.NotificationWire
+import nexus.android.core.PresenceKind
+import nexus.android.core.PresenceState
+import nexus.android.core.TRUST_TRUSTED
+import nexus.android.handoff.HandoffIncoming
+import nexus.android.handoff.HandoffPeer
+import nexus.android.handoff.HandoffRecord
+import nexus.android.mediacontrol.ComputerMediaSession
+import nexus.android.messages.MessageIntent
+import nexus.android.notifications.InboxItem
+import nexus.android.notifications.InboxKind
+import nexus.android.notifications.InboxRules
+import nexus.android.notifications.NotificationRelay
+import nexus.android.notifications.PhoneNotification
+import nexus.android.photos.PhotoSharing
+import nexus.android.presence.PresenceBook
+import nexus.android.presence.PresenceWatcher
+import nexus.android.remote.RemotePeer
+import nexus.android.sound.ComputerSoundPlayer
+import nexus.android.sound.PhoneSoundShare
+import nexus.android.sound.SoundPeer
+
+/**
+ * Feature messages on the Android phone: the phone is the remote and the source, computers are the targets. It
+ * answers photo, contact, and calendar requests, opens what computers hand over, sends the phone's notifications
+ * to computers, and plays a computer's sound. The same jobs as FeatureHub.swift on the iPhone.
+ */
+class FeatureHub(
+    private val app: Application,
+    private val main: Handler,
+    private val io: ExecutorService,
+) {
+    var client: NexusClient? = null
+    var devices: () -> List<NexusDevice> = { emptyList() }
+    var isActive: () -> Boolean = { false }
+    var report: (String) -> Unit = {}
+    var foregroundChanged: () -> Unit = {}
+
+    private val prefs = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
+
+    var handoffHistory by mutableStateOf(listOf<HandoffRecord>())
+        private set
+    var handoffDraft by mutableStateOf("")
+    /** What computers sent: links, text, numbers to call, messages to write. Newest first. */
+    var inbox by mutableStateOf(listOf<InboxItem>())
+        private set
+    /** Items that came since the Inbox tab was last open, for the badge. */
+    var inboxNew by mutableIntStateOf(0)
+        private set
+    var remoteSelection by mutableStateOf<UUID?>(null)
+    var remoteStates by mutableStateOf(mapOf<UUID, ControlState>())
+        private set
+    var remoteError by mutableStateOf<String?>(null)
+    private val presence = PresenceBook()
+    var presenceTick by mutableIntStateOf(0)
+        private set
+
+    var sharePhotos by mutableStateOf(prefs.getBoolean("sharePhotos", false))
+        private set
+    var shareContacts by mutableStateOf(prefs.getBoolean("shareContacts", false))
+        private set
+    var shareCalendar by mutableStateOf(prefs.getBoolean("shareCalendar", false))
+        private set
+    var shareNotifications by mutableStateOf(prefs.getBoolean("shareNotifications", false))
+        private set
+
+    var soundPlaying by mutableStateOf(false)
+        private set
+    var soundSource by mutableStateOf<String?>(null)
+        private set
+    var soundDetail by mutableStateOf<String?>(null)
+        private set
+    var phoneSending by mutableStateOf(false)
+        private set
+    /** Turn this phone's media volume to zero while its sound goes to a computer, and bring it back after. */
+    var muteWhileSending by mutableStateOf(prefs.getBoolean("muteWhileSending", false))
+        private set
+    private var volumeBeforeMute: Int? = null
+    var soundTarget by mutableStateOf(prefs.getString("soundTarget", null)?.let { runCatching { UUID.fromString(it) }.getOrNull() })
+        private set
+
+    private var soundSourceId: UUID? = null
+    private var presenceNow = PresenceState(PresenceKind.Active, FeatureWire.now())
+    private val photos = PhotoSharing(app)
+    private val contacts = ContactSharing(app)
+    private val calendar = CalendarSharing(app)
+    private val player = ComputerSoundPlayer()
+    private var session: ComputerMediaSession? = null
+    private var phoneSound: PhoneSoundShare? = null
+    private val watcher = PresenceWatcher(app) { main.post { presenceChanged() } }
+
+    companion object {
+        val capabilities = FeatureName.all
+        private const val ARRIVALS = "nexus-arrivals"
+    }
+
+    init {
+        val reply: (String, UUID) -> Unit = { json, id -> deliver(json, id) }
+        photos.reply = reply
+        photos.sendFile = { file, id -> sendFile(file, id) }
+        contacts.reply = reply
+        calendar.reply = reply
+        NotificationRelay.onPosted = { item -> main.post { notificationPosted(item) } }
+        NotificationRelay.onRemoved = { id -> main.post { notificationRemoved(id) } }
+    }
+
+    fun start() {
+        watcher.start()
+        client?.onStreamAudio = { event -> if (player.playing) player.push(event.bytes) }
+    }
+
+    fun stop() {
+        watcher.stop()
+        player.stop()
+        phoneSound?.stop()
+        session?.release()
+        session = null
+    }
+
+    // Peers
+
+    /** Trusted computers on the network that announced this feature. */
+    fun computers(feature: String): List<NexusDevice> = devices().filter {
+        it.trust == TRUST_TRUSTED && it.online && it.capabilities.contains(feature) &&
+            !it.platform.equals("ios", true) && !it.platform.equals("android", true)
+    }
+
+    fun handoffPeers(): List<HandoffPeer> = computers(FeatureName.HANDOFF).map { HandoffPeer(it.id, it.name) }
+
+    fun remotePeers(): List<RemotePeer> = computers(FeatureName.DEVICE_CONTROL).map { RemotePeer(it.id, it.name) }
+
+    fun soundPeers(): List<SoundPeer> =
+        computers(FeatureName.MEDIA_STREAMING).filter { it.host.isNotEmpty() && it.port != 0 }.map { SoundPeer(it.id, it.name) }
+
+    private fun name(id: UUID): String = devices().firstOrNull { it.id == id }?.name ?: L.t("Computer")
+
+    /** Feature messages leave at once; a closed session is opened again once. */
+    fun deliver(json: String, id: UUID) {
+        val core = client ?: return
+        io.execute {
+            try {
+                try {
+                    core.sendFeature(id, json)
+                } catch (error: NexusException) {
+                    if (!error.reconnect()) throw error
+                    core.sendFeature(core.connectDevice(id), json)
+                }
+            } catch (_: NexusException) {
+            }
+        }
+    }
+
+    private fun sendFile(file: File, id: UUID) {
+        val core = client ?: return
+        io.execute {
+            runCatching {
+                try {
+                    core.sendFile(id, file.absolutePath)
+                } catch (error: NexusException) {
+                    if (!error.reconnect()) throw error
+                    core.sendFile(core.connectDevice(id), file.absolutePath)
+                }
+            }
+            file.delete()
+        }
+    }
+
+    // Activity handoff
+
+    fun sendHandoff(text: String, id: UUID) {
+        val json = Handoff.message(text) ?: return
+        deliver(json, id)
+        remember(HandoffRecord(name(id), incoming = false, shown = text.trim()))
+        handoffDraft = ""
+        report(L.f("Sent to %@.", name(id)))
+    }
+
+    fun pasteDraft() {
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return
+        if (clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(app)?.toString().orEmpty()
+        if (text.isNotBlank()) handoffDraft = text
+    }
+
+    private fun remember(record: HandoffRecord) {
+        handoffHistory = (listOf(record) + handoffHistory).take(50)
+    }
+
+    // Remote
+
+    fun command(feature: String, action: String, value: Double?, to: UUID? = null) {
+        val target = to ?: remoteSelection ?: remotePeers().firstOrNull()?.id ?: return
+        remoteError = null
+        deliver(Control.command(feature, action, value), target)
+    }
+
+    fun refreshRemote() {
+        val target = remoteSelection ?: remotePeers().firstOrNull()?.id ?: return
+        deliver(Control.stateRequest(), target)
+    }
+
+    fun remoteState(): ControlState? {
+        val target = remoteSelection ?: remotePeers().firstOrNull()?.id ?: return null
+        return remoteStates[target]
+    }
+
+    // Presence
+
+    fun presenceChanged() {
+        val state = watcher.current(isActive())
+        if (state == presenceNow.state) return
+        presenceNow = PresenceState(state, FeatureWire.now())
+        computers(FeatureName.PRESENCE).forEach { deliver(presenceNow.encode(), it.id) }
+    }
+
+    /** A computer that just came online learns where this phone is. */
+    fun greet(id: UUID) {
+        val device = devices().firstOrNull { it.id == id } ?: return
+        if (device.capabilities.contains(FeatureName.PRESENCE)) deliver(presenceNow.encode(), id)
+    }
+
+    fun presenceOf(id: UUID): PresenceKind? {
+        presenceTick
+        return presence.state(id)
+    }
+
+    // Sharing switches
+
+    fun setShare(feature: String, on: Boolean) {
+        val key = when (feature) {
+            FeatureName.PHOTOS -> "sharePhotos".also { sharePhotos = on }
+            FeatureName.CONTACTS -> "shareContacts".also { shareContacts = on }
+            FeatureName.CALENDAR -> "shareCalendar".also { shareCalendar = on }
+            else -> "shareNotifications".also { shareNotifications = on }
+        }
+        prefs.edit().putBoolean(key, on).apply()
+    }
+
+    fun permissions(feature: String): Array<String> = when (feature) {
+        FeatureName.PHOTOS -> PhotoSharing.permissions()
+        FeatureName.CONTACTS -> arrayOf(ContactSharing.PERMISSION)
+        FeatureName.CALENDAR -> arrayOf(CalendarSharing.PERMISSION)
+        else -> emptyArray()
+    }
+
+    fun allowed(feature: String): Boolean = when (feature) {
+        FeatureName.PHOTOS -> PhotoSharing.allowed(app)
+        FeatureName.CONTACTS -> ContactSharing.allowed(app)
+        FeatureName.CALENDAR -> CalendarSharing.allowed(app)
+        else -> NotificationRelay.granted(app)
+    }
+
+    // Phone notifications to computers
+
+    private fun notificationPosted(item: PhoneNotification) {
+        if (!shareNotifications) return
+        val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time)
+        computers(FeatureName.NOTIFICATIONS).forEach { deliver(json, it.id) }
+    }
+
+    private fun notificationRemoved(id: String) {
+        if (!shareNotifications) return
+        val json = NotificationWire.dismiss(id)
+        computers(FeatureName.NOTIFICATIONS).forEach { deliver(json, it.id) }
+    }
+
+    // Sound from a computer
+
+    fun soundOpened(sampleRate: Int, channels: Int) {
+        val source = computers(FeatureName.MEDIA_STREAMING).firstOrNull()
+        soundSourceId = source?.id
+        val from = source?.name ?: L.t("Computer")
+        if (!player.open(sampleRate, channels)) {
+            soundDetail = "Android did not start the sound."
+            client?.streamStop()
+            return
+        }
+        soundPlaying = true
+        soundSource = from
+        soundDetail = null
+        val media = session ?: ComputerMediaSession(app).also { made ->
+            made.onAction = { action -> soundSourceId?.let { command(FeatureName.MEDIA_CONTROL, action, null, it) } }
+            session = made
+        }
+        media.show(L.f("Sound from %@", from), "Nexus")
+        NexusForeground.mediaToken = media.token
+        foregroundChanged()
+    }
+
+    fun soundStopped(reason: String) {
+        if (phoneSending) {
+            endPhoneSound(reason)
+            return
+        }
+        player.stop()
+        session?.hide()
+        NexusForeground.mediaToken = null
+        val was = soundPlaying
+        soundPlaying = false
+        soundSource = null
+        soundSourceId = null
+        soundDetail = reason.takeIf { it.isNotBlank() && it != "stop" }
+        if (was) foregroundChanged()
+    }
+
+    fun stopSound() {
+        client?.streamStop()
+        soundStopped("stop")
+    }
+
+    // This phone's sound on a computer
+
+    fun changeMuteWhileSending(on: Boolean) {
+        muteWhileSending = on
+        prefs.edit().putBoolean("muteWhileSending", on).apply()
+        if (phoneSending) {
+            if (on) mutePhone() else restoreVolume()
+        }
+    }
+
+    /** Android captures the sound at full level whatever the volume, so the computer still hears it. */
+    private fun mutePhone() {
+        val audio = app.getSystemService(android.media.AudioManager::class.java) ?: return
+        if (audio.isVolumeFixed || volumeBeforeMute != null) return
+        volumeBeforeMute = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0) }
+    }
+
+    private fun restoreVolume() {
+        val level = volumeBeforeMute ?: return
+        volumeBeforeMute = null
+        val audio = app.getSystemService(android.media.AudioManager::class.java) ?: return
+        runCatching { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, level, 0) }
+    }
+
+    fun chooseSoundTarget(id: UUID) {
+        soundTarget = id
+        prefs.edit().putString("soundTarget", id.toString()).apply()
+    }
+
+    /** The person allowed the capture. The foreground service with the projection type must already run. */
+    fun startPhoneSound(resultCode: Int, data: Intent) {
+        if (Build.VERSION.SDK_INT < 29) return
+        val core = client ?: return
+        val peers = computers(FeatureName.MEDIA_STREAMING).filter { it.host.isNotEmpty() && it.port != 0 }
+        val target = peers.firstOrNull { it.id == soundTarget } ?: peers.firstOrNull()
+        if (target == null) {
+            report("No trusted computer that plays phone sound is nearby.")
+            return
+        }
+        if (soundPlaying) stopSound()
+        phoneSending = true
+        NexusForeground.projection = true
+        NexusForeground.show(app, camera = NexusForeground.camera, nearby = NexusForeground.nearby) { ok ->
+            if (!ok) {
+                endPhoneSound("Android did not start the sound.")
+                return@show
+            }
+            val share = PhoneSoundShare(app)
+            share.send = { time, bytes -> runCatching { core.streamSend(time, bytes) } }
+            share.ended = { main.post { endPhoneSound(null) } }
+            val host = target.host.split(',').first().trim()
+            io.execute {
+                val opened = runCatching { core.streamOpen(host, target.port, PhoneSoundShare.RATE, PhoneSoundShare.CHANNELS) }
+                main.post {
+                    if (opened.isFailure) {
+                        endPhoneSound((opened.exceptionOrNull() as? NexusException)?.userMessage() ?: "The computer did not take the sound.")
+                    } else if (!share.start(resultCode, data)) {
+                        core.streamStop()
+                        endPhoneSound("Android did not start the sound.")
+                    } else {
+                        phoneSound = share
+                        soundTarget = target.id
+                        if (muteWhileSending) mutePhone()
+                        report(L.f("Sending to %@.", target.name))
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopPhoneSound() {
+        client?.streamStop()
+        endPhoneSound(null)
+        report("Stopped.")
+    }
+
+    private fun endPhoneSound(reason: String?) {
+        phoneSound?.stop()
+        phoneSound = null
+        restoreVolume()
+        if (!phoneSending) return
+        phoneSending = false
+        NexusForeground.projection = false
+        if (!reason.isNullOrBlank() && reason != "stop") report(reason)
+        foregroundChanged()
+    }
+
+    // Incoming
+
+    fun receive(from: UUID, feature: String, json: String) {
+        val sender = name(from)
+        val kind = FeatureWire.envelope(json)?.kind.orEmpty()
+        when (feature) {
+            FeatureName.HANDOFF -> when (val arrival = HandoffIncoming.decode(json)) {
+                is HandoffIncoming.Arrival.Link -> {
+                    remember(HandoffRecord(sender, incoming = true, shown = arrival.url))
+                    arrive(InboxItem(sender, InboxKind.Link(arrival.url)), L.f("Link from %@", sender), arrival.url)
+                }
+                is HandoffIncoming.Arrival.Text -> {
+                    remember(HandoffRecord(sender, incoming = true, shown = arrival.text))
+                    app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Nexus", arrival.text))
+                    addInbox(InboxItem(sender, InboxKind.Text(arrival.text), done = true))
+                    report(L.f("Text from %@ is on the clipboard.", sender))
+                }
+                null -> Unit
+            }
+            FeatureName.CALLS -> {
+                val dial = nexus.android.core.Calls.decode(json) ?: return
+                if (PhoneDial.digits(dial.number) == null) return
+                arrive(InboxItem(sender, InboxKind.Call(dial.number, dial.name)), L.f("Call from %@", sender), listOfNotNull(dial.name, dial.number).joinToString(" · "))
+            }
+            FeatureName.MESSAGES -> {
+                val compose = Messages.decode(json) ?: return
+                arrive(InboxItem(sender, InboxKind.Message(compose)), L.f("Message from %@", sender), MessageIntent.summary(compose))
+            }
+            FeatureName.DEVICE_CONTROL, FeatureName.MEDIA_CONTROL -> when (kind) {
+                "state" -> ControlState.decode(json)?.let { remoteStates = remoteStates + (from to it) }
+                "error" -> remoteError = FeatureWire.parse(json)?.optString("reason")?.takeIf { it.isNotBlank() }
+                "command", "state-request" -> deliver(FeatureWire.error(feature, null, "An Android phone is the remote. It is not controlled from a computer."), from)
+            }
+            FeatureName.PRESENCE -> if (presence.receive(json, from)) presenceTick++
+            FeatureName.PHOTOS -> photos.handle(json, kind, from, sharePhotos)
+            FeatureName.CONTACTS -> if (kind == "list") contacts.handle(json, from, shareContacts)
+            FeatureName.CALENDAR -> if (kind == "list") calendar.handle(json, from, shareCalendar)
+            // Android sends its notifications; it does not show a computer's.
+            else -> Unit
+        }
+    }
+
+    private fun addInbox(item: InboxItem) {
+        inbox = InboxRules.add(inbox, item)
+        if (!inboxOpen) inboxNew++
+    }
+
+    /** Set while the Inbox tab is on screen, so its badge stays clear. */
+    var inboxOpen = false
+        set(value) {
+            field = value
+            if (value) inboxNew = 0
+        }
+
+    private fun intentFor(kind: InboxKind): Intent? = when (kind) {
+        is InboxKind.Link -> HandoffIncoming.open(kind.url)
+        is InboxKind.Call -> PhoneDial.intent(kind.number)
+        is InboxKind.Message -> MessageIntent.of(kind.compose)
+        is InboxKind.Text -> null
+    }
+
+    /** Does what an inbox item asks: open the link, the dialer, or Messages, or copy the text again. */
+    fun act(item: InboxItem) {
+        val kind = item.kind
+        if (kind is InboxKind.Text) {
+            app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Nexus", kind.text))
+            report("Copied.")
+            return
+        }
+        val intent = intentFor(kind) ?: return
+        if (runCatching { app.startActivity(intent) }.isSuccess) inbox = InboxRules.done(inbox, item.id)
+    }
+
+    fun clearInbox() {
+        inbox = emptyList()
+        inboxNew = 0
+    }
+
+    /** A call, a message, or a link goes to the Inbox. On screen it also opens right away; in the background a notification waits for a tap. */
+    private fun arrive(item: InboxItem, title: String, text: String) {
+        val intent = intentFor(item.kind) ?: return
+        if (isActive() && runCatching { app.startActivity(intent) }.isSuccess) {
+            addInbox(item.copy(done = true))
+            return
+        }
+        addInbox(item)
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(NotificationChannel(ARRIVALS, L.t("From computers"), NotificationManager.IMPORTANCE_HIGH))
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val id = (System.currentTimeMillis() and 0x7fffffff).toInt()
+        val open = PendingIntent.getActivity(app, id, intent, flags)
+        @Suppress("DEPRECATION")
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, ARRIVALS) else Notification.Builder(app)
+        val notification = builder
+            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setContentTitle(title)
+            .setContentText(text.ifBlank { L.t("Tap to open") })
+            .setSubText(L.t("Tap to open"))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify(id, notification) }
+    }
+}

@@ -1,62 +1,66 @@
 package nexus.android.find
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.util.UUID
+import nexus.android.core.L
+import nexus.android.ui.Card
+import nexus.android.ui.Group
+import nexus.android.ui.ItemRow
+import nexus.android.ui.Note
+import nexus.android.ui.SectionTitle
 
 data class FindPeer(val id: UUID, val name: String)
 
-@Composable
-fun FindScreen(
-    peers: List<FindPeer>,
-    playingHere: Boolean,
-    onPlay: (UUID) -> Unit,
-    onStopRemote: (UUID) -> Unit,
-    onStopHere: () -> Unit,
-) {
-    Column(
-        Modifier.fillMaxSize().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            "Play a sound on a trusted device that is nearby. This phone does not search for itself.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (playingHere) {
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("This phone is playing a sound.", modifier = Modifier.weight(1f))
-                    TextButton(onClick = onStopHere) { Text("Stop") }
-                }
-            }
-        }
-        if (peers.isEmpty()) {
-            Text("No trusted device is nearby.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            peers.forEach { peer ->
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(peer.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { onPlay(peer.id) }) { Text("Play sound") }
-                        TextButton(onClick = { onStopRemote(peer.id) }) { Text("Stop") }
-                    }
-                }
-            }
+/** The bar while this phone rings. It goes at the top of the Devices tab. */
+fun LazyListScope.findPlayingItem(playingHere: Boolean, onStopHere: () -> Unit) {
+    if (!playingHere) return
+    item {
+        Card(selected = true) {
+            ItemRow(
+                title = L.t("This phone is playing a sound."),
+                icon = Icons.Filled.NotificationsActive,
+                active = true,
+                trailing = { FilledTonalButton(onClick = onStopHere) { Text(L.t("Stop")) } },
+            )
         }
     }
+}
+
+/** Find device as a section of the Devices tab: a sound on a trusted device nearby. */
+fun LazyListScope.findItems(peers: List<FindPeer>, onPlay: (UUID) -> Unit, onStopRemote: (UUID) -> Unit) {
+    item { SectionTitle(L.t("Find device")) }
+    if (peers.isEmpty()) {
+        item { Note(L.t("No trusted device is nearby.")) }
+        return
+    }
+    item {
+        Group(peers.size) { index ->
+            val peer = peers[index]
+            ItemRow(
+                title = peer.name,
+                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilledTonalIconButton(onClick = { onPlay(peer.id) }) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = L.t("Play sound"))
+                        }
+                        IconButton(onClick = { onStopRemote(peer.id) }) { Icon(Icons.Filled.Stop, contentDescription = L.t("Stop")) }
+                    }
+                },
+            )
+        }
+    }
+    item { Note(L.t("Play a sound on a trusted device that is nearby. This phone does not search for itself.")) }
 }

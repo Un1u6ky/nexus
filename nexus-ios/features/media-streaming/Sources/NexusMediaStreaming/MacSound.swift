@@ -36,7 +36,7 @@ struct JitterRule {
 final class MacSoundPlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var source: String?
-    @Published private(set) var detail = String(localized: "A Mac starts this from its Sound on phone page.")
+    @Published private(set) var detail = String(localized: "A Mac or a Windows PC starts this from its Sound on phone page.")
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private var format: AVAudioFormat?
@@ -110,7 +110,7 @@ final class MacSoundPlayer: ObservableObject {
         if let reason, !reason.isEmpty, reason != "stop" {
             detail = reason
         } else {
-            detail = String(localized: "A Mac starts this from its Sound on phone page.")
+            detail = String(localized: "A Mac or a Windows PC starts this from its Sound on phone page.")
         }
     }
 }

@@ -1,13 +1,17 @@
 package nexus.android
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,8 +20,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Info
@@ -29,55 +38,81 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import nexus.android.audio.AudioScreen
 import nexus.android.camera.CameraScreen
 import nexus.android.clipboard.ClipboardScreen
+import nexus.android.core.FeatureName
+import nexus.android.core.L
 import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
 import nexus.android.device.DeviceScreen
 import nexus.android.files.FileTransferScreen
-import nexus.android.find.FindScreen
+import nexus.android.find.findItems
+import nexus.android.find.findPlayingItem
+import nexus.android.handoff.HandoffScreen
+import nexus.android.notifications.InboxScreen
+import nexus.android.notifications.NotificationRelay
+import nexus.android.presence.PhonePresence
+import nexus.android.remote.RemoteScreen
+import nexus.android.sound.ComputerSoundCard
+import nexus.android.sound.PhoneSoundCard
+import nexus.android.sound.PhoneSoundShare
+import nexus.android.ui.Group
+import nexus.android.ui.ItemRow
+import nexus.android.ui.Note
+import nexus.android.ui.Page
+import nexus.android.ui.SectionTitle
+import nexus.android.ui.ToggleRow
 
-/** The tabs at the bottom of the screen. Each one shows one page, Media shows two. */
-private enum class Tab(val label: String, val title: String, val icon: ImageVector, val area: String) {
-    Devices("Devices", "Devices", Icons.Filled.VerifiedUser, "Confirm devices"),
-    Files("Files", "Files", Icons.Filled.SwapVert, "File transfer"),
-    Clipboard("Clipboard", "Clipboard", Icons.Filled.ContentPaste, "Clipboard sync"),
-    Media("Media", "Camera & Mic", Icons.Filled.Videocam, "Remote camera"),
-    Find("Find", "Find", Icons.AutoMirrored.Filled.VolumeUp, "Find device"),
+/** The tabs at the bottom of the screen. Share holds Files, Clipboard, and Links. The area names stay English: they are keys. */
+private enum class Tab(val label: String, val icon: ImageVector, val area: String) {
+    Devices("Devices", Icons.Filled.VerifiedUser, "Confirm devices"),
+    Share("Share", Icons.Filled.SwapHoriz, "File transfer"),
+    Media("Media", Icons.Filled.Videocam, "Remote camera"),
+    Remote("Remote", Icons.Filled.SettingsRemote, "Device control"),
+    Inbox("Inbox", Icons.Filled.Inbox, "Inbox"),
 }
 
 private fun tabOf(area: String): Tab = when (area) {
-    "File transfer" -> Tab.Files
-    "Clipboard sync" -> Tab.Clipboard
+    "File transfer", "Clipboard sync", "Activity handoff" -> Tab.Share
     "Remote camera", "Remote audio" -> Tab.Media
-    "Find device" -> Tab.Find
+    "Device control" -> Tab.Remote
+    "Inbox" -> Tab.Inbox
     else -> Tab.Devices
 }
+
+/** The parts of the Share tab: the shown name and the area it opens. */
+private val shareParts = listOf("Files" to "File transfer", "Clipboard" to "Clipboard sync", "Links" to "Activity handoff")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NexusApp(model: AppModel) {
+    val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         model.sendPicked(uris)
     }
@@ -87,248 +122,375 @@ fun NexusApp(model: AppModel) {
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) model.chooseSaveFolder(uri)
     }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) model.hub.startPhoneSound(result.resultCode, data)
+    }
     val tab = tabOf(model.area)
     val info = model.area == "Device info"
     val waiting = model.nearby.count { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
     BackHandler(enabled = info) { model.select("Confirm devices") }
     NexusTheme {
-        val scroll = key(model.area) { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState()) }
-        Scaffold(
-            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-            topBar = {
-                LargeTopAppBar(
-                    title = { Text(if (info) "Device info" else tab.title) },
-                    navigationIcon = {
-                        if (info) {
-                            IconButton(onClick = { model.select("Confirm devices") }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        // The whole window draws again when the language changes in Settings.
+        key(model.language) {
+            val scroll = key(model.area) { TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState()) }
+            Scaffold(
+                modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+                topBar = {
+                    // A compact bar with a big title: the tab content starts right under the status bar.
+                    TopAppBar(
+                        title = { Text(if (info) L.t("Device info") else L.t(tab.label), style = MaterialTheme.typography.headlineMedium) },
+                        navigationIcon = {
+                            if (info) {
+                                IconButton(onClick = { model.select("Confirm devices") }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = L.t("Back"))
+                                }
                             }
-                        }
-                    },
-                    actions = {
-                        if (tab == Tab.Devices && !info) {
-                            IconButton(onClick = { model.select("Device info") }) {
-                                Icon(Icons.Outlined.Info, contentDescription = "Device info")
+                        },
+                        actions = {
+                            if (tab == Tab.Devices && !info) {
+                                IconButton(onClick = { model.select("Device info") }) {
+                                    Icon(Icons.Outlined.Info, contentDescription = L.t("Device info"))
+                                }
                             }
-                        }
-                        IconButton(onClick = { model.settingsOpen = true }) {
-                            Icon(Icons.Outlined.Settings, contentDescription = "Settings")
-                        }
-                    },
-                    scrollBehavior = scroll,
-                )
-            },
-            bottomBar = {
-                NavigationBar {
-                    Tab.entries.forEach { item ->
-                        NavigationBarItem(
-                            selected = tab == item,
-                            onClick = { if (tab != item || info) model.select(item.area) },
-                            icon = {
-                                if (item == Tab.Devices && waiting > 0) {
-                                    BadgedBox(badge = { Badge { Text("$waiting") } }) {
+                            IconButton(onClick = { model.settingsOpen = true }) {
+                                Icon(Icons.Outlined.Settings, contentDescription = L.t("Settings"))
+                            }
+                        },
+                        scrollBehavior = scroll,
+                    )
+                },
+                bottomBar = {
+                    NavigationBar {
+                        Tab.entries.forEach { item ->
+                            NavigationBarItem(
+                                selected = tab == item,
+                                onClick = { if (tab != item || info) model.select(item.area) },
+                                icon = {
+                                    val count = when (item) {
+                                        Tab.Devices -> waiting
+                                        Tab.Inbox -> model.hub.inboxNew
+                                        else -> 0
+                                    }
+                                    if (count > 0) {
+                                        BadgedBox(badge = { Badge { Text("$count") } }) {
+                                            Icon(item.icon, contentDescription = null)
+                                        }
+                                    } else {
                                         Icon(item.icon, contentDescription = null)
                                     }
-                                } else {
-                                    Icon(item.icon, contentDescription = null)
-                                }
-                            },
-                            label = { Text(item.label, maxLines = 1) },
-                        )
-                    }
-                }
-            },
-        ) { padding ->
-            Box(Modifier.padding(padding).fillMaxSize()) {
-                when (model.area) {
-                    "Confirm devices" -> nexus.android.files.DevicesScreen(
-                        devices = model.nearby,
-                        trusted = model.trusted,
-                        status = model.status,
-                        trusting = model.trusting,
-                        onTrust = model::trust,
-                        onRemove = model::removeTrust,
-                        onBlock = model::block,
-                    )
-                    "Clipboard sync" -> ClipboardScreen(
-                        enabled = model.clipboardEnabled,
-                        onEnabled = { model.clipboardEnabled = it },
-                        peerNames = model.clipboardPeers,
-                        status = model.status,
-                        history = model.clipboardHistory,
-                        footer = clipboardFooter(model),
-                        onPaste = model::pasteClipboard,
-                        onCopy = model::copyHistory,
-                    )
-                    "Remote camera", "Remote audio" -> Column(
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CameraScreen(model.cameraDetail, model.cameraOn, model.cameraConnected, model::stopCamera)
-                        AudioScreen(model.audioDetail, model.microphoneOn, model.microphoneConnected, model::stopMicrophone)
-                        Text(
-                            "A Mac, a Windows PC, or a Linux computer turns these on. Keep Nexus on screen while they run.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                    "Find device" -> FindScreen(model.findPeers, model.findPlaying, model::playFind, model::stopRemoteFind, model::stopLocalFind)
-                    "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
-                    else -> FileTransferScreen(
-                        section = model.section,
-                        onSection = { model.section = it },
-                        devices = model.nearby,
-                        logs = model.logs,
-                        selectedId = model.selectedId,
-                        onSelect = { model.selectedId = it },
-                        transfers = model.transfers.values.toList(),
-                        status = model.status,
-                        startupError = model.startupError,
-                        bluetoothNote = model.bluetoothNote,
-                        onSend = { picker.launch(arrayOf("*/*")) },
-                        onSendPhotos = {
-                            photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        onCancel = model::cancel,
-                        onDismiss = model::dismiss,
-                        onOpen = model::openSaved,
-                    )
-                }
-            }
-        }
-        if (model.settingsOpen) {
-            SettingsSheet(model, onChooseFolder = { folder.launch(model.downloadsLocation()) })
-        }
-        model.pairing?.takeIf { !model.confirming }?.let { prompt ->
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Pair with ${prompt.name}") },
-                text = { Text("${prompt.fingerprint}\n\nAccept asks for this phone's fingerprint, face, or passcode.") },
-                confirmButton = { TextButton(onClick = model::allowPairing) { Text("Accept") } },
-                dismissButton = { TextButton(onClick = model::rejectPairing) { Text("Decline") } },
-            )
-        }
-        model.incoming?.let { offer ->
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Incoming file") },
-                text = { Text("${offer.peer} wants to send ${offer.name}.") },
-                confirmButton = { TextButton(onClick = model::acceptIncoming) { Text("Accept") } },
-                dismissButton = { TextButton(onClick = model::declineIncoming) { Text("Decline") } },
-            )
-        }
-        if (model.shareOpen) {
-            AlertDialog(
-                onDismissRequest = model::dismissShare,
-                title = { Text("Send to") },
-                text = {
-                    Column {
-                        if (model.shareDevices.isEmpty()) {
-                            Text(
-                                if (model.devices.any { it.trust == TRUST_TRUSTED }) {
-                                    "No trusted computer is on this network."
-                                } else {
-                                    "Confirm a device on the Devices tab first."
                                 },
+                                label = { Text(L.t(item.label), maxLines = 1) },
                             )
-                        } else {
-                            model.shareDevices.forEach { device ->
-                                TextButton(onClick = { model.sendShared(device.id) }) { Text(device.name) }
-                            }
                         }
                     }
                 },
-                confirmButton = {},
-                dismissButton = { TextButton(onClick = model::dismissShare) { Text("Cancel") } },
+            ) { padding ->
+                Box(Modifier.padding(padding).fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = if (tab == Tab.Share) "Share" else model.area,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "tab",
+                    ) { shown ->
+                        when (shown) {
+                            "Share" -> SharePage(model, onSend = { picker.launch(arrayOf("*/*")) }, onSendPhotos = {
+                                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            })
+                            "Confirm devices", "Find device" -> nexus.android.files.DevicesScreen(
+                                devices = model.nearby,
+                                trusted = model.trusted,
+                                status = model.status,
+                                trusting = model.trusting,
+                                onTrust = model::trust,
+                                onRemove = model::removeTrust,
+                                onBlock = model::block,
+                                presence = { id -> model.hub.presenceOf(id)?.let(PhonePresence::label) },
+                                top = { findPlayingItem(model.findPlaying, model::stopLocalFind) },
+                                afterConfirmed = { findItems(model.findPeers, model::playFind, model::stopRemoteFind) },
+                            )
+                            "Remote camera", "Remote audio" -> MediaPage(model, onPhoneSound = { consent.launch(PhoneSoundShare.consent(context)) })
+                            "Device control" -> RemoteScreen(
+                                computers = model.hub.remotePeers(),
+                                selection = model.hub.remoteSelection,
+                                onSelect = { model.hub.remoteSelection = it; model.hub.refreshRemote() },
+                                state = model.hub.remoteState(),
+                                error = model.hub.remoteError,
+                                command = { feature, action, value -> model.hub.command(feature, action, value) },
+                                refresh = model.hub::refreshRemote,
+                            )
+                            "Inbox" -> InboxScreen(model.hub.inbox, model.hub::act, model.hub::clearInbox)
+                            "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+            if (model.settingsOpen) {
+                SettingsSheet(model, onChooseFolder = { folder.launch(model.downloadsLocation()) })
+            }
+            Dialogs(model)
+        }
+    }
+}
+
+@Composable
+private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        SingleChoiceSegmentedButtonRow(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+        ) {
+            shareParts.forEachIndexed { index, (label, area) ->
+                SegmentedButton(
+                    selected = model.area == area,
+                    onClick = { model.select(area) },
+                    shape = SegmentedButtonDefaults.itemShape(index, shareParts.size),
+                    icon = {},
+                ) { Text(L.t(label), maxLines = 1) }
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            when (model.area) {
+                "Clipboard sync" -> ClipboardScreen(
+                    enabled = model.clipboardEnabled,
+                    onEnabled = { model.clipboardEnabled = it },
+                    peerNames = model.clipboardPeers,
+                    status = model.status,
+                    history = model.clipboardHistory,
+                    footer = clipboardFooter(model),
+                    onPaste = model::pasteClipboard,
+                    onCopy = model::copyHistory,
+                )
+                "Activity handoff" -> HandoffScreen(
+                    computers = model.hub.handoffPeers(),
+                    history = model.hub.handoffHistory,
+                    draft = model.hub.handoffDraft,
+                    onDraft = { model.hub.handoffDraft = it },
+                    status = model.status,
+                    onPaste = model.hub::pasteDraft,
+                    onSend = model.hub::sendHandoff,
+                )
+                else -> FileTransferScreen(
+                    section = model.section,
+                    onSection = { model.section = it },
+                    logs = model.logs,
+                    devices = model.nearby,
+                    selectedId = model.selectedId,
+                    onSelect = { model.selectedId = it },
+                    transfers = model.transfers.values.toList(),
+                    status = model.status,
+                    startupError = model.startupError,
+                    bluetoothNote = model.bluetoothNote,
+                    onSend = onSend,
+                    onSendPhotos = onSendPhotos,
+                    onCancel = model::cancel,
+                    onDismiss = model::dismiss,
+                    onOpen = model::openSaved,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
+    val hub = model.hub
+    Page {
+        item { SectionTitle(L.t("From a computer")) }
+        item { CameraScreen(model.cameraDetail, model.cameraOn, model.cameraConnected, model::stopCamera) }
+        item { AudioScreen(model.audioDetail, model.microphoneOn, model.microphoneConnected, model::stopMicrophone) }
+        item { Note(L.t("A Mac, a Windows PC, or a Linux computer turns these on. Keep Nexus on screen while they run.")) }
+        item { SectionTitle(L.t("Sound")) }
+        item { ComputerSoundCard(hub.soundPlaying, hub.soundSource, hub.soundDetail, hub::stopSound) }
+        item {
+            PhoneSoundCard(
+                supported = PhoneSoundShare.supported,
+                sending = hub.phoneSending,
+                computers = hub.soundPeers(),
+                target = hub.soundTarget,
+                onTarget = hub::chooseSoundTarget,
+                muteWhileSending = hub.muteWhileSending,
+                onMute = hub::changeMuteWhileSending,
+                onStart = onPhoneSound,
+                onStop = hub::stopPhoneSound,
             )
         }
     }
 }
 
-/** Settings slide up from the bottom: the phone name, the save folder, and background work. */
+@Composable
+private fun Dialogs(model: AppModel) {
+    model.pairing?.takeIf { !model.confirming }?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(L.f("Pair with %@", prompt.name)) },
+            text = { Text(prompt.fingerprint + "\n\n" + L.t("Accept asks for this phone's fingerprint, face, or passcode.")) },
+            confirmButton = { TextButton(onClick = model::allowPairing) { Text(L.t("Accept")) } },
+            dismissButton = { TextButton(onClick = model::rejectPairing) { Text(L.t("Decline")) } },
+        )
+    }
+    model.incoming?.let { offer ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(L.t("Incoming file")) },
+            text = { Text(L.f("%@ wants to send %@.", offer.peer, offer.name)) },
+            confirmButton = { TextButton(onClick = model::acceptIncoming) { Text(L.t("Accept")) } },
+            dismissButton = { TextButton(onClick = model::declineIncoming) { Text(L.t("Decline")) } },
+        )
+    }
+    if (model.shareOpen) {
+        AlertDialog(
+            onDismissRequest = model::dismissShare,
+            title = { Text(L.t("Send to")) },
+            text = {
+                Column {
+                    if (model.shareDevices.isEmpty()) {
+                        Text(
+                            if (model.devices.any { it.trust == TRUST_TRUSTED }) {
+                                L.t("No trusted computer is on this network.")
+                            } else {
+                                L.t("Confirm a device on the Devices tab first.")
+                            },
+                        )
+                    } else {
+                        model.shareDevices.forEach { device ->
+                            TextButton(onClick = { model.sendShared(device.id) }) { Text(device.name) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = model::dismissShare) { Text(L.t("Cancel")) } },
+        )
+    }
+}
+
+/** Settings slide up from the bottom: the phone name, the language, sharing, the save folder, and background work. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
+    val context = LocalContext.current
+    val hub = model.hub
+    var asking by remember { mutableStateOf<String?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        asking?.let { feature -> hub.setShare(feature, hub.allowed(feature)) }
+        asking = null
+    }
+    fun toggle(feature: String, on: Boolean) {
+        if (!on || hub.allowed(feature)) {
+            hub.setShare(feature, on)
+            return
+        }
+        if (feature == FeatureName.NOTIFICATIONS) {
+            hub.setShare(feature, true)
+            runCatching { context.startActivity(NotificationRelay.settings(context)) }
+            return
+        }
+        asking = feature
+        permission.launch(hub.permissions(feature))
+    }
     ModalBottomSheet(onDismissRequest = { model.settingsOpen = false }) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall)
-            SettingsGroup("This phone") {
-                OutlinedTextField(
-                    value = model.nameDraft,
-                    onValueChange = { model.nameDraft = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+            Text(L.t("Settings"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 8.dp))
+            SectionTitle(L.t("This phone"))
+            Group(1) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = model.nameDraft,
+                        onValueChange = { model.nameDraft = it },
+                        label = { Text(L.t("Name")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FilledTonalButton(onClick = { model.renameDevice(model.nameDraft) }, enabled = model.nameDraft.isNotBlank()) { Text(L.t("Save name")) }
+                }
+            }
+            SectionTitle(L.t("Language"))
+            val choices = listOf(L.SYSTEM to L.t("System"), L.ENGLISH to "English", L.RUSSIAN to "Русский")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                choices.forEachIndexed { index, (value, label) ->
+                    SegmentedButton(
+                        selected = model.languageChoice == value,
+                        onClick = { model.chooseLanguage(value) },
+                        shape = SegmentedButtonDefaults.itemShape(index, choices.size),
+                    ) { Text(label, maxLines = 1) }
+                }
+            }
+            SectionTitle(L.t("Share from this phone"))
+            val notificationsAllowed = NotificationRelay.granted(context)
+            Group(4) { index ->
+                when (index) {
+                    0 -> ToggleRow(L.t("Photos"), L.t("Computers can browse and copy photos and videos."), hub.sharePhotos, icon = Icons.Filled.Photo) { toggle(FeatureName.PHOTOS, it) }
+                    1 -> ToggleRow(L.t("Contacts"), L.t("Computers can read names, numbers, and email addresses."), hub.shareContacts, icon = Icons.Filled.Contacts) { toggle(FeatureName.CONTACTS, it) }
+                    2 -> ToggleRow(L.t("Calendar"), L.t("Computers can read events for the next weeks."), hub.shareCalendar, icon = Icons.Filled.CalendarMonth) { toggle(FeatureName.CALENDAR, it) }
+                    else -> ToggleRow(
+                        L.t("Notifications"),
+                        if (hub.shareNotifications && !notificationsAllowed) L.t("Allow notification access for Nexus in Android settings.") else L.t("Notifications from this phone show on trusted computers."),
+                        hub.shareNotifications,
+                        icon = Icons.Filled.Notifications,
+                    ) { toggle(FeatureName.NOTIFICATIONS, it) }
+                }
+            }
+            if (hub.shareNotifications && !notificationsAllowed) {
+                TextButton(onClick = { runCatching { context.startActivity(NotificationRelay.settings(context)) } }) { Text(L.t("Open notification access")) }
+            }
+            Note(L.t("Sharing works while Nexus runs. Computers ask only while you allow it here."))
+            SectionTitle(L.t("Save folder"))
+            Group(1) {
+                ItemRow(
+                    title = L.t(model.saveFolderLabel),
+                    detail = L.t("Incoming files are saved here."),
+                    trailing = { FilledTonalButton(onClick = onChooseFolder) { Text(L.t("Choose folder")) } },
                 )
-                FilledTonalButton(
-                    onClick = { model.renameDevice(model.nameDraft) },
-                    enabled = model.nameDraft.isNotBlank(),
-                ) { Text("Save name") }
             }
-            SettingsGroup("Save folder") {
-                Text(model.saveFolderLabel, style = MaterialTheme.typography.bodyLarge)
-                Text("Incoming files are saved here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                FilledTonalButton(onClick = onChooseFolder) { Text("Choose folder") }
-            }
-            SettingsGroup("Background") {
-                BackgroundSettings(model)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            content()
+            SectionTitle(L.t("Background"))
+            BackgroundSettings(model)
         }
     }
 }
 
 @Composable
 private fun BackgroundSettings(model: AppModel) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Keep running in the background", modifier = Modifier.weight(1f))
-        Switch(checked = model.background, onCheckedChange = { model.changeBackground(it) })
+    val context = LocalContext.current
+    Group(1) {
+        ToggleRow(
+            L.t("Keep running in the background"),
+            if (model.background) {
+                L.t("Files, the clipboard from computers, and Find device keep working off screen. A notification stays in the shade, with Send clipboard.")
+            } else {
+                L.t("Off screen, Nexus stops five minutes after you leave it.")
+            },
+            model.background,
+        ) { model.changeBackground(it) }
     }
-    Text(
-        if (model.background) {
-            "Files, the clipboard from computers, and Find device keep working off screen. A notification stays in the shade, with Send clipboard."
-        } else {
-            "Off screen, Nexus stops five minutes after you leave it."
-        },
-    )
     if (model.background && !BackgroundWork.unrestricted(context)) {
-        TextButton(onClick = { BackgroundWork.askUnrestricted(context) }) { Text("Allow background work") }
+        TextButton(onClick = { BackgroundWork.askUnrestricted(context) }) { Text(L.t("Allow background work")) }
     }
     if (model.background && BackgroundWork.xiaomi()) {
-        Text("On Xiaomi, Redmi, and POCO also turn on Autostart and set Battery saver to No restrictions for Nexus.")
-        TextButton(onClick = { BackgroundWork.openAppSettings(context) }) { Text("Open app settings") }
+        Note(L.t("On Xiaomi, Redmi, and POCO also turn on Autostart and set Battery saver to No restrictions for Nexus."))
+        TextButton(onClick = { BackgroundWork.openAppSettings(context) }) { Text(L.t("Open app settings")) }
     }
 }
 
 private fun clipboardFooter(model: AppModel): String {
-    if (!model.clipboardEnabled) return "Clipboard sync is off."
+    if (!model.clipboardEnabled) return L.t("Clipboard sync is off.")
     val peers = model.clipboardPeers
     if (peers.isNotEmpty()) {
-        return "Android does not read the clipboard in the background. Tap Paste, or Send clipboard in the Nexus notification, to send what you copied to ${peers.joinToString(", ")}."
+        return L.f(
+            "Android does not read the clipboard in the background. Tap Paste, or Send clipboard in the Nexus notification, to send what you copied to %@.",
+            peers.joinToString(", "),
+        )
     }
     return if (model.devices.any { it.trust == TRUST_TRUSTED }) {
-        "No trusted computer is on this network."
+        L.t("No trusted computer is on this network.")
     } else {
-        "Confirm a device on the Devices tab first."
+        L.t("Confirm a device on the Devices tab first.")
     }
 }

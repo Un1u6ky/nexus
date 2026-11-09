@@ -47,6 +47,14 @@ public sealed class CalendarBrowserModel
 
     public void Load(Guid phone)
     {
+        // Another phone's events must not stay on screen as if they were this one's.
+        if (Phone != phone)
+        {
+            Events = Array.Empty<CalendarEvent>();
+            Updated = null;
+            Status = null;
+        }
+
         Phone = phone;
         var message = CalendarRequest.Make(new DateTimeOffset(DateTime.Today), Days);
         request = message.RequestId;
@@ -102,8 +110,8 @@ public sealed class CalendarBrowserModel
 
     public static string Explain(string reason) => reason switch
     {
-        "disabled" => "The calendar is not shared on the phone. Turn on Calendar under Settings › Share from this iPhone.",
-        "denied" => "The phone has no access to Calendars. Allow it in iOS Settings › Nexus › Calendars.",
+        "disabled" => "The calendar is not shared on the phone. Turn on Calendar in Nexus on the phone, under Settings › Share from this phone.",
+        "denied" => "The phone has no access to Calendars. Allow it on an iPhone in Settings › Nexus › Calendars, on Android in Settings › Apps › Nexus › Permissions.",
         _ => reason,
     };
 }

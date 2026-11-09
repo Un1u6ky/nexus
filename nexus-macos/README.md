@@ -21,13 +21,13 @@
 - **Найти устройство.** Mac пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого Mac и доверенных устройств рядом.
 - **Activity handoff.** Ссылка или текст на другое устройство, в том числе адрес передней вкладки Safari, Chrome, Arc или Edge (страница Activity handoff и меню строки меню). Ссылка с iPhone открывается в браузере Mac, текст ложится в буфер.
-- **Remote control.** iPhone — пульт этого Mac: блокировка, сон, сон дисплея, громкость, Mute и медиаклавиши для любого плеера. Страница Remote control включает и выключает пульт.
-- **Фото, контакты и календарь iPhone.** Страницы Photos (миниатюры, Download присылает оригиналы), Contacts (поиск, Call и Message) и Calendar (14 дней). Работают, пока Nexus открыт на iPhone и там включён нужный раздел.
+- **Remote control.** iPhone или телефон на Android — пульт этого Mac: блокировка, сон, сон дисплея, громкость, Mute и медиаклавиши для любого плеера. Страница Remote control включает и выключает пульт.
+- **Фото, контакты и календарь телефона.** Страницы Photos (миниатюры, Download присылает оригиналы), Contacts (поиск, Call и Message) и Calendar (14 дней). Работают с iPhone и с телефоном на Android, пока на телефоне работает Nexus и там включён нужный раздел.
 - **Calls & Messages.** Номер или готовое сообщение уходят на iPhone, а Call и Send нажимают на телефоне. Nexus можно выбрать для ссылок `tel:` и `sms:`.
 - **Notifications.** Уведомления с телефона баннером и списком. Mac их только принимает.
 - **Блокировка при уходе.** Settings › Lock when away: Mac блокируется, когда выбранный телефон ушёл (по Bluetooth-сигналу), если Mac полминуты никто не трогал, как динамическая блокировка Windows.
 - **Язык.** Settings › Language: как в системе, English или русский. Меняется после перезапуска Nexus.
-- **Sound on phone.** Звук Mac играет на iPhone, в том числе в наушниках и с выключенным экраном. В обратную сторону звук iPhone (трансляция с вкладки Media на iPhone) играет на Mac.
+- **Sound on phone.** Звук Mac играет на iPhone или телефоне на Android, в том числе в наушниках и с выключенным экраном. В обратную сторону звук телефона (с вкладки Media на телефоне: трансляция на iPhone, захват звука на Android) играет на Mac.
 - **Присутствие.** Mac сообщает, активен ли он, простаивает или заблокирован; у подтверждённых устройств видно их состояние.
 
 ### Что нужно
@@ -119,13 +119,13 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Find device.** The Mac beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this Mac and of trusted devices nearby.
 - **Activity handoff.** A link or text to another device, including the front tab of Safari, Chrome, Arc, or Edge (the Activity handoff page and the menu-bar menu). A link from the iPhone opens in the Mac's browser; text goes to the clipboard.
-- **Remote control.** The iPhone is this Mac's remote: lock, sleep, display sleep, volume, Mute, and media keys for any player. The Remote control page turns the remote on and off.
-- **iPhone photos, contacts, and calendar.** The Photos (thumbnails, Download brings the originals), Contacts (search, Call and Message), and Calendar (14 days) pages. They work while Nexus is open on the iPhone and the matching switch is on there.
+- **Remote control.** An iPhone or an Android phone is this Mac's remote: lock, sleep, display sleep, volume, Mute, and media keys for any player. The Remote control page turns the remote on and off.
+- **The phone's photos, contacts, and calendar.** The Photos (thumbnails, Download brings the originals), Contacts (search, Call and Message), and Calendar (14 days) pages. They work with an iPhone and an Android phone while Nexus runs on the phone and the matching switch is on there.
 - **Calls & Messages.** A number or a ready message goes to the iPhone, and Call and Send are tapped on the phone. Nexus can be chosen for `tel:` and `sms:` links.
 - **Notifications.** A phone's notifications as banners and a list. The Mac only receives them.
 - **Lock when away.** Settings › Lock when away: the Mac locks when the chosen phone goes away (by its Bluetooth signal) and nobody has used the Mac for half a minute, as Dynamic Lock does on Windows.
 - **Language.** Settings › Language: the system's, English, or Russian. It changes after Nexus restarts.
-- **Sound on phone.** The Mac's sound plays on the iPhone, including headphones and with the screen off. The other way, the iPhone's sound (a broadcast from the iPhone's Media tab) plays on the Mac.
+- **Sound on phone.** The Mac's sound plays on an iPhone or an Android phone, including headphones and with the screen off. The other way, the phone's sound (from the phone's Media tab: a broadcast on the iPhone, audio capture on Android) plays on the Mac.
 - **Presence.** The Mac says whether it is active, idle, or locked; confirmed devices show theirs.
 
 ### Requirements

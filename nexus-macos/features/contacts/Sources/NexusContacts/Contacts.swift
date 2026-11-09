@@ -42,6 +42,12 @@ public final class ContactsBrowserModel: ObservableObject {
     }
 
     public func load(from phone: UUID) {
+        // Another phone's list must not stay on screen as if it were this one's.
+        if self.phone != phone {
+            items = []
+            updated = nil
+            status = nil
+        }
         self.phone = phone
         incoming = []
         ask(offset: 0)
@@ -91,8 +97,8 @@ public final class ContactsBrowserModel: ObservableObject {
 
     nonisolated public static func explain(_ reason: String) -> String {
         switch reason {
-        case "disabled": return String(localized: "Contacts are not shared on the phone. Turn on Contacts under Settings › Share from this iPhone.")
-        case "denied": return String(localized: "The phone has no access to Contacts. Allow it in iOS Settings › Nexus › Contacts.")
+        case "disabled": return String(localized: "Contacts are not shared on the phone. Turn on Contacts in Nexus on the phone, under Settings › Share from this phone.")
+        case "denied": return String(localized: "The phone has no access to Contacts. Allow it on an iPhone in Settings › Nexus › Contacts, on Android in Settings › Apps › Nexus › Permissions.")
         default: return reason
         }
     }
@@ -133,7 +139,7 @@ public struct ContactsScreen: View {
     private var page: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("Phone", selection: Binding(get: { model.phone ?? phones.first?.id }, set: { model.phone = $0 })) {
+                Picker("Phone", selection: Binding(get: { model.phone ?? phones.first?.id }, set: { if let id = $0 { model.load(from: id) } })) {
                     ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
                 }
                 .frame(maxWidth: 260)
@@ -187,7 +193,7 @@ public struct ContactsScreen: View {
             .searchable(text: $query, prompt: String(localized: "Name, number, or email"))
             .overlay {
                 if model.items.isEmpty && !model.loading {
-                    ContentUnavailableView("No contacts yet", systemImage: "person.crop.rectangle.stack", description: Text("Open Nexus on a trusted iPhone, turn on Contacts in its Settings, then press Refresh."))
+                    ContentUnavailableView("No contacts yet", systemImage: "person.crop.rectangle.stack", description: Text("Open Nexus on a trusted iPhone or Android phone, turn on Contacts in its Settings, then press Refresh."))
                 }
             }
         }
