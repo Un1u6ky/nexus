@@ -43,17 +43,49 @@ foreach ($required in @("Nexus.Shell.comhost.dll", "Nexus.Menu.exe", "hostfxr.dl
 }
 
 $project = Join-Path $windows "src\Nexus.App\Nexus.App.csproj"
-dotnet publish $project -c Release -p:NexusPortable=true
+# Publish beside the final name. GenerateBundle deletes the destination exe, and a running
+# dist\Nexus.App.exe makes that delete fail the whole portable build.
+$stage = Join-Path $dist "staging"
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+dotnet publish $project -c Release -p:NexusPortable=true -p:PublishDir="$stage\\"
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
 }
 
-$dist = Join-Path $windows "dist"
-Get-ChildItem $dist -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "Nexus.App.exe" } | Remove-Item -Force
-$exe = Join-Path $dist "Nexus.App.exe"
-if (-not (Test-Path $exe)) {
-    throw "Publish finished without $exe"
+$built = Join-Path $stage "Nexus.App.exe"
+if (-not (Test-Path $built)) {
+    throw "Publish finished without $built"
 }
+
+function Test-Writable([string]$Path) {
+    if (-not (Test-Path $Path)) { return $true }
+    try {
+        $stream = [System.IO.File]::Open($Path, "Open", "ReadWrite", "None")
+        $stream.Close()
+        return $true
+    }
+    catch { return $false }
+}
+
+$exe = Join-Path $dist "Nexus.App.exe"
+$updated = Join-Path $dist "Nexus.App.updated.exe"
+if (-not (Test-Writable $exe)) {
+    if (-not (Test-Writable $updated)) {
+        throw "Nexus.App.exe and Nexus.App.updated.exe are both in use. Close them and run the script again."
+    }
+    Copy-Item $built $updated -Force
+    $exe = $updated
+    Write-Host "Nexus.App.exe is running, so it was left in place."
+}
+else {
+    Copy-Item $built $exe -Force
+    if (Test-Path $updated) { Remove-Item $updated -Force }
+}
+Remove-Item $stage -Recurse -Force
+Get-ChildItem $dist -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -notin @("Nexus.App.exe", "Nexus.App.updated.exe") } |
+    Remove-Item -Force
 
 $item = Get-Item $exe
 Write-Host ("Send this file: {0} ({1:N1} MB)" -f $item.FullName, ($item.Length / 1MB))

@@ -42,6 +42,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <AdditionalDependencies>setupapi.lib;newdev.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <ProgramDatabaseFile>$(IntDir)$(TargetName).pdb</ProgramDatabaseFile>
       <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
     </Link>
   </ItemDefinitionGroup>

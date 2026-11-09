@@ -52,7 +52,7 @@ cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-Программа появляется в `nexus-windows\app\`, драйвер монитора — в `app\NexusDisplay\`. Его собирает и подписывает `Scripts\build-display-driver.ps1`: при первом запуске скрипт создаёт в хранилище текущего пользователя самоподписанный сертификат «Nexus Display Driver», и пакет работает на тех ПК, которые доверяют этому сертификату. Пока Nexus запущен, сборка не может заменить файлы: сначала закройте его.
+Программа появляется в `nexus-windows\app\`, драйвер монитора — в `app\NexusDisplay\`. Его собирает и подписывает `Scripts\build-display-driver.ps1`: при первом запуске скрипт создаёт в хранилище текущего пользователя самоподписанный сертификат «Nexus Display Driver», и пакет работает на тех ПК, которые доверяют этому сертификату. Пока исходники драйвера не менялись, уже подписанный пакет не перезаписывается, поэтому установленный адаптер не останавливает сборку. Пока Nexus запущен, сборка не может заменить файлы программы: сначала закройте его.
 
 На Mac приложение Windows не собирается: там нет .NET SDK и инструментов Windows.
 
@@ -68,7 +68,7 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 .\Scripts\package-portable.ps1
 ```
 
-Скрипт пишет `dist\Nexus.App.exe` и печатает его размер.
+Скрипт пишет `dist\Nexus.App.exe` и печатает его размер. Если этот файл сейчас запущен, он остаётся на месте, а новый файл — `dist\Nexus.App.updated.exe`.
 
 ### Тесты
 
@@ -160,7 +160,7 @@ Then the app, from `nexus-windows`. The build copies `nexus_ffi.dll` next to the
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-The program lands in `nexus-windows\app\`, the display driver in `app\NexusDisplay\`. `Scripts\build-display-driver.ps1` builds and signs it: on its first run the script makes a self-signed "Nexus Display Driver" certificate in the current user's store, and the package works on PCs that trust that certificate. While Nexus runs, the build cannot replace its files: quit it first.
+The program lands in `nexus-windows\app\`, the display driver in `app\NexusDisplay\`. `Scripts\build-display-driver.ps1` builds and signs it: on its first run the script makes a self-signed "Nexus Display Driver" certificate in the current user's store, and the package works on PCs that trust that certificate. Until the driver sources change, the signed package is left in place, so an installed adapter does not stop the build. While Nexus runs, the build cannot replace the program files: quit it first.
 
 The Windows app does not build on a Mac: there is no .NET SDK or Windows toolchain there.
 
@@ -176,7 +176,7 @@ One file to hand to another PC, together with the Explorer menu item:
 .\Scripts\package-portable.ps1
 ```
 
-The script writes `dist\Nexus.App.exe` and prints its size.
+The script writes `dist\Nexus.App.exe` and prints its size. When that file is running, it is left in place and the new file is `dist\Nexus.App.updated.exe`.
 
 ### Tests
 

@@ -51,6 +51,9 @@
       <AdditionalLibraryDirectories>$(WindowsSdkDir)Lib\wdf\umdf\x64\$(NexusUmdf);$(WindowsSdkDir)Lib\$(TargetPlatformVersion)\um\x64\iddcx\$(NexusIddCx);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>WdfDriverStubUm.lib;iddcxstub.lib;ntdll.lib;avrt.lib;d3d11.lib;dxgi.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>NexusDisplay.def</ModuleDefinitionFile>
+      <!-- Import lib and pdb stay in the obj dir. The package folder is what gets installed, and deleting them from there forced a relink on every portable build. -->
+      <ImportLibrary>$(IntDir)$(TargetName).lib</ImportLibrary>
+      <ProgramDatabaseFile>$(IntDir)$(TargetName).pdb</ProgramDatabaseFile>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -60,7 +63,7 @@
     <None Include="NexusDisplay.inf" />
   </ItemGroup>
   <Target Name="CopyNexusDisplayInf" AfterTargets="Build">
-    <Copy SourceFiles="$(ProjectDir)NexusDisplay.inf" DestinationFolder="$(OutDir)" />
+    <Copy SourceFiles="$(ProjectDir)NexusDisplay.inf" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
