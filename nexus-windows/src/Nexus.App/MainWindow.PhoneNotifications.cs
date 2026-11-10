@@ -85,6 +85,8 @@ public sealed partial class MainWindow
         {
             PhoneNotificationCards.Children.Add(entry.Card);
         }
+
+        UiText.Translate(PhoneNotificationCards);
     }
 
     private Border PhoneCard(PhoneNotification item)

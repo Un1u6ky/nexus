@@ -2555,6 +2555,7 @@ public sealed class DesktopPicture : IDisposable
     IntPtr processorEnum;
     IntPtr processor;
     IntPtr latest;
+    uint ownBind = 0x28;
     IntPtr hwnd;
     bool asyncDecoder;
     bool decoderStarted;
@@ -2633,7 +2634,7 @@ public sealed class DesktopPicture : IDisposable
             return false;
         }
 
-        if (!HevcAnnex.AccessUnit(frame.Payload, frame.IsKeyframe, out var annex, out var sets))
+        if (!HevcAnnex.AccessUnit(frame.Payload, frame.IsKeyframe, !prepared || lengthMode, out var annex, out var sets))
         {
             return false;
         }
@@ -2699,30 +2700,78 @@ public sealed class DesktopPicture : IDisposable
 
         try
         {
-            var texture = TextureOf(output);
+            var texture = TextureOf(output, out var slice);
             if (texture == IntPtr.Zero)
             {
                 NeedsGpuTexture = true;
                 return false;
             }
 
-            Com.Release(ref latest);
-            latest = texture;
-            showingJpeg = false;
-            pictureWidth = frame.Width == 0 ? pictureWidth : frame.Width;
-            pictureHeight = frame.Height == 0 ? pictureHeight : frame.Height;
-            if (!present)
+            // The decoder's texture goes back before the picture is shown. Holding its array until the next
+            // frame made the decoder allocate another one.
+            bool kept;
+            try
             {
-                return true;
+                showingJpeg = false;
+                pictureWidth = frame.Width == 0 ? pictureWidth : frame.Width;
+                pictureHeight = frame.Height == 0 ? pictureHeight : frame.Height;
+                if (!present)
+                {
+                    return true;
+                }
+
+                kept = Keep(texture, slice);
+            }
+            finally
+            {
+                Com.Release(texture);
             }
 
-            Presented = Present();
+            Presented = kept && Present();
             return true;
         }
         finally
         {
             Com.Release(output);
         }
+    }
+
+    /// Copies a decoded picture into the NV12 texture the viewer owns, so the decoder can reuse its own at once.
+    bool Keep(IntPtr texture, uint slice)
+    {
+        if (!Com.TextureSize(texture, out var width, out var height, out var format) || format != 103)
+        {
+            return false;
+        }
+
+        if (!SameDevice(texture))
+        {
+            return false;
+        }
+
+        if (latest != IntPtr.Zero && (!Com.TextureSize(latest, out var ownWidth, out var ownHeight, out var ownFormat) || ownWidth != width || ownHeight != height || ownFormat != 103))
+        {
+            Com.Release(ref latest);
+        }
+
+        if (latest == IntPtr.Zero)
+        {
+            latest = Com.CreateColorTexture(device, width, height, 103, ownBind);
+            if (latest == IntPtr.Zero && ownBind != 0x8)
+            {
+                ownBind = 0x8;
+                latest = Com.CreateColorTexture(device, width, height, 103, ownBind);
+            }
+
+            if (latest == IntPtr.Zero)
+            {
+                return false;
+            }
+        }
+
+        Com.CopyBox(context, latest, texture, slice, width, height);
+        Com.Flush(context);
+        return true;
     }
 
     public bool ShowJpeg(byte[] jpeg)
@@ -2888,11 +2937,6 @@ public sealed class DesktopPicture : IDisposable
             return false;
         }
 
-        if (!SameDevice(latest))
-        {
-            return false;
-        }
-
         var pictureW = pictureWidth > 0 && pictureWidth <= width ? pictureWidth : width;
         var pictureH = pictureHeight > 0 && pictureHeight <= height ? pictureHeight : height;
         if (chainWidth != pictureW || chainHeight != pictureH)
@@ -3052,8 +3096,10 @@ public sealed class DesktopPicture : IDisposable
         return false;
     }
 
-    static IntPtr TextureOf(IntPtr sample)
+    /// The decoded picture's texture and its slice. The hardware decoder writes every picture into one texture array.
+    static IntPtr TextureOf(IntPtr sample, out uint slice)
     {
+        slice = 0;
         var buffer = Com.Contiguous(sample);
         try
         {
@@ -3065,6 +3111,7 @@ public sealed class DesktopPicture : IDisposable
 
             try
             {
+                slice = Com.SubresourceIndex(dxgi);
                 return Com.GetResource(dxgi, Mf.Texture2D);
             }
             finally
@@ -3099,6 +3146,10 @@ public static class HevcAnnex
     static ReadOnlySpan<byte> Start => new byte[] { 0, 0, 0, 1 };
 
     public static bool AccessUnit(byte[] payload, bool keyframe, out byte[] annex, out byte[][] sets)
+        => AccessUnit(payload, keyframe, true, out annex, out sets);
+
+    /// needSets is false once the caller has the parameter sets, so a stream with start codes is passed on as it is.
+    public static bool AccessUnit(byte[] payload, bool keyframe, bool needSets, out byte[] annex, out byte[][] sets)
     {
         annex = Array.Empty<byte>();
         sets = Array.Empty<byte[]>();
@@ -3109,8 +3160,14 @@ public static class HevcAnnex
 
         if (payload[0] == 0 && payload[1] == 0 && (payload[2] == 1 || (payload[2] == 0 && payload[3] == 1)))
         {
+            // Splitting copies the whole bitstream. Only a keyframe carries parameter sets, and they are
+            // only read while the decoder still waits for them.
             annex = payload;
-            sets = Split(payload, keyframe).Sets;
+            if (keyframe && needSets)
+            {
+                sets = Split(payload, keyframe).Sets;
+            }
+
             return true;
         }
 
@@ -4207,7 +4264,16 @@ static class Com
         try
         {
             hr = Fn<ProcessOut>(transform, 25)(transform, 0, 1, data, out _);
-            return hr < 0 ? IntPtr.Zero : Marshal.ReadIntPtr(data, 8);
+            // The transform may hand back a collection of events with the sample. It belongs to the caller.
+            Release(Marshal.ReadIntPtr(data, 24));
+            var sample = Marshal.ReadIntPtr(data, 8);
+            if (hr < 0)
+            {
+                Release(sample);
+                return IntPtr.Zero;
+            }
+
+            return sample;
         }
         finally
         {

@@ -36,6 +36,27 @@ public sealed partial class PlatformLook : IValueConverter
         _ => Windows.UI.Color.FromArgb(255, 142, 142, 147),
     };
 
+    /// One brush per platform and one for an unknown device, made on first use on the window's thread.
+    /// A binding pass asks for a brush for every row, so a new one each time only fed the collector.
+    static readonly Dictionary<DevicePlatform, SolidColorBrush> brushes = new();
+    static SolidColorBrush? fallbackBrush;
+
+    public static SolidColorBrush BrushFor(DevicePlatform? platform)
+    {
+        if (platform is not DevicePlatform known)
+        {
+            return fallbackBrush ??= new SolidColorBrush(Color(null));
+        }
+
+        if (!brushes.TryGetValue(known, out var brush))
+        {
+            brush = new SolidColorBrush(Color(known));
+            brushes[known] = brush;
+        }
+
+        return brush;
+    }
+
     public object Convert(object value, Type targetType, object parameter, string language)
     {
         DevicePlatform? platform = value switch
@@ -44,7 +65,7 @@ public sealed partial class PlatformLook : IValueConverter
             Guid id => Lookup(id),
             _ => null,
         };
-        return parameter as string == "brush" ? new SolidColorBrush(Color(platform)) : Glyph(platform);
+        return parameter as string == "brush" ? BrushFor(platform) : Glyph(platform);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();

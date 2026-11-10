@@ -193,6 +193,20 @@ internal sealed class DesktopPeerTable
         }
     }
 
+    /// True when this name is already listed with the same address and details.
+    public bool Same(string serviceName, DesktopPeer peer)
+    {
+        lock (gate)
+        {
+            return peers.TryGetValue(serviceName, out var tracked)
+                && tracked.Peer.Id == peer.Id
+                && tracked.Peer.Name == peer.Name
+                && tracked.Peer.Host == peer.Host
+                && tracked.Peer.Port == peer.Port
+                && tracked.Peer.Mode == peer.Mode;
+        }
+    }
+
     public bool NoteFailure(string serviceName)
     {
         if (string.IsNullOrWhiteSpace(serviceName))
@@ -310,7 +324,7 @@ internal sealed class DesktopPeerTable
         return changed;
     }
 
-    static string InstanceLabel(string value)
+    internal static string InstanceLabel(string value)
     {
         var cut = value.IndexOf("._", StringComparison.Ordinal);
         return (cut > 0 ? value[..cut] : value).Trim().TrimEnd('.');
@@ -327,6 +341,15 @@ internal sealed class DesktopPeerTable
             }
 
             return stale.Length > 0;
+        }
+    }
+
+    /// Names that have not been touched for longer than age.
+    public string[] Quiet(long now, long age)
+    {
+        lock (gate)
+        {
+            return peers.Where(entry => now - entry.Value.SeenAt > age).Select(entry => entry.Key).ToArray();
         }
     }
 
@@ -385,19 +408,28 @@ internal sealed class DesktopPeerTable
 
 public sealed class DesktopBrowser : IDisposable
 {
+    // A computer that the browse has not named again for this long is asked once more.
+    const long RecheckAfter = 8_000;
+    // A computer that stayed quiet this long leaves the list.
+    const long MaxQuiet = 20_000;
+    // A name the browse reported that is not in the list is asked again this often, and given up after a while.
+    const long RetryAfter = 30_000;
+    const long GiveUpAfter = 600_000;
+
     readonly DesktopPeerTable table = new();
     readonly BrowseCallback browseCallback;
     readonly ResolveCallback resolveCallback;
+    readonly object startGate = new();
     readonly object retireGate = new();
     readonly HashSet<string> resolving = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Wanted> wanted = new(StringComparer.OrdinalIgnoreCase);
     GCHandle browseHandle;
     IntPtr request;
     IntPtr queryName;
-    readonly IntPtr cancel = NewCancel();
+    IntPtr cancel;
     Timer? refreshTimer;
     int alive;
-    int generation;
-    int closedGeneration;
+    int sweeping;
     bool started;
 
     public DesktopBrowser()
@@ -411,13 +443,16 @@ public sealed class DesktopBrowser : IDisposable
     public event Action<string, long>? ServiceGone;
     public event Action<string, long>? ServiceFound;
 
+    internal DesktopPeerTable Table => table;
+
     public void RefreshSeen() => Publish();
 
     public void Forget(Guid id)
     {
-        lock (table)
+        var serviceName = table.ServiceName(id);
+        if (!string.IsNullOrWhiteSpace(serviceName))
         {
-            closedGeneration = generation;
+            Unwant(serviceName);
         }
 
         if (table.Forget(id, Environment.TickCount64))
@@ -439,103 +474,208 @@ public sealed class DesktopBrowser : IDisposable
 
     public void Watch(string serviceName) => Resolve(serviceName, true);
 
+    /// Opens the one browse. It stays open until Stop: the system reports computers that come and go through it.
     public void Start()
     {
-        Interlocked.Exchange(ref alive, 1);
-        if (started)
+        lock (startGate)
         {
-            Publish();
-            return;
+            Interlocked.Exchange(ref alive, 1);
+            if (!started)
+            {
+                browseHandle = GCHandle.Alloc(browseCallback);
+                queryName = Marshal.StringToHGlobalUni("_nexusrd._udp.local");
+                cancel = NewCancel();
+                request = Marshal.AllocHGlobal(32);
+                Marshal.WriteInt32(request, 0, 1);
+                Marshal.WriteInt32(request, 4, 0);
+                Marshal.WriteIntPtr(request, 8, queryName);
+                Marshal.WriteIntPtr(request, 16, Marshal.GetFunctionPointerForDelegate(browseCallback));
+                Marshal.WriteIntPtr(request, 24, IntPtr.Zero);
+                var status = DnsServiceBrowse(request, cancel);
+                if (status != 0 && status != 9506)
+                {
+                    // The browse never started, so the system holds none of this.
+                    Interlocked.Exchange(ref alive, 0);
+                    FreeBrowse(request, queryName, cancel, browseHandle);
+                    request = IntPtr.Zero;
+                    queryName = IntPtr.Zero;
+                    cancel = IntPtr.Zero;
+                    browseHandle = default;
+                    return;
+                }
+
+                started = true;
+                refreshTimer = new Timer(_ => DropQuiet(), null, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(4));
+                return;
+            }
         }
 
-        if (!browseHandle.IsAllocated)
-        {
-            browseHandle = GCHandle.Alloc(browseCallback);
-        }
-
-        generation = 1;
-        queryName = Marshal.StringToHGlobalUni("_nexusrd._udp.local");
-        request = Marshal.AllocHGlobal(32);
-        Marshal.WriteInt32(request, 0, 1);
-        Marshal.WriteInt32(request, 4, 0);
-        Marshal.WriteIntPtr(request, 8, queryName);
-        Marshal.WriteIntPtr(request, 16, Marshal.GetFunctionPointerForDelegate(browseCallback));
-        Marshal.WriteIntPtr(request, 24, new IntPtr(generation));
-        var status = DnsServiceBrowse(request, cancel);
-        if (status != 0 && status != 9506)
-        {
-            Interlocked.Exchange(ref alive, 0);
-            return;
-        }
-
-        started = true;
-        refreshTimer = new Timer(_ => RefreshBrowse(), null, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(4));
+        Publish();
     }
 
+    /// Cancels the one browse, once. Its callback may still be running, so its memory is freed later.
     public void Stop()
     {
-        Interlocked.Exchange(ref alive, 0);
-        refreshTimer?.Dispose();
-        refreshTimer = null;
+        IntPtr oldRequest;
+        IntPtr oldName;
+        IntPtr oldCancel;
+        GCHandle oldHandle;
+        lock (startGate)
+        {
+            Interlocked.Exchange(ref alive, 0);
+            refreshTimer?.Dispose();
+            refreshTimer = null;
+            if (!started)
+            {
+                return;
+            }
+
+            started = false;
+            oldRequest = request;
+            oldName = queryName;
+            oldCancel = cancel;
+            oldHandle = browseHandle;
+            request = IntPtr.Zero;
+            queryName = IntPtr.Zero;
+            cancel = IntPtr.Zero;
+            browseHandle = default;
+        }
+
+        try
+        {
+            DnsServiceBrowseCancel(oldCancel);
+        }
+        catch (Exception)
+        {
+        }
+
+        _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => FreeBrowse(oldRequest, oldName, oldCancel, oldHandle));
     }
 
-    void RefreshBrowse()
+    static void FreeBrowse(IntPtr request, IntPtr queryName, IntPtr cancel, GCHandle handle)
     {
-        if (Volatile.Read(ref alive) == 0 || request == IntPtr.Zero)
+        Marshal.FreeHGlobal(request);
+        Marshal.FreeHGlobal(queryName);
+        Marshal.FreeHGlobal(cancel);
+        if (handle.IsAllocated)
+        {
+            handle.Free();
+        }
+    }
+
+    // The timer never touches the browse. It drops computers that went quiet and asks about a quiet name once.
+    void DropQuiet()
+    {
+        if (Volatile.Read(ref alive) == 0 || Interlocked.Exchange(ref sweeping, 1) == 1)
         {
             return;
         }
 
         try
         {
-            DnsServiceBrowseCancel(cancel);
+            foreach (var name in Sweep(Environment.TickCount64))
+            {
+                if (Volatile.Read(ref alive) == 0)
+                {
+                    return;
+                }
+
+                Resolve(name, false);
+            }
         }
         catch (Exception)
         {
+            // The next tick tries again.
+        }
+        finally
+        {
+            Volatile.Write(ref sweeping, 0);
+        }
+    }
+
+    /// Drops the computers that stayed quiet for too long and returns the names to ask about again.
+    /// It makes no system call.
+    internal string[] Sweep(long now)
+    {
+        var changed = table.Expire(now, MaxQuiet);
+        var recheck = new List<string>(table.Quiet(now, RecheckAfter));
+        var listed = new HashSet<string>(table.Names(), StringComparer.OrdinalIgnoreCase);
+        lock (retireGate)
+        {
+            foreach (var entry in wanted.ToArray())
+            {
+                if (listed.Contains(entry.Key))
+                {
+                    entry.Value.Since = now;
+                    entry.Value.Tried = now;
+                }
+                else if (now - entry.Value.Since > GiveUpAfter)
+                {
+                    wanted.Remove(entry.Key);
+                }
+                else if (now - entry.Value.Tried >= RetryAfter)
+                {
+                    entry.Value.Tried = now;
+                    recheck.Add(entry.Key);
+                }
+            }
         }
 
-        table.Advance();
-        var next = Interlocked.Increment(ref generation);
-        Marshal.WriteIntPtr(request, 24, new IntPtr(next));
-        Marshal.WriteIntPtr(cancel, IntPtr.Zero);
-        var status = DnsServiceBrowse(request, cancel);
-        if (status != 0 && status != 9506)
+        if (changed)
         {
-            return;
+            Publish();
         }
 
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            Thread.Sleep(2000);
-            if (Volatile.Read(ref alive) == 0)
-            {
-                return;
-            }
+        return recheck.ToArray();
+    }
 
-            if (table.Dismiss(Environment.TickCount64))
+    internal void Want(string serviceName, long now)
+    {
+        lock (retireGate)
+        {
+            if (wanted.TryGetValue(serviceName, out var known))
             {
-                Publish();
+                known.Since = now;
             }
-        });
+            else
+            {
+                wanted[serviceName] = new Wanted { Since = now, Tried = now };
+            }
+        }
+    }
+
+    void Unwant(string token)
+    {
+        var label = DesktopPeerTable.InstanceLabel(token);
+        lock (retireGate)
+        {
+            foreach (var name in wanted.Keys.ToArray())
+            {
+                if (string.Equals(name, token, StringComparison.OrdinalIgnoreCase)
+                    || (label.Length > 0 && string.Equals(DesktopPeerTable.InstanceLabel(name), label, StringComparison.OrdinalIgnoreCase)))
+                {
+                    wanted.Remove(name);
+                }
+            }
+        }
     }
 
     public void Dispose() => Stop();
 
     void OnBrowse(int status, IntPtr context, IntPtr record)
     {
-        if (status is not (0 or 9506) || record == IntPtr.Zero || context.ToInt64() != Volatile.Read(ref generation))
-        {
-            return;
-        }
-
-        var accept = context.ToInt64() != Volatile.Read(ref closedGeneration);
         try
         {
+            if (status is not (0 or 9506) || record == IntPtr.Zero || Volatile.Read(ref alive) == 0)
+            {
+                return;
+            }
+
             var current = record;
             for (var guard = 0; current != IntPtr.Zero && guard < 64; guard++)
             {
                 var next = Marshal.ReadIntPtr(current);
-                Read(current, accept);
+                Read(current);
                 current = next;
             }
 
@@ -545,9 +685,23 @@ public sealed class DesktopBrowser : IDisposable
         {
             // A malformed record is ignored. The next browse callback refreshes the list.
         }
+        finally
+        {
+            // The record list belongs to the callback.
+            if (record != IntPtr.Zero)
+            {
+                try
+                {
+                    DnsRecordListFree(record, 1);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
     }
 
-    void Read(IntPtr record, bool accept)
+    void Read(IntPtr record)
     {
         var type = (ushort)Marshal.ReadInt16(record, 16);
         var removed = (Marshal.ReadInt32(record, 20) & 0x4) != 0;
@@ -558,26 +712,20 @@ public sealed class DesktopBrowser : IDisposable
             var now = Environment.TickCount64;
             if (removed)
             {
+                // A resolve that is still running keeps its name in resolving until its callback runs.
                 table.RemoveLoose(target, now);
-                lock (retireGate)
-                {
-                    resolving.Remove(target);
-                    if (!string.Equals(owner, target, StringComparison.OrdinalIgnoreCase))
-                    {
-                        resolving.Remove(owner);
-                    }
-                }
-
+                Unwant(target);
                 if (!string.Equals(owner, target, StringComparison.OrdinalIgnoreCase))
                 {
                     table.RemoveLoose(owner, now);
+                    Unwant(owner);
                 }
-
             }
-            else if (accept)
+            else
             {
                 table.Allow(target);
                 table.Touch(target, now);
+                Want(target, now);
                 Resolve(target, false);
             }
         }
@@ -598,7 +746,7 @@ public sealed class DesktopBrowser : IDisposable
             }
         }
 
-        var state = new ResolveState { Callback = resolveCallback, InstanceName = instanceName, Started = Environment.TickCount64, Watch = watch, Wave = table.Wave };
+        var state = new ResolveState { Callback = resolveCallback, InstanceName = instanceName, Started = Environment.TickCount64, Watch = watch };
         state.Name = Marshal.StringToHGlobalUni(instanceName);
         state.Request = Marshal.AllocHGlobal(32);
         state.Handle = GCHandle.Alloc(state);
@@ -645,13 +793,18 @@ public sealed class DesktopBrowser : IDisposable
     }
 
 
+    sealed class Wanted
+    {
+        public long Since;
+        public long Tried;
+    }
+
     sealed class ResolveState
     {
         public ResolveCallback? Callback;
         public string InstanceName = "";
         public long Started;
         public bool Watch;
-        public int Wave;
         public IntPtr Name;
         public IntPtr Request;
         public IntPtr Cancel;
@@ -695,6 +848,11 @@ public sealed class DesktopBrowser : IDisposable
                     lock (retireGate)
                     {
                         resolving.Remove(state.InstanceName);
+                        if (peer is not null)
+                        {
+                            // This computer's own screen is never listed, so it is not asked about again.
+                            wanted.Remove(state.InstanceName);
+                        }
                     }
                 }
 
@@ -714,7 +872,9 @@ public sealed class DesktopBrowser : IDisposable
                 }
             }
 
-            if (table.Upsert(state?.InstanceName ?? "", peer, state?.Started ?? 0, Environment.TickCount64, state?.Wave ?? 0))
+            // A computer that answered a recheck with nothing new is only marked as seen: the window is not drawn again.
+            var same = table.Same(state?.InstanceName ?? "", peer);
+            if (table.Upsert(state?.InstanceName ?? "", peer, state?.Started ?? 0, Environment.TickCount64) && !same)
             {
                 Publish();
             }
@@ -725,6 +885,18 @@ public sealed class DesktopBrowser : IDisposable
         }
         finally
         {
+            // The resolved instance belongs to the callback.
+            if (instance != IntPtr.Zero)
+            {
+                try
+                {
+                    DnsServiceFreeInstance(instance);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
             if (state is not null)
             {
                 Retire(state);
@@ -809,4 +981,10 @@ public sealed class DesktopBrowser : IDisposable
 
     [DllImport("dnsapi.dll")]
     static extern int DnsServiceResolve(IntPtr request, IntPtr cancel);
+
+    [DllImport("dnsapi.dll")]
+    static extern void DnsServiceFreeInstance(IntPtr instance);
+
+    [DllImport("dnsapi.dll")]
+    static extern void DnsRecordListFree(IntPtr record, int freeType);
 }

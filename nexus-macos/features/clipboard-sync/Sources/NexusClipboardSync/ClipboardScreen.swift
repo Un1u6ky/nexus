@@ -80,7 +80,7 @@ public struct ClipboardSyncView: View {
                     }
                 }
             }
-            Section("History") {
+            Section {
                 if shownHistory.isEmpty {
                     HStack(spacing: 12) {
                         Image(systemName: query.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
@@ -104,7 +104,7 @@ public struct ClipboardSyncView: View {
                                     .foregroundStyle(.secondary)
                                     .frame(width: 24)
                             }
-                            Text(item.text ?? "Photo")
+                            Text(item.text ?? String(localized: "Photo"))
                                 .lineLimit(3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button("Copy", systemImage: "doc.on.doc") { copy(item.id) }
@@ -115,10 +115,27 @@ public struct ClipboardSyncView: View {
                         .padding(.vertical, 2)
                     }
                 }
+            } header: {
+                // The search sits here and not in the toolbar: a toolbar search field kept the window laying
+                // itself out about twice a second, and every pass left a tracking record behind in SwiftUI.
+                HStack(spacing: 12) {
+                    Text("History")
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("Search history", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.body)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .frame(width: 220)
+                }
             }
         }
         .formStyle(.grouped)
-        .searchable(text: $query, placement: .toolbar, prompt: String(localized: "Search history"))
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
@@ -130,7 +147,7 @@ public struct ClipboardSyncView: View {
     private var shownHistory: [ClipboardHistoryItem] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return history }
-        return history.filter { ($0.text ?? "Photo").localizedCaseInsensitiveContains(text) }
+        return history.filter { ($0.text ?? String(localized: "Photo")).localizedCaseInsensitiveContains(text) }
     }
 
     private var emptyHistoryText: String {

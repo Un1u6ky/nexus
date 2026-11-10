@@ -1,4 +1,3 @@
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -17,6 +16,27 @@ static class UiText
     /// language right in the setter, before the frame is drawn, so English never flashes first.
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DependencyObject, object> followed = new();
 
+    /// Lists whose rows are already watched. A row is built from its template only when it scrolls into
+    /// view, so its fixed text, such as a button's "Copy", is translated at that moment.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ListViewBase, object> lists = new();
+
+    static void FollowRows(ListViewBase list)
+    {
+        if (lists.TryGetValue(list, out _))
+        {
+            return;
+        }
+
+        lists.Add(list, list);
+        list.ContainerContentChanging += (_, args) =>
+        {
+            if (!args.InRecycleQueue && args.ItemContainer?.ContentTemplateRoot is DependencyObject row)
+            {
+                Translate(row);
+            }
+        };
+    }
+
     static void Follow(DependencyObject node, DependencyProperty property, Action translate)
     {
         if (followed.TryGetValue(node, out var known) && known is HashSet<DependencyProperty> properties)
@@ -34,8 +54,9 @@ static class UiText
         node.RegisterPropertyChangedCallback(property, (_, _) => translate());
     }
 
-    /// Translates the window when it loads. After that a followed element translates itself the moment the code
-    /// sets new English. A walk every half second picks up elements the code created since.
+    /// Translates the window once when it loads. After that a followed element translates itself the moment the
+    /// code sets new English. Nothing walks the window on a timer: code that builds new elements later passes
+    /// them to Translate where it adds them.
     public static void Attach(FrameworkElement root)
     {
         if (!L.IsRussian)
@@ -45,22 +66,7 @@ static class UiText
 
         // Hidden pages too, so a page is already in the app language the first time it shows.
         Translate(root);
-        var timer = root.DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(500);
-        timer.IsRepeating = true;
-        timer.Tick += (_, _) =>
-        {
-            if (root.XamlRoot is not null && root.Visibility == Visibility.Visible)
-            {
-                Translate(root);
-            }
-        };
-        root.Loaded += (_, _) =>
-        {
-            Translate(root);
-            timer.Start();
-        };
-        root.Unloaded += (_, _) => timer.Stop();
+        root.Loaded += (_, _) => Translate(root);
     }
 
     public static ContentDialog Localize(ContentDialog dialog)
@@ -210,6 +216,19 @@ static class UiText
             case InfoBar { ActionButton: { } button }:
                 Walk(button, seen);
                 break;
+            case SelectorBar bar:
+                // Its tabs are not in the drawn tree until the bar has been laid out.
+                foreach (var tab in bar.Items)
+                {
+                    Walk(tab, seen);
+                }
+
+                break;
+        }
+
+        if (node is ListViewBase rows)
+        {
+            FollowRows(rows);
         }
 
         if (node is NavigationView navigation)

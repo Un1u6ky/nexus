@@ -18,6 +18,7 @@ RU = {
     "Remote camera": "Камера телефона",
     "Remote audio": "Микрофон телефона",
     "Photos": "Фото",
+    "Photo": "Фото",
     "Contacts": "Контакты",
     "Calendar": "Календарь",
     "Calls & Messages": "Звонки и сообщения",

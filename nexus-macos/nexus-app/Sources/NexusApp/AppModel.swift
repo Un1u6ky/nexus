@@ -1243,14 +1243,19 @@ final class AppModel: ObservableObject {
 
     func refresh() {
         guard let client else { return }
+        // The poll runs every second. Publishing a list that did not change redraws the open page each time,
+        // and on the Clipboard page every such redraw leaves a tracking record behind in SwiftUI.
         if let found = try? client.devices() {
-            devices = retainDevices(found.map(nearbyDevice))
+            let next = retainDevices(found.map(nearbyDevice))
+            if !Self.sameDevices(devices, next) {
+                devices = next
+            }
             for device in found {
                 peerNames[device.id] = device.name
             }
         }
         if let records = try? client.trusted() {
-            trusted = records.map { record in
+            let next = records.map { record in
                 TrustedDeviceRecord(
                     deviceId: record.id,
                     deviceName: record.name,
@@ -1262,10 +1267,26 @@ final class AppModel: ObservableObject {
                     state: TrustState(rawValue: record.state.rawValue) ?? .unknown
                 )
             }
+            if next != trusted {
+                trusted = next
+            }
         }
         syncClipboardWatch()
         syncPointer()
         requestFreshDeviceDetails()
+    }
+
+    /// The same devices in the same order. The time a device was last seen and its Bluetooth signal are new
+    /// on every poll, and nothing reads them from this list.
+    private static func sameDevices(_ old: [NearbyDevice], _ new: [NearbyDevice]) -> Bool {
+        guard old.count == new.count else { return false }
+        for (before, after) in zip(old, new) {
+            var after = after
+            after.lastSeen = before.lastSeen
+            after.rssi = before.rssi
+            if after != before { return false }
+        }
+        return true
     }
 
     var pointerComputers: [NearbyDevice] {
@@ -1284,7 +1305,10 @@ final class AppModel: ObservableObject {
         pointer.setHosts(hosts)
         pointer.setTrusted(ids)
         if pointerTarget == nil || (pointerTarget.map { !ids.contains($0) } ?? true) {
-            pointerTarget = ids.count == 1 ? ids.first : nil
+            let next = ids.count == 1 ? ids.first : nil
+            if pointerTarget != next {
+                pointerTarget = next
+            }
         }
         pointer.setTarget(pointerTarget)
         pointer.setKeyboard(sharedPointerEnabled && sharedKeyboardEnabled)

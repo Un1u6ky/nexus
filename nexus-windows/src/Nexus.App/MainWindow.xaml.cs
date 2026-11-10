@@ -491,7 +491,6 @@ public sealed partial class MainWindow : Window
         SyncProgress();
         ErrorText.Text = model.StartupError;
         RenderStatus();
-        UiText.Translate(Root);
     }
 
     private string statusShown = "";
@@ -550,6 +549,7 @@ public sealed partial class MainWindow : Window
                 row = ProgressRow.Create(transfer.Id, CancelOne, DismissOne, RevealOne);
                 progressRows[transfer.Id] = row;
                 ProgressPanel.Children.Add(row.Panel);
+                UiText.Translate(row.Panel);
             }
 
             row.Name.Text = transfer.FileName;
@@ -1479,11 +1479,14 @@ public sealed partial class MainWindow : Window
             DeviceCards.Children.Add(new TextBlock { Text = card.Title, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] });
             DeviceCards.Children.Add(new TextBlock
             {
-                Text = card.Body,
+                // The body is several lines, and each has its own translation: the battery, the update time.
+                Text = string.Join("\n", card.Body.Split('\n').Select(L.T)),
                 TextWrapping = TextWrapping.WrapWholeWords,
                 Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
             });
         }
+
+        UiText.Translate(DeviceCards);
     }
 
     private void RenderTrust()
@@ -1573,6 +1576,8 @@ public sealed partial class MainWindow : Window
             var name = string.IsNullOrWhiteSpace(record.DeviceName) ? "Blocked device" : record.DeviceName;
             DevicesPanel.Children.Add(Card(name, PlatformName(record.Platform), unblock));
         }
+
+        UiText.Translate(DevicesPanel);
     }
 
     private bool Online(Guid id) => model.Devices.Any(item => item.DeviceId == id && item.Online);
@@ -1819,10 +1824,13 @@ public sealed partial class MainWindow : Window
         microphoneLevel = Math.Clamp(level, 0, 1);
         var width = LevelTrack.ActualWidth * microphoneLevel;
         LevelFill.Width = double.IsFinite(width) ? width : 0;
-        LevelFill.Background = new SolidColorBrush(microphoneLevel > 0.85
-            ? Microsoft.UI.Colors.Red
-            : Microsoft.UI.Colors.Green);
+        LevelFill.Background = microphoneLevel > 0.85
+            ? levelLoudBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Red)
+            : levelBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Green);
     }
+
+    private SolidColorBrush? levelBrush;
+    private SolidColorBrush? levelLoudBrush;
 
 
     private void PointerEnabledChanged(object sender, RoutedEventArgs e)

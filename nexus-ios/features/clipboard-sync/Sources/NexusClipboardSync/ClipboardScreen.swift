@@ -55,7 +55,7 @@ struct ClipboardSyncView: View {
                                     .foregroundStyle(.secondary)
                                     .frame(width: 28)
                             }
-                            Text(item.text ?? "Photo")
+                            Text(item.text ?? String(localized: "Photo"))
                                 .lineLimit(3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button {
