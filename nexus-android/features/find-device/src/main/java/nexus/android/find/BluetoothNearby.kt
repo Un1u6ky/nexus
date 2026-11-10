@@ -67,9 +67,14 @@ class BluetoothNearby(private val context: Context) {
     private val adapterState = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
-            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
-                BluetoothAdapter.STATE_ON -> if (scanning) drive()
-                BluetoothAdapter.STATE_OFF -> blocked("Bluetooth is off")
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            when (RadioModes.adapterStep(state, scanning)) {
+                AdapterStep.Start -> drive()
+                AdapterStep.Forget -> {
+                    forgetRadio()
+                    blocked("Bluetooth is off")
+                }
+                AdapterStep.Nothing -> Unit
             }
         }
     }
@@ -247,6 +252,23 @@ class BluetoothNearby(private val context: Context) {
         advertising = false
         advertisePending = false
         runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
+    }
+
+    /**
+     * Bluetooth going off ends the advertisement, the GATT server, and every link without a callback.
+     * What was kept from them is dropped, so the next start opens them again.
+     */
+    @SuppressLint("MissingPermission")
+    private fun forgetRadio() {
+        main.removeCallbacks(retry)
+        main.removeCallbacks(duty)
+        stopRadio()
+        runCatching { server?.close() }
+        server = null
+        gattOf.values.forEach { runCatching { it.close() } }
+        gattOf.clear()
+        reading.clear()
+        partial.clear()
     }
 
     @SuppressLint("MissingPermission")

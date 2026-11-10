@@ -24,7 +24,7 @@ struct RemoteScreen: View {
                     Label("No trusted computer with a remote is nearby.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
                         .foregroundStyle(.secondary)
                 } footer: {
-                    Text("A Mac or a Windows PC with Nexus open shows here. Turn on Remote control on the computer first.")
+                    Text("A computer with Nexus open shows here. Turn on Remote control on the computer first.")
                 }
             } else {
                 Section {
@@ -76,7 +76,7 @@ struct RemoteScreen: View {
                     Text("Volume")
                 } footer: {
                     if let level = state?.volume {
-                        Text("\(Int((level * 100).rounded())) %\(state?.muted == true ? " · muted" : "")")
+                        Text(verbatim: "\(Int((level * 100).rounded())) %" + (state?.muted == true ? " · " + String(localized: "muted") : ""))
                     }
                 }
                 Section {

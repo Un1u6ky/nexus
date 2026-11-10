@@ -31,17 +31,7 @@ struct NexusMain: App {
         }
 
         Window("Nexus", id: "send") {
-            SendOfferView(
-                devices: model.devices,
-                startupError: model.startupError,
-                prepare: model.start,
-                send: { id, urls in
-                    model.selectedID = id
-                    model.section = .nearby
-                    model.area = .fileTransfer
-                    model.send(urls: urls)
-                }
-            )
+            SendOfferWindow(model: model)
         }
         .defaultSize(width: 680, height: 420)
         .windowResizability(.contentSize)
@@ -52,6 +42,25 @@ struct NexusMain: App {
             Image(nsImage: MenuBarSymbol.image)
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// Watches the model, so devices found after the window opened show up in it.
+private struct SendOfferWindow: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        SendOfferView(
+            devices: model.devices,
+            startupError: model.startupError,
+            prepare: model.start,
+            send: { id, urls in
+                model.selectedID = id
+                model.section = .nearby
+                model.area = .fileTransfer
+                model.send(urls: urls)
+            }
+        )
     }
 }
 

@@ -115,6 +115,7 @@ adb install -r app/Nexus.apk
 - Фото, контакты, календарь и уведомления уходят на компьютер, только пока Nexus работает. Свой звук телефон отдаёт только из приложений, которые это разрешают: звонки и защищённый звук остаются на телефоне.
 - Камера и микрофон работают только на экране: Android не даёт включать их из фона.
 - В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
+- После выключения и включения Bluetooth Nexus сам заново запускает своё объявление и службу Bluetooth, поэтому компьютер, который следит за телефоном (Lock when away на Mac), снова его находит.
 - Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с телефона на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
@@ -231,5 +232,6 @@ With background work on, tap Allow background work in Nexus Settings: Android th
 - Photos, contacts, the calendar, and notifications reach a computer only while Nexus runs. The phone sends its own sound only from apps that allow it: calls and protected sound stay on the phone.
 - The camera and the microphone work only on screen: Android does not let an app start them from the background.
 - In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.
+- After Bluetooth is switched off and on again, Nexus starts its advertisement and its Bluetooth service again by itself, so a computer that watches the phone (Lock when away on a Mac) finds it again.
 - With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The phone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

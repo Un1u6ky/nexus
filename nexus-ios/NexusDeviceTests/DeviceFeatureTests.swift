@@ -290,5 +290,8 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertEqual(SendingMute.step(sending: false, enabled: false, remembered: 0.6, current: 0), .restore(0.6), "turning the toggle off still brings the volume back")
         XCTAssertEqual(SendingMute.step(sending: true, enabled: false, remembered: nil, current: 0.6), .none)
         XCTAssertEqual(SendingMute.step(sending: true, enabled: true, remembered: nil, current: 0), .none, "a silent phone has nothing to remember")
+        XCTAssertTrue(SendingMute.needsVolumeView(.mute(remember: 0.6)))
+        XCTAssertTrue(SendingMute.needsVolumeView(.restore(0.6)))
+        XCTAssertFalse(SendingMute.needsVolumeView(.none), "the volume buttons show the system indicator the rest of the time")
     }
 }

@@ -43,7 +43,9 @@ import nexus.android.messages.MessageIntent
 import nexus.android.notifications.InboxItem
 import nexus.android.notifications.InboxKind
 import nexus.android.notifications.InboxRules
+import nexus.android.notifications.NotificationBacklog
 import nexus.android.notifications.NotificationRelay
+import nexus.android.notifications.NotificationRules
 import nexus.android.notifications.PhoneNotification
 import nexus.android.photos.PhotoSharing
 import nexus.android.presence.PresenceBook
@@ -67,6 +69,8 @@ class FeatureHub(
     var devices: () -> List<NexusDevice> = { emptyList() }
     var isActive: () -> Boolean = { false }
     var report: (String) -> Unit = {}
+    /** A line for the connection log when a feature message did not leave. */
+    var trouble: (String) -> Unit = {}
     var foregroundChanged: () -> Unit = {}
 
     private val prefs = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
@@ -120,6 +124,7 @@ class FeatureHub(
     private val player = ComputerSoundPlayer()
     private var session: ComputerMediaSession? = null
     private var phoneSound: PhoneSoundShare? = null
+    private val heldNotifications = NotificationBacklog()
     private val watcher = PresenceWatcher(app) { main.post { presenceChanged() } }
 
     companion object {
@@ -179,6 +184,8 @@ class FeatureHub(
                     core.sendFeature(core.connectDevice(id), json)
                 }
             } catch (_: NexusException) {
+                val peer = name(id)
+                main.post { trouble("A message did not reach $peer") }
             }
         }
     }
@@ -250,6 +257,7 @@ class FeatureHub(
     fun greet(id: UUID) {
         val device = devices().firstOrNull { it.id == id } ?: return
         if (device.capabilities.contains(FeatureName.PRESENCE)) deliver(presenceNow.encode(), id)
+        sendHeldNotifications()
     }
 
     fun presenceOf(id: UUID): PresenceKind? {
@@ -285,16 +293,41 @@ class FeatureHub(
 
     // Phone notifications to computers
 
+    /**
+     * Trusted computers on the network that take notifications. One whose features are not known yet
+     * (seen, but no greeting has come) is tried too: the core refuses the message if it cannot take it.
+     */
+    private fun notificationPeers(): List<NexusDevice> = devices().filter {
+        NotificationRules.takes(it.trust == TRUST_TRUSTED, it.online, it.platform, it.capabilities)
+    }
+
     private fun notificationPosted(item: PhoneNotification) {
         if (!shareNotifications) return
+        val peers = notificationPeers()
+        if (client == null || peers.isEmpty()) {
+            // Nexus is still starting or no computer is in sight. The notification waits a short while for one.
+            heldNotifications.add(item)
+            return
+        }
         val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time)
-        computers(FeatureName.NOTIFICATIONS).forEach { deliver(json, it.id) }
+        peers.forEach { deliver(json, it.id) }
+    }
+
+    private fun sendHeldNotifications() {
+        if (!shareNotifications || client == null) return
+        val peers = notificationPeers()
+        if (peers.isEmpty()) return
+        heldNotifications.take(FeatureWire.now()).forEach { item ->
+            val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time)
+            peers.forEach { deliver(json, it.id) }
+        }
     }
 
     private fun notificationRemoved(id: String) {
         if (!shareNotifications) return
+        heldNotifications.remove(id)
         val json = NotificationWire.dismiss(id)
-        computers(FeatureName.NOTIFICATIONS).forEach { deliver(json, it.id) }
+        notificationPeers().forEach { deliver(json, it.id) }
     }
 
     // Sound from a computer
@@ -525,7 +558,7 @@ class FeatureHub(
         @Suppress("DEPRECATION")
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, ARRIVALS) else Notification.Builder(app)
         val notification = builder
-            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setSmallIcon(R.drawable.ic_stat_nexus)
             .setContentTitle(title)
             .setContentText(text.ifBlank { L.t("Tap to open") })
             .setSubText(L.t("Tap to open"))

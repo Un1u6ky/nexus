@@ -161,12 +161,6 @@ struct FileTransferView: View {
             }
         } header: {
             Text("Send to \(device.deviceName)")
-        } footer: {
-            if let address = device.addressText {
-                Text(address)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-            }
         }
     }
 }
@@ -286,9 +280,8 @@ struct DeviceRow: View {
 
 enum DeviceLink {
     static func summary(_ device: NearbyDevice) -> String {
+        // How the device is reached (LAN, BLE) is on the Devices tab.
         var parts = [device.platform.rawValue]
-        if device.transports.contains(.localNetwork) { parts.append("LAN") }
-        if device.transports.contains(.bluetooth) { parts.append("BLE") }
         parts.append(device.online ? String(localized: "Online") : String(localized: "Offline"))
         switch device.trust {
         case .trusted: parts.append(String(localized: "Trusted"))

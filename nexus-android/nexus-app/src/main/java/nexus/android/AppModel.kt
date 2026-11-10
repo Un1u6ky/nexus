@@ -15,7 +15,11 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import nexus.android.files.LogBook
+import nexus.android.files.LogLine
+import nexus.android.files.LogTag
 import nexus.android.files.SavedCopy
+import nexus.android.files.platformLabel
 import nexus.android.files.SavedItem
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -87,7 +91,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var deviceName by mutableStateOf("Nexus")
     var devices by mutableStateOf(listOf<NexusDevice>())
     var trusted by mutableStateOf(listOf<TrustedDevice>())
-    var logs by mutableStateOf(listOf<String>())
+    var logs by mutableStateOf(listOf<LogLine>())
     var selectedId by mutableStateOf<UUID?>(null)
     var transfers by mutableStateOf(mapOf<UUID, TransferRow>())
     private var statusText by mutableStateOf<String?>(null)
@@ -226,6 +230,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             hub.devices = { devices }
             hub.isActive = { active }
             hub.report = { status = it }
+            hub.trouble = { log(it, LogTag.FEATURE) }
             hub.foregroundChanged = { refreshForeground() }
             hub.start()
             val identity = core.identity()
@@ -234,7 +239,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             nameDraft = identity.name
             val nearby = BluetoothNearby(context)
             nearby.onFind = { receiveFind(it) }
-            nearby.onStatus = { log(it) }
+            nearby.onStatus = { log(it, LogTag.BLUETOOTH) }
             nearby.onBlocked = { bluetoothNote = it }
             nearby.onNearby = { sighting ->
                 runCatching {
@@ -359,6 +364,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             main.post {
                 watchBusy.set(false)
                 if (found != null) {
+                    logDevices(devices, found)
                     devices = found
                     greetNewcomers(found)
                 }
@@ -614,12 +620,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun apply(event: NexusEvent) {
         when (event) {
             is NexusEvent.DeviceFound, is NexusEvent.DeviceLost, is NexusEvent.TrustChanged, is NexusEvent.PairingCompleted -> refresh()
-            is NexusEvent.PairingRequested -> pairing = PairingPrompt(event.id, event.name, event.fingerprint)
+            is NexusEvent.PairingRequested -> {
+                pairing = PairingPrompt(event.id, event.name, event.fingerprint)
+                log("${event.name} wants to connect", LogTag.PAIRING)
+            }
             is NexusEvent.TransferRequested -> {
                 val peer = devices.firstOrNull { it.id == event.device }?.name ?: "A computer"
                 incomingTransfers += event.transfer
                 TransferChime.receiving()
                 incoming = IncomingFile(event.device, event.transfer, peer, event.name.ifBlank { "a file" }, event.bytes)
+                log("Incoming file from $peer", LogTag.TRANSFER)
             }
             is NexusEvent.TransferProgress -> {
                 val existing = transfers[event.transfer]
@@ -640,17 +650,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     // A sent transfer has no saved paths: there is nothing to copy.
                     if (event.paths.isNotEmpty()) copyIntoFolder(event.transfer, event.paths.map(::File))
                 }
-                log("Transfer completed")
+                log("Transfer completed", LogTag.TRANSFER)
             }
             is NexusEvent.TransferFailed -> {
                 val row = transfers[event.transfer]
                 if (row != null) transfers = transfers + (event.transfer to row.copy(state = "Failed"))
                 status = event.message
-                log(event.message)
+                log(event.message, LogTag.ERROR)
             }
             is NexusEvent.TransferCancelled -> {
                 val row = transfers[event.transfer]
                 if (row != null) transfers = transfers + (event.transfer to row.copy(state = "Cancelled"))
+                log("Transfer cancelled", LogTag.TRANSFER)
             }
             is NexusEvent.Clipboard -> {
                 val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
@@ -669,7 +680,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             is NexusEvent.Feature -> hub.receive(event.device, event.feature, event.json)
             is NexusEvent.Error -> {
                 status = event.message
-                log(event.message)
+                log(event.message, LogTag.ERROR)
             }
             NexusEvent.Other -> Unit
         }
@@ -950,7 +961,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val saved = copies.all { it != null }
             val target = SavedCopy.of(copies.filterNotNull(), tree, "Download/Nexus/")
             main.post {
-                if (saved) log("Saved to $label") else status = "The file was received, but it could not be saved to $label."
+                if (saved) log("Saved to $label", LogTag.TRANSFER) else status = "The file was received, but it could not be saved to $label."
                 if (target != null) {
                     savedCopies[id] = target
                     transfers[id]?.let { row -> transfers = transfers + (id to row.copy(opens = target.label)) }
@@ -1254,8 +1265,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return uri.lastPathSegment
     }
 
-    private fun log(message: String) {
-        logs = (logs + message).takeLast(200)
+    private fun log(message: String, tag: LogTag) {
+        logs = LogBook.add(logs, LogLine(LogBook.clock(System.currentTimeMillis()), tag, message))
+    }
+
+    /** Devices that came, left, or were confirmed since the last look go to the log, as on the iPhone. */
+    private fun logDevices(before: List<NexusDevice>, now: List<NexusDevice>) {
+        val old = before.associateBy { it.id }
+        val seen = now.associateBy { it.id }
+        now.forEach { device ->
+            val was = old[device.id]
+            if (was == null) {
+                log(listOf(device.name, platformLabel(device.platform)).joinToString(" · "), LogTag.DISCOVERY)
+            } else if (was.trust != TRUST_TRUSTED && device.trust == TRUST_TRUSTED) {
+                log("${device.name} is confirmed", LogTag.PAIRING)
+            }
+        }
+        before.filter { it.id !in seen }.forEach { log("${it.name} left", LogTag.DISCOVERY) }
     }
 
     private fun mediaKind(file: File): MediaKind {

@@ -28,6 +28,8 @@ final class FeatureHub: ObservableObject {
     }
     /// Whether the broadcast extension is sending now, as it last wrote to the app group.
     @Published private(set) var sendingSound = false
+    /// True while Nexus has this iPhone's volume to set. The hidden volume view is in the window only then.
+    @Published private(set) var volumeViewNeeded = false
     /// The computer the iPhone's own sound goes to when the person broadcasts to Nexus.
     @Published var soundTarget: UUID? {
         didSet {
@@ -67,7 +69,7 @@ final class FeatureHub: ObservableObject {
             guard let self, let source = self.soundSource else { return }
             self.command(FeatureName.mediaControl, action, nil, to: source)
         }
-        // The tab bar badge and the Media card read these stores through the app model.
+        // The Devices badge, the history of a device, and the Media card read these stores through the app model.
         forwards.append(inbox.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
         forwards.append(sound.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
         LocalAlerts.shared.onOpen = { [weak self] id in
@@ -164,7 +166,11 @@ final class FeatureHub: ObservableObject {
     func checkSending() {
         let sending = PhoneSoundShare.sendingSince != nil
         if sending != sendingSound { sendingSound = sending }
-        switch SendingMute.step(sending: sending, enabled: muteWhileSending, remembered: PhoneSoundShare.volumeBeforeMute, current: PhoneVolume.current) {
+        let step = SendingMute.step(sending: sending, enabled: muteWhileSending, remembered: PhoneSoundShare.volumeBeforeMute, current: PhoneVolume.current)
+        let needed = SendingMute.needsVolumeView(step)
+        // The view comes first; the volume is set on the next pass, a second later, and the view goes after that.
+        if needed != volumeViewNeeded { volumeViewNeeded = needed }
+        switch step {
         case .mute(let level):
             if PhoneVolume.set(0) { PhoneSoundShare.volumeBeforeMute = level }
         case .restore(let level):
@@ -205,26 +211,26 @@ final class FeatureHub: ObservableObject {
             guard let open = FeatureWire.decode(HandoffOpen.self, json) else { return }
             if let raw = open.url, let url = URL(string: raw) {
                 remember(HandoffRecord(peerName: sender, incoming: true, shown: raw))
-                arrive(InboxItem(peerName: sender, kind: .link(url)), openNow: true)
+                arrive(InboxItem(peerId: id, peerName: sender, kind: .link(url)), openNow: true)
             } else if let text = open.text {
                 remember(HandoffRecord(peerName: sender, incoming: true, shown: text))
                 UIPasteboard.general.string = text
-                inbox.add(InboxItem(peerName: sender, kind: .text(text), done: true))
+                inbox.add(InboxItem(peerId: id, peerName: sender, kind: .text(text), done: true))
             }
         case FeatureName.notifications:
             if kind == "dismiss", let dismiss = FeatureWire.decode(NotificationDismiss.self, json) {
                 inbox.dismiss(remoteId: dismiss.id)
             } else if let post = FeatureWire.decode(NotificationPost.self, json) {
-                let item = InboxItem(remoteId: post.id, peerName: sender, kind: .notification(app: post.app, title: post.title, body: post.body))
+                let item = InboxItem(remoteId: post.id, peerId: id, peerName: sender, kind: .notification(app: post.app, title: post.title, body: post.body))
                 inbox.add(item)
                 LocalAlerts.shared.post(item, subtitle: sender)
             }
         case FeatureName.calls:
             guard let dial = FeatureWire.decode(CallDial.self, json) else { return }
-            arrive(InboxItem(peerName: sender, kind: .call(number: dial.number, name: dial.name)), openNow: true)
+            arrive(InboxItem(peerId: id, peerName: sender, kind: .call(number: dial.number, name: dial.name)), openNow: true)
         case FeatureName.messages:
             guard let compose = FeatureWire.decode(MessageCompose.self, json) else { return }
-            arrive(InboxItem(peerName: sender, kind: .message(compose)), openNow: true)
+            arrive(InboxItem(peerId: id, peerName: sender, kind: .message(compose)), openNow: true)
         case FeatureName.deviceControl, FeatureName.mediaControl:
             if kind == "state", let state = FeatureWire.decode(ControlState.self, json) {
                 remoteStates[id] = state

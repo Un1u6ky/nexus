@@ -1,5 +1,6 @@
 import AppKit
 import NexusCore
+import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -86,6 +87,8 @@ public struct SendOfferView: View {
     var prepare: () -> Void
     var send: (UUID, [URL]) -> Void
     @ObservedObject private var bridge = SendBridge.shared
+    /// A small picture of the one file being sent, as Finder shows it. Nil until it is made, or when there is none.
+    @State private var preview: NSImage?
 
     public init(devices: [NearbyDevice], startupError: String?, prepare: @escaping () -> Void, send: @escaping (UUID, [URL]) -> Void) {
         self.devices = devices
@@ -109,7 +112,7 @@ public struct SendOfferView: View {
                     .font(.title3)
                 ZStack {
                     if targets.isEmpty {
-                        Text(startupError ?? "Looking for devices…")
+                        Text(startupError ?? String(localized: "Looking for devices…"))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -120,7 +123,7 @@ public struct SendOfferView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.deviceName)
                                         .foregroundStyle(.primary)
-                                    Text(SendOfferText.detail(platform: device.platform.label, trusted: device.trust == .trusted))
+                                    Text(device.trust == .trusted ? "\(device.platform.label) · \(String(localized: "Trusted"))" : device.platform.label)
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                 }
@@ -150,10 +153,15 @@ public struct SendOfferView: View {
 
     private var fileColumn: some View {
         VStack(spacing: 12) {
-            Image(nsImage: icon)
+            Image(nsImage: preview ?? icon)
                 .resizable()
                 .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
                 .frame(width: 96, height: 96)
+                .task(id: bridge.paths) {
+                    preview = nil
+                    preview = await SendPreview.thumbnail(of: bridge.paths)
+                }
             Text(SendOfferText.title(paths: bridge.paths))
                 .font(.title3)
                 .multilineTextAlignment(.center)
@@ -188,7 +196,7 @@ public struct SendOfferView: View {
         }
         let urls = bridge.paths.map { URL(fileURLWithPath: $0) }
         guard !urls.isEmpty else { return }
-        bridge.status = "Sending to \(device.deviceName)."
+        bridge.status = String(localized: "Sending to \(device.deviceName).")
         send(device.deviceId, urls)
         SendWindowPlacement.close()
     }
@@ -199,6 +207,24 @@ public struct SendOfferView: View {
         if isDirectory.boolValue { return String(localized: "Folder") }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
         return SendOfferText.sizeLabel(bytes)
+    }
+}
+
+/// The picture of the file in the send window: its contents for a photo, a PDF, or a document, drawn by Quick Look.
+public enum SendPreview {
+    /// One file gets its preview. Several files and a folder keep the icon.
+    public static func target(_ paths: [String]) -> URL? {
+        guard paths.count == 1, let path = paths.first else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    static func thumbnail(of paths: [String]) async -> NSImage? {
+        guard let url = target(paths) else { return nil }
+        let scale = await MainActor.run { NSScreen.main?.backingScaleFactor ?? 2 }
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 96, height: 96), scale: scale, representationTypes: .thumbnail)
+        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
     }
 }
 

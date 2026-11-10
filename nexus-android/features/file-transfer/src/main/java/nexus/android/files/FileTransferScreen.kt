@@ -95,7 +95,7 @@ data class TransferRow(
 fun FileTransferScreen(
     section: String,
     onSection: (String) -> Unit,
-    logs: List<String>,
+    logs: List<LogLine>,
     devices: List<NexusDevice>,
     selectedId: UUID?,
     onSelect: (UUID) -> Unit,
@@ -110,7 +110,7 @@ fun FileTransferScreen(
     onOpen: (UUID) -> Unit = {},
 ) {
     val nearby = devices.filter { it.trust == TRUST_TRUSTED }
-    val canSend = devices.any { it.id == selectedId && it.canSendFiles }
+    val chosen = nearby.firstOrNull { it.id == selectedId }
     // One scrolling list: the computers, the buttons, then the transfers. New transfers push the page down
     // and it scrolls, instead of being drawn over the computers.
     Page {
@@ -134,8 +134,9 @@ fun FileTransferScreen(
             } else {
                 item {
                     Card {
-                        logs.reversed().forEach { line ->
-                            Text(L.t(line), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+                        // Oldest first, each with its time and what it is about, as on the iPhone.
+                        logs.forEach { line ->
+                            Text(line.head + L.t(line.text), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
                         }
                     }
                 }
@@ -155,7 +156,7 @@ fun FileTransferScreen(
                     val selected = device.id == selectedId
                     ItemRow(
                         title = device.name,
-                        detail = listOfNotNull(device.host.takeIf { it.isNotEmpty() }, deviceLine(device)).joinToString("\n"),
+                        detail = sendLine(device),
                         icon = platformIcon(device.platform),
                         active = selected,
                         onClick = { onSelect(device.id) },
@@ -163,19 +164,33 @@ fun FileTransferScreen(
                     )
                 }
             }
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onSend, enabled = canSend, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = null)
-                        Text(L.t("Send files"), modifier = Modifier.padding(start = 8.dp))
+            if (chosen == null) {
+                item { Note(L.t("Choose a computer first.")) }
+            } else {
+                // The chosen computer gets its own part with the buttons, as on the iPhone.
+                item { SectionTitle(L.f("Send to %@", chosen.name)) }
+                if (chosen.canSendFiles) {
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onSend, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.AttachFile, contentDescription = null)
+                                Text(L.t("Send files"), modifier = Modifier.padding(start = 8.dp))
+                            }
+                            FilledTonalButton(onClick = onSendPhotos, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Photo, contentDescription = null)
+                                Text(L.t("Send photos"), modifier = Modifier.padding(start = 8.dp))
+                            }
+                        }
                     }
-                    FilledTonalButton(onClick = onSendPhotos, enabled = canSend, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.Photo, contentDescription = null)
-                        Text(L.t("Send photos"), modifier = Modifier.padding(start = 8.dp))
+                } else {
+                    item {
+                        Note(
+                            if (chosen.online) L.t("This computer is not ready for a file yet.")
+                            else L.t("Offline. Files can be sent when it is back on the network."),
+                        )
                     }
                 }
             }
-            if (selectedId == null) item { Note(L.t("Choose a computer first.")) }
         }
         if (transfers.isNotEmpty()) {
             item { SectionTitle(L.t("Transfers")) }
@@ -348,14 +363,22 @@ fun DevicesScreen(
     }
 }
 
-private fun deviceLine(device: NexusDevice): String {
-    val link = when {
-        device.lan -> "LAN"
-        device.bluetooth -> "Bluetooth"
-        else -> null
-    }
-    val presence = if (device.online) L.t("Online") else L.t("Offline")
-    return listOfNotNull(L.t(platformLabel(device.platform)), link?.let { L.t(it) }, presence).joinToString(" · ")
+/** The Devices tab says how a device is reached: over the local network, over Bluetooth, or both. */
+private fun deviceLine(device: NexusDevice): String = DeviceLines.devices(device).joinToString(" · ") { L.t(it) }
+
+/** Files only says what the computer is and whether it is there. */
+private fun sendLine(device: NexusDevice): String = DeviceLines.send(device).joinToString(" · ") { L.t(it) }
+
+/** The parts of the line under a device name, in English. No address: it is of no use to the person. */
+object DeviceLines {
+    fun devices(device: NexusDevice): List<String> = listOfNotNull(
+        platformLabel(device.platform),
+        "LAN".takeIf { device.lan },
+        "BLE".takeIf { device.bluetooth },
+        if (device.online) "Online" else "Offline",
+    )
+
+    fun send(device: NexusDevice): List<String> = listOf(platformLabel(device.platform), if (device.online) "Online" else "Offline")
 }
 
 fun platformLabel(platform: String): String = when (platform.lowercase()) {

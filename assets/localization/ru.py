@@ -93,6 +93,8 @@ RU = {
     "Blocked devices stay off the other pages.": "Заблокированные устройства не показываются на других страницах.",
     "Blocked devices stay off the other tabs.": "Заблокированные устройства не показываются на других вкладках.",
     "Swipe left on a device to remove or block it.": "Смахните устройство влево, чтобы убрать или заблокировать его.",
+    "Swipe left on a device to remove or block it. Touch and hold it for its history: what it sent to this iPhone.": "Смахните устройство влево, чтобы убрать или заблокировать его. Нажмите и удерживайте, чтобы открыть историю — то, что оно прислало на этот iPhone.",
+    "Nothing from this device yet.": "От этого устройства пока ничего нет.",
     "Remove or block": "Убрать или заблокировать",
     "%@ wants to connect": "%@ хочет подключиться",
     "%@ wants to pair. Compare this code on both screens. Allow asks for Face ID, Touch ID, or your passcode.": "%@ хочет установить сопряжение. Сверьте код на обоих экранах. «Разрешить» спросит Face ID, Touch ID или код-пароль.",
@@ -233,7 +235,7 @@ RU = {
 
     # Remote tab (iPhone)
     "No trusted computer with a remote is nearby.": "Рядом нет доверенного компьютера с пультом.",
-    "A Mac or a Windows PC with Nexus open shows here. Turn on Remote control on the computer first.": "Здесь появится Mac или ПК с Windows, на котором открыт Nexus. Сначала включите на компьютере «Пульт».",
+    "A computer with Nexus open shows here. Turn on Remote control on the computer first.": "Здесь появится компьютер, на котором открыт Nexus. Сначала включите на нём «Пульт».",
     "Media keys reach whatever app plays on the computer. The computer does not say what is playing.": "Медиаклавиши доходят до любого приложения, которое играет на компьютере. Что именно играет, компьютер не сообщает.",
     "An iPhone is the remote. It is not controlled from a computer.": "iPhone — пульт, компьютер им не управляет.",
 
@@ -259,7 +261,8 @@ RU = {
 
     # Notifications and inbox
     "Show notifications from other devices": "Показывать уведомления с других устройств",
-    "Notifications that a phone shares show here and as a banner. An Android phone can share the notifications of its apps. An iPhone shares none: iOS gives no app the notifications of other apps.": "Уведомления, которыми делится телефон, появляются здесь и баннером. Телефон на Android может делиться уведомлениями своих приложений. iPhone не делится ничем: iOS не даёт ни одному приложению чужие уведомления.",
+    "Notifications that a phone shares show here and as a banner. A code from a text message is copied at once, ready to paste. An Android phone can share the notifications of its apps. An iPhone shares none: iOS gives no app the notifications of other apps.": "Уведомления, которыми делится телефон, появляются здесь и баннером. Код из сообщения сразу копируется — его остаётся вставить. Телефон на Android может делиться уведомлениями своих приложений. iPhone не делится ничем: iOS не даёт ни одному приложению чужие уведомления.",
+    "Code %@": "Код %@", "Copy Code": "Скопировать код", "Copy %@": "Скопировать %@",
     "No notifications yet.": "Уведомлений пока нет.",
     "Nothing from your computers yet.": "От компьютеров пока ничего нет.",
     "A computer can send a notification, a link, a number to call, or a message to write. A call or a message waits here for your tap: iOS lets no app call or send by itself.": "Компьютер может прислать уведомление, ссылку, номер для звонка или сообщение. Звонок и сообщение ждут здесь вашего касания: iOS не даёт приложениям звонить и отправлять сами.",
@@ -326,8 +329,9 @@ RU = {
     "macOS did not allow sound capture. Allow Nexus in System Settings › Privacy & Security › Screen & System Audio Recording.": "macOS не разрешил снимать звук. Разрешите Nexus в Системных настройках › Конфиденциальность и безопасность › Запись экрана и системного звука.",
     "Sound from a computer": "Звук с компьютера",
     "Computer sound": "Звук компьютера",
-    "A Mac or a Windows PC starts this from its Sound on phone page.": "Mac или ПК с Windows включает это на странице «Звук на телефоне».",
-    "A Mac or a Windows PC plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the computer.": "Mac или ПК с Windows играет здесь свой звук со страницы «Звук на телефоне». Звук идёт и с выключенным экраном, а пауза и перемотка на экране блокировки уходят на компьютер.",
+    "A computer starts this from its Sound on phone page.": "Компьютер включает это на странице «Звук на телефоне».",
+    "iOS did not start the sound.": "iOS не запустила звук.", "muted": "без звука",
+    "A computer plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the computer.": "Компьютер играет здесь свой звук со страницы «Звук на телефоне». Звук идёт и с выключенным экраном, а пауза и перемотка на экране блокировки уходят на компьютер.",
     "Sound from %@": "Звук с %@",
     "iPhone sound on a computer": "Звук iPhone на компьютере",
     "No trusted computer that plays phone sound is nearby.": "Рядом нет доверенного компьютера, который играет звук телефона.",
@@ -364,7 +368,7 @@ RU = {
     "Share Screen": "Показать экран",
     "Stop Sharing": "Перестать показывать",
     "View another computer": "Смотреть другой компьютер",
-    "Preview This Screen": "Предпросмотр экрана",
+    "Looking for devices…": "Ищу устройства…", "Sending to %@.": "Отправка на %@.",
     "Look for shared screens again": "Снова искать открытые экраны",
     "Looking for computers that share their screen on this network…": "Ищу компьютеры в этой сети, которые показывают экран…",
     "A confirmed computer can view this screen and control the pointer.": "Подтверждённый компьютер может смотреть этот экран и управлять курсором.",

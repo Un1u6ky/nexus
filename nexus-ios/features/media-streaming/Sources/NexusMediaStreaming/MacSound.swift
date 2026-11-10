@@ -36,7 +36,7 @@ struct JitterRule {
 final class MacSoundPlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var source: String?
-    @Published private(set) var detail = String(localized: "A Mac or a Windows PC starts this from its Sound on phone page.")
+    @Published private(set) var detail = String(localized: "A computer starts this from its Sound on phone page.")
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private var format: AVAudioFormat?
@@ -64,7 +64,7 @@ final class MacSoundPlayer: ObservableObject {
         do {
             try engine.start()
         } catch {
-            detail = "iOS did not start the sound."
+            detail = String(localized: "iOS did not start the sound.")
             return
         }
         playing = true
@@ -110,7 +110,7 @@ final class MacSoundPlayer: ObservableObject {
         if let reason, !reason.isEmpty, reason != "stop" {
             detail = reason
         } else {
-            detail = String(localized: "A Mac or a Windows PC starts this from its Sound on phone page.")
+            detail = String(localized: "A computer starts this from its Sound on phone page.")
         }
     }
 }
@@ -203,7 +203,8 @@ struct PhoneSoundView: View {
 
 /// The media volume of this iPhone. iOS has no public call to set it; the slider inside a system volume
 /// view does it, the same control Control Center shows, and iOS briefly shows its volume indicator.
-/// The view has to be on screen in a window, so the app keeps a hidden one at the root.
+/// The view has to be on screen in a window. iOS shows no volume indicator of its own while one is there,
+/// so the app puts a hidden one at the root only while it has a volume to set.
 @MainActor
 enum PhoneVolume {
     fileprivate static weak var view: MPVolumeView?
@@ -226,7 +227,7 @@ enum PhoneVolume {
     }
 }
 
-/// A system volume view that cannot be seen or touched, kept at the root of the app for `PhoneVolume`.
+/// A system volume view that cannot be seen or touched, at the root of the app while `PhoneVolume` needs it.
 struct HiddenVolumeView: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
@@ -259,4 +260,8 @@ enum SendingMute {
         }
         return .none
     }
+
+    /// The hidden volume view is in the window only while there is a volume to set. The rest of the time
+    /// the volume buttons show the system indicator as in any other app.
+    static func needsVolumeView(_ step: Step) -> Bool { step != .none }
 }

@@ -15,10 +15,14 @@ struct InboxItem: Identifiable, Equatable {
 
     var id = UUID()
     var remoteId: String?
+    /// The device that sent it. Its history on the Devices tab shows the items with this id.
+    var peerId: UUID?
     var peerName: String
     var kind: Kind
     var date = Date()
     var done = false
+    /// False once the history of its device was opened.
+    var unread = true
 
     var symbol: String {
         switch kind {
@@ -60,11 +64,22 @@ struct InboxItem: Identifiable, Equatable {
     }
 }
 
-/// The Inbox tab: what computers sent here. Items that need a tap stay until they are done.
+/// What computers sent here, kept per device: the history of a device on the Devices tab.
+/// Items that need a tap stay until they are done.
 @MainActor
 final class InboxStore: ObservableObject {
     @Published private(set) var items: [InboxItem] = []
-    @Published var unread = 0
+
+    /// How many items nobody looked at yet. The Devices tab shows it.
+    var unread: Int { items.filter(\.unread).count }
+
+    func items(from peer: UUID) -> [InboxItem] {
+        items.filter { $0.peerId == peer }
+    }
+
+    func unread(from peer: UUID) -> Int {
+        items.filter { $0.peerId == peer && $0.unread }.count
+    }
 
     func add(_ item: InboxItem) {
         if let remote = item.remoteId {
@@ -72,7 +87,6 @@ final class InboxStore: ObservableObject {
         }
         items.insert(item, at: 0)
         if items.count > 100 { items.removeLast(items.count - 100) }
-        unread += 1
     }
 
     func dismiss(remoteId: String) {
@@ -87,13 +101,15 @@ final class InboxStore: ObservableObject {
         items.removeAll { $0.id == id }
     }
 
-    func clear() {
-        items.removeAll()
-        unread = 0
+    func clear(from peer: UUID) {
+        items.removeAll { $0.peerId == peer }
     }
 
-    func seen() {
-        unread = 0
+    func seen(from peer: UUID) {
+        guard items.contains(where: { $0.peerId == peer && $0.unread }) else { return }
+        for index in items.indices where items[index].peerId == peer {
+            items[index].unread = false
+        }
     }
 
     func item(_ id: UUID) -> InboxItem? {
@@ -137,22 +153,26 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+/// The history of one device: what it sent to this iPhone.
 struct InboxView: View {
     @ObservedObject var store: InboxStore
+    var peer: UUID
     var act: (InboxItem) -> Void
+
+    private var items: [InboxItem] { store.items(from: peer) }
 
     var body: some View {
         List {
-            if store.items.isEmpty {
+            if items.isEmpty {
                 Section {
-                    Label("Nothing from your computers yet.", systemImage: "tray")
+                    Label("Nothing from this device yet.", systemImage: "tray")
                         .foregroundStyle(.secondary)
                 } footer: {
                     Text("A computer can send a notification, a link, a number to call, or a message to write. A call or a message waits here for your tap: iOS lets no app call or send by itself.")
                 }
             } else {
                 Section {
-                    ForEach(store.items) { item in
+                    ForEach(items) { item in
                         Button {
                             act(item)
                         } label: {
@@ -168,7 +188,7 @@ struct InboxView: View {
                                             .foregroundStyle(.secondary)
                                             .lineLimit(3)
                                     }
-                                    Text("\(item.peerName) · \(item.date.formatted(date: .omitted, time: .shortened))")
+                                    Text(item.date.formatted(date: .abbreviated, time: .shortened))
                                         .font(.caption)
                                         .foregroundStyle(.tertiary)
                                 }
@@ -191,13 +211,14 @@ struct InboxView: View {
         }
         .listStyle(.insetGrouped)
         .toolbar {
-            if !store.items.isEmpty {
+            if !items.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Clear", action: store.clear)
+                    Button("Clear") { store.clear(from: peer) }
                 }
             }
         }
-        .onAppear(perform: store.seen)
+        .onAppear { store.seen(from: peer) }
+        .onChange(of: items.count) { _, _ in store.seen(from: peer) }
     }
 
     private func actionTitle(_ item: InboxItem) -> String? {

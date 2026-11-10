@@ -152,6 +152,11 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         seen[peripheral.identifier] = nil
     }
 
+    /// A phone whose Bluetooth went off and on drops the link without an answer. It is read again when it is back.
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        seen[peripheral.identifier] = nil
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else { return }
         peripheral.discoverCharacteristics([Self.info, Self.find], for: service)

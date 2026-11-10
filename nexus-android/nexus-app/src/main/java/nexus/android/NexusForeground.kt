@@ -177,7 +177,7 @@ object NexusForeground {
             flags,
         )
         builder
-            .setSmallIcon(android.R.drawable.ic_menu_upload)
+            .setSmallIcon(R.drawable.ic_stat_nexus)
             .setContentTitle("Nexus")
             .setContentText(text)
             .setContentIntent(open)

@@ -300,7 +300,7 @@ private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
         item { SectionTitle(L.t("From a computer")) }
         item { CameraScreen(model.cameraDetail, model.cameraOn, model.cameraConnected, model::stopCamera) }
         item { AudioScreen(model.audioDetail, model.microphoneOn, model.microphoneConnected, model::stopMicrophone) }
-        item { Note(L.t("A Mac, a Windows PC, or a Linux computer turns these on. Keep Nexus on screen while they run.")) }
+        item { Note(L.t("A Mac, a Windows PC, or a Linux computer turns these on.")) }
         item { SectionTitle(L.t("Sound")) }
         item { ComputerSoundCard(hub.soundPlaying, hub.soundSource, hub.soundDetail, hub::stopSound) }
         item {

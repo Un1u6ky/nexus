@@ -15,7 +15,8 @@ RU_ANDROID = {
     "Pair with %@": "Пара с %@",
     "Accept asks for this phone's fingerprint, face, or passcode.": "«Принять» попросит отпечаток пальца, лицо или код этого телефона.",
     "%@ wants to send %@.": "%@ хочет отправить %@.",
-    "Connection log": "Журнал соединений",
+    "%@ left": "%@ больше не видно", "%@ is confirmed": "%@ подтверждено", "Incoming file from %@": "Входящий файл от %@",
+    "Transfer cancelled": "Передача отменена", "A message did not reach %@": "Сообщение не дошло до %@",
 
     # Devices and files
     "Devices on this network that still need confirmation show up here.": "Здесь появятся устройства в этой сети, которые ещё нужно подтвердить.",
@@ -69,7 +70,7 @@ RU_ANDROID = {
 
     # Media
     "From a computer": "С компьютера",
-    "A Mac, a Windows PC, or a Linux computer turns these on. Keep Nexus on screen while they run.": "Их включает Mac, компьютер с Windows или Linux. Пока они работают, держите Nexus на экране.",
+    "A Mac, a Windows PC, or a Linux computer turns these on.": "Их включает Mac, компьютер с Windows или Linux.",
     "A computer starts this from its Sound on phone page.": "Компьютер включает это на странице «Звук на телефоне».",
     "Phone sound on a computer": "Звук телефона на компьютере",
     "Needs Android 10 or newer.": "Нужен Android 10 или новее.",

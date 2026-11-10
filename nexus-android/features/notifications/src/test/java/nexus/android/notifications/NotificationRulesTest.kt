@@ -23,4 +23,29 @@ class NotificationRulesTest {
         assertNotEquals(one, NotificationRules.id("0|com.mail|2|null|10001"))
         assertEquals(32, one.length)
     }
+
+    @Test
+    fun aTrustedComputerInSightTakesNotificationsEvenBeforeItNamedItsFeatures() {
+        assertTrue(NotificationRules.takes(true, true, "macos", listOf("notifications", "clipboard")))
+        assertTrue("its features are not known yet", NotificationRules.takes(true, true, "macos", emptyList()))
+        assertFalse(NotificationRules.takes(true, true, "linux", listOf("clipboard")))
+        assertFalse(NotificationRules.takes(true, true, "ios", listOf("notifications")))
+        assertFalse(NotificationRules.takes(false, true, "macos", listOf("notifications")))
+        assertFalse(NotificationRules.takes(true, false, "macos", listOf("notifications")))
+    }
+
+    @Test
+    fun aNotificationWaitsForAComputerButNotForLong() {
+        val backlog = NotificationBacklog(limit = 2, maxAgeSeconds = 120)
+        backlog.add(PhoneNotification("old", "Mail", "A", "", 1_000))
+        backlog.add(PhoneNotification("code", "Messages", "Bank", "Code 4821", 1_100))
+        backlog.add(PhoneNotification("new", "Chat", "B", "", 1_150))
+        assertEquals("the oldest one gave way", listOf("code", "new"), backlog.take(1_200).map { it.id })
+        assertTrue("taken once", backlog.take(1_200).isEmpty())
+        backlog.add(PhoneNotification("stale", "Mail", "C", "", 1_000))
+        assertTrue("old news is not sent", backlog.take(1_500).isEmpty())
+        backlog.add(PhoneNotification("gone", "Mail", "D", "", 1_000))
+        backlog.remove("gone")
+        assertTrue(backlog.take(1_001).isEmpty())
+    }
 }

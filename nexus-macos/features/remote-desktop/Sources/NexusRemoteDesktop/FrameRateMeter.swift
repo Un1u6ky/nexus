@@ -26,14 +26,3 @@ public struct FrameRateMeter: Sendable {
         return fps
     }
 }
-
-final class FpsCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var meter = FrameRateMeter()
-
-    func tick(_ nowMs: Int64) -> Int? {
-        lock.lock()
-        defer { lock.unlock() }
-        return meter.advance(nowMs)
-    }
-}

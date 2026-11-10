@@ -4,15 +4,15 @@ import UniformTypeIdentifiers
 
 /// The tabs at the bottom of the screen. Each one shows one or a few pages.
 enum AppTab: Hashable {
-    case devices, share, media, remote, inbox
+    case devices, share, media, remote
 
     init(_ area: AppArea) {
         switch area {
-        case .devices, .device, .findDevice: self = .devices
+        // What computers sent is the history of a device, on the Devices tab.
+        case .devices, .device, .findDevice, .inbox: self = .devices
         case .fileTransfer, .clipboardSync, .handoff: self = .share
         case .remoteCamera, .remoteAudio: self = .media
         case .remote: self = .remote
-        case .inbox: self = .inbox
         }
     }
 
@@ -22,7 +22,6 @@ enum AppTab: Hashable {
         case .share: return .fileTransfer
         case .media: return .remoteCamera
         case .remote: return .remote
-        case .inbox: return .inbox
         }
     }
 }
@@ -58,12 +57,14 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// The Share page on screen. It lives here, not in the app model, so a switch redraws only this tab.
     @State private var shareShown: SharePage = .files
+    /// The confirmed device whose history is open: what it sent to this iPhone.
+    @State private var historyOf: TrustedDeviceRecord?
 
     var body: some View {
         TabView(selection: tab) {
             page(String(localized: "Devices")) { devicesPage }
                 .tabItem { Label("Devices", systemImage: "checkmark.shield") }
-                .badge(waitingCount)
+                .badge(waitingCount + model.features.inbox.unread)
                 .tag(AppTab.devices)
             page(String(localized: "Share")) { sharePage }
                 .tabItem { Label("Share", systemImage: "arrow.up.arrow.down.circle") }
@@ -74,16 +75,31 @@ struct RootView: View {
             page(String(localized: "Remote")) { remotePage }
                 .tabItem { Label("Remote", systemImage: "av.remote") }
                 .tag(AppTab.remote)
-            page(String(localized: "Inbox")) { InboxView(store: model.features.inbox, act: model.features.act) }
-                .tabItem { Label("Inbox", systemImage: "tray") }
-                .badge(model.features.inbox.unread)
-                .tag(AppTab.inbox)
+        }
+        .sheet(item: $historyOf) { record in
+            NavigationStack {
+                InboxView(store: model.features.inbox, peer: record.deviceId, act: actFromHistory)
+                    .navigationTitle(record.deviceName)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { historyOf = nil }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
         }
         .sheet(item: composing) { compose in
             MessageComposer(message: compose.message) { model.features.composing = nil }
                 .ignoresSafeArea()
         }
-        .background(HiddenVolumeView().frame(width: 1, height: 1).accessibilityHidden(true))
+        .background {
+            // iOS hides its own volume indicator while a volume view is in the window, so it is there
+            // only for the moment Nexus mutes the phone or brings its volume back.
+            if model.features.volumeViewNeeded {
+                HiddenVolumeView().frame(width: 1, height: 1).accessibilityHidden(true)
+            }
+        }
         .task { model.start() }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(to: phase)
@@ -126,6 +142,16 @@ struct RootView: View {
         )
     }
 
+    /// A message to write opens its own sheet, so the history closes first: iOS shows one sheet at a time.
+    private func actFromHistory(_ item: InboxItem) {
+        guard case .message = item.kind else {
+            model.features.act(item)
+            return
+        }
+        historyOf = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.features.act(item) }
+    }
+
     private var waitingCount: Int {
         model.devices.filter { $0.trust == .unknown }.count
     }
@@ -159,6 +185,8 @@ struct RootView: View {
             blockTrusted: model.blockTrusted,
             refresh: model.refresh,
             presenceLabels: presenceLabels,
+            unread: { model.features.inbox.unread(from: $0) },
+            showHistory: { historyOf = $0 },
             findPlaying: model.findPlaying,
             stopFind: model.stopLocalFind,
             find: { findPage }
@@ -278,7 +306,7 @@ struct RootView: View {
             } header: {
                 Text("Sound from a computer")
             } footer: {
-                Text("A Mac or a Windows PC plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the computer.")
+                Text("A computer plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the computer.")
             }
             Section {
                 PhoneSoundView(
@@ -342,6 +370,9 @@ private struct DevicesPage<Find: View, Info: View>: View {
     var blockTrusted: (UUID) -> Void
     var refresh: () -> Void
     var presenceLabels: [UUID: String] = [:]
+    /// How many new items a device sent. Shown as a count on its row.
+    var unread: (UUID) -> Int = { _ in 0 }
+    var showHistory: (TrustedDeviceRecord) -> Void = { _ in }
     var findPlaying = false
     var stopFind: () -> Void = {}
     @ViewBuilder var find: () -> Find
@@ -406,7 +437,7 @@ private struct DevicesPage<Find: View, Info: View>: View {
                     .padding(.vertical, 4)
                 } else {
                     ForEach(waitingDevices) { device in
-                        DeviceLine(platform: device.platform, name: device.deviceName, detail: presence(device), online: device.online) {
+                        DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online) {
                             if device.canSendFiles {
                                 Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
                                     trust(device.deviceId)
@@ -430,8 +461,22 @@ private struct DevicesPage<Find: View, Info: View>: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(confirmedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName, detail: [platformName(record.platform), isOnline(record.deviceId) ? presenceLabels[record.deviceId] : nil].compactMap { $0 }.joined(separator: " · "), online: isOnline(record.deviceId)) {
-                            EmptyView()
+                        DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, devices.first { $0.deviceId == record.deviceId }, label: presenceLabels[record.deviceId]), online: isOnline(record.deviceId)) {
+                            let new = unread(record.deviceId)
+                            if new > 0 {
+                                Button {
+                                    showHistory(record)
+                                } label: {
+                                    Text("\(new)")
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(.red, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("History")
+                            }
                         }
                         .swipeActions {
                             Button("Block", role: .destructive) { blockTrusted(record.deviceId) }
@@ -439,6 +484,7 @@ private struct DevicesPage<Find: View, Info: View>: View {
                                 .tint(.gray)
                         }
                         .contextMenu {
+                            Button("History", systemImage: "clock.arrow.circlepath") { showHistory(record) }
                             Button("Remove", systemImage: "minus.circle") { removeTrusted(record.deviceId) }
                             Button("Block", systemImage: "hand.raised", role: .destructive) { blockTrusted(record.deviceId) }
                         }
@@ -448,7 +494,7 @@ private struct DevicesPage<Find: View, Info: View>: View {
                 Text("Confirmed")
             } footer: {
                 if !confirmedRecords.isEmpty {
-                    Text("Swipe left on a device to remove or block it.")
+                    Text("Swipe left on a device to remove or block it. Touch and hold it for its history: what it sent to this iPhone.")
                 }
             }
 
@@ -487,16 +533,16 @@ private struct DevicesPage<Find: View, Info: View>: View {
         devices.contains { $0.deviceId == id && $0.online }
     }
 
-    private func presence(_ device: NearbyDevice) -> String {
-        let link: String
-        if device.transports.contains(.localNetwork) {
-            link = String(localized: "On the local network")
-        } else if device.transports.contains(.bluetooth) {
-            link = String(localized: "Nearby via Bluetooth")
-        } else {
-            link = String(localized: "Nearby")
+    /// Under the name: what the device is and how it is reached, "Mac · LAN · BLE · Online".
+    private func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil) -> String {
+        var parts = [platformName(platform)]
+        if let device {
+            if device.transports.contains(.localNetwork) { parts.append("LAN") }
+            if device.transports.contains(.bluetooth) { parts.append("BLE") }
         }
-        return "\(platformName(device.platform)) · \(link)"
+        let online = device?.online == true
+        parts.append(online ? label ?? String(localized: "Online") : String(localized: "Offline"))
+        return parts.joined(separator: " · ")
     }
 
     private func platformName(_ platform: DevicePlatform) -> String {

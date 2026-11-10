@@ -25,10 +25,6 @@ public final class DesktopController: ObservableObject {
     private let viewer = DesktopViewer()
     private var localPublic: Data?
     private var agree: ((UUID, Data) -> Data?)?
-    private let mirror = DesktopMirror()
-    private let mirrorFrames = FrameStore()
-    private let previewRate = FpsCounter()
-    private var mirroring = false
     private var selfID: UUID?
     private var shareName = ""
     private var shareToken = 0
@@ -342,8 +338,6 @@ public final class DesktopController: ObservableObject {
 
     /// Display mode: `display` is this screen's size in pixels, sent so the other computer makes a monitor that fits it.
     public func view(_ peer: DesktopPeer, display: (width: Int, height: Int)? = nil) {
-        mirror.stop()
-        mirroring = false
         viewer.close()
         displayedFps = nil
         viewingMissingSince = nil
@@ -363,44 +357,12 @@ public final class DesktopController: ObservableObject {
         }
     }
 
-    public func preview(excluding windowID: UInt32?) {
-        viewing = false
-        displayedFps = nil
-        mirroring = true
-        status = String(localized: "Showing this screen.")
-        let frames = mirrorFrames
-        let rate = previewRate
-        mirror.onFrame = { [weak self] image in
-            frames.store(image, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
-            let now = Int64(Date().timeIntervalSince1970 * 1000)
-            guard let fps = rate.tick(now) else { return }
-            DispatchQueue.main.async {
-                guard let self, self.mirroring else { return }
-                self.showFps(fps)
-            }
-        }
-        Task { [self] in
-            do {
-                try await mirror.start(excluding: windowID, displayID: displayID)
-            } catch {
-                status = error.localizedDescription
-                mirroring = false
-            }
-        }
-    }
-
     public func closeView() {
-        let wasMirroring = mirroring
         viewingPeer = nil
         viewingMissingSince = nil
-        mirror.stop()
-        mirroring = false
         viewer.close()
         displayedFps = nil
         viewing = false
-        if wasMirroring, !sharing {
-            status = String(localized: "Screen sharing is off.")
-        }
     }
 
     private func watchViewing() {
@@ -425,7 +387,7 @@ public final class DesktopController: ObservableObject {
     }
 
     private func showFps(_ fps: Int) {
-        guard viewing || mirroring else { return }
+        guard viewing else { return }
         displayedFps = fps
         DesktopWindow.showFrameRate(fps)
     }
@@ -435,9 +397,6 @@ public final class DesktopController: ObservableObject {
     }
 
     public func latestFrame() -> (CVPixelBuffer, Int, Int)? {
-        if mirroring, let frame = mirrorFrames.load() {
-            return frame
-        }
         return viewer.frames.load()
     }
 

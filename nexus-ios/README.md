@@ -18,7 +18,7 @@
 - **Device info.** Модель, система и батарея этого iPhone и доверенных устройств рядом.
 - **Пульт для компьютера.** Вкладка Remote: медиаклавиши (любой плеер на Mac или ПК с Windows), громкость, Mute, блокировка, сон компьютера и его дисплея. Те же Play/Pause и перемотка есть на экране блокировки, пока iPhone играет звук компьютера.
 - **Ссылки (handoff).** Share › Links открывает ссылку в браузере компьютера или кладёт текст в его буфер. В «Командах» есть действие Open on Computer. Ссылка с Mac открывается на iPhone.
-- **Inbox.** Что прислал компьютер: уведомления, номер для звонка, сообщение для отправки, ссылки. iOS не даёт приложению звонить и отправлять SMS само, поэтому iPhone показывает своё «Позвонить» или готовое сообщение, а нажимаете вы. Пока Nexus свёрнут, но жив, приходит уведомление; касание делает то же самое.
+- **История устройства.** Долгое нажатие на подтверждённое устройство на вкладке Devices → History. Что прислал компьютер: уведомления, номер для звонка, сообщение для отправки, ссылки. iOS не даёт приложению звонить и отправлять SMS само, поэтому iPhone показывает своё «Позвонить» или готовое сообщение, а нажимаете вы. Пока Nexus свёрнут, но жив, приходит уведомление; касание делает то же самое.
 - **Фото, контакты и календарь на Mac.** Settings › Share from this iPhone включает Photos, Contacts и Calendar. Mac видит их, пока Nexus открыт на iPhone; выбранные на Mac фото приходят туда оригиналами.
 - **Звук компьютера на iPhone.** Mac или ПК с Windows играет свой звук через iPhone: динамик, наушники, AirPods, и с выключенным экраном тоже.
 - **Звук iPhone на Mac.** На вкладке Media выберите компьютер и нажмите кнопку трансляции (или Пункт управления → долгое нажатие на «Запись экрана» → Nexus). Звук приложений на экране играет на Mac. Пока идёт трансляция, вверху горит красный индикатор. Apple Music, Netflix и другой защищённый звук iOS не отдаёт. Переключатель «Глушить этот iPhone во время передачи» убирает громкость iPhone в ноль на время трансляции и возвращает её, когда трансляция остановлена и Nexus на экране.
@@ -62,13 +62,13 @@ IPA для установки без кнопки Run: Product → Archive, за
 
 ### Первый запуск
 
-Разрешите локальную сеть, Bluetooth, камеру, микрофон и уведомления. Без локальной сети iPhone не увидит компьютеры, без Bluetooth не будет «найти устройство», без уведомлений Inbox не напомнит о звонке и ссылке в фоне. Фото, контакты и календарь iOS спрашивает, когда вы включаете их в Settings › Share from this iPhone.
+Разрешите локальную сеть, Bluetooth, камеру, микрофон и уведомления. Без локальной сети iPhone не увидит компьютеры, без Bluetooth не будет «найти устройство», без уведомлений Nexus не напомнит о звонке и ссылке в фоне. Фото, контакты и календарь iOS спрашивает, когда вы включаете их в Settings › Share from this iPhone.
 
 ### Полезно знать
 
 - Язык: Settings › Language открывает Настройки iOS, где у Nexus свой язык (русский или английский).
 
-- Разделы — пять вкладок внизу экрана: Devices (с Device info и Find device), Share (Files, Clipboard, Links), Media (камера и микрофон для компьютера и звук Mac), Remote и Inbox. Настройки (имя iPhone, папка для файлов, Share from this iPhone) — шестерёнка справа вверху.
+- Разделы — четыре вкладки внизу экрана: Devices (с Device info, Find device и историей каждого устройства), Share (Files, Clipboard, Links), Media (камера и микрофон для компьютера и звук компьютера) и Remote. Настройки (имя iPhone, папка для файлов, Share from this iPhone) — шестерёнка справа вверху.
 - Уход приложения в фон останавливает и камеру, и микрофон. Пункт управления их не останавливает. Шторка уведомлений для iOS — уход в фон, поэтому Nexus ждёт 20 секунд: микрофон под шторкой работает, камера стоит на паузе, а после закрытия шторки всё продолжается. Если не вернуться за 20 секунд, захват останавливается.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с iPhone на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
@@ -88,7 +88,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **Device info.** Model, system, and battery of this iPhone and of trusted devices nearby.
 - **A remote for a computer.** The Remote tab: media keys (any player on a Mac or a Windows PC reacts), volume, Mute, lock, and sleep for the computer and its display. The same Play/Pause and skip are on the lock screen while the iPhone plays the computer's sound.
 - **Links (handoff).** Share › Links opens a link in the computer's browser or puts text on its clipboard. Shortcuts has an Open on Computer action. A link from the Mac opens on the iPhone.
-- **Inbox.** What a computer sent: notifications, a number to call, a message to send, links. iOS lets no app call or send an SMS by itself, so the iPhone shows its own Call prompt or a ready message and you tap. While Nexus is in the background but alive, a notification comes; a tap does the same.
+- **Device history.** Touch and hold a confirmed device on the Devices tab, then History. What a computer sent: notifications, a number to call, a message to send, links. iOS lets no app call or send an SMS by itself, so the iPhone shows its own Call prompt or a ready message and you tap. While Nexus is in the background but alive, a notification comes; a tap does the same.
 - **Photos, contacts, and calendar on the Mac.** Settings › Share from this iPhone turns on Photos, Contacts, and Calendar. The Mac sees them while Nexus is open on the iPhone; photos picked on the Mac arrive there as originals.
 - **Computer sound on the iPhone.** A Mac or a Windows PC plays its sound through the iPhone: speaker, headphones, AirPods, with the screen off too.
 - **iPhone sound on the Mac.** On the Media tab pick a computer and tap the broadcast button (or Control Center → touch and hold Screen Recording → Nexus). The sound of the apps on screen plays on the Mac. A red indicator shows at the top while the broadcast runs. iOS keeps Apple Music, Netflix, and other protected sound out. Mute this iPhone while sending turns the iPhone's volume to zero for the broadcast and brings it back once the broadcast stopped and Nexus is on screen.
@@ -132,12 +132,12 @@ The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a con
 
 ### First launch
 
-Allow Local Network, Bluetooth, the camera, the microphone, and notifications. Without Local Network the iPhone does not see the computers, without Bluetooth there is no Find device, and without notifications Inbox cannot remind you of a call or a link in the background. iOS asks for Photos, Contacts, and Calendar when you turn them on in Settings › Share from this iPhone.
+Allow Local Network, Bluetooth, the camera, the microphone, and notifications. Without Local Network the iPhone does not see the computers, without Bluetooth there is no Find device, and without notifications Nexus cannot remind you of a call or a link in the background. iOS asks for Photos, Contacts, and Calendar when you turn them on in Settings › Share from this iPhone.
 
 ### Good to know
 
 - Language: Settings › Language opens iOS Settings, where Nexus has its own language (Russian or English).
 
-- The sections are five tabs at the bottom of the screen: Devices (with Device info and Find device), Share (Files, Clipboard, Links), Media (camera and microphone for a computer, and the Mac's sound), Remote, and Inbox. Settings (the iPhone name, the save folder, and Share from this iPhone) is the gear at the top right.
+- The sections are four tabs at the bottom of the screen: Devices (with Device info, Find device, and each device's history), Share (Files, Clipboard, Links), Media (camera and microphone for a computer, and a computer's sound), and Remote. Settings (the iPhone name, the save folder, and Share from this iPhone) is the gear at the top right.
 - Sending the app to the background stops both the camera and the microphone. Control Center does not stop them. iOS treats Notification Center as leaving the app, so Nexus waits 20 seconds: the microphone keeps running under it, the camera pauses, and both go on once it is closed. If the app does not come back within 20 seconds, capture stops.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The iPhone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

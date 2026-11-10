@@ -120,10 +120,6 @@ public struct RemoteDesktopView: View {
                     }
                 }
                 HStack {
-                    Button("Preview This Screen") {
-                        DesktopWindow.show(controller: desktop, title: String(localized: "This screen"))
-                        desktop.preview(excluding: DesktopWindow.screenWindowID)
-                    }
                     Spacer()
                     if desktop.sharing {
                         Button("Stop Sharing", role: .destructive) { desktop.stopSharing() }
@@ -175,13 +171,8 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
     private var fullScreen = false
     private var exitMonitor: Any?
 
-    public static var screenWindowID: UInt32? {
-        guard let number = shared.window?.windowNumber, number > 0 else { return nil }
-        return UInt32(number)
-    }
-
-    public static func show(controller: DesktopController, title: String = String(localized: "Remote desktop")) {
-        shared.open(controller, title: title, fullScreen: false)
+    public static func show(controller: DesktopController) {
+        shared.open(controller, title: String(localized: "Remote desktop"), fullScreen: false)
     }
 
     /// Opens the picture full screen on `screen`, like a monitor plugged into this Mac.
