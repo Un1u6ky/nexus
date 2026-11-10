@@ -2,6 +2,7 @@ package nexus.android.files
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
@@ -277,6 +280,8 @@ fun DevicesScreen(
     onRemove: (UUID) -> Unit,
     onBlock: (UUID) -> Unit,
     presence: (UUID) -> String? = { null },
+    unread: (UUID) -> Int = { 0 },
+    onHistory: (TrustedDevice) -> Unit = {},
     top: LazyListScope.() -> Unit = {},
     afterConfirmed: LazyListScope.() -> Unit = {},
 ) {
@@ -324,24 +329,45 @@ fun DevicesScreen(
                         live?.let(::deviceLine) ?: L.t(platformLabel(device.platform)),
                         presence(device.id),
                     ).joinToString(" · ")
+                    val count = unread(device.id)
                     var menu by remember { mutableStateOf(false) }
                     ItemRow(
                         title = device.name,
                         detail = line,
                         icon = platformIcon(device.platform),
                         active = live?.online == true,
+                        onLongClick = { onHistory(device) },
                         trailing = {
-                            Box {
-                                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = L.t("More")) }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(text = { Text(L.t("Remove")) }, onClick = { menu = false; onRemove(device.id) })
-                                    DropdownMenuItem(text = { Text(L.t("Block")) }, onClick = { menu = false; onBlock(device.id) })
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (count > 0) {
+                                    Surface(
+                                        onClick = { onHistory(device) },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.semantics { contentDescription = L.t("History") },
+                                    ) {
+                                        Text(
+                                            "$count",
+                                            color = MaterialTheme.colorScheme.onError,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Box {
+                                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = L.t("More")) }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        DropdownMenuItem(text = { Text(L.t("History")) }, onClick = { menu = false; onHistory(device) })
+                                        DropdownMenuItem(text = { Text(L.t("Remove")) }, onClick = { menu = false; onRemove(device.id) })
+                                        DropdownMenuItem(text = { Text(L.t("Block")) }, onClick = { menu = false; onBlock(device.id) })
+                                    }
                                 }
                             }
                         },
                     )
                 }
             }
+            item { Note(L.t("Touch and hold a device for its history: what it sent to this phone.")) }
         }
         afterConfirmed()
         item { SectionTitle(L.t("Blocked")) }

@@ -78,11 +78,8 @@ class FeatureHub(
     var handoffHistory by mutableStateOf(listOf<HandoffRecord>())
         private set
     var handoffDraft by mutableStateOf("")
-    /** What computers sent: links, text, numbers to call, messages to write. Newest first. */
+    /** What computers sent: links, text, numbers to call, messages to write. Newest first, kept per device. */
     var inbox by mutableStateOf(listOf<InboxItem>())
-        private set
-    /** Items that came since the Inbox tab was last open, for the badge. */
-    var inboxNew by mutableIntStateOf(0)
         private set
     var remoteSelection by mutableStateOf<UUID?>(null)
     var remoteStates by mutableStateOf(mapOf<UUID, ControlState>())
@@ -471,12 +468,12 @@ class FeatureHub(
             FeatureName.HANDOFF -> when (val arrival = HandoffIncoming.decode(json)) {
                 is HandoffIncoming.Arrival.Link -> {
                     remember(HandoffRecord(sender, incoming = true, shown = arrival.url))
-                    arrive(InboxItem(sender, InboxKind.Link(arrival.url)), L.f("Link from %@", sender), arrival.url)
+                    arrive(InboxItem(sender, InboxKind.Link(arrival.url), peerId = from), L.f("Link from %@", sender), arrival.url)
                 }
                 is HandoffIncoming.Arrival.Text -> {
                     remember(HandoffRecord(sender, incoming = true, shown = arrival.text))
                     app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Nexus", arrival.text))
-                    addInbox(InboxItem(sender, InboxKind.Text(arrival.text), done = true))
+                    addInbox(InboxItem(sender, InboxKind.Text(arrival.text), peerId = from, done = true))
                     report(L.f("Text from %@ is on the clipboard.", sender))
                 }
                 null -> Unit
@@ -484,11 +481,11 @@ class FeatureHub(
             FeatureName.CALLS -> {
                 val dial = nexus.android.core.Calls.decode(json) ?: return
                 if (PhoneDial.digits(dial.number) == null) return
-                arrive(InboxItem(sender, InboxKind.Call(dial.number, dial.name)), L.f("Call from %@", sender), listOfNotNull(dial.name, dial.number).joinToString(" · "))
+                arrive(InboxItem(sender, InboxKind.Call(dial.number, dial.name), peerId = from), L.f("Call from %@", sender), listOfNotNull(dial.name, dial.number).joinToString(" · "))
             }
             FeatureName.MESSAGES -> {
                 val compose = Messages.decode(json) ?: return
-                arrive(InboxItem(sender, InboxKind.Message(compose)), L.f("Message from %@", sender), MessageIntent.summary(compose))
+                arrive(InboxItem(sender, InboxKind.Message(compose), peerId = from), L.f("Message from %@", sender), MessageIntent.summary(compose))
             }
             FeatureName.DEVICE_CONTROL, FeatureName.MEDIA_CONTROL -> when (kind) {
                 "state" -> ControlState.decode(json)?.let { remoteStates = remoteStates + (from to it) }
@@ -506,15 +503,23 @@ class FeatureHub(
 
     private fun addInbox(item: InboxItem) {
         inbox = InboxRules.add(inbox, item)
-        if (!inboxOpen) inboxNew++
     }
 
-    /** Set while the Inbox tab is on screen, so its badge stays clear. */
-    var inboxOpen = false
-        set(value) {
-            field = value
-            if (value) inboxNew = 0
-        }
+    /** What one device sent, newest first. */
+    fun history(peer: UUID): List<InboxItem> = InboxRules.from(inbox, peer)
+
+    /** New items nobody opened yet. With a device, only what that device sent. */
+    fun unread(peer: UUID? = null): Int = InboxRules.unread(inbox, peer)
+
+    /** Opening a device's history marks what it sent as looked at. */
+    fun seen(peer: UUID) {
+        val next = InboxRules.seen(inbox, peer)
+        if (next !== inbox) inbox = next
+    }
+
+    fun clear(peer: UUID) {
+        inbox = InboxRules.clear(inbox, peer)
+    }
 
     private fun intentFor(kind: InboxKind): Intent? = when (kind) {
         is InboxKind.Link -> HandoffIncoming.open(kind.url)
@@ -535,12 +540,7 @@ class FeatureHub(
         if (runCatching { app.startActivity(intent) }.isSuccess) inbox = InboxRules.done(inbox, item.id)
     }
 
-    fun clearInbox() {
-        inbox = emptyList()
-        inboxNew = 0
-    }
-
-    /** A call, a message, or a link goes to the Inbox. On screen it also opens right away; in the background a notification waits for a tap. */
+    /** A call, a message, or a link goes into that device's history. On screen it also opens right away; in the background a notification waits for a tap. */
     private fun arrive(item: InboxItem, title: String, text: String) {
         val intent = intentFor(item.kind) ?: return
         if (isActive() && runCatching { app.startActivity(intent) }.isSuccess) {

@@ -376,7 +376,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun select(area: String) {
         this.area = area
-        hub.inboxOpen = area == "Inbox"
         if (area == "Device info") requestDetails()
         if (area == "Device control") hub.refreshRemote()
     }

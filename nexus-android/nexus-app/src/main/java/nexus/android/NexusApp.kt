@@ -22,7 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Contacts
-import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.SettingsRemote
@@ -53,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +70,7 @@ import nexus.android.core.FeatureName
 import nexus.android.core.L
 import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
+import nexus.android.core.TrustedDevice
 import nexus.android.device.DeviceScreen
 import nexus.android.files.FileTransferScreen
 import nexus.android.find.findItems
@@ -89,20 +90,18 @@ import nexus.android.ui.Page
 import nexus.android.ui.SectionTitle
 import nexus.android.ui.ToggleRow
 
-/** The tabs at the bottom of the screen. Share holds Files, Clipboard, and Links. The area names stay English: they are keys. */
+/** The tabs at the bottom of the screen. Share holds Files, Clipboard, and Links. The area names stay English: they are keys. What a computer sent is the history of that device, on Devices. */
 private enum class Tab(val label: String, val icon: ImageVector, val area: String) {
     Devices("Devices", Icons.Filled.VerifiedUser, "Confirm devices"),
     Share("Share", Icons.Filled.SwapHoriz, "File transfer"),
     Media("Media", Icons.Filled.Videocam, "Remote camera"),
     Remote("Remote", Icons.Filled.SettingsRemote, "Device control"),
-    Inbox("Inbox", Icons.Filled.Inbox, "Inbox"),
 }
 
 private fun tabOf(area: String): Tab = when (area) {
     "File transfer", "Clipboard sync", "Activity handoff" -> Tab.Share
     "Remote camera", "Remote audio" -> Tab.Media
     "Device control" -> Tab.Remote
-    "Inbox" -> Tab.Inbox
     else -> Tab.Devices
 }
 
@@ -129,6 +128,7 @@ fun NexusApp(model: AppModel) {
     val tab = tabOf(model.area)
     val info = model.area == "Device info"
     val waiting = model.nearby.count { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
+    var historyOf by remember { mutableStateOf<TrustedDevice?>(null) }
     BackHandler(enabled = info) { model.select("Confirm devices") }
     NexusTheme {
         // The whole window draws again when the language changes in Settings.
@@ -167,11 +167,7 @@ fun NexusApp(model: AppModel) {
                                 selected = tab == item,
                                 onClick = { if (tab != item || info) model.select(item.area) },
                                 icon = {
-                                    val count = when (item) {
-                                        Tab.Devices -> waiting
-                                        Tab.Inbox -> model.hub.inboxNew
-                                        else -> 0
-                                    }
+                                    val count = if (item == Tab.Devices) waiting + model.hub.unread() else 0
                                     if (count > 0) {
                                         BadgedBox(badge = { Badge { Text("$count") } }) {
                                             Icon(item.icon, contentDescription = null)
@@ -205,6 +201,8 @@ fun NexusApp(model: AppModel) {
                                 onRemove = model::removeTrust,
                                 onBlock = model::block,
                                 presence = { id -> model.hub.presenceOf(id)?.let(PhonePresence::label) },
+                                unread = { id -> model.hub.unread(id) },
+                                onHistory = { historyOf = it },
                                 top = { findPlayingItem(model.findPlaying, model::stopLocalFind) },
                                 afterConfirmed = { findItems(model.findPeers, model::playFind, model::stopRemoteFind) },
                             )
@@ -218,7 +216,6 @@ fun NexusApp(model: AppModel) {
                                 command = { feature, action, value -> model.hub.command(feature, action, value) },
                                 refresh = model.hub::refreshRemote,
                             )
-                            "Inbox" -> InboxScreen(model.hub.inbox, model.hub::act, model.hub::clearInbox)
                             "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
                             else -> Unit
                         }
@@ -227,6 +224,9 @@ fun NexusApp(model: AppModel) {
             }
             if (model.settingsOpen) {
                 SettingsSheet(model, onChooseFolder = { folder.launch(model.downloadsLocation()) })
+            }
+            historyOf?.let { device ->
+                DeviceHistorySheet(device, model) { historyOf = null }
             }
             Dialogs(model)
         }
@@ -363,6 +363,25 @@ private fun Dialogs(model: AppModel) {
             confirmButton = {},
             dismissButton = { TextButton(onClick = model::dismissShare) { Text(L.t("Cancel")) } },
         )
+    }
+}
+
+/** What one confirmed device sent, in a sheet. Opening it marks those items as looked at. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeviceHistorySheet(device: TrustedDevice, model: AppModel, onDismiss: () -> Unit) {
+    val items = model.hub.history(device.id)
+    LaunchedEffect(device.id, model.hub.inbox) { model.hub.seen(device.id) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(device.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp))
+            InboxScreen(items, model.hub::act) { model.hub.clear(device.id) }
+        }
     }
 }
 

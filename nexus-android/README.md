@@ -21,7 +21,7 @@
 - **Device.** Модель, система и батарея этого телефона и доверенных устройств рядом.
 - **Ссылки.** Share › Links: ссылка откроется в браузере компьютера, другой текст попадёт в его буфер. То же из любого приложения: «Поделиться» → Nexus. Ссылка с компьютера открывается на телефоне.
 - **Пульт.** Вкладка Remote: медиаклавиши, громкость, блокировка, выключение экрана и сон доверенного компьютера.
-- **Входящие и звонки с сообщениями с компьютера.** Ссылки, номера и сообщения с компьютера собираются на вкладке Inbox. Номер открывается в наборе номера, сообщение — в «Сообщениях» с текстом. Позвонить и отправить нужно самому. Пока Nexus не на экране, они ждут уведомлением.
+- **История устройства, звонки и сообщения с компьютера.** Ссылки, номера и сообщения с компьютера собираются в истории этого устройства: долгое нажатие на него на вкладке Devices. Номер открывается в наборе номера, сообщение — в «Сообщениях» с текстом. Позвонить и отправить нужно самому. Пока Nexus не на экране, они ждут уведомлением.
 - **Уведомления телефона на компьютере.** Включаются в настройках, Share from this phone › Notifications, после доступа к уведомлениям в настройках Android. Компьютер показывает их и убирает, когда их смахнули на телефоне. Уведомления компьютера телефон не показывает.
 - **Фото, контакты и календарь для компьютера.** Каждый — свой переключатель в Share from this phone, Android один раз спрашивает разрешение.
 - **Звук.** Компьютер может играть свой звук на телефоне, с кнопками на экране блокировки. Телефон может отправить свой звук на выбранный компьютер (Android 10 и новее, после запроса Android) и на это время приглушить себя.
@@ -111,7 +111,7 @@ adb install -r app/Nexus.apk
 
 ### Полезно знать
 
-- Разделы — вкладки внизу экрана, как на iPhone: Devices (с Find device), Share (Files с журналом Log, Clipboard, Links), Media (камера, микрофон и звук), Remote и Inbox. Каждая вкладка прокручивается целиком. Настройки — шестерёнка справа вверху, они выезжают снизу. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
+- Разделы — вкладки внизу экрана, как на iPhone: Devices (с Find device и историей устройства по долгому нажатию), Share (Files с журналом Log, Clipboard, Links), Media (камера, микрофон и звук) и Remote. Каждая вкладка прокручивается целиком. Настройки — шестерёнка справа вверху, они выезжают снизу. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
 - Фото, контакты, календарь и уведомления уходят на компьютер, только пока Nexus работает. Свой звук телефон отдаёт только из приложений, которые это разрешают: звонки и защищённый звук остаются на телефоне.
 - Камера и микрофон работают только на экране: Android не даёт включать их из фона.
 - В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
@@ -138,7 +138,7 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 - **Device.** Model, system, and battery of this phone and of trusted devices nearby.
 - **Links.** Share › Links: a link opens in the computer's browser, other text lands on its clipboard. The same from any app: Share → Nexus. A link from a computer opens on the phone.
 - **Remote.** The Remote tab: media keys, volume, lock, display off, and sleep of a trusted computer.
-- **Inbox, and calls and messages from a computer.** Links, numbers, and messages from a computer collect on the Inbox tab. A number opens in the dialer, a message in Messages with its text. You place the call and send the message yourself. While Nexus is off screen they wait as a notification.
+- **A device's history, and calls and messages from a computer.** Links, numbers, and messages from a computer collect in that device's history: touch and hold it on the Devices tab. A number opens in the dialer, a message in Messages with its text. You place the call and send the message yourself. While Nexus is off screen they wait as a notification.
 - **Phone notifications on a computer.** Turned on in Settings, Share from this phone › Notifications, after notification access in Android settings. The computer shows them and removes them when they are swiped away on the phone. The phone does not show a computer's notifications.
 - **Photos, contacts, and calendar for a computer.** Each has its own switch in Share from this phone; Android asks once.
 - **Sound.** A computer can play its sound on the phone, with buttons on the lock screen. The phone can send its own sound to a chosen computer (Android 10 and newer, after Android asks) and mute itself meanwhile.
@@ -228,7 +228,7 @@ With background work on, tap Allow background work in Nexus Settings: Android th
 
 ### Good to know
 
-- The sections are tabs at the bottom of the screen, as on the iPhone: Devices (with Find device), Share (Files with its Log, Clipboard, Links), Media (camera, microphone, and sound), Remote, and Inbox. Each tab scrolls as a whole. Settings is the gear at the top right and slides up from the bottom. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
+- The sections are tabs at the bottom of the screen, as on the iPhone: Devices (with Find device, and a device's history on a long press), Share (Files with its Log, Clipboard, Links), Media (camera, microphone, and sound), and Remote. Each tab scrolls as a whole. Settings is the gear at the top right and slides up from the bottom. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
 - Photos, contacts, the calendar, and notifications reach a computer only while Nexus runs. The phone sends its own sound only from apps that allow it: calls and protected sound stay on the phone.
 - The camera and the microphone work only on screen: Android does not let an app start them from the background.
 - In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.

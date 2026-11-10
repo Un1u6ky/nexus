@@ -1,7 +1,9 @@
 package nexus.android.notifications
 
+import java.util.UUID
 import nexus.android.core.MessageCompose
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,6 +23,22 @@ class InboxRulesTest {
         val items = InboxRules.done(listOf(one, two), one.id)
         assertEquals(1, InboxRules.waiting(items))
         assertTrue(items.first().done)
+    }
+
+    @Test
+    fun historyIsPerDeviceAndOpeningItClearsOnlyThatCount() {
+        val mac = UUID.randomUUID()
+        val pc = UUID.randomUUID()
+        var items = InboxRules.add(emptyList(), InboxItem("Mac", InboxKind.Text("a"), peerId = mac))
+        items = InboxRules.add(items, InboxItem("PC", InboxKind.Link("https://a.b"), peerId = pc))
+        assertEquals(listOf(pc), InboxRules.from(items, pc).map { it.peerId })
+        assertEquals(2, InboxRules.unread(items))
+        assertEquals(1, InboxRules.unread(items, mac))
+        val seen = InboxRules.seen(items, mac)
+        assertEquals(0, InboxRules.unread(seen, mac))
+        assertEquals(1, InboxRules.unread(seen))
+        assertSame(seen, InboxRules.seen(seen, mac))
+        assertEquals(mac, InboxRules.clear(seen, pc).single().peerId)
     }
 
     @Test
