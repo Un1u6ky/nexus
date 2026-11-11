@@ -184,21 +184,34 @@ void ClipboardPage::copied() {
     if (data == nullptr) {
         return;
     }
+    // Copied files are not a photo and not text: only one picture file is sent, read from the file itself.
+    // Other files go through File transfer.
+    QStringList files;
+    if (data->hasUrls()) {
+        for (const QUrl& url : data->urls()) {
+            if (url.isLocalFile()) {
+                files << url.toLocalFile();
+            }
+        }
+    }
+    if (!files.isEmpty()) {
+        std::vector<std::string> paths;
+        for (const QString& file : files) {
+            paths.push_back(file.toStdString());
+        }
+        if (photoFile(paths)) {
+            QImage image(files.first());
+            if (!image.isNull()) {
+                sendImage(image);
+            }
+        }
+        return;
+    }
     if (data->hasImage()) {
         const QImage image = qvariant_cast<QImage>(data->imageData());
         if (!image.isNull()) {
             sendImage(image);
             return;
-        }
-    }
-    if (data->hasUrls() && data->urls().size() == 1 && data->urls().first().isLocalFile()) {
-        const QString path = data->urls().first().toLocalFile();
-        if (imageFileName(path.toStdString())) {
-            QImage image(path);
-            if (!image.isNull()) {
-                sendImage(image);
-                return;
-            }
         }
     }
     if (data->hasText()) {

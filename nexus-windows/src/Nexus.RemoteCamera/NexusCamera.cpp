@@ -9,19 +9,21 @@
 #include <windows.h>
 #include <timeapi.h>
 
-// Portrait size the phone already sends. Other apps open this as Nexus Camera.
-static const int kWidth = 1080;
-static const int kHeight = 1920;
-static const int kFrameBytes = kWidth * kHeight * 3 / 2;
-// "NXC2": the header carries a frame number and the time each frame was published.
-static const uint32_t kMagic = 0x3243584E;
-static const wchar_t *kMapNames[] = {L"Global\\Nexus.Camera.Frames.2", L"Local\\Nexus.Camera.Frames.2"};
+// The two frames Nexus Camera offers to other apps: upright, as a phone held upright sends it, and on its
+// side. Both hold the same number of bytes, so one slot takes either. The Nexus app publishes each picture
+// in the shape the phone holds it; an app that chose the other shape gets it fitted with black bars.
+static const int kShort = 1080;
+static const int kLong = 1920;
+static const int kFrameBytes = kShort * kLong * 3 / 2;
+// "NXC3": each slot carries the size of the picture in it, upright or on its side.
+static const uint32_t kMagic = 0x3343584E;
+static const wchar_t *kMapNames[] = {L"Global\\Nexus.Camera.Frames.3", L"Local\\Nexus.Camera.Frames.3"};
 // Set by the Nexus app after each frame, so the camera source hands a frame to apps the moment it exists.
-static const wchar_t kReadyEvent[] = L"Global\\Nexus.Camera.Ready.2";
+static const wchar_t kReadyEvent[] = L"Global\\Nexus.Camera.Ready.3";
 // Everyone, Local Service and System may read and write. The low mandatory label lets the Nexus app, at medium
 // integrity, write into a section and set an event that the Frame Server service created.
 static const wchar_t kShareSddl[] = L"D:(A;;GA;;;WD)(A;;GA;;;LS)(A;;GA;;;SY)S:(ML;;NW;;;LW)";
-static const wchar_t kFrameFile[] = L"C:\\ProgramData\\Nexus\\frames.bin";
+static const wchar_t kFrameFile[] = L"C:\\ProgramData\\Nexus\\frames3.bin";
 static const wchar_t *g_mapName = kMapNames[0];
 static int g_mapKind = 0;
 static const wchar_t kFriendlyName[] = L"Nexus Camera";
@@ -48,7 +50,15 @@ struct FrameHeader
     uint32_t frameBytes;
     // MFGetSystemTime() when that frame was published. Both processes read the same clock.
     volatile LONG64 time;
+    // The size of the picture in each slot: 1080x1920 or 1920x1080.
+    uint32_t slotWidth[2];
+    uint32_t slotHeight[2];
 };
+
+static bool FrameShape(int width, int height)
+{
+    return (width == kShort && height == kLong) || (width == kLong && height == kShort);
+}
 
 static const DWORD kMapBytes = sizeof(FrameHeader) + static_cast<DWORD>(kFrameBytes) * 2;
 static HANDLE g_ready = nullptr;
@@ -66,23 +76,29 @@ static uint8_t *FrameSlot(FrameHeader *header, int slot)
     return reinterpret_cast<uint8_t *>(header + 1) + static_cast<size_t>(slot) * kFrameBytes;
 }
 
-static void Black(uint8_t *pixels)
+// Black NV12 into a frame of `width` x `height` whose rows are `pitch` bytes apart.
+static void Black(uint8_t *pixels, int pitch, int width, int height)
 {
-    memset(pixels, 0, static_cast<size_t>(kWidth) * kHeight);
-    memset(pixels + static_cast<size_t>(kWidth) * kHeight, 128, static_cast<size_t>(kWidth) * kHeight / 2);
+    (void)width;
+    memset(pixels, 0, static_cast<size_t>(pitch) * height);
+    memset(pixels + static_cast<size_t>(pitch) * height, 128, static_cast<size_t>(pitch) * height / 2);
 }
 
 static void InitFrame(FrameHeader *header)
 {
     header->magic = kMagic;
-    header->width = kWidth;
-    header->height = kHeight;
-    header->stride = kWidth;
+    header->width = kShort;
+    header->height = kLong;
+    header->stride = kShort;
     header->published = 0;
     header->frameBytes = kFrameBytes;
     header->time = 0;
-    Black(FrameSlot(header, 0));
-    Black(FrameSlot(header, 1));
+    for (int slot = 0; slot < 2; slot++)
+    {
+        header->slotWidth[slot] = kShort;
+        header->slotHeight[slot] = kLong;
+        Black(FrameSlot(header, slot), kShort, kShort, kLong);
+    }
 }
 
 static bool EnsureLock()
@@ -129,12 +145,45 @@ static bool ShareAttributes(SECURITY_ATTRIBUTES *attributes, PSECURITY_DESCRIPTO
     return true;
 }
 
+// One more named event carries one bit from the Nexus app to the camera source in the Frame Server: it
+// exists or it does not, and nobody waits on it. The app holds it while the phone lies on its side, and the
+// source then offers the landscape frame first.
+static const wchar_t kSidewaysEvent[] = L"Global\\Nexus.Camera.Sideways.3";
+
+static HANDLE CreateSharedEvent(const wchar_t *name);
+
+static bool EventExists(const wchar_t *name)
+{
+    auto event = OpenEventW(SYNCHRONIZE, FALSE, name);
+    if (event == nullptr)
+    {
+        return false;
+    }
+
+    CloseHandle(event);
+    return true;
+}
+
 static HANDLE CreateReadyEvent()
 {
     SECURITY_ATTRIBUTES attributes{};
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     auto shared = ShareAttributes(&attributes, &descriptor);
     auto event = CreateEventExW(shared ? &attributes : nullptr, kReadyEvent, 0, SYNCHRONIZE | EVENT_MODIFY_STATE);
+    if (descriptor != nullptr)
+    {
+        LocalFree(descriptor);
+    }
+
+    return event;
+}
+
+static HANDLE CreateSharedEvent(const wchar_t *name)
+{
+    SECURITY_ATTRIBUTES attributes{};
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    auto shared = ShareAttributes(&attributes, &descriptor);
+    auto event = CreateEventExW(shared ? &attributes : nullptr, name, 0, SYNCHRONIZE | EVENT_MODIFY_STATE);
     if (descriptor != nullptr)
     {
         LocalFree(descriptor);
@@ -351,16 +400,18 @@ static void WriteRows(uint8_t *destination, const uint8_t *source, int width, in
     }
 }
 
-static void Letterbox(uint8_t *destination, const uint8_t *source, int pitch, int width, int height)
+// Fits an NV12 picture of `width` x `height` (rows `pitch` apart) into an NV12 frame of `frameWidth` x
+// `frameHeight` (rows `framePitch` apart), centered, with black bars.
+static void Letterbox(uint8_t *destination, int framePitch, int frameWidth, int frameHeight, const uint8_t *source, int pitch, int width, int height)
 {
-    Black(destination);
+    Black(destination, framePitch, frameWidth, frameHeight);
     if (width < 2 || height < 2 || pitch < width)
     {
         return;
     }
 
-    auto scaleW = static_cast<double>(kWidth) / width;
-    auto scaleH = static_cast<double>(kHeight) / height;
+    auto scaleW = static_cast<double>(frameWidth) / width;
+    auto scaleH = static_cast<double>(frameHeight) / height;
     auto scale = scaleW < scaleH ? scaleW : scaleH;
     auto destW = static_cast<int>(width * scale) & ~1;
     auto destH = static_cast<int>(height * scale) & ~1;
@@ -369,10 +420,10 @@ static void Letterbox(uint8_t *destination, const uint8_t *source, int pitch, in
         return;
     }
 
-    auto originX = ((kWidth - destW) / 2) & ~1;
-    auto originY = ((kHeight - destH) / 2) & ~1;
+    auto originX = ((frameWidth - destW) / 2) & ~1;
+    auto originY = ((frameHeight - destH) / 2) & ~1;
     auto *uvSource = source + static_cast<size_t>(pitch) * height;
-    auto *uvDestination = destination + static_cast<size_t>(kWidth) * kHeight;
+    auto *uvDestination = destination + static_cast<size_t>(framePitch) * frameHeight;
     for (int y = 0; y < destH; y++)
     {
         auto sourceY = y * height / destH;
@@ -381,7 +432,7 @@ static void Letterbox(uint8_t *destination, const uint8_t *source, int pitch, in
             sourceY = height - 1;
         }
 
-        auto *row = destination + static_cast<size_t>(originY + y) * kWidth + originX;
+        auto *row = destination + static_cast<size_t>(originY + y) * framePitch + originX;
         auto *from = source + static_cast<size_t>(sourceY) * pitch;
         for (int x = 0; x < destW; x++)
         {
@@ -403,7 +454,7 @@ static void Letterbox(uint8_t *destination, const uint8_t *source, int pitch, in
             sourceY = height / 2 - 1;
         }
 
-        auto *row = uvDestination + static_cast<size_t>(originY / 2 + y) * kWidth + originX;
+        auto *row = uvDestination + static_cast<size_t>(originY / 2 + y) * framePitch + originX;
         auto *from = uvSource + static_cast<size_t>(sourceY) * pitch;
         for (int x = 0; x < destW; x += 2)
         {
@@ -418,6 +469,60 @@ static void Letterbox(uint8_t *destination, const uint8_t *source, int pitch, in
             row[x + 1] = from[sourceX + 1];
         }
     }
+}
+
+static HANDLE g_sideways = nullptr;
+static bool g_cameraSideways = false;
+static ULONGLONG g_shapeLook = 0;
+static HRESULT StartCamera();
+static void StopCamera();
+
+// Says which way the phone lies, for the source to read when it is created.
+static void SetSideways(bool sideways)
+{
+    if (sideways && g_sideways == nullptr)
+    {
+        g_sideways = CreateSharedEvent(kSidewaysEvent);
+    }
+    else if (!sideways && g_sideways != nullptr)
+    {
+        CloseHandle(g_sideways);
+        g_sideways = nullptr;
+    }
+}
+
+// The Frame Server reads the camera's formats once, when the camera is created, and hands an app frames of
+// the size it chose for as long as the app keeps the camera; a format change the stream announces does not
+// reach the app, and the Frame Server stretches the new frames into the old size. So when the phone is
+// turned, the camera is taken away and created again with the frame the picture fills first. An app that
+// shows the camera loses it for a moment and opens it again. The phone has to hold the new position for
+// most of a second first, so a phone passing through the other position while it is picked up does nothing.
+static const ULONGLONG kTurnSettleMs = 700;
+
+static void FollowShape(bool sideways)
+{
+    SetSideways(sideways);
+    if (g_camera == nullptr || sideways == g_cameraSideways)
+    {
+        g_shapeLook = 0;
+        return;
+    }
+
+    auto now = GetTickCount64();
+    if (g_shapeLook == 0)
+    {
+        g_shapeLook = now;
+        return;
+    }
+
+    if (now - g_shapeLook < kTurnSettleMs)
+    {
+        return;
+    }
+
+    g_shapeLook = 0;
+    StopCamera();
+    StartCamera();
 }
 
 static void Publish(const uint8_t *data, int rowPitch, int width, int height)
@@ -436,14 +541,21 @@ static void Publish(const uint8_t *data, int rowPitch, int width, int height)
 
     auto slot = (next - 1) & 1;
     auto *pixels = FrameSlot(g_frame, slot);
-    if (width == kWidth && height == kHeight)
+    // The frame takes the shape of the picture: on its side for a phone on its side, upright otherwise.
+    auto frameWidth = width > height ? kLong : kShort;
+    auto frameHeight = width > height ? kShort : kLong;
+    if (width == frameWidth && height == frameHeight)
     {
         WriteRows(pixels, data, width, height, rowPitch);
     }
     else
     {
-        Letterbox(pixels, data, rowPitch, width, height);
+        Letterbox(pixels, frameWidth, frameWidth, frameHeight, data, rowPitch, width, height);
     }
+
+    g_frame->slotWidth[slot] = static_cast<uint32_t>(frameWidth);
+    g_frame->slotHeight[slot] = static_cast<uint32_t>(frameHeight);
+    FollowShape(frameWidth > frameHeight);
 
     InterlockedExchange64(&g_frame->time, static_cast<LONG64>(MFGetSystemTime()));
     MemoryBarrier();
@@ -632,45 +744,59 @@ static LONG CurrentFrame()
     return header != nullptr && header->magic == kMagic ? header->published : 0;
 }
 
-// Copies the newest frame, or black. Returns its number, 0 for black, and the time it was published.
-static LONG CopyLatest(uint8_t *destination, int pitch, LONG64 *time)
+// Copies the newest frame into a frame of `width` x `height`, or black. A picture of the other shape is
+// fitted with black bars. Returns its number, 0 for black, and the time it was published.
+static LONG CopyLatest(uint8_t *destination, int pitch, int width, int height, LONG64 *time)
 {
     *time = 0;
-    if (destination == nullptr || pitch < kWidth || pitch > 4096)
+    if (destination == nullptr || !FrameShape(width, height) || pitch < width || pitch > 4096)
     {
         return 0;
     }
 
     auto *header = ReadableFrame();
-    auto *y = destination;
-    auto *uv = destination + static_cast<size_t>(pitch) * kHeight;
     if (header == nullptr || header->magic != kMagic)
     {
-        memset(y, 0, static_cast<size_t>(pitch) * kHeight);
-        memset(uv, 128, static_cast<size_t>(pitch) * kHeight / 2);
+        Black(destination, pitch, width, height);
         return 0;
     }
 
     auto published = header->published;
     if (published == 0)
     {
-        memset(y, 0, static_cast<size_t>(pitch) * kHeight);
-        memset(uv, 128, static_cast<size_t>(pitch) * kHeight / 2);
+        Black(destination, pitch, width, height);
         return 0;
     }
 
     MemoryBarrier();
     *time = header->time;
-    auto *pixels = FrameSlot(header, (published - 1) & 1);
-    for (int row = 0; row < kHeight; row++)
+    auto slot = (published - 1) & 1;
+    auto *pixels = FrameSlot(header, slot);
+    auto sourceWidth = static_cast<int>(header->slotWidth[slot]);
+    auto sourceHeight = static_cast<int>(header->slotHeight[slot]);
+    if (!FrameShape(sourceWidth, sourceHeight))
     {
-        memcpy(y + static_cast<size_t>(row) * pitch, pixels + static_cast<size_t>(row) * kWidth, kWidth);
+        Black(destination, pitch, width, height);
+        return 0;
     }
 
-    auto *from = pixels + static_cast<size_t>(kWidth) * kHeight;
-    for (int row = 0; row < kHeight / 2; row++)
+    if (sourceWidth != width || sourceHeight != height)
     {
-        memcpy(uv + static_cast<size_t>(row) * pitch, from + static_cast<size_t>(row) * kWidth, kWidth);
+        Letterbox(destination, pitch, width, height, pixels, sourceWidth, sourceWidth, sourceHeight);
+        return published;
+    }
+
+    auto *y = destination;
+    auto *uv = destination + static_cast<size_t>(pitch) * height;
+    for (int row = 0; row < height; row++)
+    {
+        memcpy(y + static_cast<size_t>(row) * pitch, pixels + static_cast<size_t>(row) * width, width);
+    }
+
+    auto *from = pixels + static_cast<size_t>(width) * height;
+    for (int row = 0; row < height / 2; row++)
+    {
+        memcpy(uv + static_cast<size_t>(row) * pitch, from + static_cast<size_t>(row) * width, width);
     }
 
     return published;
@@ -1012,7 +1138,7 @@ public:
 
     STDMETHODIMP SetD3DManager(IUnknown *) override { return S_OK; }
 
-    STDMETHODIMP SetMediaType(DWORD, IMFMediaType *) override { return S_OK; }
+    STDMETHODIMP SetMediaType(DWORD, IMFMediaType *type) override;
 
     STDMETHODIMP GetService(REFGUID, REFIID, LPVOID *object) override
     {
@@ -1658,6 +1784,31 @@ HRESULT Source::EnsureAttributes()
     return S_OK;
 }
 
+static HRESULT CreateFrameType(int width, int height, IMFMediaType **result)
+{
+    IMFMediaType *type = nullptr;
+    auto hr = MFCreateMediaType(&type);
+    if (FAILED(hr))
+    {
+        return hr;
+    }
+
+    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+    MFSetAttributeSize(type, MF_MT_FRAME_SIZE, width, height);
+    MFSetAttributeRatio(type, MF_MT_FRAME_RATE, 60, 1);
+    MFSetAttributeRatio(type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+    type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+    type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    type->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
+    type->SetUINT32(MF_MT_SAMPLE_SIZE, kFrameBytes);
+    type->SetUINT32(MF_MT_DEFAULT_STRIDE, width);
+    type->SetUINT32(MF_MT_AVG_BITRATE, static_cast<UINT32>(width) * height * 12 * 60);
+    type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+    *result = type;
+    return S_OK;
+}
+
 HRESULT Source::Initialize()
 {
     auto hr = MFCreateEventQueue(&events);
@@ -1666,38 +1817,40 @@ HRESULT Source::Initialize()
         return hr;
     }
 
-    IMFMediaType *type = nullptr;
-    hr = MFCreateMediaType(&type);
-    if (FAILED(hr))
+    // Two shapes, the one the phone holds now first (the Nexus app says which with a named event): an app that takes the first, as most do, gets a
+    // frame the picture fills. A phone turned later is fitted into the shape the app chose.
+    auto sideways = EventExists(kSidewaysEvent);
+    IMFMediaType *types[2] = {nullptr, nullptr};
+    for (int index = 0; index < 2 && SUCCEEDED(hr); index++)
     {
-        return hr;
+        auto wide = (index == 0) == sideways;
+        hr = CreateFrameType(wide ? kLong : kShort, wide ? kShort : kLong, &types[index]);
     }
 
-    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-    MFSetAttributeSize(type, MF_MT_FRAME_SIZE, kWidth, kHeight);
-    MFSetAttributeRatio(type, MF_MT_FRAME_RATE, 60, 1);
-    MFSetAttributeRatio(type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
-    type->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
-    type->SetUINT32(MF_MT_SAMPLE_SIZE, kFrameBytes);
-    type->SetUINT32(MF_MT_DEFAULT_STRIDE, kWidth);
-    type->SetUINT32(MF_MT_AVG_BITRATE, static_cast<UINT32>(kWidth) * kHeight * 12 * 60);
-    type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
     IMFStreamDescriptor *streamDescriptor = nullptr;
-    hr = MFCreateStreamDescriptor(0, 1, &type, &streamDescriptor);
+    if (SUCCEEDED(hr))
+    {
+        hr = MFCreateStreamDescriptor(0, 2, types, &streamDescriptor);
+    }
+
     if (SUCCEEDED(hr))
     {
         IMFMediaTypeHandler *handler = nullptr;
         if (SUCCEEDED(streamDescriptor->GetMediaTypeHandler(&handler)))
         {
-            handler->SetCurrentMediaType(type);
+            handler->SetCurrentMediaType(types[0]);
             handler->Release();
         }
     }
 
-    type->Release();
+    for (auto *type : types)
+    {
+        if (type != nullptr)
+        {
+            type->Release();
+        }
+    }
+
     if (FAILED(hr))
     {
         return hr;
@@ -1716,6 +1869,41 @@ HRESULT Source::Initialize()
         {
             hr = stream->Initialize(streamDescriptor);
         }
+    }
+
+    streamDescriptor->Release();
+    return hr;
+}
+
+// The app picked one of the two shapes. The stream reads it back when it fills a frame.
+STDMETHODIMP Source::SetMediaType(DWORD, IMFMediaType *type)
+{
+    if (type == nullptr || descriptor == nullptr)
+    {
+        return S_OK;
+    }
+
+    UINT32 width = 0;
+    UINT32 height = 0;
+    if (FAILED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height)) || !FrameShape(static_cast<int>(width), static_cast<int>(height)))
+    {
+        return MF_E_INVALIDMEDIATYPE;
+    }
+
+    BOOL selected = FALSE;
+    IMFStreamDescriptor *streamDescriptor = nullptr;
+    auto hr = descriptor->GetStreamDescriptorByIndex(0, &selected, &streamDescriptor);
+    if (FAILED(hr))
+    {
+        return hr;
+    }
+
+    IMFMediaTypeHandler *handler = nullptr;
+    hr = streamDescriptor->GetMediaTypeHandler(&handler);
+    if (SUCCEEDED(hr))
+    {
+        hr = handler->SetCurrentMediaType(type);
+        handler->Release();
     }
 
     streamDescriptor->Release();
@@ -1917,6 +2105,29 @@ HRESULT Stream::Send(IUnknown *token, LONG *copied, LONG64 *lastTime)
         queue->AddRef();
     }
 
+    // The shape the app chose: upright unless its media type says the frame lies on its side.
+    int frameWidth = kShort;
+    int frameHeight = kLong;
+    IMFMediaTypeHandler *handler = nullptr;
+    if (alive && descriptor != nullptr && SUCCEEDED(descriptor->GetMediaTypeHandler(&handler)) && handler != nullptr)
+    {
+        IMFMediaType *chosen = nullptr;
+        if (SUCCEEDED(handler->GetCurrentMediaType(&chosen)) && chosen != nullptr)
+        {
+            UINT32 width = 0;
+            UINT32 height = 0;
+            if (SUCCEEDED(MFGetAttributeSize(chosen, MF_MT_FRAME_SIZE, &width, &height)) && FrameShape(static_cast<int>(width), static_cast<int>(height)))
+            {
+                frameWidth = static_cast<int>(width);
+                frameHeight = static_cast<int>(height);
+            }
+
+            chosen->Release();
+        }
+
+        handler->Release();
+    }
+
     LeaveCriticalSection(&lock);
     if (!alive || queue == nullptr)
     {
@@ -1937,7 +2148,7 @@ HRESULT Stream::Send(IUnknown *token, LONG *copied, LONG64 *lastTime)
     }
 
     IMFMediaBuffer *created = nullptr;
-    hr = MFCreate2DMediaBuffer(kWidth, kHeight, MFVideoFormat_NV12.Data1, FALSE, &created);
+    hr = MFCreate2DMediaBuffer(frameWidth, frameHeight, MFVideoFormat_NV12.Data1, FALSE, &created);
     if (FAILED(hr))
     {
         sample->Release();
@@ -1962,13 +2173,13 @@ HRESULT Stream::Send(IUnknown *token, LONG *copied, LONG64 *lastTime)
     hr = plane->Lock2D(&scan, &pitch);
     if (SUCCEEDED(hr))
     {
-        if (scan == nullptr || pitch < kWidth)
+        if (scan == nullptr || pitch < frameWidth)
         {
             hr = E_FAIL;
         }
         else
         {
-            *copied = CopyLatest(scan, static_cast<int>(pitch), &published);
+            *copied = CopyLatest(scan, static_cast<int>(pitch), frameWidth, frameHeight, &published);
         }
 
         plane->Unlock2D();
@@ -2033,6 +2244,52 @@ extern "C" HRESULT WINAPI DllCanUnloadNow()
     return g_objects == 0 ? S_OK : S_FALSE;
 }
 
+// Creates Nexus Camera and starts it. The source reads which frame to offer first while it is created.
+static HRESULT StartCamera()
+{
+    auto sideways = g_sideways != nullptr;
+    auto hr = MFCreateVirtualCamera(
+        MFVirtualCameraType_SoftwareCameraSource,
+        MFVirtualCameraLifetime_Session,
+        MFVirtualCameraAccess_CurrentUser,
+        kFriendlyName,
+        kSourceId,
+        nullptr,
+        0,
+        &g_camera);
+    if (FAILED(hr))
+    {
+        g_camera = nullptr;
+        return hr;
+    }
+
+    g_camera->SetUINT32(MF_VIRTUALCAMERA_PROVIDE_ASSOCIATED_CAMERA_SOURCES, 0);
+    hr = g_camera->Start(nullptr);
+    if (FAILED(hr))
+    {
+        g_camera->Release();
+        g_camera = nullptr;
+        return hr;
+    }
+
+    g_cameraSideways = sideways;
+    return S_OK;
+}
+
+static void StopCamera()
+{
+    if (g_camera == nullptr)
+    {
+        return;
+    }
+
+    g_camera->Stop();
+    g_camera->Remove();
+    g_camera->Shutdown();
+    g_camera->Release();
+    g_camera = nullptr;
+}
+
 extern "C" __declspec(dllexport) int NexusCamera_Open()
 {
     EnsureLock();
@@ -2065,29 +2322,11 @@ extern "C" __declspec(dllexport) int NexusCamera_Open()
         return (3 << 16) | (static_cast<int>(hr) & 0xFFFF);
     }
 
-    hr = MFCreateVirtualCamera(
-        MFVirtualCameraType_SoftwareCameraSource,
-        MFVirtualCameraLifetime_Session,
-        MFVirtualCameraAccess_CurrentUser,
-        kFriendlyName,
-        kSourceId,
-        nullptr,
-        0,
-        &g_camera);
+    hr = StartCamera();
     if (FAILED(hr))
     {
         LeaveCriticalSection(&g_lock);
         return (4 << 16) | (static_cast<int>(hr) & 0xFFFF);
-    }
-
-    g_camera->SetUINT32(MF_VIRTUALCAMERA_PROVIDE_ASSOCIATED_CAMERA_SOURCES, 0);
-    hr = g_camera->Start(nullptr);
-    if (FAILED(hr))
-    {
-        g_camera->Release();
-        g_camera = nullptr;
-        LeaveCriticalSection(&g_lock);
-        return (5 << 16) | (static_cast<int>(hr) & 0xFFFF);
     }
 
     LeaveCriticalSection(&g_lock);
@@ -2102,14 +2341,9 @@ extern "C" __declspec(dllexport) void NexusCamera_Close()
     }
 
     EnterCriticalSection(&g_lock);
-    if (g_camera != nullptr)
-    {
-        g_camera->Stop();
-        g_camera->Remove();
-        g_camera->Shutdown();
-        g_camera->Release();
-        g_camera = nullptr;
-    }
+    StopCamera();
+    SetSideways(false);
+    g_shapeLook = 0;
 
     if (g_frame != nullptr)
     {

@@ -105,6 +105,22 @@ public final class SystemSoundCapture: NSObject, SCStreamOutput, SCStreamDelegat
     }
 }
 
+/// When to mute this Mac and when to bring its mute state back, around the stream that plays its sound on a phone.
+public enum StreamMute {
+    public enum Step: Equatable {
+        case none
+        case mute(remember: Bool)
+        case restore(Bool)
+    }
+
+    /// `remembered` is the mute state saved when Nexus muted the Mac, nil when Nexus has not muted it.
+    public static func step(playing: Bool, enabled: Bool, remembered: Bool?, current: Bool) -> Step {
+        if playing, enabled, remembered == nil { return .mute(remember: current) }
+        if let remembered, !(playing && enabled) { return .restore(remembered) }
+        return .none
+    }
+}
+
 /// Int16 little-endian interleaved PCM from the stream into the float planes AVAudioEngine plays.
 public enum PCMUnpack {
     public static func planes(_ data: Data, channels: Int) -> [[Float]] {
@@ -200,8 +216,13 @@ public final class MediaStreamingModel: ObservableObject {
     @Published public private(set) var playing: UUID?
     @Published public var status: String?
     @Published public var muteHere: Bool {
-        didSet { UserDefaults.standard.set(muteHere, forKey: "Nexus.streamMuteHere") }
+        didSet {
+            UserDefaults.standard.set(muteHere, forKey: "Nexus.streamMuteHere")
+            applyMute()
+        }
     }
+    /// True once the capture runs, so the switch can mute and unmute a stream that already plays.
+    private var capturing = false
     private let capture = SystemSoundCapture()
     private let phoneSound = PhoneSoundPlayer()
     /// The phone whose sound plays on this Mac now, by name.
@@ -231,14 +252,28 @@ public final class MediaStreamingModel: ObservableObject {
             do {
                 try await capture.start()
                 status = nil
-                if muteHere {
-                    wasMuted = SystemVolume.muted
-                    SystemVolume.setMuted(true)
-                }
+                capturing = true
+                applyMute()
             } catch {
                 close?()
                 ended(String(localized: "macOS did not allow sound capture. Allow Nexus in System Settings › Privacy & Security › Screen & System Audio Recording."))
             }
+        }
+    }
+
+    /// Mutes this Mac while its sound plays on the phone and the switch is on, and brings the earlier
+    /// state back when the switch goes off or the stream ends. The switch works on a running stream.
+    private func applyMute() {
+        let step = StreamMute.step(playing: capturing && playing != nil, enabled: muteHere, remembered: wasMuted, current: SystemVolume.muted ?? false)
+        switch step {
+        case .mute(let remember):
+            wasMuted = remember
+            SystemVolume.setMuted(true)
+        case .restore(let muted):
+            SystemVolume.setMuted(muted)
+            wasMuted = nil
+        case .none:
+            break
         }
     }
 
@@ -276,10 +311,8 @@ public final class MediaStreamingModel: ObservableObject {
         guard playing != nil else { return }
         capture.stop()
         playing = nil
-        if let wasMuted {
-            SystemVolume.setMuted(wasMuted)
-            self.wasMuted = nil
-        }
+        capturing = false
+        applyMute()
         if let reason, reason != "stop" { status = reason }
     }
 }

@@ -51,6 +51,8 @@ int main() {
     const std::uint8_t bytes[] = {1, 2, 3};
     expect(nexus::hashBytes(bytes, 3) != nexus::hashBytes(bytes, 2), "hash follows the bytes");
     expect(nexus::imageFileName("/home/a/Photo.JPG") && !nexus::imageFileName("/home/a/notes.txt"), "image file names");
+    expect(nexus::photoFile({"/home/a/Photo.JPG"}), "one picture file is a photo");
+    expect(!nexus::photoFile({"/home/a/report.pdf"}) && !nexus::photoFile({"/home/a/a.png", "/home/a/b.png"}) && !nexus::photoFile({}), "other copied files are not a photo");
     std::cout << checks << " checks passed\n";
     return 0;
 }

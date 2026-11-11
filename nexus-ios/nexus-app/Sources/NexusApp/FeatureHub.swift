@@ -164,7 +164,8 @@ final class FeatureHub: ObservableObject {
     /// and brings the volume back once it stops. A broadcast started from Control Center while Nexus was
     /// closed is muted the next time Nexus is on screen.
     func checkSending() {
-        let sending = PhoneSoundShare.sendingSince != nil
+        // A broadcast whose extension iOS ended leaves its mark behind; the beat tells it from a live one.
+        let sending = PhoneSoundShare.sendingNow()
         if sending != sendingSound { sendingSound = sending }
         let step = SendingMute.step(sending: sending, enabled: muteWhileSending, remembered: PhoneSoundShare.volumeBeforeMute, current: PhoneVolume.current)
         let needed = SendingMute.needsVolumeView(step)

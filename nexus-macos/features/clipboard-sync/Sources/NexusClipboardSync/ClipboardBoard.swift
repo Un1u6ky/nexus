@@ -12,6 +12,12 @@ public protocol ClipboardSurface: AnyObject {
     func writeText(_ text: String)
     func readImage() -> Data?
     func writeImage(_ data: Data)
+    /// True while the pasteboard holds copied files. They are not sent as a photo or as text.
+    var holdsFiles: Bool { get }
+}
+
+public extension ClipboardSurface {
+    var holdsFiles: Bool { false }
 }
 
 public final class SystemClipboard: ClipboardSurface {
@@ -29,8 +35,30 @@ public final class SystemClipboard: ClipboardSurface {
         board.setString(text, forType: .string)
     }
 
+    /// The files on the pasteboard, as Finder puts them there with Command+C.
+    private var files: [URL] {
+        (NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+
+    public var holdsFiles: Bool { !files.isEmpty }
+
     public func readImage() -> Data? {
         let board = NSPasteboard.general
+        // Finder puts the file's icon next to a copied file. That icon is not a photo: with files on the
+        // pasteboard only one picture file is read, from the file itself.
+        let files = files
+        if !files.isEmpty {
+            guard ClipboardCopy.photoFile(files.map(\.path)) != nil,
+                  let image = NSImage(contentsOf: files[0]),
+                  let tiff = image.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]),
+                  !png.isEmpty
+            else {
+                return nil
+            }
+            return png
+        }
         if let png = board.data(forType: .png), !png.isEmpty {
             return png
         }
@@ -40,19 +68,7 @@ public final class SystemClipboard: ClipboardSurface {
            !png.isEmpty {
             return png
         }
-        guard let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              urls.count == 1,
-              let url = urls.first,
-              ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp"].contains(url.pathExtension.lowercased()),
-              let image = NSImage(contentsOf: url),
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]),
-              !png.isEmpty
-        else {
-            return nil
-        }
-        return png
+        return nil
     }
 
     public func writeImage(_ data: Data) {
@@ -156,6 +172,8 @@ public final class ClipboardBoard {
             onLocalCopy?(.image(image))
             return
         }
+        // A copied file that is not a picture stays here: files go through File transfer.
+        if surface.holdsFiles { return }
         if let text = watch.observe(surface.readText()) {
             onLocalCopy?(.text(text))
         }
@@ -188,6 +206,14 @@ public enum ClipboardCopy {
             return String(localized: "Copy text or a photo with Command+C. Paste on \(name) with its usual Paste. Recent copies stay here.")
         }
         return String(localized: "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here.")
+    }
+
+    /// The one copied file that is sent as a photo: a single picture file. Any other copied files are not a photo.
+    public static func photoFile(_ paths: [String]) -> String? {
+        guard paths.count == 1, let path = paths.first,
+              ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp"].contains((path as NSString).pathExtension.lowercased())
+        else { return nil }
+        return path
     }
 
     public static func thumbnail(_ data: Data) -> NSImage? {

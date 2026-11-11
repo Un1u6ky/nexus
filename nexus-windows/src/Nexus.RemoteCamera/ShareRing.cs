@@ -71,25 +71,31 @@ public sealed class ShareRing
     }
 }
 
-/// Where a phone picture sits inside the portrait 1080×1920 picture that Nexus Camera offers to other apps.
+/// The frame Nexus Camera hands to other apps, and where a phone picture sits inside it. The frame is
+/// 1080×1920 for a phone held upright and 1920×1080 for a phone on its side, so the picture fills it.
 public static class CameraFit
 {
-    public const int Width = 1080;
-    public const int Height = 1920;
+    public const int Short = 1080;
+    public const int Long = 1920;
 
-    /// The centered, even-aligned rectangle that keeps the picture's shape. The rest of the frame stays black.
+    /// The frame for a picture of this shape: on its side when the picture is wider than tall.
+    public static (int Width, int Height) Frame(int pictureWidth, int pictureHeight) =>
+        pictureWidth > pictureHeight ? (Long, Short) : (Short, Long);
+
+    /// The centered, even-aligned rectangle that keeps the picture's shape inside its frame. The rest stays black.
     public static (int Left, int Top, int Right, int Bottom) Into(int pictureWidth, int pictureHeight)
     {
+        var (frameWidth, frameHeight) = Frame(pictureWidth, pictureHeight);
         if (pictureWidth <= 0 || pictureHeight <= 0)
         {
-            return (0, 0, Width, Height);
+            return (0, 0, frameWidth, frameHeight);
         }
 
-        var scale = Math.Min(Width / (double)pictureWidth, Height / (double)pictureHeight);
-        var width = Math.Clamp((int)(pictureWidth * scale) & ~1, 2, Width);
-        var height = Math.Clamp((int)(pictureHeight * scale) & ~1, 2, Height);
-        var left = ((Width - width) / 2) & ~1;
-        var top = ((Height - height) / 2) & ~1;
+        var scale = Math.Min(frameWidth / (double)pictureWidth, frameHeight / (double)pictureHeight);
+        var width = Math.Clamp((int)(pictureWidth * scale) & ~1, 2, frameWidth);
+        var height = Math.Clamp((int)(pictureHeight * scale) & ~1, 2, frameHeight);
+        var left = ((frameWidth - width) / 2) & ~1;
+        var top = ((frameHeight - height) / 2) & ~1;
         return (left, top, left + width, top + height);
     }
 }

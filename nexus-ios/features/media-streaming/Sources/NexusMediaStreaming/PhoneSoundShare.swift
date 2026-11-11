@@ -66,6 +66,43 @@ enum PhoneSoundShare {
         set { defaults?.set(newValue, forKey: "sendingSince") }
     }
 
+    /// The extension writes the time here every `beatEvery` seconds while it sends. iOS can end the
+    /// extension without calling `broadcastFinished`, and then `sendingSince` stays set: a beat that
+    /// stopped coming is how the app tells a broadcast that died from one that runs.
+    static var sendingBeat: Date? {
+        get { defaults?.object(forKey: "sendingBeat") as? Date }
+        set { defaults?.set(newValue, forKey: "sendingBeat") }
+    }
+
+    static let beatEvery: TimeInterval = 2
+    /// A broadcast with no beat for this long is over.
+    static let beatExpires: TimeInterval = 8
+
+    /// Whether the broadcast is sending at `now`, from the mark and the last beat the extension left.
+    static func isSending(since: Date?, beat: Date?, now: Date) -> Bool {
+        guard since != nil, let beat else { return false }
+        return abs(now.timeIntervalSince(beat)) <= beatExpires
+    }
+
+    /// Whether the broadcast is sending now. A mark left by an extension that iOS ended is cleared here,
+    /// so Nexus does not show a dead broadcast as running or keep the iPhone muted for it.
+    static func sendingNow(_ now: Date = Date()) -> Bool {
+        let since = sendingSince
+        if isSending(since: since, beat: sendingBeat, now: now) { return true }
+        if since != nil {
+            sendingSince = nil
+            sendingBeat = nil
+        }
+        return false
+    }
+
+    /// The extension marks the start, and the end, of sending. The beat is written first so the app
+    /// never sees a mark without one.
+    static func markSending(_ on: Bool) {
+        sendingBeat = on ? Date() : nil
+        sendingSince = on ? Date() : nil
+    }
+
     /// The volume this iPhone had before Nexus muted it for a broadcast. It survives the app being closed,
     /// so the volume comes back the next time Nexus is on screen.
     static var volumeBeforeMute: Float? {

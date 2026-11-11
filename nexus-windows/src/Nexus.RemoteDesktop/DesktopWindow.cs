@@ -25,22 +25,8 @@ public static class DesktopWindow
     static IntPtr className;
     static WndProc? proc;
     static DesktopViewer? active;
-    static ScreenMirror? local;
     static readonly HashSet<ushort> SwallowUp = new();
     static DesktopDisplay? fullScreen;
-
-    public static void ShowLocal(ScreenMirror session, string title)
-    {
-        var ready = new ManualResetEventSlim(false);
-        var thread = new Thread(() => RunLocal(session, title, ready))
-        {
-            IsBackground = true,
-            Name = "nexus-screen",
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        ready.Wait(TimeSpan.FromSeconds(2));
-    }
 
     /// With `fullScreenOn` the picture covers that monitor with no frame, like a screen plugged into this PC.
     /// Ctrl+Alt+Shift+D closes it. That key is not sent to the other computer.
@@ -202,58 +188,6 @@ public static class DesktopWindow
         return true;
     }
 
-    static void RunLocal(ScreenMirror session, string title, ManualResetEventSlim ready)
-    {
-        EnsureWindowClass();
-        active = null;
-        local = session;
-        var hwnd = OpenWindow(title);
-
-        try
-        {
-            session.Attach(hwnd);
-        }
-        catch (DesktopException)
-        {
-            local = null;
-            session.Dispose();
-            ready.Set();
-            return;
-        }
-
-        ShowWindow(hwnd, 5);
-        ApplyTitle(hwnd, title);
-        session.FrameRate += fps => ShowFrameRate(hwnd, title, fps);
-        ready.Set();
-        while (true)
-        {
-            while (PeekMessage(out var message, IntPtr.Zero, 0, 0, 1))
-            {
-                if (message.Message == WmQuit)
-                {
-                    session.Dispose();
-                    if (ReferenceEquals(local, session))
-                    {
-                        local = null;
-                    }
-
-                    return;
-                }
-
-                TranslateMessage(ref message);
-                DispatchMessage(ref message);
-            }
-
-            try
-            {
-                session.Publish();
-            }
-            catch (DesktopException)
-            {
-            }
-        }
-    }
-
     static void EnsureWindowClass()
     {
         proc ??= WindowProc;
@@ -333,29 +267,6 @@ public static class DesktopWindow
 
     static IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
-        if (local is ScreenMirror session && hwnd == session.Window)
-        {
-            if (message == WmSize)
-            {
-                session.Resize(Math.Max(Lo(lParam), 2), Math.Max(Hi(lParam), 2));
-                return IntPtr.Zero;
-            }
-
-            if (message == WmClose)
-            {
-                DestroyWindow(hwnd);
-                return IntPtr.Zero;
-            }
-
-            if (message == WmDestroy)
-            {
-                PostQuitMessage(0);
-                return IntPtr.Zero;
-            }
-
-            return DefWindowProc(hwnd, message, wParam, lParam);
-        }
-
         var viewer = active;
         if (viewer is null)
         {

@@ -26,6 +26,9 @@ public sealed record PhoneNotification(
     /// Message preceded by the subtitle when there is one.
     public string Body => string.IsNullOrWhiteSpace(Subtitle) ? Message : string.IsNullOrWhiteSpace(Message) ? Subtitle : $"{Subtitle}\n{Message}";
 
+    /// The one-time code in the text, when the message carries one.
+    public string? Code => IsCall ? null : OneTimeCode.Find(Message);
+
     /// A notification without its labels still gets them when its flags allow the action.
     public static PhoneNotification From(AncsEvent ancs, AncsResponse response, string app)
     {

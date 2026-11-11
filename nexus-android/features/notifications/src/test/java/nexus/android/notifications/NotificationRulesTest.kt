@@ -17,6 +17,16 @@ class NotificationRulesTest {
     }
 
     @Test
+    fun aRingingCallGoesToTheComputerAndACallInProgressDoesNot() {
+        assertTrue(NotificationRules.incomingCall("call", callType = 1, fullScreen = false))
+        assertTrue("an older dialer rings full screen", NotificationRules.incomingCall("call", callType = 0, fullScreen = true))
+        assertFalse(NotificationRules.incomingCall("call", callType = 2, fullScreen = false))
+        assertFalse(NotificationRules.incomingCall("msg", callType = 0, fullScreen = true))
+        assertTrue(NotificationRules.shares("nexus.android", "com.dialer", ongoing = true, groupSummary = false, title = "Anna", body = "Incoming call", incomingCall = true))
+        assertFalse(NotificationRules.shares("nexus.android", "com.dialer", ongoing = true, groupSummary = false, title = "Anna", body = "00:12", incomingCall = false))
+    }
+
+    @Test
     fun idsAreStableAndShort() {
         val one = NotificationRules.id("0|com.mail|1|null|10001")
         assertEquals(one, NotificationRules.id("0|com.mail|1|null|10001"))

@@ -114,3 +114,15 @@ fun sampleSize(width: Int, height: Int, size: Int): Int {
     while (minOf(width, height) / (sample * 2) >= size) sample *= 2
     return sample
 }
+
+/**
+ * Whether a copied item is a photo. Android hands over any copied file as a content address; only a picture
+ * goes through the clipboard, by its type or, when the app gave none, by the first bytes of PNG, JPEG, GIF, or WebP.
+ */
+fun isPhoto(mime: String?, head: ByteArray?): Boolean {
+    if (mime != null && mime != "application/octet-stream" && !mime.endsWith("/*")) return mime.startsWith("image/")
+    if (head == null || head.size < 12) return false
+    fun starts(vararg bytes: Int) = bytes.indices.all { head[it] == bytes[it].toByte() }
+    return starts(0x89, 0x50, 0x4E, 0x47) || starts(0xFF, 0xD8, 0xFF) || starts(0x47, 0x49, 0x46, 0x38) ||
+        (starts(0x52, 0x49, 0x46, 0x46) && head[8] == 0x57.toByte() && head[9] == 0x45.toByte() && head[10] == 0x42.toByte() && head[11] == 0x50.toByte())
+}

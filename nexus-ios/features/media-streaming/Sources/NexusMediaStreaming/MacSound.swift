@@ -255,7 +255,8 @@ enum SendingMute {
         if sending, enabled, remembered == nil, current > 0 {
             return .mute(remember: current)
         }
-        if !sending, let remembered {
+        // The broadcast ended, or the switch went off while it runs: the volume comes back at once.
+        if let remembered, !(sending && enabled) {
             return .restore(remembered)
         }
         return .none

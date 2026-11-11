@@ -10,6 +10,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var format: PhoneSoundPack.Format?
     private let queue = DispatchQueue(label: "nexus.broadcast.sound")
     private var ended = false
+    /// Writes the beat the app reads to know the broadcast is alive. It stops with the process.
+    private var beat: DispatchSourceTimer?
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         guard let group = PhoneSoundShare.group, let data = PhoneSoundShare.dataDirectory, PhoneSoundShare.container != nil else {
@@ -35,7 +37,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
             client.listen()
             self.client = client
             self.target = target
-            PhoneSoundShare.sendingSince = Date()
+            PhoneSoundShare.markSending(true)
+            let beat = DispatchSource.makeTimerSource(queue: queue)
+            beat.schedule(deadline: .now() + PhoneSoundShare.beatEvery, repeating: PhoneSoundShare.beatEvery)
+            beat.setEventHandler { [weak self] in
+                guard let self, !self.ended else { return }
+                PhoneSoundShare.sendingBeat = Date()
+            }
+            beat.resume()
+            self.beat = beat
         } catch {
             stop("Nexus could not start: \((error as? NexusError)?.userMessage ?? error.localizedDescription)")
         }
@@ -66,7 +76,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func broadcastFinished() {
         ended = true
         client?.stopStream()
-        PhoneSoundShare.sendingSince = nil
+        beat?.cancel()
+        beat = nil
+        PhoneSoundShare.markSending(false)
         client?.shutdown()
         client = nil
     }
@@ -75,7 +87,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard !ended else { return }
         ended = true
         client?.stopStream()
-        PhoneSoundShare.sendingSince = nil
+        beat?.cancel()
+        beat = nil
+        PhoneSoundShare.markSending(false)
         finishBroadcastWithError(NSError(domain: "Nexus", code: 1, userInfo: [NSLocalizedDescriptionKey: reason]))
     }
 }

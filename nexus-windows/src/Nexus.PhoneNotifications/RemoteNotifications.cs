@@ -9,6 +9,9 @@ public sealed record ReceivedNotification(string Id, string PeerName, string App
     public string Tag => "nexus-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(PeerName + "\n" + Id)))[..32];
 
     public string Caption => string.IsNullOrEmpty(App) ? PeerName : $"{App} · {PeerName}";
+
+    /// The one-time code in the text, when the message carries one.
+    public string? Code => OneTimeCode.Find(Body) ?? OneTimeCode.Find(Title);
 }
 
 /// The notifications that came as feature messages: the newest first, at most 100, one per id.

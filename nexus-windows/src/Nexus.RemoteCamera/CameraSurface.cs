@@ -59,6 +59,8 @@ public sealed class CameraSurface : IDisposable
     IntPtr fitProcessor;
     int fitInWidth;
     int fitInHeight;
+    int fitOutWidth;
+    int fitOutHeight;
     bool fitBroken;
 
     // The preview keeps its own copy of each decoded picture. The decoder reuses its output textures as soon as their
@@ -945,10 +947,12 @@ public sealed class CameraSurface : IDisposable
             return;
         }
 
-        var exact = pictureW == CameraFit.Width && pictureH == CameraFit.Height;
+        // The camera frame follows the phone: upright for an upright picture, on its side for one on its side.
+        var (frameW, frameH) = CameraFit.Frame(pictureW, pictureH);
+        var exact = pictureW == frameW && pictureH == frameH;
         var fitted = !exact && !fitBroken ? FitForCamera(texture, slice, width, height, pictureW, pictureH) : IntPtr.Zero;
-        var slotW = exact || fitted != IntPtr.Zero ? CameraFit.Width : pictureW;
-        var slotH = exact || fitted != IntPtr.Zero ? CameraFit.Height : pictureH;
+        var slotW = exact || fitted != IntPtr.Zero ? frameW : pictureW;
+        var slotH = exact || fitted != IntPtr.Zero ? frameH : pictureH;
         var slot = ring.Free();
         if (slot < 0)
         {
@@ -983,7 +987,7 @@ public sealed class CameraSurface : IDisposable
         shareReady.Set();
     }
 
-    /// Scales a picture that is not 1080×1920 into the portrait camera frame on the GPU, with black bars.
+    /// Scales a picture that is not exactly 1080×1920 or 1920×1080 into the camera frame of its shape on the GPU, with black bars.
     /// Returns the fitted NV12 texture, or zero when this GPU cannot, and then NexusCamera.dll letterboxes on the CPU.
     IntPtr FitForCamera(IntPtr texture, uint slice, int width, int height, int pictureW, int pictureH)
     {
@@ -991,9 +995,18 @@ public sealed class CameraSurface : IDisposable
         var output = IntPtr.Zero;
         try
         {
+            var (frameW, frameH) = CameraFit.Frame(pictureW, pictureH);
+            if (fitTarget != IntPtr.Zero && (fitOutWidth != frameW || fitOutHeight != frameH))
+            {
+                // The phone was turned: the frame changes shape, and the processor with it.
+                ReleaseFit(keepTarget: false);
+            }
+
             if (fitTarget == IntPtr.Zero)
             {
-                fitTarget = Com.CreateColorTexture(device, CameraFit.Width, CameraFit.Height, 103, 0x20);
+                fitOutWidth = frameW;
+                fitOutHeight = frameH;
+                fitTarget = Com.CreateColorTexture(device, frameW, frameH, 103, 0x20);
                 if (fitTarget == IntPtr.Zero)
                 {
                     fitBroken = true;
@@ -1012,8 +1025,8 @@ public sealed class CameraSurface : IDisposable
                     InputHeight = (uint)height,
                     OutputFpsNum = 60,
                     OutputFpsDen = 1,
-                    OutputWidth = CameraFit.Width,
-                    OutputHeight = CameraFit.Height,
+                    OutputWidth = (uint)frameW,
+                    OutputHeight = (uint)frameH,
                 };
                 var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<ContentDesc>());
                 Marshal.StructureToPtr(desc, pointer, false);

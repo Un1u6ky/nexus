@@ -15,10 +15,24 @@ data class PhoneNotification(val id: String, val app: String, val title: String,
 
 /** Which notifications go to a computer. Pure rules, so they can be tested. */
 object NotificationRules {
-    /** Ongoing ones (music, navigation, Nexus itself) and group summaries are not news. */
-    fun shares(ownPackage: String, packageName: String, ongoing: Boolean, groupSummary: Boolean, title: String, body: String): Boolean {
-        if (packageName == ownPackage || ongoing || groupSummary) return false
+    /**
+     * Ongoing ones (music, navigation, Nexus itself) and group summaries are not news. A ringing call is
+     * ongoing too, and it is news: the computer shows who calls.
+     */
+    fun shares(ownPackage: String, packageName: String, ongoing: Boolean, groupSummary: Boolean, title: String, body: String, incomingCall: Boolean = false): Boolean {
+        if (packageName == ownPackage || groupSummary) return false
+        if (ongoing && !incomingCall) return false
         return title.isNotBlank() || body.isNotBlank()
+    }
+
+    /**
+     * Whether a notification is a call that rings now. `callType` is what a call-style notification says
+     * (1 incoming, 2 ongoing, 3 screening, 0 when the app does not say); a ringing call from an older
+     * dialer has no type and opens full screen.
+     */
+    fun incomingCall(category: String?, callType: Int, fullScreen: Boolean): Boolean {
+        if (category != "call") return false
+        return callType == 1 || (callType == 0 && fullScreen)
     }
 
     /** Whether a device gets this phone's notifications. An empty feature list means it has not said yet. */
@@ -109,7 +123,8 @@ class NexusNotificationListener : NotificationListenerService() {
         val body = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
         val ongoing = sbn.isOngoing || sbn.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0
         val summary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
-        if (!NotificationRules.shares(packageName, sbn.packageName, ongoing, summary, title, body)) return
+        val call = NotificationRules.incomingCall(sbn.notification.category, extras.getInt("android.callType", 0), sbn.notification.fullScreenIntent != null)
+        if (!NotificationRules.shares(packageName, sbn.packageName, ongoing, summary, title, body, call)) return
         NotificationRelay.post(PhoneNotification(NotificationRules.id(sbn.key), appName(sbn.packageName), title, body, sbn.postTime / 1000))
     }
 

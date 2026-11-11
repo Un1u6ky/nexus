@@ -61,20 +61,29 @@ public class ShareRingTests
 public class CameraFitTests
 {
     [Fact]
-    public void APortraitPictureFillsTheFrame()
+    public void AnUprightPictureFillsTheUprightFrame()
     {
-        Assert.Equal((0, 0, CameraFit.Width, CameraFit.Height), CameraFit.Into(1080, 1920));
+        Assert.Equal((1080, 1920), CameraFit.Frame(1080, 1920));
+        Assert.Equal((0, 0, 1080, 1920), CameraFit.Into(1080, 1920));
     }
 
     [Fact]
-    public void ALandscapePictureIsCenteredWithEvenEdges()
+    public void APhoneOnItsSideGetsAFrameOnItsSideAndFillsIt()
     {
-        var (left, top, right, bottom) = CameraFit.Into(1920, 1080);
-        Assert.Equal(0, left);
-        Assert.Equal(CameraFit.Width, right);
-        Assert.Equal(0, top % 2);
-        Assert.Equal(0, (bottom - top) % 2);
-        Assert.InRange(bottom - top, 604, 608);
-        Assert.InRange(top + (bottom - top) / 2, CameraFit.Height / 2 - 2, CameraFit.Height / 2 + 2);
+        Assert.Equal((1920, 1080), CameraFit.Frame(1920, 1080));
+        Assert.Equal((0, 0, 1920, 1080), CameraFit.Into(1920, 1080));
+        Assert.Equal((1920, 1080), CameraFit.Frame(1280, 720));
+        Assert.Equal((0, 0, 1920, 1080), CameraFit.Into(1280, 720));
+    }
+
+    [Fact]
+    public void APictureOfAnotherShapeIsCenteredWithEvenEdges()
+    {
+        var (left, top, right, bottom) = CameraFit.Into(1440, 1080);
+        Assert.Equal(0, top);
+        Assert.Equal(1080, bottom);
+        Assert.Equal(0, left % 2);
+        Assert.Equal(1440, right - left);
+        Assert.Equal(1920 / 2, left + (right - left) / 2);
     }
 }

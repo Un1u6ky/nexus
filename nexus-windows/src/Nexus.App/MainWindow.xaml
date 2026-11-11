@@ -163,7 +163,6 @@
                         <ComboBox x:Name="ResolutionBox" Header="Resolution" HorizontalAlignment="Stretch" SelectionChanged="ResolutionChanged" />
                         <Button x:Name="ShareButton" Content="Share screen" Click="ShareScreen" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}" />
                         <Button x:Name="StopShareButton" Content="Stop sharing" Click="StopSharing" HorizontalAlignment="Stretch" Visibility="Collapsed" />
-                        <Button Content="Show this screen" Click="ShowThisScreen" HorizontalAlignment="Stretch" />
                     </StackPanel>
                 </Grid>
 
@@ -441,7 +440,8 @@
                     <ScrollViewer x:Name="NotificationsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
                             <TextBlock Text="Notifications" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,4" />
-                            <TextBlock Text="The iPhone's own notifications come over Bluetooth, the way an accessory gets them. Nexus does not need to run on the iPhone. Notifications that a phone shares through Nexus, such as an Android phone's, show here too." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,0,0,8" />
+                            <TextBlock Text="Notifications of your phones show here and as Windows notifications: messages, calls, and the apps. A code from a text message comes with Paste and Copy. An iPhone sends them over Bluetooth, the way an accessory gets them, and Nexus does not need to run on it. An Android phone shares them through Nexus." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,0,0,8" />
+                            <TextBlock Text="iPhone" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <Border Style="{StaticResource SettingsCard}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -474,6 +474,15 @@
                                     <TextBlock x:Name="PhonePairText" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
+                            <TextBlock Text="Android" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
+                            <Border Style="{StaticResource SettingsCard}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Notifications of an Android phone" />
+                                    <TextBlock Text="On the Android phone, open Nexus › Settings › Share from this phone, turn on Notifications, and allow notification access. Messages, incoming calls, and app notifications then come here while the phone and this PC are on the same network. Nexus has to run on the phone; turn on background work in its settings to keep them coming while it is closed." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <TextBlock x:Name="AndroidNotificationsStatus" TextWrapping="WrapWholeWords" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="On this PC" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
                             <Border Style="{StaticResource SettingsCard}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -482,7 +491,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
                                         <TextBlock Text="Show as Windows notifications" />
-                                        <TextBlock Text="A new iPhone notification also pops up on this PC, with its buttons such as Answer and Decline." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock Text="A new notification from an iPhone or an Android phone also pops up on this PC. An iPhone's comes with its buttons, such as Answer and Decline." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     </StackPanel>
                                     <ToggleSwitch x:Name="PhoneToastsEnabled" Grid.Column="1" IsOn="True" Toggled="PhoneToastsToggled" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Show as Windows notifications" />
                                 </Grid>

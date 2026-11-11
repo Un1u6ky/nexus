@@ -12,7 +12,7 @@
 
 - **Устройства.** Страница Confirm devices: подтвердить, убрать или заблокировать устройство. Новое сопряжение подтверждается паролем пользователя через polkit.
 - **Файлы** в обе стороны с компьютерами и телефонами: кнопками, перетаскиванием в окно и через Ctrl+V.
-- **Буфер обмена** с Mac, Windows, iPhone и Android: текст и фото, с историей последних 10 копий.
+- **Буфер обмена** с Mac, Windows, iPhone и Android: текст и фото, с историей последних 10 копий. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer.
 - **Удалённый стол** с Mac и Windows в обе стороны. Linux отдаёт экран в HEVC, 60 или 120 к/с, монитор выбирается из списка, и принимает мышь и клавиатуру. Подтверждённый компьютер подключается без вопроса.
 - **Общий курсор и клавиатура** с Mac и Windows. Курсор уходит с левого или правого края основного монитора. Файл из Files можно унести курсором на другой компьютер. Файл, принесённый курсором с другого компьютера, сохраняется в папку загрузок, и Files открывается на нём.
 - **Камера телефона.** Картинка с iPhone или Android в окне Nexus и в других программах как камера Nexus Camera.
@@ -89,7 +89,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window works like the Windows one:
 
 - **Devices.** The Confirm devices page confirms, removes, or blocks a device. A new pairing is confirmed with the user's password through polkit.
 - **Files** both ways with computers and phones: with buttons, by dropping onto the window, and with Ctrl+V.
-- **Clipboard** with a Mac, Windows, an iPhone, and an Android phone: text and photos, with a history of the last 10 copies.
+- **Clipboard** with a Mac, Windows, an iPhone, and an Android phone: text and photos, with a history of the last 10 copies. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer.
 - **Remote desktop** with a Mac and Windows both ways. Linux shares its screen as HEVC at 60 or 120 fps, the monitor picked from a list, and takes the mouse and keyboard. A confirmed computer connects without a prompt.
 - **Shared pointer and keyboard** with a Mac and Windows. The pointer leaves by the left or right edge of the primary monitor. A file from Files can be carried to the other computer with the pointer. A file brought over by the pointer from another computer is saved to the download folder, and Files opens on it.
 - **Phone camera.** The picture from an iPhone or Android phone shows in the Nexus window and in other apps as the Nexus Camera.

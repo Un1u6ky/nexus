@@ -49,5 +49,7 @@ std::uint64_t hashBytes(const std::uint8_t* data, std::size_t size);
 bool sendableText(const std::string& text);
 // One copied file is sent as a photo when it is an image the app can read.
 bool imageFileName(const std::string& path);
+// The copied files that are sent as a photo: exactly one picture file. Other copied files are not sent.
+bool photoFile(const std::vector<std::string>& paths);
 
 }

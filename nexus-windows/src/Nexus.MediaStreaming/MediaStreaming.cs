@@ -74,19 +74,14 @@ public static class PcmPack
     }
 }
 
-/// Plays the sound a phone sends, through this PC's current speakers. Sound waits a moment before it starts,
-/// and older sound is dropped once too much piles up, so it stays close to the phone.
+/// Plays the sound a phone sends, through this PC's current speakers. `PhoneSoundBuffer` keeps a reserve
+/// that follows how evenly the phone sends, so the sound neither clicks nor falls behind.
 public sealed class PhoneSoundPlayer : IDisposable
 {
-    public static readonly TimeSpan StartAfter = TimeSpan.FromMilliseconds(120);
-    public static readonly TimeSpan DropAbove = TimeSpan.FromMilliseconds(450);
     readonly object gate = new();
-    readonly Queue<byte[]> queue = new();
-    byte[]? current;
-    int currentOffset;
-    int queuedBytes;
-    bool started;
-    int bytesPerSecond;
+    PhoneSoundBuffer? buffer;
+    float[] scratch = Array.Empty<float>();
+    float[] incoming = Array.Empty<float>();
     int channels;
     AudioGraph? graph;
     AudioFrameInputNode? input;
@@ -99,7 +94,6 @@ public sealed class PhoneSoundPlayer : IDisposable
         channels = (int)Math.Clamp(channelCount, 1, 2);
         // AudioGraph mixes 32-bit float only: a graph or an input node asked for 16-bit PCM does not start.
         // The graph keeps the speakers' own format, and the input node resamples the phone's rate to it.
-        bytesPerSecond = (int)sampleRate * channels * 4;
         var encoding = AudioEncodingProperties.CreatePcm(sampleRate, (uint)channels, 32);
         encoding.Subtype = MediaEncodingSubtypes.Float;
         var settings = new AudioGraphSettings(AudioRenderCategory.Media);
@@ -117,6 +111,11 @@ public sealed class PhoneSoundPlayer : IDisposable
             return false;
         }
 
+        lock (gate)
+        {
+            buffer = new PhoneSoundBuffer((int)sampleRate, channels);
+        }
+
         graph = created.Graph;
         input = graph.CreateFrameInputNode(encoding);
         input.AddOutgoingConnection(output.DeviceOutputNode);
@@ -127,28 +126,30 @@ public sealed class PhoneSoundPlayer : IDisposable
 
     public void Push(byte[] pcm)
     {
-        if (pcm.Length == 0 || bytesPerSecond == 0)
+        var count = pcm.Length / 2;
+        if (count == 0)
         {
             return;
         }
 
-        pcm = PcmPack.Float32(pcm);
         lock (gate)
         {
-            if (queuedBytes > bytesPerSecond * DropAbove.TotalSeconds)
+            if (buffer is null)
             {
-                queue.Clear();
-                current = null;
-                queuedBytes = 0;
-                started = false;
+                return;
             }
 
-            queue.Enqueue(pcm);
-            queuedBytes += pcm.Length;
-            if (!started && queuedBytes >= bytesPerSecond * StartAfter.TotalSeconds)
+            if (incoming.Length < count)
             {
-                started = true;
+                incoming = new float[count];
             }
+
+            for (var index = 0; index < count; index++)
+            {
+                incoming[index] = (short)(pcm[index * 2] | (pcm[index * 2 + 1] << 8)) / 32768f;
+            }
+
+            buffer.Push(incoming.AsSpan(0, count));
         }
     }
 
@@ -157,10 +158,7 @@ public sealed class PhoneSoundPlayer : IDisposable
         Interlocked.Increment(ref ticket);
         lock (gate)
         {
-            queue.Clear();
-            current = null;
-            queuedBytes = 0;
-            started = false;
+            buffer = null;
         }
 
         input = null;
@@ -182,41 +180,33 @@ public sealed class PhoneSoundPlayer : IDisposable
             return;
         }
 
-        var bytes = samples * channels * 4;
+        var count = samples * channels;
+        var bytes = count * 4;
         using var frame = new AudioFrame((uint)bytes);
-        using (var buffer = frame.LockBuffer(AudioBufferAccessMode.Write))
-        using (var reference = buffer.CreateReference())
+        using (var locked = frame.LockBuffer(AudioBufferAccessMode.Write))
+        using (var reference = locked.CreateReference())
         {
             // A plain cast to a [ComImport] interface throws on .NET with C#/WinRT, and AudioGraph swallows the
             // exception, so the speakers got silence. As<T>() asks the object for the interface.
             reference.As<IMemoryBufferByteAccess>().GetBuffer(out var data, out _);
-            var written = 0;
             lock (gate)
             {
-                while (started && written < bytes)
+                if (scratch.Length < count)
                 {
-                    if (current is null || currentOffset >= current.Length)
-                    {
-                        if (!queue.TryDequeue(out current))
-                        {
-                            started = false;
-                            break;
-                        }
-
-                        currentOffset = 0;
-                    }
-
-                    var take = Math.Min(bytes - written, current.Length - currentOffset);
-                    Marshal.Copy(current, currentOffset, data + written, take);
-                    currentOffset += take;
-                    written += take;
-                    queuedBytes -= take;
+                    scratch = new float[count];
                 }
-            }
 
-            for (var index = written; index < bytes; index++)
-            {
-                Marshal.WriteByte(data, index, 0);
+                var span = scratch.AsSpan(0, count);
+                if (buffer is null)
+                {
+                    span.Clear();
+                }
+                else
+                {
+                    buffer.Read(span);
+                }
+
+                Marshal.Copy(scratch, 0, data, count);
             }
         }
 
@@ -232,6 +222,28 @@ public sealed class PhoneSoundPlayer : IDisposable
     }
 }
 
+/// When to mute this PC and when to bring its mute state back, around the stream that plays its sound on a phone.
+public static class StreamMute
+{
+    public enum Step
+    {
+        None,
+        Mute,
+        Restore,
+    }
+
+    /// `remembered` is the mute state saved when Nexus muted the PC, null when Nexus has not muted it.
+    public static Step Next(bool playing, bool enabled, bool? remembered)
+    {
+        if (playing && enabled && remembered is null)
+        {
+            return Step.Mute;
+        }
+
+        return remembered is not null && !(playing && enabled) ? Step.Restore : Step.None;
+    }
+}
+
 /// The Sound on phone page: this PC's sound on a phone, and a phone's sound on this PC. One stream at a time.
 public sealed class MediaStreamingModel : IDisposable
 {
@@ -240,6 +252,8 @@ public sealed class MediaStreamingModel : IDisposable
     readonly string settingsFile;
     bool? wasMuted;
     bool muteHere;
+    /// True once the capture runs, so the switch can mute and unmute a stream that already plays.
+    bool capturing;
 
     public MediaStreamingModel(string? dataDirectory = null)
     {
@@ -286,7 +300,25 @@ public sealed class MediaStreamingModel : IDisposable
             {
             }
 
+            ApplyMute();
             Changed?.Invoke();
+        }
+    }
+
+    /// Mutes this PC while its sound plays on the phone and the switch is on, and brings the earlier state
+    /// back when the switch goes off or the stream ends. The switch works on a running stream.
+    void ApplyMute()
+    {
+        switch (StreamMute.Next(capturing && Playing is not null, muteHere, wasMuted))
+        {
+            case StreamMute.Step.Mute:
+                wasMuted = SystemVolume.Muted;
+                SystemVolume.SetMuted(true);
+                break;
+            case StreamMute.Step.Restore:
+                SystemVolume.SetMuted(wasMuted == true);
+                wasMuted = null;
+                break;
         }
     }
 
@@ -310,11 +342,8 @@ public sealed class MediaStreamingModel : IDisposable
         {
             await capture.StartAsync();
             Status = capture.ExcludesNexus ? null : "This Windows sends all of its sound, Nexus's own sounds too.";
-            if (MuteHere)
-            {
-                wasMuted = SystemVolume.Muted;
-                SystemVolume.SetMuted(true);
-            }
+            capturing = Playing is not null;
+            ApplyMute();
         }
         catch (Exception)
         {
@@ -342,11 +371,8 @@ public sealed class MediaStreamingModel : IDisposable
 
         capture.Stop();
         Playing = null;
-        if (wasMuted is bool muted)
-        {
-            SystemVolume.SetMuted(muted);
-            wasMuted = null;
-        }
+        capturing = false;
+        ApplyMute();
 
         if (reason is not null && reason != "stop")
         {

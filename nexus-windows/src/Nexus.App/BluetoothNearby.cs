@@ -607,10 +607,7 @@ sealed class BluetoothNearby : IDisposable
             if (TryNote(data, args.Advertisement.LocalName, args.BluetoothAddress, addressType, out var pending))
             {
                 NoteHeard(args.BluetoothAddress);
-                if (noted is Guid heardId && args.RawSignalStrengthInDBm is < 0 and > -127)
-                {
-                    OnSignal?.Invoke(heardId, args.RawSignalStrengthInDBm);
-                }
+                ReportSignal(args);
                 if (pending is not null)
                 {
                     _ = WriteFind(new Radio(args.BluetoothAddress, addressType), pending);
@@ -619,6 +616,11 @@ sealed class BluetoothNearby : IDisposable
                 return;
             }
         }
+
+        // An iPhone cannot put Nexus's own data into its advertisement: it is recognized once, by reading
+        // its Nexus service, and from then on every advertisement from that address is its signal, also
+        // the ones iOS sends while Nexus is in the background. Without this an iPhone was never "heard".
+        ReportSignal(args);
 
         if (!AdvertisesService(args))
         {
@@ -707,6 +709,33 @@ sealed class BluetoothNearby : IDisposable
         if (pending is not null)
         {
             await WriteFind(new Radio(address, addressType), pending);
+        }
+    }
+
+    /// Tells Lock when away how strong a known Nexus device's advertisement was.
+    void ReportSignal(BluetoothLEAdvertisementReceivedEventArgs args)
+    {
+        if (OnSignal is null || args.RawSignalStrengthInDBm is not (< 0 and > -127))
+        {
+            return;
+        }
+
+        Guid? owner = null;
+        lock (radiosGate)
+        {
+            foreach (var radio in radios)
+            {
+                if (radio.Value.Address == args.BluetoothAddress)
+                {
+                    owner = radio.Key;
+                    break;
+                }
+            }
+        }
+
+        if (owner is Guid id)
+        {
+            OnSignal.Invoke(id, args.RawSignalStrengthInDBm);
         }
     }
 

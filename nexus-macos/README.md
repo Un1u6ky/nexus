@@ -12,7 +12,7 @@
 
 - **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается Touch ID или паролем Mac.
 - **Файлы.** Один или несколько файлов и папка, в обе стороны. Приём в «Загрузки» или в выбранную папку. Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`. У полученного файла кнопка Show in Finder открывает Finder с ним.
-- **Буфер обмена** с доверенным компьютером, iPhone и Android: текст и фото.
+- **Буфер обмена** с доверенным компьютером, iPhone и Android: текст и фото. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer.
 - **Удалённый стол** с ПК на Windows и Linux в обе стороны: Mac показывает свой экран или смотрит экран другого компьютера. Картинка в HEVC, управление мышью и клавиатурой.
 - **Виртуальный монитор** с ПК на Windows в обе стороны. Mac получает ещё один монитор, который ПК показывает на весь экран, или сам становится монитором ПК. Монитор делает частный `CGVirtualDisplay`, без драйвера. Размер — как экран зрителя, частота 60 или 120 Гц. Выйти из полного экрана: Control-Option-Shift-D, на любой раскладке.
 - **Общий курсор** с ПК на Windows и Linux: мышь и клавиатура уходят за край экрана. Файл или папку можно перетащить курсором на другой компьютер и бросить в любое приложение под курсором. Можно и забрать файл с экрана ПК к себе.
@@ -27,7 +27,7 @@
 - **Notifications.** Уведомления с телефона баннером и списком. Mac их только принимает. Одноразовый код из сообщения сразу копируется в буфер обмена, его остаётся вставить.
 - **Блокировка при уходе.** Settings › Lock when away: Mac блокируется, когда выбранный телефон ушёл (по Bluetooth-сигналу), если Mac полминуты никто не трогал, как динамическая блокировка Windows.
 - **Язык.** Settings › Language: как в системе, English или русский. Меняется после перезапуска Nexus.
-- **Sound on phone.** Звук Mac играет на iPhone или телефоне на Android, в том числе в наушниках и с выключенным экраном. В обратную сторону звук телефона (с вкладки Media на телефоне: трансляция на iPhone, захват звука на Android) играет на Mac.
+- **Sound on phone.** Звук Mac играет на iPhone или телефоне на Android, в том числе в наушниках и с выключенным экраном. В обратную сторону звук телефона (с вкладки Media на телефоне: трансляция на iPhone, захват звука на Android) играет на Mac. Переключатель «Mute this Mac while the phone plays» работает и на идущем потоке: звук глушится и возвращается сразу.
 - **Присутствие.** Mac сообщает, активен ли он, простаивает или заблокирован; у подтверждённых устройств видно их состояние.
 
 ### Что нужно
@@ -110,7 +110,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 
 - **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with Touch ID or the Mac password.
 - **Files.** One or more files and a folder, both ways. Saves to Downloads or a chosen folder. Size and SHA-256 checks, cancel, and rejection of names such as `../../file`. A received file has Show in Finder, which opens Finder on it.
-- **Clipboard** with a trusted computer, an iPhone, and an Android phone: text and photos.
+- **Clipboard** with a trusted computer, an iPhone, and an Android phone: text and photos. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer.
 - **Remote desktop** with a Windows PC or Linux both ways: the Mac shares its screen or views the other computer. HEVC picture, mouse and keyboard control.
 - **Virtual display** with a Windows PC both ways. The Mac gets one more monitor that the PC shows full screen, or the Mac becomes the PC's monitor. The private `CGVirtualDisplay` makes the monitor, with no driver. It has the viewer's screen size and runs at 60 or 120 Hz. Press Control-Option-Shift-D to leave full screen, on any keyboard layout.
 - **Shared pointer** with a Windows PC or Linux: the mouse and keyboard move past the screen edge. A file or folder can be dragged to the other computer with the pointer and dropped into any app under it. A file on the PC's screen can be brought back too.
@@ -125,7 +125,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Notifications.** A phone's notifications as banners and a list. The Mac only receives them. A one-time code from a text message is copied to the clipboard at once, ready to paste.
 - **Lock when away.** Settings › Lock when away: the Mac locks when the chosen phone goes away (by its Bluetooth signal) and nobody has used the Mac for half a minute, as Dynamic Lock does on Windows.
 - **Language.** Settings › Language: the system's, English, or Russian. It changes after Nexus restarts.
-- **Sound on phone.** The Mac's sound plays on an iPhone or an Android phone, including headphones and with the screen off. The other way, the phone's sound (from the phone's Media tab: a broadcast on the iPhone, audio capture on Android) plays on the Mac.
+- **Sound on phone.** The Mac's sound plays on an iPhone or an Android phone, including headphones and with the screen off. The other way, the phone's sound (from the phone's Media tab: a broadcast on the iPhone, audio capture on Android) plays on the Mac. The "Mute this Mac while the phone plays" switch also works on a running stream: the sound is muted and comes back at once.
 - **Presence.** The Mac says whether it is active, idle, or locked; confirmed devices show theirs.
 
 ### Requirements

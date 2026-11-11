@@ -90,6 +90,15 @@ public class ClipboardSyncTests
     }
 
     [Fact]
+    public void OnlyOneCopiedPictureFileIsAPhoto()
+    {
+        Assert.Equal(@"C:\a\Photo.JPG", ClipboardBoard.PhotoFile(new[] { @"C:\a\Photo.JPG" }));
+        Assert.Null(ClipboardBoard.PhotoFile(new[] { @"C:\a\report.pdf" }));
+        Assert.Null(ClipboardBoard.PhotoFile(new[] { @"C:\a\a.png", @"C:\a\b.png" }));
+        Assert.Null(ClipboardBoard.PhotoFile(Array.Empty<string>()));
+    }
+
+    [Fact]
     public void ACopiedJpegOrPngFileBecomesPng()
     {
         var root = Path.Combine(Path.GetTempPath(), "nexus-clipboard-file-" + Guid.NewGuid().ToString("N"));

@@ -148,4 +148,5 @@ RU_ANDROID = {
     "Mute this phone while sending": "Глушить телефон во время передачи",
     "The volume goes to zero while the sound plays on the computer and comes back afterwards.":
         "Пока звук играет на компьютере, громкость телефона на нуле, потом она возвращается.",
+    "The clipboard holds a file. Send files from Files.": "В буфере обмена файл. Файлы отправляются из раздела «Файлы».",
 }

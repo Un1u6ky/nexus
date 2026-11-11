@@ -547,7 +547,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val uri = item.uri
         if (uri != null && clip.description?.hasMimeType("text/plain") != true) {
             val bytes = runCatching { readUri(uri) }.getOrNull()
-            if (bytes != null) sendClipboardImage(bytes) else status = "Copy text or a photo first, then paste."
+            val mime = runCatching { getApplication<Application>().contentResolver.getType(uri) }.getOrNull()
+            when {
+                bytes == null -> status = "Copy text or a photo first, then paste."
+                // A copied file is not a photo. Files go from the Files part of this tab.
+                !nexus.android.clipboard.isPhoto(mime, bytes.copyOf(minOf(bytes.size, 12))) -> status = "The clipboard holds a file. Send files from Files."
+                else -> sendClipboardImage(bytes)
+            }
             return
         }
         val text = item.text?.toString() ?: item.coerceToText(getApplication()).toString()

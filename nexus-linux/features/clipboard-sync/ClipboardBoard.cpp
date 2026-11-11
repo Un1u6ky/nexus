@@ -134,4 +134,8 @@ bool imageFileName(const std::string& path) {
     return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "heic" || ext == "tif" || ext == "tiff" || ext == "gif" || ext == "webp" || ext == "bmp";
 }
 
+bool photoFile(const std::vector<std::string>& paths) {
+    return paths.size() == 1 && imageFileName(paths.front());
+}
+
 }

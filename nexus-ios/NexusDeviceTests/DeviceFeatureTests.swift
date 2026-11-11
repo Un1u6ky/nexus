@@ -260,6 +260,16 @@ final class FeatureMessageTests: XCTestCase {
         }
     }
 
+    func testBroadcastBeat() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(PhoneSoundShare.isSending(since: start, beat: start, now: start.addingTimeInterval(1)))
+        XCTAssertTrue(PhoneSoundShare.isSending(since: start, beat: start.addingTimeInterval(600), now: start.addingTimeInterval(600 + PhoneSoundShare.beatExpires)), "a long broadcast lives while the beat comes")
+        XCTAssertFalse(PhoneSoundShare.isSending(since: start, beat: start.addingTimeInterval(2), now: start.addingTimeInterval(2 + PhoneSoundShare.beatExpires + 1)), "iOS ended the extension: the beat stopped, so the broadcast is over")
+        XCTAssertFalse(PhoneSoundShare.isSending(since: start, beat: nil, now: start), "a mark from a build without the beat is not a live broadcast")
+        XCTAssertFalse(PhoneSoundShare.isSending(since: nil, beat: start, now: start))
+        XCTAssertGreaterThan(PhoneSoundShare.beatExpires, PhoneSoundShare.beatEvery * 2, "one late beat does not end the broadcast")
+    }
+
     func testPhoneSoundPacking() {
         // Int16, big-endian, interleaved stereo, as ReplayKit often hands app sound over.
         var big = AudioStreamBasicDescription(mSampleRate: 44_100, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsBigEndian, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
@@ -289,6 +299,7 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertEqual(SendingMute.step(sending: false, enabled: true, remembered: 0.6, current: 0), .restore(0.6))
         XCTAssertEqual(SendingMute.step(sending: false, enabled: false, remembered: 0.6, current: 0), .restore(0.6), "turning the toggle off still brings the volume back")
         XCTAssertEqual(SendingMute.step(sending: true, enabled: false, remembered: nil, current: 0.6), .none)
+        XCTAssertEqual(SendingMute.step(sending: true, enabled: false, remembered: 0.6, current: 0), .restore(0.6), "the switch going off during a broadcast brings the volume back at once")
         XCTAssertEqual(SendingMute.step(sending: true, enabled: true, remembered: nil, current: 0), .none, "a silent phone has nothing to remember")
         XCTAssertTrue(SendingMute.needsVolumeView(.mute(remember: 0.6)))
         XCTAssertTrue(SendingMute.needsVolumeView(.restore(0.6)))

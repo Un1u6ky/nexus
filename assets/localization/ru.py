@@ -376,7 +376,6 @@ RU = {
     "Allow this only if you recognize the computer. It will see the main screen and control the pointer.": "Разрешайте, только если узнаёте компьютер. Он увидит основной экран и будет управлять курсором.",
     "%@ wants to view this screen": "%@ хочет посмотреть этот экран",
     "Screen sharing is off.": "Показ экрана выключен.",
-    "Showing this screen.": "Показываю этот экран.",
     "A Mac is viewing this screen.": "Mac смотрит этот экран.",
     "Starting the screen…": "Запускаю экран…",
     "The other computer declined the screen.": "Другой компьютер отказался.",

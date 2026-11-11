@@ -115,6 +115,7 @@ public sealed partial class MainWindow : Window
                 DressNavItem(item, title, page);
             }
         }
+        DressNavGroups();
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1120, 760));
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "Nexus.ico");
@@ -746,6 +747,88 @@ public sealed partial class MainWindow : Window
     static Windows.UI.Color Rgb(byte r, byte g, byte b) => Windows.UI.Color.FromArgb(255, r, g, b);
 
     /// A white glyph on a small coloured tile, then the page name, as in the Mac sidebar.
+    private static string NavGroupsFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "collapsed-groups.txt");
+
+    /// Makes the group headers of the sidebar (Devices, Share, Phone) fold their pages away on a click, as
+    /// the Mac sidebar does. Which groups are folded is remembered. A system header draws only plain text
+    /// and takes no click, so each one is replaced by a row of its own that cannot be selected.
+    private void DressNavGroups()
+    {
+        var collapsed = NavGroups.Read(NavGroupsFile);
+        var groups = new List<(int Index, string Name, List<NavigationViewItem> Pages)>();
+        for (var index = 0; index < Nav.MenuItems.Count; index++)
+        {
+            if (Nav.MenuItems[index] is NavigationViewItemHeader { Content: string name })
+            {
+                groups.Add((index, name, new List<NavigationViewItem>()));
+            }
+            else if (Nav.MenuItems[index] is NavigationViewItem page && groups.Count > 0)
+            {
+                groups[^1].Pages.Add(page);
+            }
+        }
+
+        var toggles = new Dictionary<NavigationViewItem, Action>();
+        foreach (var (index, name, pages) in groups)
+        {
+            var (row, toggle) = NavGroupRow(name, pages, collapsed);
+            Nav.MenuItems[index] = row;
+            toggles[row] = toggle;
+        }
+
+        // A click and Enter or Space on the row both arrive here.
+        Nav.ItemInvoked += (_, args) =>
+        {
+            if (args.InvokedItemContainer is NavigationViewItem row && toggles.TryGetValue(row, out var toggle))
+            {
+                toggle();
+            }
+        };
+    }
+
+    private static (NavigationViewItem Row, Action Toggle) NavGroupRow(string name, List<NavigationViewItem> pages, HashSet<string> collapsed)
+    {
+        var label = new TextBlock
+        {
+            Text = name,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+        };
+        var arrow = new FontIcon { FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 };
+        Grid.SetColumn(arrow, 1);
+        var content = new Grid { ColumnSpacing = 8 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.Children.Add(label);
+        content.Children.Add(arrow);
+        var row = new NavigationViewItem { Content = content, SelectsOnInvoked = false, Margin = new Thickness(0, 8, 0, 0) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, name);
+        void Apply()
+        {
+            var folded = collapsed.Contains(name);
+            arrow.Glyph = folded ? "\uE76C" : "\uE70D";
+            foreach (var page in pages)
+            {
+                page.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
+            }
+        }
+
+        void Toggle()
+        {
+            if (!collapsed.Remove(name))
+            {
+                collapsed.Add(name);
+            }
+
+            Apply();
+            NavGroups.Write(NavGroupsFile, collapsed);
+        }
+
+        Apply();
+        return (row, Toggle);
+    }
+
     static void DressNavItem(NavigationViewItem item, string title, string page)
     {
         var (color, glyph) = NavTile(page);
@@ -1190,7 +1273,6 @@ public sealed partial class MainWindow : Window
         var parts = new List<string> { device.Platform.ToWire() };
         if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add("LAN");
         if (device.Transports.Contains(TransportKind.Bluetooth)) parts.Add("BLE");
-        if (device.Lan?.Host is { Length: > 0 } host && device.Lan.Port is int port and > 0) parts.Add($"{host}:{port}");
         if (device.Trust == TrustState.Trusted) parts.Add("Trusted");
         if (device.Trust == TrustState.Blocked) parts.Add("Blocked");
         if (!device.Online) parts.Add("Offline");
@@ -1511,8 +1593,8 @@ public sealed partial class MainWindow : Window
             .Where(record => record.State == TrustState.Blocked)
             .OrderBy(record => record.DeviceName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var shown = string.Join("|", waiting.Select(item => $"w{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{item.Lan?.Host}"))
-            + string.Join("|", confirmed.Select(record => $"c{record.DeviceId}{record.DeviceName}{Online(record.DeviceId)}{hub.Presence.Label(record.DeviceId)}"))
+        var shown = string.Join("|", waiting.Select(item => $"w{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{string.Join(",", Reach(item))}"))
+            + string.Join("|", confirmed.Select(record => $"c{record.DeviceId}{record.DeviceName}{Online(record.DeviceId)}{string.Join(",", Reach(model.Devices.FirstOrDefault(item => item.DeviceId == record.DeviceId)))}{hub.Presence.Label(record.DeviceId)}"))
             + string.Join("|", blocked.Select(record => $"b{record.DeviceId}{record.DeviceName}"))
             + model.Trusting;
         if (shown == devicesShown)
@@ -1554,7 +1636,8 @@ public sealed partial class MainWindow : Window
             remove.Click += (_, _) => model.RemoveTrusted(id);
             var block = new Button { Content = "Block" };
             block.Click += (_, _) => model.Block(id);
-            var caption = PlatformName(record.Platform) + (Online(id) ? " · Online" : " · Offline");
+            var reach = Online(id) ? Reach(model.Devices.FirstOrDefault(item => item.DeviceId == id)) : new List<string>();
+            var caption = string.Join(" · ", reach.Prepend(PlatformName(record.Platform))) + (Online(id) ? " · Online" : " · Offline");
             if (Online(id) && hub.Presence.Label(id) is { Length: > 0 } presence)
             {
                 caption += " · " + presence;
@@ -1641,10 +1724,23 @@ public sealed partial class MainWindow : Window
 
     private static string Presence(NearbyDevice device)
     {
-        var link = device.Transports.Contains(TransportKind.LocalNetwork)
-            ? "On the local network"
-            : device.Transports.Contains(TransportKind.Bluetooth) ? "Nearby via Bluetooth" : "Nearby";
-        return $"{link} · {(device.Online ? "Online" : "Offline")}";
+        var parts = Reach(device);
+        parts.Add(device.Online ? "Online" : "Offline");
+        return string.Join(" · ", parts);
+    }
+
+    /// How a device is reached now, as the phones show it: LAN, BLE, or both. Empty when it is not in sight.
+    private static List<string> Reach(NearbyDevice? device)
+    {
+        var parts = new List<string>();
+        if (device is null)
+        {
+            return parts;
+        }
+
+        if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add("LAN");
+        if (device.Transports.Contains(TransportKind.Bluetooth)) parts.Add("BLE");
+        return parts;
     }
 
     private void RenderFind()
@@ -2157,7 +2253,21 @@ public sealed partial class MainWindow : Window
 
         ShowClipboardText(text);
         model.Refresh();
-        var targets = model.Devices.Where(device => device.Trust == TrustState.Trusted).Select(device => device.DeviceId).ToArray();
+        SendToClipboardPeers(device => model.SendClipboard(device, text));
+    }
+
+    /// The devices a copy goes to: confirmed, in sight, and reachable over the network. A confirmed device
+    /// that is switched off, or heard only over Bluetooth, is not asked: it used to answer every copy with
+    /// "not on this network" while the copy had reached the others.
+    private Guid[] ClipboardPeers() => model.Devices
+        .Where(device => device.Trust == TrustState.Trusted && device.Online && device.Transports.Contains(TransportKind.LocalNetwork))
+        .Select(device => device.DeviceId)
+        .ToArray();
+
+    /// Sends a copy to every clipboard peer. An error shows only when the copy reached none of them.
+    private void SendToClipboardPeers(Action<Guid> send)
+    {
+        var targets = ClipboardPeers();
         if (targets.Length == 0)
         {
             return;
@@ -2165,17 +2275,24 @@ public sealed partial class MainWindow : Window
 
         Task.Run(() =>
         {
+            var reached = 0;
+            string? failure = null;
             foreach (var device in targets)
             {
                 try
                 {
-                    model.SendClipboard(device, text);
+                    send(device);
+                    reached++;
                 }
                 catch (Exception exception)
                 {
-                    var message = exception is NexusException nexus ? nexus.UserMessage : exception.Message;
-                    DispatcherQueue.TryEnqueue(() => ErrorText.Text = message);
+                    failure = exception is NexusException nexus ? nexus.UserMessage : exception.Message;
                 }
+            }
+
+            if (reached == 0 && failure is not null)
+            {
+                DispatcherQueue.TryEnqueue(() => ErrorText.Text = failure);
             }
         });
     }
@@ -2194,27 +2311,7 @@ public sealed partial class MainWindow : Window
 
         ShowPhoto(png);
         model.Refresh();
-        var targets = model.Devices.Where(device => device.Trust == TrustState.Trusted).Select(device => device.DeviceId).ToArray();
-        if (targets.Length == 0)
-        {
-            return;
-        }
-
-        Task.Run(() =>
-        {
-            foreach (var device in targets)
-            {
-                try
-                {
-                    model.SendClipboardImage(device, png);
-                }
-                catch (Exception exception)
-                {
-                    var message = exception is NexusException nexus ? nexus.UserMessage : exception.Message;
-                    DispatcherQueue.TryEnqueue(() => ErrorText.Text = message);
-                }
-            }
-        });
+        SendToClipboardPeers(device => model.SendClipboardImage(device, png));
     }
 
     private void ShowClipboardText(string text)
@@ -2609,7 +2706,6 @@ public sealed partial class MainWindow : Window
 
     private void StopSharing(object sender, RoutedEventArgs e) => desktop.StopSharing();
 
-    private void ShowThisScreen(object sender, RoutedEventArgs e) => desktop.Preview();
 
     private void SyncDesktopPeers()
     {

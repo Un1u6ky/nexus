@@ -1,5 +1,6 @@
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
+using Nexus.Localization;
 using Nexus.PhoneNotifications;
 
 namespace Nexus.App;
@@ -13,6 +14,8 @@ sealed class PhoneNotificationToasts : IDisposable
 
     /// The toast or one of its buttons was clicked: uid, and the action or null for the toast itself. Comes on a background thread.
     public event Action<uint, AncsAction?>? Invoked;
+    /// Paste or Copy was pressed on a notification that carries a one-time code: the code, and true for Paste.
+    public event Action<string, bool>? CodeInvoked;
 
     public void Register()
     {
@@ -48,12 +51,14 @@ sealed class PhoneNotificationToasts : IDisposable
         {
             var builder = new AppNotificationBuilder()
                 .AddArgument("ancs", item.Uid.ToString())
-                .AddText(item.Heading)
-                .SetAttributionText(item.App);
+                .AddText(item.Code is { } code ? L.F("Code {0}", code) : item.Heading)
+                .SetAttributionText(item.Code is null ? item.App : $"{item.Heading} · {item.App}");
             if (!string.IsNullOrWhiteSpace(item.Body))
             {
                 builder.AddText(item.Body);
             }
+
+            AddCodeButtons(builder, item.Code);
 
             if (item.IsCall)
             {
@@ -92,12 +97,14 @@ sealed class PhoneNotificationToasts : IDisposable
         {
             var builder = new AppNotificationBuilder()
                 .AddArgument("nexus", "notifications")
-                .AddText(item.Title.Length > 0 ? item.Title : item.App)
-                .SetAttributionText(item.Caption);
+                .AddText(item.Code is { } code ? L.F("Code {0}", code) : item.Title.Length > 0 ? item.Title : item.App)
+                .SetAttributionText(item.Code is null || item.Title.Length == 0 ? item.Caption : $"{item.Title} · {item.Caption}");
             if (!string.IsNullOrWhiteSpace(item.Body))
             {
                 builder.AddText(item.Body);
             }
+
+            AddCodeButtons(builder, item.Code);
 
             var toast = builder.BuildNotification();
             toast.Tag = item.Tag;
@@ -107,6 +114,19 @@ sealed class PhoneNotificationToasts : IDisposable
         catch (Exception)
         {
         }
+    }
+
+    /// A message with a one-time code shows the code as its title and offers to put it into the field
+    /// that has the keyboard, or to copy it.
+    static void AddCodeButtons(AppNotificationBuilder builder, string? code)
+    {
+        if (code is null)
+        {
+            return;
+        }
+
+        builder.AddButton(new AppNotificationButton(L.T("Paste")).AddArgument("code", code).AddArgument("do", "paste"));
+        builder.AddButton(new AppNotificationButton(L.T("Copy")).AddArgument("code", code).AddArgument("do", "copy"));
     }
 
     public void Remove(ReceivedNotification item)
@@ -154,6 +174,12 @@ sealed class PhoneNotificationToasts : IDisposable
 
     void OnInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
     {
+        if (args.Arguments.TryGetValue("do", out var what) && args.Arguments.TryGetValue("code", out var code))
+        {
+            CodeInvoked?.Invoke(code, what == "paste");
+            return;
+        }
+
         if (args.Arguments.ContainsKey("nexus"))
         {
             Invoked?.Invoke(0, null);

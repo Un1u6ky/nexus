@@ -2056,6 +2056,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&computer.inner.config.data_dir);
     }
 
+    /// The iPhone's broadcast extension opens the sound stream under the phone's identity and announces
+    /// only file transfer and sound. The computer keeps what the phone's app announced, so notifications
+    /// and the other feature messages still go to the phone while its sound plays.
+    #[test]
+    fn a_sound_stream_from_a_helper_keeps_the_phone_features() {
+        let computer = temp_node("helper-stream-computer", true);
+        computer.set_capabilities(vec![Capability::FileTransfer, Capability::MediaStreaming, Capability::Notifications]);
+        let port = computer.start().unwrap();
+        let (tx, rx) = mpsc::channel();
+        computer.set_media_hook(Some(Arc::new(move |notice| {
+            let _ = tx.send(notice);
+        })));
+        let phone = temp_node("helper-stream-phone", true);
+        phone.set_capabilities(vec![Capability::FileTransfer, Capability::MediaStreaming, Capability::Notifications]);
+        phone.connect("127.0.0.1", port).unwrap();
+        let id = phone.identity().device_id;
+        assert!(computer.features(id).unwrap().iter().any(|name| name == "notifications"));
+
+        let mut config = NodeConfig::new(&phone.inner.config.data_dir, "helper-stream-phone");
+        config.auto_accept_pairing = true;
+        config.save_dir = phone.inner.config.data_dir.join("helper-in");
+        let helper = NexusNode::open(config).unwrap();
+        assert_eq!(helper.identity().device_id, id);
+        helper.set_capabilities(vec![Capability::FileTransfer, Capability::MediaStreaming]);
+        helper.open_stream("127.0.0.1", port, 48_000, 2).unwrap();
+        helper.send_stream(1, vec![0u8; 1_920]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut heard = false;
+        while !heard && Instant::now() < deadline {
+            heard = matches!(rx.recv_timeout(Duration::from_millis(200)), Ok(MediaNotice::StreamAudio { .. }));
+        }
+        assert!(heard, "the helper's sound plays");
+        assert!(computer.features(id).unwrap().iter().any(|name| name == "notifications"), "the phone still shares notifications");
+        let post = r#"{"feature":"notifications","kind":"post","id":"n","app":"Nexus","title":"Hi","body":"","time":1}"#;
+        computer.send_feature(id, post).unwrap();
+        phone.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { feature, .. } if feature == "notifications")).unwrap();
+        helper.stop_stream();
+        let _ = std::fs::remove_dir_all(&phone.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&computer.inner.config.data_dir);
+    }
+
     /// The opener sends and the other end plays, whichever is the phone: a Mac playing its sound on an
     /// iPhone, and an iPhone's screen broadcast playing on a Mac, are the same exchange.
     #[test]

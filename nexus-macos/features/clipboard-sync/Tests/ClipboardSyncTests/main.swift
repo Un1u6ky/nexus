@@ -12,6 +12,7 @@ final class FakeClipboard: ClipboardSurface {
     var changeCount = 1
     var text: String?
     var image: Data?
+    var holdsFiles = false
 
     func readText() -> String? { text }
 
@@ -106,6 +107,20 @@ board.image = Data([1, 2, 3])
 board.changeCount += 1
 sync.poll()
 check(images == [photo, photo], "a photo while clipboard sync is off is not sent")
+
+sync.setWatching(true)
+var fromFile: [ClipboardPayload] = []
+sync.onLocalCopy = { fromFile.append($0) }
+board.image = nil
+board.text = "report.pdf"
+board.holdsFiles = true
+board.changeCount += 1
+sync.poll()
+check(fromFile.isEmpty, "a copied file is sent neither as a photo nor as its name")
+board.holdsFiles = false
+check(ClipboardCopy.photoFile(["/tmp/a.PNG"]) == "/tmp/a.PNG", "one picture file is a photo")
+check(ClipboardCopy.photoFile(["/tmp/report.pdf"]) == nil, "another file is not a photo")
+check(ClipboardCopy.photoFile(["/tmp/a.png", "/tmp/b.png"]) == nil, "several files are not one photo")
 
 check(ClipboardCopy.explanation(enabled: false, peerNames: ["Mac"]) == "Clipboard sync is off. Copies stay on this Mac.", "clipboard sync off stays on this Mac")
 check(ClipboardCopy.explanation(enabled: true, peerNames: []).contains("Confirm devices"), "clipboard sync waits for a trusted device")

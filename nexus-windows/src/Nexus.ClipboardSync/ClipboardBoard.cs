@@ -286,25 +286,25 @@ public sealed class ClipboardBoard : IDisposable
         var open = true;
         try
         {
+            // Copied files are not a photo, whatever picture an app put beside them: with files on the
+            // clipboard only one picture file is read, from the file itself.
+            if (GetClipboardData(CfHdrop) != IntPtr.Zero)
+            {
+                var file = SingleImageFile();
+                CloseClipboard();
+                open = false;
+                return file is null ? null : ClipboardFileImage.ToPng(file);
+            }
+
             var png = CopyFormat(PngFormat);
             if (png is { Length: > 0 })
             {
                 return png;
             }
 
-            var file = SingleImageFile();
             var dib = CopyFormat(8);
             CloseClipboard();
             open = false;
-            if (file is not null)
-            {
-                var encoded = ClipboardFileImage.ToPng(file);
-                if (encoded is { Length: > 0 })
-                {
-                    return encoded;
-                }
-            }
-
             return dib is null ? null : DibToPng(dib);
         }
         finally
@@ -336,14 +336,19 @@ public sealed class ClipboardBoard : IDisposable
             return null;
         }
 
-        var path = buffer.ToString();
-        var extension = Path.GetExtension(path);
-        if (extension.Length < 2 || !ImageExtensions.Contains(extension[1..]))
+        return PhotoFile(new[] { buffer.ToString() });
+    }
+
+    /// The one copied file that is sent as a photo: a single picture file. Any other copied files are not a photo.
+    public static string? PhotoFile(IReadOnlyList<string> paths)
+    {
+        if (paths.Count != 1)
         {
             return null;
         }
 
-        return path;
+        var extension = Path.GetExtension(paths[0]);
+        return extension.Length < 2 || !ImageExtensions.Contains(extension[1..]) ? null : paths[0];
     }
 
     static byte[]? CopyFormat(uint format)

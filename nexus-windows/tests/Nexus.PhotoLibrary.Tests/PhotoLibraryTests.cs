@@ -109,6 +109,35 @@ public class PhotoLibraryTests
     }
 
     [Fact]
+    public void PhotosOnScreenNowAreAskedForFirst()
+    {
+        var sent = new List<(string Json, Guid To)>();
+        var later = new List<Action>();
+        var model = new PhotoBrowserModel { Send = (json, to) => sent.Add((json, to)), After = (_, action) => later.Add(action) };
+        model.Open(Guid.NewGuid());
+        sent.Clear();
+        later.Clear();
+        for (var index = 0; index < 30; index++)
+        {
+            model.Want($"p{index:00}");
+        }
+
+        model.Unwant("p29"); // scrolled away before it was asked for
+        later[0]();
+        var first = FeatureWire.Decode<PhotoIdsRequest>(sent.Single(item => FeatureWire.Envelope(item.Json)?.Kind == "thumbs").Json)!.Ids;
+        Assert.Equal(24, first.Count);
+        Assert.Equal("p05", first[0]);
+        Assert.Equal("p28", first[^1]);
+        sent.Clear();
+        model.Want("p29"); // back in view: asked for again
+        later[2](); // the next flush; later[1] is the wait for the first batch
+
+        var rest = sent.Where(item => FeatureWire.Envelope(item.Json)?.Kind == "thumbs").SelectMany(item => FeatureWire.Decode<PhotoIdsRequest>(item.Json)!.Ids).ToList();
+        Assert.Contains("p29", rest);
+        Assert.Contains("p00", rest);
+    }
+
+    [Fact]
     public void ReloadAsksForThumbnailsAgainEvenIfAFlushWasLost()
     {
         var sent = new List<(string Json, Guid To)>();
@@ -131,8 +160,8 @@ public class PhotoLibraryTests
     [Fact]
     public void ErrorsAreExplained()
     {
-        Assert.Contains("Share from this iPhone", PhotoBrowserModel.Explain("disabled"));
-        Assert.Contains("iOS Settings", PhotoBrowserModel.Explain("denied"));
+        Assert.Contains("Share from this phone", PhotoBrowserModel.Explain("disabled"));
+        Assert.Contains("Settings › Nexus › Photos", PhotoBrowserModel.Explain("denied"));
         Assert.Equal("Something else", PhotoBrowserModel.Explain("Something else"));
     }
 }

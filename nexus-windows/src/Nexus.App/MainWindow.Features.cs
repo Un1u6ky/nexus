@@ -798,7 +798,15 @@ public sealed partial class MainWindow
             Hub.Photos.ItemsAdded += Added;
             Hub.Photos.ThumbArrived += async (id, bytes) =>
             {
-                if (images.TryGetValue(id, out var image) && await Picture(bytes, 110) is { } picture)
+                if (!images.TryGetValue(id, out var image))
+                {
+                    return;
+                }
+
+                // Decoded at the size the tile has on this screen, so a 4K monitor does not blur it and
+                // a small one does not decode more than it shows.
+                var scale = grid.XamlRoot?.RasterizationScale ?? 1;
+                if (await Picture(bytes, (int)Math.Ceiling(110 * scale)) is { } picture)
                 {
                     image.Source = picture;
                 }
@@ -862,8 +870,12 @@ public sealed partial class MainWindow
                 }
 
                 ToolTipService.SetToolTip(tile, DateTimeOffset.FromUnixTimeSeconds((long)item.Created).ToLocalTime().ToString("g"));
+                // The grid builds only the tiles near the screen. A thumbnail is asked for when its tile
+                // comes up, so the photos in view are not kept waiting behind the whole page.
+                var id = item.Id;
+                tile.Loaded += (_, _) => Hub.Photos.Want(id);
+                tile.Unloaded += (_, _) => Hub.Photos.Unwant(id);
                 grid.Items.Add(tile);
-                Hub.Photos.Want(item.Id);
             }
         }
 

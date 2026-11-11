@@ -112,6 +112,16 @@ public sealed class PhotoBrowserModel
         Queue(id);
     }
 
+    /// The photo left the screen before its thumbnail was asked for: it gives up its place in the queue,
+    /// and is asked for again when it comes back into view.
+    public void Unwant(string id)
+    {
+        if (!arrived.Contains(id) && pendingThumbs.Remove(id))
+        {
+            asked.Remove(id);
+        }
+    }
+
     void Queue(string id)
     {
         pendingThumbs.Add(id);
@@ -159,14 +169,17 @@ public sealed class PhotoBrowserModel
             return;
         }
 
-        var batch = pendingThumbs.Take(24).ToList();
-        pendingThumbs.RemoveRange(0, batch.Count);
+        // The newest wishes first: they are the photos on screen now, after a scroll or a jump down the
+        // list. Within the batch they keep the order of the grid.
+        var count = Math.Min(24, pendingThumbs.Count);
+        var batch = pendingThumbs.GetRange(pendingThumbs.Count - count, count);
+        pendingThumbs.RemoveRange(pendingThumbs.Count - count, count);
         Send?.Invoke(FeatureWire.Encode(PhotoIdsRequest.Make("thumbs", batch)), phone);
         After(ThumbWait, () => CheckThumbs(phone, batch));
         if (pendingThumbs.Count > 0)
         {
             flushQueued = true;
-            After(TimeSpan.FromMilliseconds(50), FlushThumbs);
+            After(TimeSpan.FromMilliseconds(20), FlushThumbs);
         }
     }
 

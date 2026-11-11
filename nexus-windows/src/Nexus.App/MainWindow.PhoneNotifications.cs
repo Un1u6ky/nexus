@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Nexus.Localization;
 using Nexus.PhoneNotifications;
+using Nexus.Protocol;
 
 namespace Nexus.App;
 
@@ -32,6 +34,7 @@ public sealed partial class MainWindow
 
         FillIphones();
         phoneToasts.Invoked += (uid, action) => DispatcherQueue.TryEnqueue(() => PhoneToastInvoked(uid, action));
+        phoneToasts.CodeInvoked += (code, paste) => DispatcherQueue.TryEnqueue(() => UseCode(code, paste));
         phoneToasts.Register();
         ancs.Posted += item => DispatcherQueue.TryEnqueue(() => PhonePosted(item));
         ancs.Removed += uid => DispatcherQueue.TryEnqueue(() => PhoneRemoved(uid));
@@ -60,6 +63,10 @@ public sealed partial class MainWindow
             : phoneSettings.DeviceId is null
                 ? "Pick the iPhone below."
                 : ancs.Status;
+        var androids = hub.Peers(FeatureName.Notifications, true).Where(peer => peer.Platform == DevicePlatform.Android).Select(peer => peer.Name).ToList();
+        AndroidNotificationsStatus.Text = androids.Count == 0
+            ? L.T("No trusted Android phone is nearby.")
+            : L.F("Nearby: {0}", string.Join(", ", androids));
         var chosen = PhonePicker.SelectedItem as IphoneCandidate;
         PhonePairButton.Visibility = chosen is { Paired: false } ? Visibility.Visible : Visibility.Collapsed;
         PhoneSearchButton.IsEnabled = !searchingIphones;
@@ -136,10 +143,15 @@ public sealed partial class MainWindow
             panel.Children.Add(buttons);
         }
 
+        if (item.Code is { } code)
+        {
+            panel.Children.Add(CodeButton(code));
+        }
+
         return new Border { Style = (Style)Application.Current.Resources["SettingsCard"], Child = panel };
     }
 
-    private static Border SharedCard(ReceivedNotification item)
+    private Border SharedCard(ReceivedNotification item)
     {
         var panel = new StackPanel { Spacing = 4 };
         panel.Children.Add(new TextBlock
@@ -161,7 +173,48 @@ public sealed partial class MainWindow
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });
+        if (item.Code is { } code)
+        {
+            panel.Children.Add(CodeButton(code));
+        }
+
         return new Border { Style = (Style)Application.Current.Resources["SettingsCard"], Child = panel };
+    }
+
+    /// Paste or Copy on a notification with a one-time code. The code always goes to the clipboard; Paste
+    /// also types it into the field that has the keyboard, once the notification has let go of it.
+    private async void UseCode(string code, bool paste)
+    {
+        try
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(code);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+        }
+        catch (Exception)
+        {
+        }
+
+        if (!paste)
+        {
+            return;
+        }
+
+        await Task.Delay(350);
+        if (!CodeEntry.Type(code))
+        {
+            phoneNote = "The code is copied. Paste it with Ctrl+V.";
+            RenderPhoneNotifications();
+        }
+    }
+
+    /// The Copy button a card gets when its message carries a one-time code.
+    private Button CodeButton(string code)
+    {
+        var button = new Button { Content = L.F("Copy {0}", code), Margin = new Thickness(0, 4, 0, 0) };
+        button.Click += (_, _) => UseCode(code, false);
+        return button;
     }
 
     private void PhoneActionClicked(object sender, RoutedEventArgs e)

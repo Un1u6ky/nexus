@@ -505,28 +505,6 @@ public sealed class DesktopController : IDisposable
         Changed?.Invoke();
     }
 
-    public void Preview()
-    {
-        try
-        {
-            var session = new ScreenMirror();
-            if (Monitors.Count == 0)
-            {
-                Monitors = DesktopCapture.Monitors();
-            }
-
-            session.Open(DesktopDisplay.Choose(Monitors, MonitorIndex));
-            DesktopWindow.ShowLocal(session, "This screen");
-            Status = "Showing this screen.";
-        }
-        catch (Exception exception)
-        {
-            Status = exception is DesktopException desktopException ? desktopException.Message : "This PC has no main display to share.";
-        }
-
-        Changed?.Invoke();
-    }
-
     /// Display mode: shows the other computer's new monitor full screen on `screen`, sized to it.
     public void View(DesktopPeer peer, DesktopDisplay? screen = null)
     {

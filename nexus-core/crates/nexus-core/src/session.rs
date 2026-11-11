@@ -250,6 +250,15 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
             return;
         }
     };
+    // What this device announced before this connection. A camera or sound connection may come from a
+    // helper process of the same device that announces less (the iPhone's broadcast extension), and it
+    // must not shrink what the device's own app announced.
+    let announced = shared
+        .peers
+        .lock()
+        .expect("peers")
+        .get(&peer.info.device_id)
+        .map(|record| (record.capabilities.clone(), record.common.clone()));
     remember(&shared, &peer, "incoming", 0);
     retain(&shared, peer.info.device_id);
     // The file command channel is published immediately when this device has none,
@@ -271,12 +280,14 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
             if published {
                 unpublish_link(&shared, peer.info.device_id, &cmd_tx);
             }
+            keep_announced(&shared, peer.info.device_id, announced);
             media_server(&mut link, &shared, &peer, open).await;
         }
         Ok(Some(ProtocolMessage::StreamOpen(open))) => {
             if published {
                 unpublish_link(&shared, peer.info.device_id, &cmd_tx);
             }
+            keep_announced(&shared, peer.info.device_id, announced);
             stream_server(&mut link, &shared, &peer, open).await;
         }
         Ok(Some(message)) => {
@@ -1367,6 +1378,26 @@ fn release(shared: &Shared, id: Uuid) {
         drop(presence);
         shared.peers.lock().expect("peers").remove(&id);
         (shared.emit)(NexusEvent::DeviceLost { device_id: id });
+    }
+}
+
+/// Puts back the capabilities a device announced before a camera or sound connection replaced them.
+fn keep_announced(shared: &Shared, id: Uuid, announced: Option<(Vec<String>, Vec<String>)>) {
+    let Some((capabilities, common)) = announced else {
+        return;
+    };
+    let changed = {
+        let mut map = shared.peers.lock().expect("peers");
+        let Some(record) = map.get_mut(&id) else {
+            return;
+        };
+        let changed = record.common != common;
+        record.capabilities = capabilities;
+        record.common = common.clone();
+        changed
+    };
+    if changed {
+        (shared.emit)(NexusEvent::CapabilityChanged { device_id: id, common });
     }
 }
 
