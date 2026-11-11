@@ -5,3 +5,4 @@
 nexus-macos/.build/
 nexus-windows/app/
 nexus-windows/dist/
+__pycache__/
