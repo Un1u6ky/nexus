@@ -45,18 +45,36 @@ public class HandoffTests
     }
 
     [Fact]
-    public void ReceivedLinkOpensAndHistoryKeepsFifty()
+    public void ReceivedLinkOpensAndHistoryKeepsFive()
     {
-        var model = new HandoffModel(Path.Combine(Path.GetTempPath(), "nexus-handoff-" + Guid.NewGuid().ToString("N")[..8]));
-        Uri? opened = null;
-        model.OpenLink = url => opened = url;
-        Directory.CreateDirectory(Path.Combine(Path.GetTempPath()));
-        for (var index = 0; index < 60; index++)
+        var folder = Path.Combine(Path.GetTempPath(), "nexus-handoff-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        try
         {
-            model.Receive(FeatureWire.Encode(HandoffOpen.ForUrl("https://example.com/" + index)), "Phone");
-        }
+            var model = new HandoffModel(folder);
+            Uri? opened = null;
+            model.OpenLink = url => opened = url;
+            for (var index = 0; index < 7; index++)
+            {
+                model.Receive(FeatureWire.Encode(HandoffOpen.ForUrl("https://example.com/" + index)), "Phone");
+            }
 
-        Assert.Equal("https://example.com/59", opened?.OriginalString);
-        Assert.Equal(50, model.History.Count);
+            model.Sent(HandoffOpen.ForText("a note"), "Mac");
+            Assert.Equal("https://example.com/6", opened?.OriginalString);
+            Assert.Equal(HandoffModel.HistoryLimit, model.History.Count);
+            Assert.Equal(5, model.History.Count);
+            Assert.Equal("a note", model.History[0].Shown);
+            Assert.Equal("https://example.com/3", model.History[4].Shown);
+
+            // The list is still there the next time Nexus opens, and the switch next to it keeps its value.
+            model.OpenLinks = false;
+            var again = new HandoffModel(folder);
+            Assert.False(again.OpenLinks);
+            Assert.Equal(model.History.Select(item => (item.PeerName, item.Incoming, item.Shown)), again.History.Select(item => (item.PeerName, item.Incoming, item.Shown)));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 }

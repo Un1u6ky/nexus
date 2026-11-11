@@ -20,7 +20,7 @@
 - **Камера телефона в OBS.** Источник Nexus Camera, 1920×1080, 60 кадров. Системной камеры для других программ нет: для неё нужен платный Apple Developer Program, поэтому пункт Remote camera в меню скрыт.
 - **Найти устройство.** Mac пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
 - **Device.** Модель, система и батарея этого Mac и доверенных устройств рядом.
-- **Activity handoff.** Ссылка или текст на другое устройство, в том числе адрес передней вкладки Safari, Chrome, Arc или Edge (страница Activity handoff и меню строки меню). Ссылка с iPhone открывается в браузере Mac, текст ложится в буфер.
+- **Activity handoff.** Ссылка или текст на другое устройство, в том числе адрес передней вкладки Safari, Chrome, Arc или Edge (страница Activity handoff и меню строки меню). Ссылка с iPhone открывается в браузере Mac, текст ложится в буфер. Список Recent хранит последние 5 ссылок и текстов и остаётся после перезапуска.
 - **Remote control.** iPhone или телефон на Android — пульт этого Mac: блокировка, сон, сон дисплея, громкость, Mute и медиаклавиши для любого плеера. Страница Remote control включает и выключает пульт.
 - **Фото, контакты и календарь телефона.** Страницы Photos (миниатюры, Download присылает оригиналы), Contacts (поиск, Call и Message) и Calendar (14 дней). Работают с iPhone и с телефоном на Android, пока на телефоне работает Nexus и там включён нужный раздел.
 - **Calls & Messages.** Номер или готовое сообщение уходят на iPhone, а Call и Send нажимают на телефоне. Nexus можно выбрать для ссылок `tel:` и `sms:`.
@@ -118,7 +118,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Phone camera in OBS.** The Nexus Camera source, 1920×1080 at 60 fps. There is no system camera for other apps: that needs a paid Apple Developer Program membership, so the Remote camera item is hidden in the menu.
 - **Find device.** The Mac beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network.
 - **Device.** Model, system, and battery of this Mac and of trusted devices nearby.
-- **Activity handoff.** A link or text to another device, including the front tab of Safari, Chrome, Arc, or Edge (the Activity handoff page and the menu-bar menu). A link from the iPhone opens in the Mac's browser; text goes to the clipboard.
+- **Activity handoff.** A link or text to another device, including the front tab of Safari, Chrome, Arc, or Edge (the Activity handoff page and the menu-bar menu). A link from the iPhone opens in the Mac's browser; text goes to the clipboard. The Recent list keeps the last 5 links and texts and is still there after a restart.
 - **Remote control.** An iPhone or an Android phone is this Mac's remote: lock, sleep, display sleep, volume, Mute, and media keys for any player. The Remote control page turns the remote on and off.
 - **The phone's photos, contacts, and calendar.** The Photos (thumbnails, Download brings the originals), Contacts (search, Call and Message), and Calendar (14 days) pages. They work with an iPhone and an Android phone while Nexus runs on the phone and the matching switch is on there.
 - **Calls & Messages.** A number or a ready message goes to the iPhone, and Call and Send are tapped on the phone. Nexus can be chosen for `tel:` and `sms:` links.

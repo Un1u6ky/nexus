@@ -22,4 +22,12 @@ check(HandoffRule.action(for: HandoffOpen(text: "note"), openLinks: true) == .co
 check(HandoffRule.action(for: HandoffOpen(url: "javascript:alert(1)"), openLinks: true) == .ignore, "an unknown scheme is not opened")
 let json = FeatureWire.encode(link) ?? ""
 check(FeatureWire.decode(HandoffOpen.self, json) == link, "the message round-trips")
+var history: [HandoffItem] = []
+for index in 0..<7 {
+    history = HandoffHistory.adding(HandoffItem(peerName: "iPhone", incoming: index % 2 == 0, url: "https://example.com/\(index)", text: nil), to: history)
+}
+check(history.count == 5, "the history keeps five")
+check(history.first?.url == "https://example.com/6" && history.last?.url == "https://example.com/2", "newest first, oldest dropped")
+check(HandoffHistory.decode(HandoffHistory.encode(history)) == history, "the history comes back after Nexus closes")
+check(HandoffHistory.decode(Data("not a list".utf8)).isEmpty && HandoffHistory.decode(nil).isEmpty, "a broken or missing file is an empty history")
 print("handoff tests passed")

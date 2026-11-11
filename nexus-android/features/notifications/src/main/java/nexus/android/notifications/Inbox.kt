@@ -10,7 +10,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material3.FilledTonalButton
@@ -30,9 +29,8 @@ import nexus.android.ui.Group
 import nexus.android.ui.ItemRow
 import nexus.android.ui.Note
 
-/** What a computer handed to this phone. */
+/** What a computer handed to this phone. A link is not here: it opens at once and is listed under Share › Links. */
 sealed class InboxKind {
-    data class Link(val url: String) : InboxKind()
     data class Text(val text: String) : InboxKind()
     data class Call(val number: String, val name: String?) : InboxKind()
     data class Message(val compose: MessageCompose) : InboxKind()
@@ -75,7 +73,6 @@ object InboxRules {
     fun clear(items: List<InboxItem>, peer: UUID): List<InboxItem> = items.filter { it.peerId != peer }
 
     fun title(kind: InboxKind): String = when (kind) {
-        is InboxKind.Link -> kind.url
         is InboxKind.Text -> kind.text.lineSequence().take(3).joinToString("\n")
         is InboxKind.Call -> listOfNotNull(kind.name?.takeIf { it.isNotBlank() }, kind.number).joinToString(" · ")
         is InboxKind.Message -> kind.compose.recipients.joinToString(", ").ifBlank { kind.compose.body.take(80) }
@@ -98,7 +95,7 @@ fun InboxScreen(items: List<InboxItem>, onAct: (InboxItem) -> Unit, onClear: () 
             Empty(
                 Icons.Outlined.Inbox,
                 L.t("Nothing from this device yet."),
-                L.t("A computer can send a link, a number to call, or a message to write. While Nexus is on screen it opens at once; otherwise it waits here."),
+                L.t("A computer can send a number to call or a message to write. While Nexus is on screen it opens at once; otherwise it waits here. Links are under Share › Links."),
             )
             return@Column
         }
@@ -106,7 +103,6 @@ fun InboxScreen(items: List<InboxItem>, onAct: (InboxItem) -> Unit, onClear: () 
             val entry = items[index]
             val time = format.format(Date(entry.time))
             val (icon, kind, action) = when (entry.kind) {
-                is InboxKind.Link -> Triple(Icons.Filled.Link, L.t("Link"), L.t("Open"))
                 is InboxKind.Text -> Triple(Icons.Outlined.TextSnippet, L.t("Text"), L.t("Copy"))
                 is InboxKind.Call -> Triple(Icons.Filled.Call, L.t("Call"), L.t("Call"))
                 is InboxKind.Message -> Triple(Icons.AutoMirrored.Filled.Message, L.t("Message"), L.t("Write"))

@@ -118,8 +118,8 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
     }
 
     /// Portrait keeps the original upright picture. Landscape turns that picture with the phone.
-    private func applyOrientation(to connection: AVCaptureConnection) {
-        guard let angle = Self.rotationAngle(UIDevice.current.orientation) else { return }
+    private func applyOrientation(_ orientation: UIDeviceOrientation, to connection: AVCaptureConnection) {
+        guard let angle = Self.rotationAngle(orientation) else { return }
         guard connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle else { return }
         connection.videoRotationAngle = angle
     }
@@ -144,9 +144,11 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
             guard let self, self.orientationWatch == token else { return }
             UIDevice.current.beginGeneratingDeviceOrientationNotifications()
             NotificationCenter.default.addObserver(self, selector: #selector(self.turnWithPhone), name: UIDevice.orientationDidChangeNotification, object: nil)
+            // UIKit is read here, on the main thread; the camera is changed on its own queue.
+            let orientation = UIDevice.current.orientation
             self.control.async {
                 guard self.orientationWatch == token, let connection = self.session.outputs.first?.connection(with: .video) else { return }
-                self.applyOrientation(to: connection)
+                self.applyOrientation(orientation, to: connection)
             }
         }
     }
@@ -161,9 +163,12 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
     }
 
     @objc private func turnWithPhone() {
-        control.async { [weak self] in
-            guard let self, let connection = self.session.outputs.first?.connection(with: .video) else { return }
-            self.applyOrientation(to: connection)
+        DispatchQueue.main.async { [weak self] in
+            let orientation = UIDevice.current.orientation
+            self?.control.async {
+                guard let self, let connection = self.session.outputs.first?.connection(with: .video) else { return }
+                self.applyOrientation(orientation, to: connection)
+            }
         }
     }
 
@@ -233,8 +238,12 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 return
             }
             compression = created
-            encoder = created
             state.unlock()
+            // A turned phone gives frames of another size. The encoder for the old size is closed, not left behind.
+            if let old = encoder {
+                VTCompressionSessionInvalidate(old)
+            }
+            encoder = created
             fresh = true
             emitReady()
         }

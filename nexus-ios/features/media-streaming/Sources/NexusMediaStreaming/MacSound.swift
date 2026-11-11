@@ -165,7 +165,13 @@ struct PhoneSoundView: View {
     var sending: Bool
     @Binding var muteWhileSending: Bool
 
-    private var chosen: FeaturePeer? { computers.first { $0.id == target } ?? computers.first }
+    /// The computer the broadcast goes to while it runs: the one the extension was started with.
+    var sendingTo: PhoneSoundShare.Target?
+
+    private var chosen: FeaturePeer? {
+        if sending, let live = computers.first(where: { $0.id == sendingTo?.id }) { return live }
+        return computers.first { $0.id == target } ?? computers.first
+    }
 
     var body: some View {
         if !sharedData {
@@ -179,6 +185,8 @@ struct PhoneSoundView: View {
             Picker("Computer", selection: Binding(get: { chosen?.id }, set: { target = $0 })) {
                 ForEach(computers) { Text($0.name).tag(Optional($0.id)) }
             }
+            // The computer is chosen before the broadcast starts. It can be changed once the broadcast stops.
+            .disabled(sending)
             HStack(spacing: 14) {
                 ZStack {
                     Circle()
@@ -189,8 +197,8 @@ struct PhoneSoundView: View {
                         .colorMultiply(.white)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(sending ? String(localized: "Sending to \(chosen?.name ?? "the computer")") : String(localized: "Start sending")).fontWeight(.medium)
-                    Text(sending ? String(localized: "Stop with the red indicator at the top of the screen.") : String(localized: "Tap the button, then Start Broadcast."))
+                    Text(sending ? String(localized: "Sending to \(sendingTo?.name ?? chosen?.name ?? "the computer")") : String(localized: "Start sending")).fontWeight(.medium)
+                    Text(sending ? String(localized: "Stop with the red indicator at the top of the screen. The computer can be changed after that.") : String(localized: "Tap the button, then Start Broadcast."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -220,6 +228,12 @@ enum PhoneVolume {
         let value = min(1, max(0, level))
         // The slider ignores a value set while it is still being laid out, so the change waits a moment.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            slider.setValue(value, animated: false)
+            slider.sendActions(for: .valueChanged)
+        }
+        // A view that only just came into the window can miss the first change, so it is checked once.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard abs(AVAudioSession.sharedInstance().outputVolume - value) > 0.01 else { return }
             slider.setValue(value, animated: false)
             slider.sendActions(for: .valueChanged)
         }
@@ -265,4 +279,9 @@ enum SendingMute {
     /// The hidden volume view is in the window only while there is a volume to set. The rest of the time
     /// the volume buttons show the system indicator as in any other app.
     static func needsVolumeView(_ step: Step) -> Bool { step != .none }
+
+    /// How soon Nexus looks again when the hidden volume view was not in the window yet, and how many times
+    /// before it leaves that to the look it takes every second.
+    static let quickRetry: TimeInterval = 0.25
+    static let quickTries = 8
 }

@@ -322,13 +322,21 @@ final class AppModel: ObservableObject {
                 self.advertiser?.stop()
                 self.bridge?.suspend()
             }
-            if features.sound.playing {
-                // A computer's sound keeps playing under the audio background mode, and its connection
-                // must stay open for it. Go quiet only when the sound stops.
+            if features.sound.playing || audioCapture != nil {
+                // A computer's sound keeps playing, and the microphone keeps going to the computer, under the
+                // audio background mode. Their connections must stay open, so Nexus goes quiet only when both ended.
                 pendingBackground = goBackground
-            } else if cameraCapture != nil || audioCapture != nil {
-                // The microphone keeps running under the audio background mode; iOS pauses the camera until the
-                // app is back. Stop both only if the app stays away.
+                if cameraCapture != nil {
+                    // iOS pauses the camera of an app that is off screen. A short look away keeps it; a longer
+                    // one stops the camera alone and leaves the microphone running.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureGrace) { [weak self] in
+                        guard let self, self.pendingBackground === goBackground, self.cameraCapture != nil,
+                              UIApplication.shared.applicationState == .background else { return }
+                        self.stopCamera(detail: String(localized: "Stopped: iOS pauses the camera while Nexus is off screen."))
+                    }
+                }
+            } else if cameraCapture != nil {
+                // iOS pauses the camera until the app is back. Stop it only if the app stays away.
                 pendingBackground = goBackground
                 DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureGrace, execute: goBackground)
             } else {
@@ -521,13 +529,20 @@ final class AppModel: ObservableObject {
             features.sound.push(bytes)
         case .streamStopped(let reason):
             features.soundStopped(reason)
-            if let pending = pendingBackground, !active || UIApplication.shared.applicationState == .background {
-                pendingBackground = nil
-                pending.perform()
-            }
+            settleBackground()
         default:
             break
         }
+    }
+
+    /// Off screen, Nexus stays awake only for a computer's sound or the microphone. Once neither runs, it goes
+    /// quiet the way it does when it leaves the screen with nothing on.
+    private func settleBackground() {
+        guard let pending = pendingBackground, !active || UIApplication.shared.applicationState == .background else { return }
+        guard !features.sound.playing, audioCapture == nil else { return }
+        pendingBackground = nil
+        pending.perform()
+        pending.cancel()
     }
 
     func stopCamera(detail: String = String(localized: "Stopped.")) {
@@ -555,11 +570,12 @@ final class AppModel: ObservableObject {
         expectAudio = false
         pendingAudio = false
         updateSleep()
-        guard cameraCapture == nil else {
+        if cameraCapture == nil {
+            client?.stopMedia()
+        } else {
             publishReady()
-            return
         }
-        client?.stopMedia()
+        settleBackground()
     }
 
     func stopPhoneMedia(detail: String = String(localized: "Stopped.")) {
@@ -579,6 +595,7 @@ final class AppModel: ObservableObject {
         expectVideo = false
         expectAudio = false
         client?.stopMedia()
+        settleBackground()
     }
 
     private func beginPhoneMedia(video: Bool, audio: Bool, maxWidth: Int, maxHeight: Int, maxFps: Int) {

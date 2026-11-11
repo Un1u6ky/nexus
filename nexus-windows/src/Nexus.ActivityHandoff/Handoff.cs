@@ -68,13 +68,19 @@ public sealed class HandoffModel
         {
             if (File.Exists(settingsFile))
             {
-                openLinks = JsonSerializer.Deserialize<Saved>(File.ReadAllText(settingsFile))?.OpenLinks ?? true;
+                var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(settingsFile));
+                openLinks = saved?.OpenLinks ?? true;
+                history.AddRange((saved?.History ?? new()).Where(item => item is not null).Take(HistoryLimit));
             }
         }
         catch (Exception)
         {
         }
     }
+
+    /// The last links and texts, newest first: five, as on the Mac, the iPhone, and Android.
+    /// They are kept in the settings file so the list is still there the next time Nexus opens.
+    public const int HistoryLimit = 5;
 
     public IReadOnlyList<HandoffItem> History => history;
     public string? Status { get; set; }
@@ -90,14 +96,7 @@ public sealed class HandoffModel
         set
         {
             openLinks = value;
-            try
-            {
-                File.WriteAllText(settingsFile, JsonSerializer.Serialize(new Saved { OpenLinks = value }));
-            }
-            catch (Exception)
-            {
-            }
-
+            Save();
             Changed?.Invoke();
         }
     }
@@ -133,14 +132,28 @@ public sealed class HandoffModel
     void Remember(HandoffItem item)
     {
         history.Insert(0, item);
-        if (history.Count > 50)
+        if (history.Count > HistoryLimit)
         {
-            history.RemoveRange(50, history.Count - 50);
+            history.RemoveRange(HistoryLimit, history.Count - HistoryLimit);
+        }
+
+        Save();
+    }
+
+    void Save()
+    {
+        try
+        {
+            File.WriteAllText(settingsFile, JsonSerializer.Serialize(new Saved { OpenLinks = openLinks, History = history.ToList() }));
+        }
+        catch (Exception)
+        {
         }
     }
 
     sealed class Saved
     {
         public bool OpenLinks { get; set; } = true;
+        public List<HandoffItem> History { get; set; } = new();
     }
 }

@@ -131,11 +131,11 @@ RU_ANDROID = {
     "A computer": "Компьютер",
 
     # Inbox, kept as the history of one device
-    "Touch and hold a device for its history: what it sent to this phone.": "Нажмите и удерживайте устройство, чтобы открыть историю — то, что оно прислало на этот телефон.",
+    "Touch and hold a device for its history (what it sent to this phone), or to remove or block it.": "Нажмите и удерживайте устройство, чтобы открыть его историю (то, что оно прислало на этот телефон), убрать его или заблокировать.",
     "%@ · %@": "%@ · %@",
     "Nothing here yet.": "Здесь пока пусто.",
-    "A computer can send a link, a number to call, or a message to write. While Nexus is on screen it opens at once; otherwise it waits here.":
-        "Компьютер может прислать ссылку, номер для звонка или сообщение. Пока Nexus на экране, это открывается сразу, а иначе ждёт здесь.",
+    "A computer can send a number to call or a message to write. While Nexus is on screen it opens at once; otherwise it waits here. Links are under Share › Links.":
+        "Компьютер может прислать номер для звонка или сообщение. Пока Nexus на экране, это открывается сразу, а иначе ждёт здесь. Ссылки — в разделе Обмен › Ссылки.",
     "A number opens in the dialer and a message in Messages: you place the call and send the message yourself.":
         "Номер открывается в наборе номера, а сообщение — в «Сообщениях»: позвонить и отправить нужно самому.",
     "Link": "Ссылка",

@@ -19,7 +19,7 @@ class InboxRulesTest {
     @Test
     fun doneLeavesTheWaitingCount() {
         val one = InboxItem("Mac", InboxKind.Call("+1", "Ann"))
-        val two = InboxItem("PC", InboxKind.Link("https://a.b"))
+        val two = InboxItem("PC", InboxKind.Call("+1 555 0100", null))
         val items = InboxRules.done(listOf(one, two), one.id)
         assertEquals(1, InboxRules.waiting(items))
         assertTrue(items.first().done)
@@ -30,7 +30,7 @@ class InboxRulesTest {
         val mac = UUID.randomUUID()
         val pc = UUID.randomUUID()
         var items = InboxRules.add(emptyList(), InboxItem("Mac", InboxKind.Text("a"), peerId = mac))
-        items = InboxRules.add(items, InboxItem("PC", InboxKind.Link("https://a.b"), peerId = pc))
+        items = InboxRules.add(items, InboxItem("PC", InboxKind.Call("+1 555 0100", null), peerId = pc))
         assertEquals(listOf(pc), InboxRules.from(items, pc).map { it.peerId })
         assertEquals(2, InboxRules.unread(items))
         assertEquals(1, InboxRules.unread(items, mac))

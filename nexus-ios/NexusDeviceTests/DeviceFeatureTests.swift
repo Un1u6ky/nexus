@@ -185,6 +185,19 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertEqual(FeatureWire.decode(ListRequest.self, json)?.limit, 200)
     }
 
+    func testHandoffHistoryKeepsFive() {
+        var history: [HandoffRecord] = []
+        for index in 0..<7 {
+            history = HandoffHistory.adding(HandoffRecord(peerName: "Mac", incoming: index % 2 == 0, shown: "https://example.com/\(index)"), to: history)
+        }
+        XCTAssertEqual(history.count, 5)
+        XCTAssertEqual(history.first?.shown, "https://example.com/6")
+        XCTAssertEqual(history.last?.shown, "https://example.com/2")
+        XCTAssertEqual(HandoffHistory.decode(HandoffHistory.encode(history)), history, "the history comes back after Nexus closes")
+        XCTAssertTrue(HandoffHistory.decode(Data("not a list".utf8)).isEmpty)
+        XCTAssertTrue(HandoffHistory.decode(nil).isEmpty)
+    }
+
     func testHandoffDraft() {
         XCTAssertEqual(HandoffDraft.message(for: "example.com/x")?.url, "https://example.com/x")
         XCTAssertEqual(HandoffDraft.message(for: "a note")?.text, "a note")
@@ -304,5 +317,8 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertTrue(SendingMute.needsVolumeView(.mute(remember: 0.6)))
         XCTAssertTrue(SendingMute.needsVolumeView(.restore(0.6)))
         XCTAssertFalse(SendingMute.needsVolumeView(.none), "the volume buttons show the system indicator the rest of the time")
+        XCTAssertLessThan(SendingMute.quickRetry * Double(SendingMute.quickTries), 3, "the quick tries are over within a few seconds")
+        XCTAssertLessThanOrEqual(SendingMute.quickRetry, 0.3, "the phone goes quiet well within a second of the broadcast starting")
+        XCTAssertTrue(PhoneSoundShare.sendingChanged.hasSuffix(".sending"))
     }
 }

@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Nexus.Battery;
 using Nexus.ClipboardSync;
 using Nexus.SecureApproval;
 using Nexus.SharedPointer;
@@ -1558,17 +1559,123 @@ public sealed partial class MainWindow : Window
         DeviceCards.Children.Clear();
         foreach (var card in model.DeviceCards())
         {
-            DeviceCards.Children.Add(new TextBlock { Text = card.Title, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] });
-            DeviceCards.Children.Add(new TextBlock
-            {
-                // The body is several lines, and each has its own translation: the battery, the update time.
-                Text = string.Join("\n", card.Body.Split('\n').Select(L.T)),
-                TextWrapping = TextWrapping.WrapWholeWords,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-            });
+            DeviceCards.Children.Add(DeviceInfoCard(card));
         }
 
         UiText.Translate(DeviceCards);
+    }
+
+    /// One device on the Device info page: the platform mark, the name, the battery on the right, and the
+    /// model and the system under a thin line. A device with no details yet shows one line instead.
+    private static Border DeviceInfoCard(DeviceCard card)
+    {
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var mark = new Grid { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center };
+        mark.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Fill = PlatformLook.BrushFor(card.Platform) });
+        mark.Children.Add(new FontIcon
+        {
+            Glyph = PlatformLook.Glyph(card.Platform),
+            FontSize = 17,
+            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var name = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        name.Children.Add(new TextBlock { Text = card.Title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        var caption = string.Join(" · ", new[] { PlatformName(card.Platform), L.T(card.Caption) }.Where(part => part.Length > 0));
+        name.Children.Add(new TextBlock { Text = caption, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = secondary, TextTrimming = TextTrimming.CharacterEllipsis });
+
+        var header = new Grid { ColumnSpacing = 12 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(mark);
+        Grid.SetColumn(name, 1);
+        header.Children.Add(name);
+
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(header);
+        if (card.Note.Length > 0)
+        {
+            body.Children.Add(new TextBlock { Text = card.Note, Foreground = secondary, TextWrapping = TextWrapping.WrapWholeWords });
+        }
+        else
+        {
+            var battery = DeviceBattery(card.Percent, card.State);
+            Grid.SetColumn(battery, 2);
+            header.Children.Add(battery);
+            body.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"] });
+            var facts = new Grid { ColumnSpacing = 24 };
+            facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            facts.Children.Add(DeviceFact("Model", card.Model));
+            var system = DeviceFact("Operating system", card.SystemName);
+            Grid.SetColumn(system, 1);
+            facts.Children.Add(system);
+            body.Children.Add(facts);
+        }
+
+        return new Border
+        {
+            Child = body,
+            Padding = new Thickness(16),
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderThickness = new Thickness(1),
+        };
+    }
+
+    /// The battery of a device at the right of its card: the picture and the percent, the state under them.
+    /// Red at 20% or less with no charger, green while charging.
+    private static StackPanel DeviceBattery(int? percent, string state)
+    {
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var tint = WindowsBattery.Low(percent, state)
+            ? (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"]
+            : state == "charging"
+                ? (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
+                : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        var level = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
+        var glyph = WindowsBattery.Glyph(percent, state);
+        if (glyph.Length > 0)
+        {
+            level.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, Foreground = tint, VerticalAlignment = VerticalAlignment.Center });
+        }
+
+        if (percent is int value && glyph.Length > 0)
+        {
+            level.Children.Add(new TextBlock { Text = $"{value}%", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Foreground = tint, VerticalAlignment = VerticalAlignment.Center });
+        }
+
+        var panel = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        if (level.Children.Count > 0)
+        {
+            panel.Children.Add(level);
+        }
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = WindowsBattery.StateName(state),
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = secondary,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        });
+        return panel;
+    }
+
+    private static StackPanel DeviceFact(string label, string value)
+    {
+        var panel = new StackPanel { Spacing = 2 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = label,
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
+        panel.Children.Add(new TextBlock { Text = value.Length > 0 ? value : "—", TextWrapping = TextWrapping.WrapWholeWords, IsTextSelectionEnabled = true });
+        return panel;
     }
 
     private void RenderTrust()

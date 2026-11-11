@@ -101,6 +101,23 @@ enum PhoneSoundShare {
     static func markSending(_ on: Bool) {
         sendingBeat = on ? Date() : nil
         sendingSince = on ? Date() : nil
+        // The app hears this at once, so it mutes the iPhone, or brings the volume back, without waiting for its next look.
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(sendingChanged as CFString), nil, nil, true)
+    }
+
+    /// The name of the system-wide note the extension posts when it starts or stops sending.
+    static var sendingChanged: String { (group ?? "local.nexus") + ".sending" }
+
+    private static var sendingWatcher: (() -> Void)?
+
+    /// Calls `changed` on the main thread each time the extension starts or stops sending.
+    static func watchSending(_ changed: @escaping () -> Void) {
+        let first = sendingWatcher == nil
+        sendingWatcher = changed
+        guard first else { return }
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            DispatchQueue.main.async { PhoneSoundShare.sendingWatcher?() }
+        }, sendingChanged as CFString, nil, .deliverImmediately)
     }
 
     /// The volume this iPhone had before Nexus muted it for a broadcast. It survives the app being closed,

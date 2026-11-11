@@ -11,7 +11,35 @@ public struct HandoffItem: Identifiable, Equatable, Codable {
     public var text: String?
     public var date = Date()
 
+    public init(peerName: String, incoming: Bool, url: String?, text: String?, date: Date = Date()) {
+        self.peerName = peerName
+        self.incoming = incoming
+        self.url = url
+        self.text = text
+        self.date = date
+    }
+
     public var shown: String { url ?? text ?? "" }
+}
+
+/// The last links and texts that went to or came from another device, newest first: five, as on Windows,
+/// the iPhone, and Android. They are kept so the list is still there the next time Nexus opens.
+public enum HandoffHistory {
+    public static let limit = 5
+    public static let key = "Nexus.handoffHistory"
+
+    public static func adding(_ item: HandoffItem, to history: [HandoffItem]) -> [HandoffItem] {
+        Array(([item] + history).prefix(limit))
+    }
+
+    public static func encode(_ history: [HandoffItem]) -> Data? {
+        try? JSONEncoder().encode(Array(history.prefix(limit)))
+    }
+
+    public static func decode(_ data: Data?) -> [HandoffItem] {
+        guard let data, let saved = try? JSONDecoder().decode([HandoffItem].self, from: data) else { return [] }
+        return Array(saved.prefix(limit))
+    }
 }
 
 /// What to do with a handoff that arrived on this Mac.
@@ -54,6 +82,7 @@ public final class HandoffModel: ObservableObject {
 
     public init() {
         openLinks = UserDefaults.standard.object(forKey: "Nexus.handoffOpenLinks") as? Bool ?? true
+        history = HandoffHistory.decode(UserDefaults.standard.data(forKey: HandoffHistory.key))
     }
 
     public func receive(_ json: String, from name: String) {
@@ -75,8 +104,8 @@ public final class HandoffModel: ObservableObject {
     }
 
     private func remember(_ item: HandoffItem) {
-        history.insert(item, at: 0)
-        if history.count > 50 { history.removeLast(history.count - 50) }
+        history = HandoffHistory.adding(item, to: history)
+        UserDefaults.standard.set(HandoffHistory.encode(history), forKey: HandoffHistory.key)
     }
 
     /// The address of the front tab in Safari or Chrome. macOS asks once before Nexus may read it.

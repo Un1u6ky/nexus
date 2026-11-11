@@ -1225,7 +1225,7 @@ public sealed class SessionModel : IDisposable
         var local = DeviceFacts.Read();
         var cards = new List<DeviceCard>
         {
-            new("This PC", $"{local.Model}\n{local.SystemName}\n{WindowsBattery.Line(local.Percent, local.State)}"),
+            new(DeviceName, DevicePlatform.Windows, "This PC", local.Model, local.SystemName, local.Percent, local.State, ""),
         };
         foreach (var device in Devices.Where(item => item.Trust == TrustState.Trusted && item.DeviceId != LocalId))
         {
@@ -1233,15 +1233,15 @@ public sealed class SessionModel : IDisposable
             if (saved is not null)
             {
                 var percent = saved.Percent < 0 ? (int?)null : saved.Percent;
-                cards.Add(new DeviceCard(device.DeviceName, $"{saved.Model}\n{saved.SystemName}\n{WindowsBattery.Line(percent, saved.State)}\nUpdated {saved.Updated.ToLocalTime():t}"));
+                cards.Add(new DeviceCard(device.DeviceName, device.Platform, $"Updated {saved.Updated.ToLocalTime():t}", saved.Model, saved.SystemName, percent, saved.State, ""));
             }
             else if (DeviceFacts.Shares(device.Capabilities.Select(item => item.RawValue)))
             {
-                cards.Add(new DeviceCard(device.DeviceName, "Waiting for details."));
+                cards.Add(new DeviceCard(device.DeviceName, device.Platform, "", "", "", null, "none", "Waiting for details."));
             }
             else
             {
-                cards.Add(new DeviceCard(device.DeviceName, "This device does not share its details."));
+                cards.Add(new DeviceCard(device.DeviceName, device.Platform, "", "", "", null, "none", "This device does not share its details."));
             }
         }
 
@@ -1455,4 +1455,6 @@ public sealed class SessionModel : IDisposable
 
 public sealed record FindPeer(Guid Id, string Name);
 
-public readonly record struct DeviceCard(string Title, string Body);
+/// One card on the Device info page. Caption is the line under the name; Note replaces the facts while
+/// there are none yet. Texts are English; the window translates them where it draws them.
+public readonly record struct DeviceCard(string Title, DevicePlatform Platform, string Caption, string Model, string SystemName, int? Percent, string State, string Note);

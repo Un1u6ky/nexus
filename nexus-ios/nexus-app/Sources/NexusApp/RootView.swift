@@ -299,7 +299,7 @@ struct RootView: View {
             } header: {
                 Text("Camera & Mic for a computer")
             } footer: {
-                Text("A Mac, a Windows PC, or a Linux computer turns these on. Keep Nexus open on this iPhone while they run.")
+                Text("A Mac, a Windows PC, or a Linux computer turns these on while Nexus is open on this iPhone. The microphone keeps going when Nexus leaves the screen or the iPhone is locked. iOS stops the camera there.")
             }
             Section {
                 MacSoundView(player: model.features.sound, stop: model.features.stopSound)
@@ -314,7 +314,8 @@ struct RootView: View {
                     target: Binding(get: { model.features.soundTarget }, set: { model.features.soundTarget = $0 }),
                     sharedData: PhoneSoundShare.container != nil,
                     sending: model.features.sendingSound,
-                    muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 })
+                    muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
+                    sendingTo: model.features.sendingSound ? PhoneSoundShare.target : nil
                 )
             } header: {
                 Text("iPhone sound on a computer")

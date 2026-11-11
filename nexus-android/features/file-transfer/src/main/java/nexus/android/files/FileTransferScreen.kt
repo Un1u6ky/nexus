@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
@@ -61,12 +63,10 @@ import nexus.android.core.TrustedDevice
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -331,15 +331,20 @@ fun DevicesScreen(
                     ).joinToString(" · ")
                     val count = unread(device.id)
                     var menu by remember { mutableStateOf(false) }
-                    ItemRow(
-                        title = device.name,
-                        detail = line,
-                        icon = platformIcon(device.platform),
-                        active = live?.online == true,
-                        onLongClick = { onHistory(device) },
-                        trailing = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (count > 0) {
+                    val haptics = LocalHapticFeedback.current
+                    // Touch and hold opens the menu, as on the iPhone. The row has no button of its own for it.
+                    Box {
+                        ItemRow(
+                            title = device.name,
+                            detail = line,
+                            icon = platformIcon(device.platform),
+                            active = live?.online == true,
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menu = true
+                            },
+                            trailing = if (count > 0) {
+                                {
                                     Surface(
                                         onClick = { onHistory(device) },
                                         shape = CircleShape,
@@ -354,20 +359,29 @@ fun DevicesScreen(
                                         )
                                     }
                                 }
-                                Box {
-                                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = L.t("More")) }
-                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                        DropdownMenuItem(text = { Text(L.t("History")) }, onClick = { menu = false; onHistory(device) })
-                                        DropdownMenuItem(text = { Text(L.t("Remove")) }, onClick = { menu = false; onRemove(device.id) })
-                                        DropdownMenuItem(text = { Text(L.t("Block")) }, onClick = { menu = false; onBlock(device.id) })
-                                    }
-                                }
+                            } else {
+                                null
+                            },
+                        )
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DeviceMenu.items.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Text(L.t(item)) },
+                                    onClick = {
+                                        menu = false
+                                        when (item) {
+                                            DeviceMenu.HISTORY -> onHistory(device)
+                                            DeviceMenu.REMOVE -> onRemove(device.id)
+                                            DeviceMenu.BLOCK -> onBlock(device.id)
+                                        }
+                                    },
+                                )
                             }
-                        },
-                    )
+                        }
+                    }
                 }
             }
-            item { Note(L.t("Touch and hold a device for its history: what it sent to this phone.")) }
+            item { Note(L.t("Touch and hold a device for its history (what it sent to this phone), or to remove or block it.")) }
         }
         afterConfirmed()
         item { SectionTitle(L.t("Blocked")) }
@@ -394,6 +408,14 @@ private fun deviceLine(device: NexusDevice): String = DeviceLines.devices(device
 
 /** Files only says what the computer is and whether it is there. */
 private fun sendLine(device: NexusDevice): String = DeviceLines.send(device).joinToString(" · ") { L.t(it) }
+
+/** What touch and hold on a confirmed device offers, in the order shown. The names are English: they are keys. */
+object DeviceMenu {
+    const val HISTORY = "History"
+    const val REMOVE = "Remove"
+    const val BLOCK = "Block"
+    val items = listOf(HISTORY, REMOVE, BLOCK)
+}
 
 /** The parts of the line under a device name, in English. No address: it is of no use to the person. */
 object DeviceLines {

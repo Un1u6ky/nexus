@@ -30,6 +30,8 @@ final class FeatureHub: ObservableObject {
     @Published private(set) var sendingSound = false
     /// True while Nexus has this iPhone's volume to set. The hidden volume view is in the window only then.
     @Published private(set) var volumeViewNeeded = false
+    private var volumeRetryPending = false
+    private var volumeTries = 0
     /// The computer the iPhone's own sound goes to when the person broadcasts to Nexus.
     @Published var soundTarget: UUID? {
         didSet {
@@ -60,6 +62,15 @@ final class FeatureHub: ObservableObject {
         shareCalendar = defaults.bool(forKey: "Nexus.shareCalendar")
         soundTarget = defaults.string(forKey: "Nexus.soundTarget").flatMap(UUID.init(uuidString:))
         muteWhileSending = defaults.bool(forKey: "Nexus.muteWhileSending")
+        handoffHistory = HandoffHistory.decode(defaults.data(forKey: HandoffHistory.key))
+        PhoneSoundShare.watchSending { [weak self] in
+            Task { @MainActor in
+                self?.checkSending()
+                // What the extension wrote can reach this process a moment after its note.
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                self?.checkSending()
+            }
+        }
         let reply: (String, UUID) -> Void = { [weak self] json, id in self?.deliver?(json, id) }
         photoSharing.reply = reply
         photoSharing.sendFile = { [weak self] url, id in self?.sendFile?(url, id) }
@@ -76,6 +87,7 @@ final class FeatureHub: ObservableObject {
             guard let self, let item = self.inbox.item(id) else { return }
             self.act(item)
         }
+        LocalAlerts.shared.onOpenLink = { UIApplication.shared.open($0) }
         HandoffIntentBridge.send = { [weak self] text in
             guard let self else { return String(localized: "Nexus is not running.") }
             guard let computer = self.computers(FeatureName.handoff).first else { return String(localized: "No trusted computer is nearby.") }
@@ -139,14 +151,16 @@ final class FeatureHub: ObservableObject {
     }
 
     private func remember(_ record: HandoffRecord) {
-        handoffHistory.insert(record, at: 0)
-        if handoffHistory.count > 50 { handoffHistory.removeLast(handoffHistory.count - 50) }
+        handoffHistory = HandoffHistory.adding(record, to: handoffHistory)
+        UserDefaults.standard.set(HandoffHistory.encode(handoffHistory), forKey: HandoffHistory.key)
     }
 
     // MARK: The iPhone's sound on a computer
 
     /// Tells the broadcast extension where to send: the chosen computer, or the first one that plays phone sound.
     func updateSoundTarget() {
+        // The computer stays the same while the broadcast runs; it is chosen again once the broadcast stops.
+        guard !sendingSound else { return }
         let candidates = devices().filter {
             $0.trust == .trusted && $0.online && $0.platform != .ios && $0.platform != .android
                 && $0.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming))
@@ -160,24 +174,40 @@ final class FeatureHub: ObservableObject {
         }
     }
 
-    /// Runs every second while Nexus is on screen: follows the broadcast, mutes the phone when it starts,
-    /// and brings the volume back once it stops. A broadcast started from Control Center while Nexus was
-    /// closed is muted the next time Nexus is on screen.
+    /// Follows the broadcast, mutes the phone when it starts, and brings the volume back once it stops.
+    /// It runs the moment the broadcast extension says it started or stopped, and every second while Nexus
+    /// is on screen. A broadcast started from Control Center while Nexus was closed is muted the next time
+    /// Nexus is on screen.
     func checkSending() {
         // A broadcast whose extension iOS ended leaves its mark behind; the beat tells it from a live one.
         let sending = PhoneSoundShare.sendingNow()
-        if sending != sendingSound { sendingSound = sending }
+        if sending != sendingSound {
+            sendingSound = sending
+            if !sending { updateSoundTarget() }
+        }
         let step = SendingMute.step(sending: sending, enabled: muteWhileSending, remembered: PhoneSoundShare.volumeBeforeMute, current: PhoneVolume.current)
         let needed = SendingMute.needsVolumeView(step)
-        // The view comes first; the volume is set on the next pass, a second later, and the view goes after that.
+        // The view comes first; the volume is set on the next pass, a moment later, and the view goes after that.
         if needed != volumeViewNeeded { volumeViewNeeded = needed }
         switch step {
         case .mute(let level):
-            if PhoneVolume.set(0) { PhoneSoundShare.volumeBeforeMute = level }
+            if PhoneVolume.set(0) { PhoneSoundShare.volumeBeforeMute = level; volumeTries = 0 } else { checkSendingSoon() }
         case .restore(let level):
-            if PhoneVolume.set(level) { PhoneSoundShare.volumeBeforeMute = nil }
+            if PhoneVolume.set(level) { PhoneSoundShare.volumeBeforeMute = nil; volumeTries = 0 } else { checkSendingSoon() }
         case .none:
-            break
+            volumeTries = 0
+        }
+    }
+
+    /// The hidden volume view was not in the window yet. Look again in a moment instead of a second later;
+    /// after a few tries the every-second look takes over.
+    private func checkSendingSoon() {
+        guard !volumeRetryPending, volumeTries < SendingMute.quickTries else { return }
+        volumeRetryPending = true
+        volumeTries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + SendingMute.quickRetry) { [weak self] in
+            self?.volumeRetryPending = false
+            self?.checkSending()
         }
     }
 
@@ -211,8 +241,13 @@ final class FeatureHub: ObservableObject {
         case FeatureName.handoff:
             guard let open = FeatureWire.decode(HandoffOpen.self, json) else { return }
             if let raw = open.url, let url = URL(string: raw) {
+                // A link is listed under Share › Links, not in the history of its device.
                 remember(HandoffRecord(peerName: sender, incoming: true, shown: raw))
-                arrive(InboxItem(peerId: id, peerName: sender, kind: .link(url)), openNow: true)
+                if isActive() {
+                    UIApplication.shared.open(url)
+                } else {
+                    LocalAlerts.shared.post(link: url, subtitle: String(localized: "From \(sender) · tap to open"))
+                }
             } else if let text = open.text {
                 remember(HandoffRecord(peerName: sender, incoming: true, shown: text))
                 UIPasteboard.general.string = text
@@ -253,7 +288,7 @@ final class FeatureHub: ObservableObject {
         }
     }
 
-    /// A call, a message, or a link: on screen it opens right away, in the background it waits for a tap.
+    /// A call or a message: on screen it opens right away, in the background it waits for a tap.
     private func arrive(_ item: InboxItem, openNow: Bool) {
         inbox.add(item)
         if openNow && isActive() {
@@ -275,9 +310,6 @@ final class FeatureHub: ObservableObject {
             } else if let url = MessageLink.url(for: compose) {
                 UIApplication.shared.open(url)
             }
-            inbox.markDone(item.id)
-        case .link(let url):
-            UIApplication.shared.open(url)
             inbox.markDone(item.id)
         case .text(let text):
             UIPasteboard.general.string = text

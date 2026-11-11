@@ -3,12 +3,32 @@ import SwiftUI
 import UIKit
 
 /// A link or text that went to or came from a computer.
-struct HandoffRecord: Identifiable, Equatable {
+struct HandoffRecord: Identifiable, Equatable, Codable {
     var id = UUID()
     var peerName: String
     var incoming: Bool
     var shown: String
     var date = Date()
+}
+
+/// The last links and texts that went to or came from a computer, newest first: five, as on the Mac, Windows,
+/// and Android. They are kept so the list is still there the next time Nexus opens.
+enum HandoffHistory {
+    static let limit = 5
+    static let key = "Nexus.handoffHistory"
+
+    static func adding(_ record: HandoffRecord, to history: [HandoffRecord]) -> [HandoffRecord] {
+        Array(([record] + history).prefix(limit))
+    }
+
+    static func encode(_ history: [HandoffRecord]) -> Data? {
+        try? JSONEncoder().encode(Array(history.prefix(limit)))
+    }
+
+    static func decode(_ data: Data?) -> [HandoffRecord] {
+        guard let data, let saved = try? JSONDecoder().decode([HandoffRecord].self, from: data) else { return [] }
+        return Array(saved.prefix(limit))
+    }
 }
 
 enum HandoffDraft {
@@ -83,6 +103,9 @@ struct LinksView: View {
                         }
                     }
                     .contextMenu {
+                        if let link = HandoffOpen.link(from: item.shown) {
+                            Button("Open", systemImage: "safari") { UIApplication.shared.open(link) }
+                        }
                         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.shown }
                     }
                 }

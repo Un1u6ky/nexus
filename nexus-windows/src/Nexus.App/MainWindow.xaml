@@ -434,7 +434,12 @@
                         <StackPanel Spacing="16">
                             <TextBlock Text="Device info" Style="{StaticResource TitleTextBlockStyle}" />
                             <TextBlock Text="Model, system, and battery of this PC and of paired devices nearby." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <StackPanel x:Name="DeviceCards" Spacing="12" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MaxWidth="640" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel x:Name="DeviceCards" Spacing="12" />
+                            </Grid>
                         </StackPanel>
                     </ScrollViewer>
                     <ScrollViewer x:Name="NotificationsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">

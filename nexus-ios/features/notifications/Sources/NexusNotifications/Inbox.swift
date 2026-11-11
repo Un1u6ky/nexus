@@ -3,13 +3,13 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// Something a computer handed to this iPhone: a notification, a call to place, a message to write, or a link.
+/// Something a computer handed to this iPhone: a notification, a call to place, a message to write, or text.
+/// A link is not here: it opens at once and is listed under Share › Links.
 struct InboxItem: Identifiable, Equatable {
     enum Kind: Equatable {
         case notification(app: String, title: String, body: String)
         case call(number: String, name: String?)
         case message(MessageCompose)
-        case link(URL)
         case text(String)
     }
 
@@ -29,7 +29,6 @@ struct InboxItem: Identifiable, Equatable {
         case .notification: return "bell.fill"
         case .call: return "phone.fill"
         case .message: return "message.fill"
-        case .link: return "safari.fill"
         case .text: return "doc.on.clipboard.fill"
         }
     }
@@ -38,7 +37,6 @@ struct InboxItem: Identifiable, Equatable {
         switch kind {
         case .notification: return .red
         case .call, .message: return .green
-        case .link: return .blue
         case .text: return .teal
         }
     }
@@ -48,7 +46,6 @@ struct InboxItem: Identifiable, Equatable {
         case .notification(let app, let title, _): return app.isEmpty || app == "Nexus" ? title : "\(app): \(title)"
         case .call(let number, let name): return String(localized: "Call \(name ?? number)")
         case .message(let compose): return compose.recipients.isEmpty ? String(localized: "Write a message") : "Message \(compose.recipients.joined(separator: ", "))"
-        case .link(let url): return url.host ?? url.absoluteString
         case .text: return String(localized: "Text on the clipboard")
         }
     }
@@ -58,7 +55,6 @@ struct InboxItem: Identifiable, Equatable {
         case .notification(_, _, let body): return body
         case .call(let number, let name): return name == nil ? "" : number
         case .message(let compose): return compose.body
-        case .link(let url): return url.absoluteString
         case .text(let text): return text
         }
     }
@@ -122,6 +118,8 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
     static let shared = LocalAlerts()
     /// The inbox item a tapped notification belongs to.
     var onOpen: ((UUID) -> Void)?
+    /// The link a tapped notification carries. A link is not kept in the history of its device.
+    var onOpenLink: ((URL) -> Void)?
 
     func prepare() {
         let center = UNUserNotificationCenter.current()
@@ -139,6 +137,17 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: item.id.uuidString, content: content, trigger: nil))
     }
 
+    /// A link that arrived while Nexus was off the screen. The tap opens it.
+    func post(link: URL, subtitle: String) {
+        let content = UNMutableNotificationContent()
+        content.title = link.host ?? link.absoluteString
+        content.subtitle = subtitle
+        content.body = link.absoluteString
+        content.sound = .default
+        content.userInfo = ["link": link.absoluteString]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
     func remove(_ id: UUID) {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id.uuidString])
     }
@@ -148,7 +157,12 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let raw = response.notification.request.content.userInfo["inbox"] as? String, let id = UUID(uuidString: raw) else { return }
+        let info = response.notification.request.content.userInfo
+        if let raw = info["link"] as? String, let link = URL(string: raw) {
+            await MainActor.run { onOpenLink?(link) }
+            return
+        }
+        guard let raw = info["inbox"] as? String, let id = UUID(uuidString: raw) else { return }
         await MainActor.run { onOpen?(id) }
     }
 }
@@ -168,7 +182,7 @@ struct InboxView: View {
                     Label("Nothing from this device yet.", systemImage: "tray")
                         .foregroundStyle(.secondary)
                 } footer: {
-                    Text("A computer can send a notification, a link, a number to call, or a message to write. A call or a message waits here for your tap: iOS lets no app call or send by itself.")
+                    Text("A computer can send a notification, a number to call, or a message to write. A call or a message waits here for your tap: iOS lets no app call or send by itself. Links are under Share › Links.")
                 }
             } else {
                 Section {
@@ -205,7 +219,7 @@ struct InboxView: View {
                         }
                     }
                 } footer: {
-                    Text("Tap a call, a message, or a link to open it. Swipe left to delete.")
+                    Text("Tap a call or a message to open it. Swipe left to delete.")
                 }
             }
         }
@@ -225,7 +239,6 @@ struct InboxView: View {
         switch item.kind {
         case .call: return String(localized: "Call")
         case .message: return String(localized: "Write")
-        case .link: return String(localized: "Open")
         case .text: return String(localized: "Copy")
         case .notification: return nil
         }

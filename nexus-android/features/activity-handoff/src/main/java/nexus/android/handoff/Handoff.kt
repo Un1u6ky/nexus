@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -41,9 +42,47 @@ import nexus.android.ui.ItemRow
 import nexus.android.ui.Note
 import nexus.android.ui.Page
 import nexus.android.ui.SectionTitle
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** A link or text that went to or came from a computer. */
 data class HandoffRecord(val peer: String, val incoming: Boolean, val shown: String, val time: Long = System.currentTimeMillis(), val id: UUID = UUID.randomUUID())
+
+/**
+ * The last links and texts that went to or came from a computer, newest first: five, as on the iPhone, the Mac,
+ * and Windows. They are kept in a file so the list is still there the next time Nexus opens.
+ */
+object HandoffHistory {
+    const val LIMIT = 5
+
+    fun add(history: List<HandoffRecord>, record: HandoffRecord): List<HandoffRecord> = (listOf(record) + history).take(LIMIT)
+
+    fun encode(history: List<HandoffRecord>): String {
+        val rows = JSONArray()
+        history.take(LIMIT).forEach { record ->
+            rows.put(JSONObject().put("peer", record.peer).put("incoming", record.incoming).put("shown", record.shown).put("time", record.time))
+        }
+        return rows.toString()
+    }
+
+    fun decode(json: String): List<HandoffRecord> = runCatching {
+        val rows = JSONArray(json)
+        (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val shown = row.optString("shown")
+            if (shown.isEmpty()) null else HandoffRecord(row.optString("peer"), row.optBoolean("incoming"), shown, row.optLong("time"))
+        }.take(LIMIT)
+    }.getOrDefault(emptyList())
+
+    fun load(file: File): List<HandoffRecord> = runCatching { decode(file.readText()) }.getOrDefault(emptyList())
+
+    fun save(file: File, history: List<HandoffRecord>) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(encode(history))
+        }
+    }
+}
 
 /** A trusted computer that takes links. */
 data class HandoffPeer(val id: UUID, val name: String)

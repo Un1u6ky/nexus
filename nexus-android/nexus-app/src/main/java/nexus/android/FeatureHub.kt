@@ -35,6 +35,7 @@ import nexus.android.core.NotificationWire
 import nexus.android.core.PresenceKind
 import nexus.android.core.PresenceState
 import nexus.android.core.TRUST_TRUSTED
+import nexus.android.handoff.HandoffHistory
 import nexus.android.handoff.HandoffIncoming
 import nexus.android.handoff.HandoffPeer
 import nexus.android.handoff.HandoffRecord
@@ -75,10 +76,11 @@ class FeatureHub(
 
     private val prefs = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
 
-    var handoffHistory by mutableStateOf(listOf<HandoffRecord>())
+    private val handoffFile = File(app.filesDir, "Nexus/handoff-history.json")
+    var handoffHistory by mutableStateOf(HandoffHistory.load(handoffFile))
         private set
     var handoffDraft by mutableStateOf("")
-    /** What computers sent: links, text, numbers to call, messages to write. Newest first, kept per device. */
+    /** What computers sent: text, numbers to call, messages to write. Newest first, kept per device. Links are in the handoff history. */
     var inbox by mutableStateOf(listOf<InboxItem>())
         private set
     var remoteSelection by mutableStateOf<UUID?>(null)
@@ -220,7 +222,9 @@ class FeatureHub(
     }
 
     private fun remember(record: HandoffRecord) {
-        handoffHistory = (listOf(record) + handoffHistory).take(50)
+        val next = HandoffHistory.add(handoffHistory, record)
+        handoffHistory = next
+        io.execute { HandoffHistory.save(handoffFile, next) }
     }
 
     // Remote
@@ -467,8 +471,12 @@ class FeatureHub(
         when (feature) {
             FeatureName.HANDOFF -> when (val arrival = HandoffIncoming.decode(json)) {
                 is HandoffIncoming.Arrival.Link -> {
+                    // A link is listed under Share › Links, not in the history of its device.
                     remember(HandoffRecord(sender, incoming = true, shown = arrival.url))
-                    arrive(InboxItem(sender, InboxKind.Link(arrival.url), peerId = from), L.f("Link from %@", sender), arrival.url)
+                    val intent = HandoffIncoming.open(arrival.url)
+                    if (!(isActive() && runCatching { app.startActivity(intent) }.isSuccess)) {
+                        notifyArrival(intent, L.f("Link from %@", sender), arrival.url)
+                    }
                 }
                 is HandoffIncoming.Arrival.Text -> {
                     remember(HandoffRecord(sender, incoming = true, shown = arrival.text))
@@ -522,13 +530,12 @@ class FeatureHub(
     }
 
     private fun intentFor(kind: InboxKind): Intent? = when (kind) {
-        is InboxKind.Link -> HandoffIncoming.open(kind.url)
         is InboxKind.Call -> PhoneDial.intent(kind.number)
         is InboxKind.Message -> MessageIntent.of(kind.compose)
         is InboxKind.Text -> null
     }
 
-    /** Does what an inbox item asks: open the link, the dialer, or Messages, or copy the text again. */
+    /** Does what an inbox item asks: open the dialer or Messages, or copy the text again. */
     fun act(item: InboxItem) {
         val kind = item.kind
         if (kind is InboxKind.Text) {
@@ -540,7 +547,7 @@ class FeatureHub(
         if (runCatching { app.startActivity(intent) }.isSuccess) inbox = InboxRules.done(inbox, item.id)
     }
 
-    /** A call, a message, or a link goes into that device's history. On screen it also opens right away; in the background a notification waits for a tap. */
+    /** A call or a message goes into that device's history. On screen it also opens right away; in the background a notification waits for a tap. */
     private fun arrive(item: InboxItem, title: String, text: String) {
         val intent = intentFor(item.kind) ?: return
         if (isActive() && runCatching { app.startActivity(intent) }.isSuccess) {
@@ -548,6 +555,11 @@ class FeatureHub(
             return
         }
         addInbox(item)
+        notifyArrival(intent, title, text)
+    }
+
+    /** The notification for what arrived while Nexus was off the screen. A tap opens it. */
+    private fun notifyArrival(intent: Intent, title: String, text: String) {
         val manager = app.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(NotificationChannel(ARRIVALS, L.t("From computers"), NotificationManager.IMPORTANCE_HIGH))

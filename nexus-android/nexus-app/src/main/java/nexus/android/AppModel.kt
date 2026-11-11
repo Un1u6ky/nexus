@@ -39,6 +39,7 @@ import kotlin.jvm.Volatile
 import nexus.android.approval.ApprovalDecision
 import nexus.android.audio.AudioCapture
 import nexus.android.camera.CameraCapture
+import nexus.android.clipboard.ClipboardHistory
 import nexus.android.clipboard.ClipboardItem
 import nexus.android.core.L
 import nexus.android.core.NEARBY_BLUETOOTH
@@ -152,6 +153,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private val watch = Executors.newSingleThreadExecutor()
+    private val clipboardSaver = Executors.newSingleThreadExecutor()
     private val watchBusy = AtomicBoolean(false)
     /** Feature messages: links, the remote, presence, photos, contacts, calendar, notifications, and sound. */
     val hub = FeatureHub(app, main, io)
@@ -212,6 +214,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         savePath = save.absolutePath
         loadDetails()
         loadSaveFolder()
+        clipboardHistory = ClipboardHistory.load(clipboardFolder())
         TransferChime.bind(context)
         val wifi = context.getSystemService(WifiManager::class.java)
         multicast = wifi?.createMulticastLock("nexus")?.also {
@@ -575,7 +578,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         } else if (!text.isNullOrEmpty()) {
             clipboard.setPrimaryClip(ClipData.newPlainText("Nexus", text))
         }
-        clipboardHistory = listOf(item) + clipboardHistory.filter { it.id != id }
+        keepClipboard(listOf(item) + clipboardHistory.filter { it.id != id })
         status = null
     }
 
@@ -1200,13 +1203,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun rememberText(text: String) {
-        val next = listOf(ClipboardItem(UUID.randomUUID(), text, null)) + clipboardHistory
-        clipboardHistory = next.take(10)
+        keepClipboard(ClipboardHistory.add(clipboardHistory, ClipboardItem(UUID.randomUUID(), text, null)))
     }
 
     private fun rememberImage(bytes: ByteArray) {
-        val next = listOf(ClipboardItem(UUID.randomUUID(), null, bytes)) + clipboardHistory
-        clipboardHistory = next.take(10)
+        keepClipboard(ClipboardHistory.add(clipboardHistory, ClipboardItem(UUID.randomUUID(), null, bytes)))
+    }
+
+    private fun clipboardFolder(): File = File(getApplication<Application>().filesDir, "Nexus/clipboard-history")
+
+    /** Shows the list and writes it to the phone, so it is still there the next time Nexus opens. */
+    private fun keepClipboard(next: List<ClipboardItem>) {
+        if (next === clipboardHistory) return
+        clipboardHistory = next
+        val folder = clipboardFolder()
+        clipboardSaver.execute { ClipboardHistory.save(folder, next) }
     }
 
     /**

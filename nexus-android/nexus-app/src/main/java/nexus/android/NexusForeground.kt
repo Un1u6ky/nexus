@@ -46,6 +46,13 @@ class NexusForegroundService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             NexusForeground.entered()
+            if (!NexusForeground.wanted) {
+                // Hidden again before Android got here. The service is in the foreground now, so it may stop.
+                NexusForeground.running = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         } catch (_: Exception) {
             NexusForeground.failed()
             stopSelf()
@@ -79,6 +86,13 @@ object NexusForeground {
     /** The media session while a computer's sound plays, for the lock screen buttons. */
     @Volatile var mediaToken: android.media.session.MediaSession.Token? = null
     @Volatile var running = false
+    /** Whether the service should be up. It goes false when Nexus hides it. */
+    @Volatile var wanted = false
+    /**
+     * Asked to start in the foreground and not there yet. Android ends the whole app when such a service is
+     * stopped before it shows its notification: turning the phone asked and hid it within a moment.
+     */
+    @Volatile private var starting = false
     private val waiters = mutableListOf<(Boolean) -> Unit>()
 
     fun show(
@@ -98,6 +112,7 @@ object NexusForeground {
         this.nearby = nearby
         this.projection = projection
         this.playback = playback
+        wanted = true
         synchronized(waiters) { waiters.add(then) }
         val app = context.applicationContext
         val intent = Intent(app, NexusForegroundService::class.java)
@@ -107,11 +122,15 @@ object NexusForeground {
             .putExtra(NexusForegroundService.EXTRA_PLAYBACK, playback)
         try {
             if (running) app.startService(intent)
-            else if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent)
-            else app.startService(intent)
+            else if (Build.VERSION.SDK_INT >= 26) {
+                starting = true
+                app.startForegroundService(intent)
+            } else app.startService(intent)
         } catch (_: Exception) {
             this.camera = false
             this.nearby = false
+            starting = false
+            wanted = false
             finish(false)
         }
     }
@@ -121,14 +140,19 @@ object NexusForeground {
         nearby = false
         projection = false
         playback = false
-        running = false
-        context.applicationContext.stopService(Intent(context, NexusForegroundService::class.java))
+        wanted = false
+        // A service still on its way to the foreground stops itself once it is there.
+        if (!starting) {
+            running = false
+            context.applicationContext.stopService(Intent(context, NexusForegroundService::class.java))
+        }
         finish(false)
     }
 
     fun entered() {
+        starting = false
         running = true
-        finish(true)
+        finish(wanted)
     }
 
     fun failed() {
@@ -136,6 +160,8 @@ object NexusForeground {
         nearby = false
         projection = false
         playback = false
+        starting = false
+        wanted = false
         running = false
         finish(false)
     }
