@@ -94,6 +94,10 @@ cargo build -p nexus-cli --release
   send 127.0.0.1:PORT ~/some-file
 ```
 
+### Как создан Nexus
+
+Замысел, архитектура, протоколы, разделение кода по платформам и все решения о том, что входит в проект, принадлежат автору. При написании кода использовались ИИ-помощники (Claude, Cursor). Автор ставил задачи, выбирал и проверял решения, правил код и тестировал его на реальных устройствах.
+
 ### Лицензия
 
 Nexus распространяется по лицензии GNU General Public License версии 3 или, по вашему выбору, любой более поздней версии (GPL-3.0-or-later). Полный текст — в файле [LICENSE](LICENSE).
@@ -178,6 +182,10 @@ Send a file to `host:port`:
 ./target/release/nexus --data-dir /tmp/nexus-sender --name "Nexus Send" \
   send 127.0.0.1:PORT ~/some-file
 ```
+
+### How Nexus is made
+
+The idea, the architecture, the protocols, the split between platforms, and every decision about what goes into the project are the author's. AI assistants (Claude, Cursor) were used to write code. The author set the tasks, chose and reviewed the solutions, edited the code, and tested it on real devices.
 
 ### License
 
