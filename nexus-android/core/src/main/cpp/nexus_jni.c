@@ -10,6 +10,12 @@ static JavaVM *vm;
 static jobject client;
 static jmethodID on_event;
 static jmethodID on_media;
+static jclass key_vault;
+static jmethodID key_seal;
+static jmethodID key_open;
+
+static JNIEnv *env_for_thread(void);
+static int key_store_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put);
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *loaded, void *reserved) {
     (void)reserved;
@@ -30,6 +36,17 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *loaded, void *reserved) {
     on_media = (*env)->GetMethodID(env, cls, "onNativeMedia", "(IIJIIIII[B)V");
     if (!on_event || !on_media) {
         return JNI_ERR;
+    }
+    jclass vault = (*env)->FindClass(env, "nexus/android/core/KeyVault");
+    if (vault) {
+        key_vault = (jclass)(*env)->NewGlobalRef(env, vault);
+        key_seal = (*env)->GetStaticMethodID(env, vault, "seal", "(Ljava/lang/String;[B)[B");
+        key_open = (*env)->GetStaticMethodID(env, vault, "open", "(Ljava/lang/String;[B)[B");
+    }
+    if (key_vault && key_seal && key_open) {
+        nexus_set_key_store("android-keystore", key_store_call, key_store_call, &key_seal);
+    } else {
+        (*env)->ExceptionClear(env);
     }
     return JNI_VERSION_1_6;
 }
@@ -197,6 +214,48 @@ static void on_media_callback(const NexusMediaC *event, void *user) {
         (*env)->ExceptionClear(env);
     }
     (*env)->PopLocalFrame(env, NULL);
+}
+
+/* Seal and open both go to KeyVault; the context says which. The key bytes are wiped from the Java array after use. */
+static int key_store_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put) {
+    JNIEnv *env = env_for_thread();
+    if (!env || !key_vault || len > 0x7fffffff) {
+        return 1;
+    }
+    jmethodID method = context == (void *)&key_seal ? key_seal : key_open;
+    jstring name = jstr(env, account);
+    jbyteArray input = jbytes(env, bytes, len);
+    if (!name || !input) {
+        (*env)->ExceptionClear(env);
+        return 1;
+    }
+    jbyteArray output = (jbyteArray)(*env)->CallStaticObjectMethod(env, key_vault, method, name, input);
+    int status = 1;
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        output = NULL;
+    }
+    if (output) {
+        jsize count = (*env)->GetArrayLength(env, output);
+        jbyte *data = (*env)->GetByteArrayElements(env, output, NULL);
+        if (data && count > 0) {
+            put(sink, (const uint8_t *)data, (size_t)count);
+            memset(data, 0, (size_t)count);
+            status = 0;
+        }
+        if (data) {
+            (*env)->ReleaseByteArrayElements(env, output, data, 0);
+        }
+        (*env)->DeleteLocalRef(env, output);
+    }
+    jbyte *wipe = (*env)->GetByteArrayElements(env, input, NULL);
+    if (wipe) {
+        memset(wipe, 0, len);
+        (*env)->ReleaseByteArrayElements(env, input, wipe, 0);
+    }
+    (*env)->DeleteLocalRef(env, input);
+    (*env)->DeleteLocalRef(env, name);
+    return status;
 }
 
 static NexusCore *core_of(jlong handle) {

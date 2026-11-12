@@ -37,7 +37,7 @@ Nexus читает данные только для функции, которо
 
 В папке данных Nexus на каждом устройстве:
 
-- ключ и идентификатор устройства (на Mac и iPhone ключ — в связке ключей, на Windows он закрыт средствами системы);
+- ключ и идентификатор устройства (на Mac и iPhone ключ — в связке ключей, на Windows он закрыт средствами системы, на Android — ключом из Android Keystore, на Linux — в Secret Service);
 - список доверенных и заблокированных устройств;
 - настройки;
 - история: ссылки, а также уведомления, просьбы позвонить и написать сообщение, присланные с компьютера;
@@ -101,7 +101,7 @@ On older Android versions, finding devices over Bluetooth requires the location 
 
 In the Nexus data folder on each device:
 
-- the device key and identifier (on the Mac and iPhone the key is in the keychain; on Windows it is sealed by the system);
+- the device key and identifier (on the Mac and iPhone the key is in the keychain; on Windows it is sealed by the system, on Android by a key from Android Keystore, on Linux it is in the Secret Service);
 - the list of trusted and blocked devices;
 - settings;
 - history: links, and notifications, call requests, and message requests sent from a computer;

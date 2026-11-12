@@ -227,6 +227,12 @@ NexusResult nexus_find_open(NexusCore *core, const uint8_t *packet, size_t len, 
 NexusResult nexus_find_send(NexusCore *core, const NexusUuid *peer, const uint8_t *packet, size_t len);
 /* iPhone: keychain access group for the device key (the app group shared with the broadcast extension). Call before nexus_core_create. */
 void nexus_set_keychain_group(const char *group);
+/* Android and Linux: the app's key store for the device key. A call gets the key (seal) or the sealed blob (open),
+   hands the result to put(sink, bytes, len), and returns 0. Call before nexus_core_create. NULL removes it.
+   Windows, Mac, and iPhone keep their own store and ignore it. */
+typedef void (*NexusKeyBytes)(void *sink, const uint8_t *bytes, size_t len);
+typedef int (*NexusKeyStoreCall)(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put);
+void nexus_set_key_store(const char *name, NexusKeyStoreCall seal, NexusKeyStoreCall open, void *context);
 /* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
 NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
 /* Plays this computer's sound on a phone: PCM Int16 interleaved, 44100 or 48000 Hz, 1 or 2 channels. */

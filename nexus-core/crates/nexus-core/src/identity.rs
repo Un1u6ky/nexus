@@ -107,6 +107,8 @@ struct IdentityFile {
     private_key_protected: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     private_key_store: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_key_sealed: Option<String>,
 }
 
 pub struct IdentityStore;
@@ -191,14 +193,15 @@ impl IdentityStore {
     }
 
     fn save(path: &Path, identity: &Identity) -> Result<(), NexusError> {
-        let (private_key_pkcs8, private_key_protected, private_key_store) = match secret::seal(&identity.device_id.to_string(), &identity.key_pkcs8)? {
-            #[cfg(windows)]
-            Seal::Protected(blob) => (None, Some(b64(&blob)), None),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            Seal::Keychain => (None, None, Some("keychain".to_string())),
-            #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
-            Seal::Clear(bytes) => (Some(b64(&bytes)), None, None),
-        };
+        let (private_key_pkcs8, private_key_protected, private_key_store, private_key_sealed) =
+            match secret::seal(&identity.device_id.to_string(), &identity.key_pkcs8)? {
+                #[cfg(windows)]
+                Seal::Protected(blob) => (None, Some(b64(&blob)), None, None),
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                Seal::Keychain => (None, None, Some("keychain".to_string()), None),
+                Seal::Store { name, blob } => (None, None, Some(name), Some(b64(&blob))),
+                Seal::Clear(bytes) => (Some(b64(&bytes)), None, None, None),
+            };
         let file = IdentityFile {
             device_id: identity.device_id,
             device_name: identity.device_name.clone(),
@@ -210,6 +213,7 @@ impl IdentityStore {
             private_key_pkcs8,
             private_key_protected,
             private_key_store,
+            private_key_sealed,
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| NexusError::Io(e.to_string()))?;
         write_private(path, text.as_bytes())
@@ -227,6 +231,9 @@ fn reveal(file: &IdentityFile) -> Result<Revealed, NexusError> {
     }
     if file.private_key_store.as_deref() == Some("keychain") {
         return Ok(Revealed { key: secret::open_keychain(&file.device_id.to_string())?, migrate: false });
+    }
+    if let (Some(store), Some(sealed)) = (&file.private_key_store, &file.private_key_sealed) {
+        return Ok(Revealed { key: secret::open_store(store, &file.device_id.to_string(), &b64_decode(sealed)?)?, migrate: false });
     }
     if let Some(clear) = &file.private_key_pkcs8 {
         return Ok(Revealed { key: b64_decode(clear)?, migrate: secret::protects() });
@@ -338,6 +345,7 @@ mod tests {
             private_key_pkcs8: Some(b64(&created.key_pkcs8)),
             private_key_protected: None,
             private_key_store: None,
+            private_key_sealed: None,
         };
         let path = dir.join("identity.json");
         let text = serde_json::to_string_pretty(&legacy).unwrap();

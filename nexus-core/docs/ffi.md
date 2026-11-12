@@ -103,6 +103,8 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 `nexus_set_keychain_group(group)` на iPhone кладёт ключ устройства в связку ключей этой группы доступа — App Group, общей с расширением. Вызывается до `nexus_core_create`. Ключ, сохранённый раньше в группе самого приложения, при следующем чтении переносится в общую.
 
+`nexus_set_key_store(name, seal, open, context)` на Android и Linux отдаёт ядру хранилище приложения для ключа устройства. Вызывается до `nexus_core_create`. `seal` получает ключ и возвращает запечатанный блоб, `open` получает блоб и возвращает ключ; оба отдают байты через `put(sink, bytes, len)` до возврата и возвращают 0 при успехе. Ядро пишет `name` в `privateKeyStore`, а блоб в `privateKeySealed`. Если `seal` не удался, ключ остаётся в файле. Вызовы могут прийти из любого потока. Windows, Mac и iPhone держат ключ в своём хранилище и этот вызов не учитывают. Android регистрирует `android-keystore` в `JNI_OnLoad`, Linux — `secret-service` в `Core`.
+
 На принимающей стороне заметки приходят в тот же callback, что и у камеры: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`) и `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` — причина). На компьютере приходит только `STREAM_STOPPED`, когда поток закончился.
 
 ## English
@@ -205,5 +207,7 @@ The formula is checked with `cargo test -p nexus-ffi pointer::`.
 The roles are not tied to the OS: whoever called `nexus_stream_open` sends, and the other side plays. The iPhone broadcast extension, which sends the screen's sound to the Mac, works the same way.
 
 `nexus_set_keychain_group(group)` on the iPhone puts the device key into the keychain of this access group — the App Group shared with the extension. It is called before `nexus_core_create`. A key saved earlier in the app's own group is moved into the shared one at the next read.
+
+`nexus_set_key_store(name, seal, open, context)` on Android and Linux gives the core the app's store for the device key. It is called before `nexus_core_create`. `seal` gets the key and returns a sealed blob, `open` gets the blob and returns the key; both hand their bytes over through `put(sink, bytes, len)` before they return, and return 0 on success. The core writes `name` into `privateKeyStore` and the blob into `privateKeySealed`. If `seal` fails, the key stays in the file. The calls may come from any thread. Windows, the Mac, and the iPhone keep the key in their own store and ignore this call. Android registers `android-keystore` in `JNI_OnLoad`, Linux registers `secret-service` in `Core`.
 
 On the receiving side the notices come into the same callback as for the camera: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`), and `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` is the reason). On the computer only `STREAM_STOPPED` comes, when the stream has ended.

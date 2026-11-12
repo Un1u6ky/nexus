@@ -105,7 +105,7 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Network)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0)
+pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -120,6 +120,7 @@ add_executable(Nexus
     nexus-app/Page.hpp
     nexus-app/Session.cpp
     nexus-app/Core.cpp
+    nexus-app/KeyStore.cpp
     nexus-app/Uuid.cpp
     nexus-app/ui/Icons.cpp
     nexus-app/ui/Ui.cpp

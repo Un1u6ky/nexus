@@ -1,12 +1,61 @@
+use std::sync::{Arc, RwLock};
+
 use crate::error::NexusError;
 
+#[allow(dead_code)]
 pub enum Seal {
     #[cfg(windows)]
     Protected(Vec<u8>),
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     Keychain,
-    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
+    /// Sealed by the key store the app registered (Android Keystore, the Linux Secret Service).
+    Store { name: String, blob: Vec<u8> },
     Clear(Vec<u8>),
+}
+
+/// A key store the app owns, for systems where Rust has no store of its own (Android, Linux).
+/// `seal` returns a blob that only this store can open again; `open` returns the key. `None` is a failure.
+pub trait KeyStore: Send + Sync {
+    fn name(&self) -> &str;
+    fn seal(&self, account: &str, key: &[u8]) -> Option<Vec<u8>>;
+    fn open(&self, account: &str, blob: &[u8]) -> Option<Vec<u8>>;
+}
+
+static STORE: RwLock<Option<Arc<dyn KeyStore>>> = RwLock::new(None);
+
+/// Registers the app's key store. Windows, Mac, and iPhone keep their own store and ignore it.
+pub fn set_key_store(store: Option<Arc<dyn KeyStore>>) {
+    *STORE.write().expect("key store") = store;
+}
+
+fn key_store() -> Option<Arc<dyn KeyStore>> {
+    STORE.read().expect("key store").clone()
+}
+
+/// Seals with the app's store, or keeps the key in the file when there is none or it fails.
+#[allow(dead_code)]
+fn seal_with(store: Option<&dyn KeyStore>, account: &str, key: &[u8]) -> Seal {
+    if let Some(store) = store {
+        if let Some(blob) = store.seal(account, key).filter(|blob| !blob.is_empty()) {
+            return Seal::Store { name: store.name().to_string(), blob };
+        }
+    }
+    Seal::Clear(key.to_vec())
+}
+
+fn open_with(store: Option<&dyn KeyStore>, name: &str, account: &str, blob: &[u8]) -> Result<Vec<u8>, NexusError> {
+    match store {
+        Some(store) if store.name() == name => store
+            .open(account, blob)
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| NexusError::Io(format!("the device key could not be read from {name}"))),
+        _ => Err(NexusError::Io(format!("the device key is kept in {name}, which is not open here"))),
+    }
+}
+
+/// Opens a key sealed by the app's store under `name`.
+pub fn open_store(name: &str, account: &str, blob: &[u8]) -> Result<Vec<u8>, NexusError> {
+    open_with(key_store().as_deref(), name, account, blob)
 }
 
 /// The keychain access group the device key goes into on iPhone: the app group the app shares with its
@@ -24,7 +73,7 @@ fn keychain_group() -> Option<String> {
 }
 
 pub fn protects() -> bool {
-    cfg!(any(windows, target_os = "macos", target_os = "ios"))
+    cfg!(any(windows, target_os = "macos", target_os = "ios")) || key_store().is_some()
 }
 
 pub fn seal(account: &str, key: &[u8]) -> Result<Seal, NexusError> {
@@ -40,8 +89,7 @@ pub fn seal(account: &str, key: &[u8]) -> Result<Seal, NexusError> {
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     {
-        let _ = account;
-        Ok(Seal::Clear(key.to_vec()))
+        Ok(seal_with(key_store().as_deref(), account, key))
     }
 }
 
@@ -551,4 +599,47 @@ extern "C" {
         value_callbacks: *const CFDictionaryValueCallBacks,
     ) -> *const std::ffi::c_void;
     fn CFRelease(value: *const std::ffi::c_void);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Mask(&'static str, bool);
+
+    impl KeyStore for Mask {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn seal(&self, account: &str, key: &[u8]) -> Option<Vec<u8>> {
+            self.1.then(|| key.iter().zip(account.bytes().cycle()).map(|(k, a)| k ^ a ^ 0x5a).collect())
+        }
+        fn open(&self, account: &str, blob: &[u8]) -> Option<Vec<u8>> {
+            self.seal(account, blob)
+        }
+    }
+
+    #[test]
+    fn a_registered_store_seals_and_opens_the_key() {
+        let store = Mask("test-store", true);
+        let key = b"device key bytes".to_vec();
+        let Seal::Store { name, blob } = seal_with(Some(&store), "id", &key) else { panic!("not sealed") };
+        assert_eq!(name, "test-store");
+        assert_ne!(blob, key);
+        assert_eq!(open_with(Some(&store), &name, "id", &blob).unwrap(), key);
+    }
+
+    #[test]
+    fn a_failing_or_missing_store_keeps_the_key_in_the_file() {
+        let key = b"device key bytes".to_vec();
+        assert!(matches!(seal_with(Some(&Mask("test-store", false)), "id", &key), Seal::Clear(bytes) if bytes == key));
+        assert!(matches!(seal_with(None, "id", &key), Seal::Clear(bytes) if bytes == key));
+    }
+
+    #[test]
+    fn a_key_from_another_store_is_not_opened() {
+        assert!(open_with(None, "test-store", "id", b"blob").is_err());
+        assert!(open_with(Some(&Mask("other", true)), "test-store", "id", b"blob").is_err());
+        assert!(open_with(Some(&Mask("test-store", false)), "test-store", "id", b"blob").is_err());
+    }
 }

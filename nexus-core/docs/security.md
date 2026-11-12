@@ -61,10 +61,10 @@ Nexus соединяет устройства одного человека. Ч�
 - **Где лежит ключ устройства:**
   - Mac и iPhone — в связке ключей;
   - Windows — в `identity.json`, закрытый DPAPI учётной записи пользователя;
-  - Linux — в `identity.json` с правами `0600`;
-  - Android — в `identity.json` в закрытой папке приложения.
+  - Linux — в Secret Service (связка ключей GNOME, KWallet), закрытой паролем входа; в `identity.json` только отметка `privateKeyStore: "secret-service"`. Если Secret Service не запущен (например, без графического сеанса), ключ остаётся в `identity.json` с правами `0600`;
+  - Android — в `identity.json`, зашифрованный AES-256-GCM ключом из Android Keystore (StrongBox, если он есть в телефоне, иначе TEE). Ключ Keystore не покидает защищённое железо, поэтому одного файла мало, чтобы получить ключ устройства.
 
-  На Linux и Android ключ не попадает в аппаратное хранилище, поэтому от того, кто прочитает диск, он защищён только правами файлов и шифрованием диска. Включайте шифрование диска (FileVault, BitLocker, LUKS) и блокировку экрана.
+  Ключ Android Keystore не переносится в резервную копию и на новый телефон, поэтому `identity.json` в копию больше не входит. После восстановления или переноса телефон получает новый ключ, и его нужно заново подтвердить на остальных устройствах. Файл, который нельзя открыть, Nexus откладывает как `identity-unreadable-<время>.json` и создаёт новый ключ. Включайте шифрование диска (FileVault, BitLocker, LUKS) и блокировку экрана.
 - Список доверенных устройств, история и кэши (например, контакты телефона на компьютере) лежат в папке данных Nexus без отдельного шифрования.
 
 ### Чего Nexus не защищает
@@ -81,7 +81,7 @@ Nexus соединяет устройства одного человека. Ч�
 - **Отпечаток на сопряжении не с чем сравнить.** Окно подтверждения показывает отпечаток просящего устройства, но само просящее устройство свой отпечаток в окне не показывает (только `nexus` в командной строке). На деле первое сопряжение держится на том, что человек узнаёт устройство по имени и платформе. Злоумышленник в той же сети может назваться так же, как ваше устройство. Нужно: показывать на обоих экранах один и тот же короткий код из обоих ключей.
 - **Постоянный идентификатор в объявлениях** позволяет узнавать устройство в разных сетях и рядом по Bluetooth.
 - **Пакеты, разобранные до проверки доверия**, не проверяются фаззингом.
-- **На Linux и Android ключ не в аппаратном хранилище.**
+- **На Linux Secret Service — программное хранилище**, а не TPM: ключ закрыт паролем входа, но программа под той же учётной записью в открытом сеансе может его прочитать. Без Secret Service ключ лежит в файле.
 
 ## English
 
@@ -142,10 +142,10 @@ Anyone on the same Wi-Fi or the same Tailscale network:
 - **Where the device key lives:**
   - Mac and iPhone — in the keychain;
   - Windows — in `identity.json`, sealed with the user account's DPAPI;
-  - Linux — in `identity.json` with `0600` permissions;
-  - Android — in `identity.json` in the app's private folder.
+  - Linux — in the Secret Service (the GNOME keyring, KWallet), locked with the sign-in password; `identity.json` holds only the marker `privateKeyStore: "secret-service"`. If no Secret Service runs (for example, without a graphical session), the key stays in `identity.json` with `0600` permissions;
+  - Android — in `identity.json`, encrypted with AES-256-GCM by a key from Android Keystore (StrongBox if the phone has it, otherwise the TEE). The Keystore key never leaves the secure hardware, so the file alone does not give the device key.
 
-  On Linux and Android the key does not go into a hardware store, so against someone who reads the disk it is protected only by file permissions and disk encryption. Turn on disk encryption (FileVault, BitLocker, LUKS) and a screen lock.
+  The Android Keystore key does not go into a backup or to a new phone, so `identity.json` is no longer part of the backup. After a restore or a move, the phone gets a new key and has to be confirmed again on the other devices. A file that cannot be opened is set aside as `identity-unreadable-<time>.json`, and Nexus makes a new key. Turn on disk encryption (FileVault, BitLocker, LUKS) and a screen lock.
 - The list of trusted devices, history, and caches (for example, the phone's contacts on a computer) live in the Nexus data folder without separate encryption.
 
 ### What Nexus does not protect against
@@ -162,4 +162,4 @@ Anyone on the same Wi-Fi or the same Tailscale network:
 - **The pairing fingerprint has nothing to compare against.** The confirmation window shows the requesting device's fingerprint, but the requesting device does not show its own fingerprint in its window (only the `nexus` command line does). In practice the first pairing rests on the person recognizing the device by name and platform. An attacker on the same network can take the same name as your device. Needed: show the same short code, derived from both keys, on both screens.
 - **The permanent identifier in announcements** lets the device be recognized on different networks and nearby over Bluetooth.
 - **Packets parsed before the trust check** are not fuzzed.
-- **On Linux and Android the key is not in a hardware store.**
+- **On Linux the Secret Service is a software store**, not a TPM: the key is locked with the sign-in password, but a program under the same account in an open session can read it. Without a Secret Service the key lives in the file.

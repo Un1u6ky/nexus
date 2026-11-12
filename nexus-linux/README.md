@@ -36,7 +36,7 @@
 ### Что нужно
 
 - Linux с GNOME (Mutter) на Wayland: экран и ввод идут через Mutter. В других средах — через xdg-desktop-portal.
-- Qt 6, CMake, компилятор C++ и пакеты из `Scripts/install-deps.sh`: FFmpeg, PipeWire, libei, OpenSSL, Avahi, v4l2loopback.
+- Qt 6, CMake, компилятор C++ и пакеты из `Scripts/install-deps.sh`: FFmpeg, PipeWire, libei, OpenSSL, Avahi, libsecret, v4l2loopback.
 - Rust ([rustup](https://rustup.rs)).
 - Для аппаратного HEVC: драйвер NVIDIA (NVENC) или Mesa с VA-API (AMD, Intel). Без них экран кодирует процессор (x265).
 
@@ -100,6 +100,7 @@ ctest --test-dir build
 - Камера Nexus Camera — это `/dev/video42`. Микрофон Nexus Microphone есть, пока Nexus запущен.
 - После установки драйвера NVIDIA Ubuntu может входить в сеанс X11. Удалённый стол работает и там, а свой виртуальный монитор Nexus добавляет только в сеансе Wayland («Ubuntu на Wayland» на экране входа). С автовходом экрана входа нет; тогда сеанс выбирает кнопка «Включить Wayland со следующего входа» на странице «Виртуальный монитор» или команда `busctl call org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) org.freedesktop.Accounts.User SetSession s ubuntu-wayland` и перезагрузкой. В X11 GNOME иногда перестаёт присылать кадры экрана на пару секунд.
 - На RTX 3070 в 2560×1440 кадр кодируется за 5 мс (NVENC), и Nexus отдаёт ровно 60 или 120 кадров в секунду: он просит у GNOME вдвое больше и сам оставляет кадры, которым пришло время. Раньше GNOME на мониторе 240 Гц отдавал около 48 при 60 и около 90 при 120. `NEXUS_DESKTOP_SELFTEST=120 ./app/Nexus` печатает раз в секунду, сколько кадров пришло и сколько заняло кодирование, без второго компьютера.
+- Ключ устройства лежит в связке ключей GNOME (Secret Service) под именем «Nexus device key»; в `identity.json` только отметка. Без Secret Service, например при запуске без графического сеанса, ключ остаётся в `identity.json` с правами `0600`. Связка ключей открывается паролем входа; с автовходом GNOME может спросить его при первом запуске Nexus.
 - Громкость меняется через `wpctl`, медиаклавиши идут плееру через MPRIS, блокировка и сон — через logind. Пароль для этого не нужен.
 
 ## English
@@ -136,7 +137,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the
 ### Requirements
 
 - Linux with GNOME (Mutter) on Wayland: the screen and input go through Mutter. Other desktops use xdg-desktop-portal.
-- Qt 6, CMake, a C++ compiler, and the packages from `Scripts/install-deps.sh`: FFmpeg, PipeWire, libei, OpenSSL, Avahi, v4l2loopback.
+- Qt 6, CMake, a C++ compiler, and the packages from `Scripts/install-deps.sh`: FFmpeg, PipeWire, libei, OpenSSL, Avahi, libsecret, v4l2loopback.
 - Rust ([rustup](https://rustup.rs)).
 - For hardware HEVC: the NVIDIA driver (NVENC) or Mesa with VA-API (AMD, Intel). Without them the processor encodes the screen (x265).
 
@@ -201,4 +202,5 @@ Each feature has its own test in `features/<name>/Tests`. They need neither a sc
 - With automatic login there is no sign-in screen to pick the session on; then the "Use Wayland from the next sign-in" button on the Virtual display page or `busctl call org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) org.freedesktop.Accounts.User SetSession s ubuntu-wayland` and a restart pick Wayland. In X11 GNOME at times stops sending screen pictures for a couple of seconds.
 - After the NVIDIA driver is installed, Ubuntu may sign in to an X11 session. Remote desktop works there too, while Nexus adds its own virtual monitor only in a Wayland session ("Ubuntu on Wayland" on the sign-in screen).
 - On an RTX 3070 at 2560×1440 a frame encodes in 5 ms (NVENC), and Nexus gives exactly 60 or 120 frames a second: it asks GNOME for twice the rate and keeps the frames that are due itself. Before, GNOME on a 240 Hz monitor gave about 48 at 60 and about 90 at 120. `NEXUS_DESKTOP_SELFTEST=120 ./app/Nexus` prints once a second how many frames came and how long encoding took, with no second computer.
+- The device key lives in the GNOME keyring (Secret Service) as "Nexus device key"; `identity.json` holds only a marker. Without a Secret Service, for example when started without a graphical session, the key stays in `identity.json` with `0600` permissions. The keyring opens with the sign-in password; with automatic login GNOME may ask for it the first time Nexus starts.
 - The volume is set through `wpctl`, media keys reach the player through MPRIS, lock and sleep go through logind. None of it needs a password.

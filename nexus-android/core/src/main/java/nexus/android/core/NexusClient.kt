@@ -18,6 +18,7 @@ class NexusClient {
     @Volatile var onStreamAudio: ((NexusMedia.StreamAudio) -> Unit)? = null
 
     fun open(dataDir: String, deviceName: String, saveDir: String) {
+        KeyVault.setAsideForeignIdentity(java.io.File(dataDir))
         handle = nativeCreate(dataDir, deviceName, saveDir, 0, 0, 0)
     }
 

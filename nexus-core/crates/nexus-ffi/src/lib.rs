@@ -901,6 +901,83 @@ pub unsafe extern "C" fn nexus_set_keychain_group(group: *const c_char) {
     nexus_core::set_keychain_group(value);
 }
 
+/// Hands bytes back from a key store call. `sink` is the value the core passed in.
+pub type NexusKeyBytes = unsafe extern "C" fn(sink: *mut c_void, bytes: *const u8, len: usize);
+
+/// One key store call: seal (key in, blob out) or open (blob in, key out). Returns 0 when it gave bytes through `put`.
+pub type NexusKeyStoreCall = unsafe extern "C" fn(
+    context: *mut c_void,
+    account: *const c_char,
+    bytes: *const u8,
+    len: usize,
+    sink: *mut c_void,
+    put: NexusKeyBytes,
+) -> c_int;
+
+struct ForeignKeyStore {
+    name: String,
+    seal: NexusKeyStoreCall,
+    open: NexusKeyStoreCall,
+    context: usize,
+}
+
+impl ForeignKeyStore {
+    fn call(&self, run: NexusKeyStoreCall, account: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+        unsafe extern "C" fn put(sink: *mut c_void, bytes: *const u8, len: usize) {
+            let out = &mut *(sink as *mut Vec<u8>);
+            out.clear();
+            if !bytes.is_null() && len > 0 {
+                out.extend_from_slice(std::slice::from_raw_parts(bytes, len));
+            }
+        }
+        let account = CString::new(account).ok()?;
+        let mut out: Vec<u8> = Vec::new();
+        let status = unsafe {
+            run(
+                self.context as *mut c_void,
+                account.as_ptr(),
+                bytes.as_ptr(),
+                bytes.len(),
+                &mut out as *mut Vec<u8> as *mut c_void,
+                put,
+            )
+        };
+        (status == 0 && !out.is_empty()).then_some(out)
+    }
+}
+
+impl nexus_core::KeyStore for ForeignKeyStore {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn seal(&self, account: &str, key: &[u8]) -> Option<Vec<u8>> {
+        self.call(self.seal, account, key)
+    }
+    fn open(&self, account: &str, blob: &[u8]) -> Option<Vec<u8>> {
+        self.call(self.open, account, blob)
+    }
+}
+
+/// Android and Linux: the app's key store for the device key (Android Keystore, the Secret Service).
+/// Call it before `nexus_core_create`. A NULL name or call removes it. Windows, Mac, and iPhone ignore it.
+/// The calls may run on any thread and must give their bytes through `put` before they return.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_key_store(
+    name: *const c_char,
+    seal: Option<NexusKeyStoreCall>,
+    open: Option<NexusKeyStoreCall>,
+    context: *mut c_void,
+) {
+    let name = if name.is_null() { None } else { CStr::from_ptr(name).to_str().ok().map(str::to_string) };
+    let store = match (name.filter(|value| !value.is_empty() && value != "keychain"), seal, open) {
+        (Some(name), Some(seal), Some(open)) => {
+            Some(std::sync::Arc::new(ForeignKeyStore { name, seal, open, context: context as usize }) as std::sync::Arc<dyn nexus_core::KeyStore>)
+        }
+        _ => None,
+    };
+    nexus_core::set_key_store(store);
+}
+
 /// Sends one feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature.
 /// Returns at once: the core reuses or opens the session in the background.
 #[no_mangle]

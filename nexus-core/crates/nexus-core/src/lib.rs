@@ -1,5 +1,5 @@
 //! Nexus node: identity, trust, session, and the feature surface.
-//! Platform UIs are not linked here. The device private key is sealed with DPAPI on Windows and the login keychain on Mac.
+//! Platform UIs are not linked here. The device private key is sealed with DPAPI on Windows, the keychain on Mac and iPhone, and the key store the app registers on Android (Keystore) and Linux (Secret Service).
 
 mod capability;
 mod error;
@@ -21,5 +21,5 @@ pub use node::{NodeConfig, NexusNode, PeerInfo, SightSource};
 pub use nexus_protocol::FIND_PACKET_LEN;
 pub use session::{note_media_worker, take_media_pace, MediaNotice, MediaPace};
 pub use permissions::{gate, PermissionRequirement};
-pub use secret::set_keychain_group;
+pub use secret::{set_key_store, set_keychain_group, KeyStore};
 pub use trust::{TrustDecision, TrustState, TrustStore};

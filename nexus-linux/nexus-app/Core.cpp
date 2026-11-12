@@ -1,5 +1,6 @@
 #include "Core.hpp"
 
+#include "KeyStore.hpp"
 #include "Uuid.hpp"
 
 #include "nexus.h"
@@ -46,6 +47,7 @@ bool fillUuid(const std::string& id, NexusUuid* out) {
 }
 
 Core::Core(const std::string& dataDir, const std::string& name, const std::string& saveDir) {
+    installKeyStore();
     core_ = nexus_core_create(dataDir.c_str(), name.c_str(), saveDir.c_str(), 0, 0, 0);
     if (core_ == nullptr) {
         error_ = "Nexus could not start.";

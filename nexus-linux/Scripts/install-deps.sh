@@ -13,7 +13,7 @@ apt-get update
 apt-get install -y \
     cmake g++ qt6-base-dev libgl-dev libxkbcommon-dev \
     libavcodec-dev libavutil-dev libswscale-dev libva-dev \
-    libpipewire-0.3-dev libei-dev libssl-dev libavahi-client-dev \
+    libpipewire-0.3-dev libei-dev libssl-dev libavahi-client-dev libsecret-1-dev \
     v4l2loopback-dkms v4l-utils \
     python3-nautilus wireplumber
 
