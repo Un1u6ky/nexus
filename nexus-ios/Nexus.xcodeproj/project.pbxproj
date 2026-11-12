@@ -105,6 +105,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		BE00000000000000000000F1 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		BB0000000000000000000005 /* Nexus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nexus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000000000000000000501 /* NexusDeviceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NexusDeviceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000000000000000000502 /* DeviceFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFeatureTests.swift; sourceTree = "<group>"; };
@@ -184,6 +185,7 @@
 				BB0000000000000000000513 /* NexusDeviceTests */,
 				BB0000000000000000000303 /* Nexus */,
 				BB0000000000000000000304 /* Scripts */,
+				BE00000000000000000000F1 /* Signing.xcconfig */,
 				BB0000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -807,6 +809,7 @@
 /* Begin XCBuildConfiguration section */
 		BB000000000000000000000C /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BE00000000000000000000F1 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
@@ -828,6 +831,7 @@
 		};
 		BB000000000000000000000D /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BE00000000000000000000F1 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;

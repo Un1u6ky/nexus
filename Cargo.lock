@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "nexus-core",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "hex",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-discovery"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "if-addrs",
  "libc",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-ffi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "nexus-core",
  "uuid",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-protocol"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "hex",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-transfer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "sha2",
@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-transport"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "if-addrs",
  "libc",
