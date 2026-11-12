@@ -33,7 +33,9 @@ struct AppEvent {
 };
 
 // The capabilities this app advertises, the same set as Mac and Windows.
-inline constexpr const char* kCapabilities = "file-transfer,clipboard,device-context,battery,find-device";
+inline constexpr const char* kCapabilities =
+    "file-transfer,clipboard,device-context,battery,find-device,"
+    "handoff,notifications,calls,messages,device-control,media-control,photos,contacts,calendar,media-streaming,quiet-mode,presence";
 
 using MediaHandler = std::function<void(const NexusMediaC& event)>;
 
@@ -49,6 +51,10 @@ public:
     void select(const QString& id);
     void sendFiles(const QStringList& paths);
     void sendFolder(const QString& path);
+    // Sends to a device by id, whatever is selected on the File transfer page. False when it is out of reach.
+    bool sendFilesTo(const QString& id, const QStringList& paths);
+    // Where Nexus keeps its files; known before the core starts.
+    static QString dataDirectory();
     void cancel(const QString& id);
     void answerPairing(const QString& id, bool accept);
     void answerTransfer(const QString& id, bool accept);
@@ -64,6 +70,19 @@ public:
     // Called on the core's media thread; the handler copies what it keeps.
     void setMediaHandler(MediaHandler handler);
     void deliverMedia(const NexusMediaC& event);
+    // The sound stream (Sound on phone) has its own handler; it is also called on the core's media thread.
+    void setStreamHandler(MediaHandler handler);
+
+    // One feature message (JSON, see protocol.md) to a trusted device that announced the feature.
+    bool sendFeature(const QString& id, const QString& json);
+    // Trusted devices on the network that announced the feature. phonesOnly keeps iPhone and Android.
+    std::vector<const Device*> peers(const QString& feature, bool phonesOnly = false) const;
+    // The next `count` incoming files from this device were asked for here and are taken without a question.
+    void expectFiles(const QString& id, int count);
+    // Plays this computer's sound on a phone: PCM Int16 interleaved, 48 kHz stereo.
+    bool openStream(const QString& id);
+    void sendStream(std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length);
+    void stopStream();
 
     Core* core() const;
     const Device* device(const QString& id) const;
@@ -93,6 +112,9 @@ signals:
     void deviceStatus(QString peerId, QString model, QString system, QString state, int percent);
     void findPacket(QString hex);
     void dragFiles(QString peerId, QString dragId, QStringList paths);
+    void featureArrived(QString peerId, QString feature, QString json);
+    // A trusted device came onto the network.
+    void deviceAppeared(QString peerId);
 
 private:
     void note(const QString& line);
@@ -117,6 +139,8 @@ private:
     bool logDirty_ = false;
     std::mutex mediaLock_;
     MediaHandler media_;
+    MediaHandler stream_;
+    std::map<QString, std::pair<int, std::int64_t>> expected_;
 };
 
 }

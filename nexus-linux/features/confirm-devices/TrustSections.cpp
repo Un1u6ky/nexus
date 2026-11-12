@@ -34,8 +34,10 @@ std::string platformName(const std::string& platform) {
 }
 
 std::string presence(const Device& device) {
-    const std::string link = device.lan ? "On the local network" : device.bluetooth ? "Nearby via Bluetooth" : "Nearby";
-    return link + (device.online ? " · Online" : " · Offline");
+    std::string text;
+    if (device.online && device.lan) text += "LAN · ";
+    if (device.online && device.bluetooth) text += "BLE · ";
+    return text + (device.online ? "Online" : "Offline");
 }
 
 TrustSections trustSections(const std::vector<Device>& devices, const std::vector<TrustedRecord>& records, const std::string& localId) {
@@ -62,7 +64,7 @@ TrustSections trustSections(const std::vector<Device>& devices, const std::vecto
         if (record.trust == 1) {
             const auto live = std::find_if(devices.begin(), devices.end(), [&](const Device& device) { return device.id == record.id && device.online; });
             card.title = record.name.empty() ? "Device" : record.name;
-            card.caption = platformName(record.platform) + (live != devices.end() ? " · Online" : " · Offline");
+            card.caption = platformName(record.platform) + " · " + (live != devices.end() ? presence(*live) : std::string("Offline"));
             sections.confirmed.push_back(std::move(card));
         } else if (record.trust == 2) {
             card.title = record.name.empty() ? "Blocked device" : record.name;

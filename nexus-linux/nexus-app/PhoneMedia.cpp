@@ -1,3 +1,4 @@
+#include "L.hpp"
 #include "PhoneMedia.hpp"
 
 #include "Session.hpp"
@@ -161,7 +162,7 @@ void PhoneMedia::apply(int kind, std::uint32_t width, std::uint32_t height, std:
     if (kind == NEXUS_MEDIA_READY) {
         if (width > 0 && height > 0) {
             cameraConnection = "Connected";
-            cameraState = QString("On · %1×%2 · %3 fps").arg(width).arg(height).arg(fps);
+            cameraState = L::f("On · %@×%@ · %@ fps", width, height, fps);
             notice.clear();
         } else if (cameraWanted_) {
             cameraWanted_ = false;
@@ -171,7 +172,7 @@ void PhoneMedia::apply(int kind, std::uint32_t width, std::uint32_t height, std:
         }
         if (sampleRate > 0 && channels > 0) {
             audioConnection = "Connected";
-            microphoneState = QString("On · %1 Hz").arg(sampleRate);
+            microphoneState = L::f("On · %@ Hz", sampleRate);
             notice.clear();
             if (onAudioStarted) onAudioStarted();
         } else if (audioWanted_) {

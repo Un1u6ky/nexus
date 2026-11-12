@@ -51,6 +51,8 @@ private:
     QPushButton* sendFolder_ = nullptr;
     QLabel* error_ = nullptr;
     QVBoxLayout* progress_ = nullptr;
+    DropZone* drop_ = nullptr;
+    QWidget* transfers_ = nullptr;
     QString transfersKey_;
 };
 

@@ -9,7 +9,10 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdio>
+#include <functional>
+#include <mutex>
 #include <thread>
 
 namespace nexus {
@@ -31,6 +34,74 @@ std::vector<Bytes> nalUnits(const std::uint8_t* data, std::size_t size) {
     }
     return units;
 }
+
+// Threads that stay up between pictures. Starting eight threads for every picture cost more
+// than the colour conversion they did, and made the time per picture uneven at 120 a second.
+class BandPool {
+public:
+    explicit BandPool(int count) {
+        for (int index = 0; index < count; ++index) {
+            workers_.emplace_back([this, index] { work(index); });
+        }
+    }
+
+    ~BandPool() {
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            quit_ = true;
+            ++round_;
+        }
+        wake_.notify_all();
+        for (auto& worker : workers_) worker.join();
+    }
+
+    // Runs job(0) … job(count - 1), one on each thread, and comes back when all are done.
+    void run(int count, const std::function<void(int)>& job) {
+        std::unique_lock<std::mutex> guard(lock_);
+        job_ = &job;
+        count_ = count;
+        left_ = count;
+        ++round_;
+        wake_.notify_all();
+        done_.wait(guard, [this] { return left_ == 0; });
+        job_ = nullptr;
+    }
+
+private:
+    void work(int index) {
+        std::uint64_t seen = 0;
+        for (;;) {
+            const std::function<void(int)>* job = nullptr;
+            {
+                std::unique_lock<std::mutex> guard(lock_);
+                wake_.wait(guard, [&] { return round_ != seen; });
+                seen = round_;
+                if (quit_) {
+                    return;
+                }
+                if (index >= count_) {
+                    continue;
+                }
+                job = job_;
+            }
+            (*job)(index);
+            std::lock_guard<std::mutex> guard(lock_);
+            if (--left_ == 0) {
+                done_.notify_one();
+            }
+        }
+    }
+
+    std::mutex lock_;
+    std::condition_variable wake_;
+    std::condition_variable done_;
+    std::vector<std::thread> workers_;
+    const std::function<void(int)>* job_ = nullptr;
+    std::uint64_t round_ = 0;
+    int count_ = 0;
+    int left_ = 0;
+    bool quit_ = false;
+};
 
 int nalType(const Bytes& unit) {
     std::size_t index = 0;
@@ -184,20 +255,26 @@ std::vector<Bytes> HevcEncoder::encode(const std::uint8_t* pixels, int width, in
         // Same size: convert eight bands of rows at once, one thread each. A single
         // converter was most of the time a frame took at 1440p.
         constexpr int kBands = 8;
+        static BandPool pool(kBands);
         const int band = ((height / kBands) + 1) & ~1;
         if (bands_.size() != kBands) {
             for (auto* old : bands_) sws_freeContext(old);
             bands_.assign(kBands, nullptr);
         }
-        std::vector<std::thread> workers;
+        int used = 0;
         for (int index = 0; index < kBands; ++index) {
             const int top = index * band;
             const int rows = std::min(band, height - top);
             if (rows <= 0) break;
+            ++used;
             bands_[index] = sws_getCachedContext(bands_[index], width, rows, static_cast<AVPixelFormat>(pixelFormat), width, rows, static_cast<AVPixelFormat>(softwareFormat_), SWS_POINT, nullptr, nullptr, nullptr);
             if (bands_[index] == nullptr) return out;
             bt709(bands_[index]);
-            workers.emplace_back([this, index, top, rows, pixels, stride] {
+        }
+        pool.run(used, [this, band, height, pixels, stride](int index) {
+            {
+                const int top = index * band;
+                const int rows = std::min(band, height - top);
                 const std::uint8_t* source[1] = {pixels + static_cast<std::size_t>(top) * stride};
                 const int sourceStride[1] = {stride};
                 std::uint8_t* target[4] = {frame_->data[0] + top * frame_->linesize[0], nullptr, nullptr, nullptr};
@@ -208,9 +285,8 @@ std::vector<Bytes> HevcEncoder::encode(const std::uint8_t* pixels, int width, in
                     target[2] = frame_->data[2] + (top / 2) * frame_->linesize[2];
                 }
                 sws_scale(bands_[index], source, sourceStride, 0, rows, target, frame_->linesize);
-            });
-        }
-        for (auto& worker : workers) worker.join();
+            }
+        });
     } else {
         scale_ = sws_getCachedContext(scale_, width, height, static_cast<AVPixelFormat>(pixelFormat), width_, height_, static_cast<AVPixelFormat>(softwareFormat_), SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (scale_ == nullptr) {

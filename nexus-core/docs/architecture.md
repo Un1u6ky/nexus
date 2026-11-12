@@ -56,7 +56,7 @@ Handoff, уведомления, звонки и сообщения, пульт 
 
 Звук компьютера на телефоне — третье TLS-соединение (`STREAM_OPEN`, `STREAM_AUDIO`, `STREAM_STOP`) с тем же рукопожатием и доверием. Компьютер открывает его и шлёт PCM. Телефон получает блоки через callback медиа и играет их сам. Снятие звука (ScreenCaptureKit) и проигрывание (AVAudioEngine) остаются в Swift. На Windows звук снимает WASAPI (захват процессов без Nexus в Windows 11, весь микс в Windows 10), а звук телефона играет AudioGraph, оба в `nexus-windows/src/Nexus.MediaStreaming`. Обратно, с iPhone на Mac, поток открывает расширение трансляции ReplayKit `NexusBroadcast` (`nexus-ios/features/media-streaming/broadcast`). Это отдельный процесс со своим `NexusCore`, но с той же identity: папка данных лежит в App Group, а ключ — в связке ключей группы (`nexus_set_keychain_group`). Listener и discovery расширение не запускает, оно открывает только один исходящий поток на адрес, который приложение записало в App Group. Android играет звук компьютера через `AudioTrack` с буфером 120–450 мс (`nexus-android/features/media-streaming`) и показывает кнопки медиа через `MediaSession`; свой звук он шлёт на компьютер из того же процесса: `AudioPlaybackCaptureConfiguration` после согласия MediaProjection, служба переднего плана с типом `mediaProjection`, 48 кГц стерео, блоки по 20 мс.
 
-Четыре новые возможности (`photos`, `contacts`, `calendar`, `media-control`) не входят в подписанные биты HELLO, чтобы старое ядро на Windows, Android и Linux не отклоняло рукопожатие.
+Новые возможности (`photos`, `contacts`, `calendar`, `media-control`, `quiet-mode`) не входят в подписанные биты HELLO, чтобы старое ядро на Windows, Android и Linux не отклоняло рукопожатие.
 
 ## Общий курсор
 

@@ -3,6 +3,7 @@
 #include "CameraDecoder.hpp"
 #include "Page.hpp"
 
+#include <atomic>
 #include <QStackedWidget>
 
 #include <memory>
@@ -24,6 +25,7 @@ public:
     CameraPage(Session* session, PhoneMedia* media, QWidget* parent);
 
     QString title() const override { return "Remote camera"; }
+    QString group() const override { return "Phone"; }
     Glyph glyph() const override { return Glyph::Camera; }
     QWidget* side() override { return side_; }
     QWidget* detail() override { return detail_; }
@@ -47,9 +49,12 @@ private:
     std::unique_ptr<CameraDecoder> decoder_;
     FramePacer pacer_;
     bool previewOn_ = false;
-    quint64 generation_ = 0;
+    // Read by the decoder thread when a frame is made.
+    std::atomic<quint64> generation_{0};
     double lastFrameMs_ = 0;
     bool stale_ = true;
+    // Stop was pressed: video still on its way is dropped until the camera starts again.
+    std::atomic<bool> stopped_{false};
 };
 
 }

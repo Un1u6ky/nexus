@@ -2,6 +2,7 @@
 
 #include "PhoneMedia.hpp"
 #include "Session.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QDateTime>
@@ -94,8 +95,8 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
     column->addWidget(notice_);
     auto* buttons = new QHBoxLayout;
     start_ = accentButton("Start", panel);
-    stop_ = new QPushButton("Stop", panel);
-    previewButton_ = new QPushButton("Show preview", panel);
+    stop_ = button("Stop", panel);
+    previewButton_ = button("Show preview", panel);
     buttons->addWidget(start_);
     buttons->addWidget(stop_);
     buttons->addWidget(previewButton_);
@@ -112,22 +113,30 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
     decoder_ = std::make_unique<CameraDecoder>();
     QPointer<CameraPreview> target = preview_;
     decoder_->onPreview = [this, target](QImage image, double captureMs) {
-        QMetaObject::invokeMethod(this, [this, target, image, captureMs] {
-            if (!previewOn_ || target.isNull()) {
+        // Marked on the decoder thread, as the frame is made: a stop or a silence after this
+        // moment drops it. Marked later, on the window thread, a frame decoded just before a stop
+        // took the new mark and stayed frozen on screen.
+        const quint64 generation = generation_.load();
+        QMetaObject::invokeMethod(this, [this, target, image, captureMs, generation] {
+            if (!previewOn_ || target.isNull() || generation != generation_.load() || stopped_.load() || stale_) {
                 return;
             }
             const double now = monotonicMs();
             const double due = pacer_.due(now, captureMs);
-            const quint64 generation = generation_;
-            QTimer::singleShot(static_cast<int>(std::max(0.0, due - now)), this, [this, target, image, generation] {
+            // A precise timer: the default one may fire 5% late, which made the frames jitter.
+            QTimer::singleShot(static_cast<int>(std::max(0.0, due - now)), Qt::PreciseTimer, this, [this, target, image, generation] {
                 // A frame that was on its way when the camera stopped is not shown.
-                if (previewOn_ && !target.isNull() && generation == generation_) {
+                if (previewOn_ && !target.isNull() && generation == generation_.load() && !stopped_.load() && !stale_) {
                     target->show(image);
                 }
             });
         }, Qt::QueuedConnection);
     };
     media_->onVideo = [this](const std::uint8_t* data, std::size_t size, bool keyframe, std::uint64_t timestampUs) {
+        // After Stop, what the phone still sends on its way out is not shown: it froze the last frame.
+        if (stopped_.load()) {
+            return;
+        }
         decoder_->push(data, size, keyframe, timestampUs);
         QMetaObject::invokeMethod(this, [this] {
             lastFrameMs_ = monotonicMs();
@@ -135,6 +144,8 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
         }, Qt::QueuedConnection);
     };
     media_->onCameraStopped = [this] {
+        // Stopped from the phone or by a lost connection: the same as Stop here, until Start.
+        stopped_.store(true);
         ++generation_;
         stale_ = true;
         decoder_->reset();
@@ -155,8 +166,20 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
     });
     watchdog->start(250);
 
-    connect(start_, &QPushButton::clicked, media_, &PhoneMedia::startCamera);
-    connect(stop_, &QPushButton::clicked, media_, &PhoneMedia::stopCamera);
+    connect(start_, &QPushButton::clicked, this, [this] {
+        stopped_.store(false);
+        media_->startCamera();
+    });
+    // Stop takes the picture away at once instead of leaving the last frame until the phone answers.
+    connect(stop_, &QPushButton::clicked, this, [this] {
+        stopped_.store(true);
+        ++generation_;
+        stale_ = true;
+        pacer_.reset();
+        preview_->clear();
+        decoder_->reset();
+        media_->stopCamera();
+    });
     connect(previewButton_, &QPushButton::clicked, this, [this] {
         previewOn_ = !previewOn_;
         decoder_->setPreview(previewOn_);
@@ -183,17 +206,17 @@ void CameraPage::render() {
     }
     detail_->setCurrentIndex(1);
     name_->setText(selected->name);
-    connection_->setText("Connection: " + media_->cameraConnection);
-    state_->setText(media_->cameraState);
+    connection_->setText(L::f("Connection: %@", L::t(media_->cameraConnection)));
+    state_->setText(L::t(media_->cameraState));
     QString notice = media_->notice;
     if (notice.isEmpty() && !decoder_->cameraInstalled()) {
         notice = "Nexus Camera is not installed. Run Scripts/install-deps.sh once, then restart.";
     }
-    notice_->setText(notice);
+    notice_->setText(L::t(notice));
     notice_->setVisible(!notice.isEmpty());
     start_->setEnabled(media_->canStartCamera());
     stop_->setEnabled(media_->cameraConnection != "Not connected");
-    previewButton_->setText(previewOn_ ? "Hide preview" : "Show preview");
+    previewButton_->setText(L::t(previewOn_ ? "Hide preview" : "Show preview"));
     previewOff_->setVisible(!previewOn_);
     preview_->setVisible(previewOn_);
 }

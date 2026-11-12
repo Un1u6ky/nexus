@@ -46,7 +46,7 @@ bool LoopbackCamera::open() {
     if (path.isEmpty()) {
         return false;
     }
-    fd_ = ::open(path.toLocal8Bit().constData(), O_RDWR | O_NONBLOCK);
+    fd_ = ::open(path.toLocal8Bit().constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd_ < 0) {
         return false;
     }
@@ -99,8 +99,16 @@ CameraDecoder::~CameraDecoder() {
 void CameraDecoder::push(const std::uint8_t* data, std::size_t size, bool keyframe, std::uint64_t timestampUs) {
     {
         std::lock_guard<std::mutex> guard(lock_);
-        // A slow decode drops older frames rather than falling behind; a keyframe restarts the picture.
-        if (queue_.size() > 6) {
+        // Until a keyframe, the frames have nothing to stand on: they would come out as smeared blocks.
+        if (!keyed_ && !keyframe) {
+            return;
+        }
+        keyed_ = true;
+        // Every frame is decoded, because the next ones are drawn from it: dropping some made the
+        // picture smear until the next keyframe, ten seconds later on Android. A slow decode catches
+        // up by not showing frames while three or more wait. Far behind, the waiting frames go
+        // only from a keyframe on.
+        if (keyframe && queue_.size() > 30) {
             queue_.clear();
         }
         queue_.push_back({std::vector<std::uint8_t>(data, data + size), keyframe, timestampUs});
@@ -113,6 +121,7 @@ void CameraDecoder::reset() {
         std::lock_guard<std::mutex> guard(lock_);
         queue_.clear();
         resetting_ = true;
+        keyed_ = false;
     }
     wake_.notify_one();
 }
@@ -129,6 +138,7 @@ void CameraDecoder::run() {
     while (true) {
         Unit unit;
         bool reset = false;
+        bool behind = false;
         {
             std::unique_lock<std::mutex> guard(lock_);
             wake_.wait(guard, [this] { return stopping_ || resetting_ || blanking_ || !queue_.empty(); });
@@ -147,6 +157,9 @@ void CameraDecoder::run() {
             if (!reset) {
                 unit = std::move(queue_.front());
                 queue_.pop_front();
+                // Frames come over TCP in small bunches, so one or two waiting is normal: those are
+                // all shown, and the pacer spreads them out. Only a real backlog skips the showing.
+                behind = queue_.size() >= 3;
             }
         }
         if (reset) {
@@ -154,11 +167,11 @@ void CameraDecoder::run() {
             camera_.writeBlack();
             continue;
         }
-        decode(unit);
+        decode(unit, !behind);
     }
 }
 
-void CameraDecoder::decode(const Unit& unit) {
+void CameraDecoder::decode(const Unit& unit, bool show) {
     if (codec_ == nullptr) {
         const AVCodec* decoder = avcodec_find_decoder(AV_CODEC_ID_H264);
         if (decoder == nullptr) {
@@ -166,6 +179,9 @@ void CameraDecoder::decode(const Unit& unit) {
         }
         codec_ = avcodec_alloc_context3(decoder);
         codec_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        // FFmpeg hands out pictures it patched over a missing reference unless told not to.
+        codec_->flags &= ~AV_CODEC_FLAG_OUTPUT_CORRUPT;
+        codec_->flags2 &= ~AV_CODEC_FLAG2_SHOW_ALL;
         codec_->thread_count = 4;
         codec_->thread_type = FF_THREAD_SLICE;
         if (avcodec_open2(codec_, decoder, nullptr) < 0) {
@@ -187,7 +203,9 @@ void CameraDecoder::decode(const Unit& unit) {
             if (frame_->decode_error_flags != 0 || (frame_->flags & AV_FRAME_FLAG_CORRUPT)) {
                 continue;
             }
-            deliver(frame_, unit.timestampUs);
+            if (show) {
+                deliver(frame_, unit.timestampUs);
+            }
         }
     }
     av_packet_unref(packet_);

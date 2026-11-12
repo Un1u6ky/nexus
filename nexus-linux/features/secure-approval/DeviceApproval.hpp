@@ -15,6 +15,7 @@ class DeviceApproval : public QObject {
 
 public:
     using QObject::QObject;
+    // `reason` is kept for the callers; polkit shows the message of its own action instead.
     void confirm(const QString& reason, std::function<void(ApprovalOutcome)> done);
 };
 

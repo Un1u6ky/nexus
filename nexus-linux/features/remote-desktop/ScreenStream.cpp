@@ -5,9 +5,13 @@ extern "C" {
 }
 
 #include <pipewire/pipewire.h>
+#include <spa/buffer/meta.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/param/buffers.h>
 #include <spa/debug/types.h>
+
+#include <algorithm>
+#include <ctime>
 
 namespace nexus {
 namespace {
@@ -22,6 +26,12 @@ int avFormat(std::uint32_t spa) {
     case SPA_VIDEO_FORMAT_xBGR: return AV_PIX_FMT_0BGR;
     default: return AV_PIX_FMT_NONE;
     }
+}
+
+std::int64_t monotonicNs() {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<std::int64_t>(now.tv_sec) * 1'000'000'000LL + now.tv_nsec;
 }
 
 }
@@ -45,17 +55,31 @@ void ScreenStream::changed(void* user, std::uint32_t id, const spa_pod* param) {
     // Shared memory only: the encoder reads the pixels on the CPU.
     std::uint8_t buffer[1024];
     spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
-    const spa_pod* params[1] = {static_cast<const spa_pod*>(spa_pod_builder_add_object(&builder,
-        SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
-        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd))))};
-    pw_stream_update_params(self->stream_, params, 1);
+    const auto cursorSize = [](int side) { return static_cast<int>(sizeof(spa_meta_cursor) + sizeof(spa_meta_bitmap)) + side * side * 4; };
+    const spa_pod* params[2] = {
+        static_cast<const spa_pod*>(spa_pod_builder_add_object(&builder,
+            SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+            SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
+            SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd)))),
+        // The pointer comes with the buffers as its place and, when it changes, its picture.
+        static_cast<const spa_pod*>(spa_pod_builder_add_object(&builder,
+            SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+            SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+            SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(cursorSize(64), cursorSize(1), cursorSize(384))))};
+    pw_stream_update_params(self->stream_, params, 2);
 }
 
 void ScreenStream::process(void* user) {
     auto* self = static_cast<ScreenStream*>(user);
     pw_buffer* newest = nullptr;
     while (pw_buffer* buffer = pw_stream_dequeue_buffer(self->stream_)) {
+        // Every buffer may move the pointer; one that only does that carries no picture.
+        self->cursor(buffer);
+        const spa_data& plane = buffer->buffer->datas[0];
+        if (plane.data == nullptr || plane.chunk == nullptr || plane.chunk->size == 0) {
+            pw_stream_queue_buffer(self->stream_, buffer);
+            continue;
+        }
         if (newest != nullptr) {
             pw_stream_queue_buffer(self->stream_, newest);
         }
@@ -64,17 +88,114 @@ void ScreenStream::process(void* user) {
     if (newest == nullptr) {
         return;
     }
-    spa_buffer* data = newest->buffer;
-    const spa_data& plane = data->datas[0];
-    if (plane.data != nullptr && plane.chunk != nullptr && plane.chunk->size > 0 && self->pixelFormat_ != AV_PIX_FMT_NONE && self->onFrame) {
-        const int stride = plane.chunk->stride > 0 ? plane.chunk->stride : self->width_ * 4;
-        const auto* pixels = static_cast<const std::uint8_t*>(plane.data) + plane.chunk->offset;
-        self->onFrame(pixels, self->width_, self->height_, stride, self->pixelFormat_);
+    // A newer picture replaces the one that was waiting for its time.
+    if (self->held_ != nullptr) {
+        pw_stream_queue_buffer(self->stream_, self->held_);
+        self->held_ = nullptr;
     }
-    pw_stream_queue_buffer(self->stream_, newest);
+    const std::int64_t now = monotonicNs();
+    if (self->dueNs_ != 0 && now < self->dueNs_ - self->intervalNs_ / 8) {
+        self->held_ = newest;
+        timespec wait{};
+        const std::int64_t left = self->dueNs_ - now;
+        wait.tv_sec = left / 1'000'000'000LL;
+        wait.tv_nsec = left % 1'000'000'000LL;
+        pw_loop_update_timer(pw_thread_loop_get_loop(self->loop_), self->timer_, &wait, nullptr, false);
+        return;
+    }
+    self->deliver(newest, now);
 }
 
-bool ScreenStream::open(int fd, std::uint32_t node, int fps) {
+// The time of a picture that came early has come and no newer one replaced it.
+void ScreenStream::due(void* user, std::uint64_t) {
+    auto* self = static_cast<ScreenStream*>(user);
+    if (self->held_ != nullptr) {
+        pw_buffer* buffer = self->held_;
+        self->held_ = nullptr;
+        self->deliver(buffer, monotonicNs());
+    }
+}
+
+// A new format or buffer count frees the old buffers; the one waiting for its time goes with them.
+void ScreenStream::removed(void* user, pw_buffer* buffer) {
+    auto* self = static_cast<ScreenStream*>(user);
+    if (self->held_ == buffer) {
+        self->held_ = nullptr;
+    }
+}
+
+// GNOME at times stops sending pictures, at the start of a stream or after a new frame rate, until
+// the stream agrees on its format again. While no picture came for two seconds, the format is asked
+// for again. On a screen that does not change that brings one picture every two seconds, no more.
+void ScreenStream::kick(void* user, std::uint64_t) {
+    auto* self = static_cast<ScreenStream*>(user);
+    if (self->stream_ == nullptr) {
+        return;
+    }
+    if (monotonicNs() - self->lastPictureNs_ >= 2'000'000'000LL) {
+        self->lastPictureNs_ = monotonicNs();
+        std::uint8_t buffer[1024];
+        const spa_pod* params[1] = {self->format(buffer, sizeof buffer, self->rate_)};
+        pw_stream_update_params(self->stream_, params, 1);
+    }
+}
+
+void ScreenStream::deliver(pw_buffer* buffer, std::int64_t now) {
+    lastPictureNs_ = now;
+    // The next one is due one interval after this one was, so the rate holds on average; after a
+    // still screen the count starts again.
+    dueNs_ = dueNs_ == 0 || now - dueNs_ > intervalNs_ ? now + intervalNs_ : dueNs_ + intervalNs_;
+    const spa_data& plane = buffer->buffer->datas[0];
+    if (pixelFormat_ != AV_PIX_FMT_NONE && onFrame) {
+        const int stride = plane.chunk->stride > 0 ? plane.chunk->stride : width_ * 4;
+        const auto* pixels = static_cast<const std::uint8_t*>(plane.data) + plane.chunk->offset;
+        onFrame(pixels, width_, height_, stride, pixelFormat_);
+    }
+    pw_stream_queue_buffer(stream_, buffer);
+}
+
+void ScreenStream::cursor(pw_buffer* buffer) {
+    const auto* meta = static_cast<const spa_meta_cursor*>(spa_buffer_find_meta_data(buffer->buffer, SPA_META_Cursor, sizeof(spa_meta_cursor)));
+    if (meta == nullptr || !spa_meta_cursor_is_valid(meta)) {
+        return;
+    }
+    bool visible = true;
+    if (meta->bitmap_offset >= sizeof(spa_meta_cursor)) {
+        const auto* bitmap = SPA_PTROFF(meta, meta->bitmap_offset, const spa_meta_bitmap);
+        const int width = static_cast<int>(bitmap->size.width);
+        const int height = static_cast<int>(bitmap->size.height);
+        // An empty picture is a hidden pointer.
+        visible = width > 0 && height > 0;
+        const bool rgb = bitmap->format == SPA_VIDEO_FORMAT_RGBA || bitmap->format == SPA_VIDEO_FORMAT_RGBx;
+        const bool bgr = bitmap->format == SPA_VIDEO_FORMAT_BGRA || bitmap->format == SPA_VIDEO_FORMAT_BGRx;
+        if (visible && (rgb || bgr) && width <= 512 && height <= 512 && bitmap->offset >= sizeof(spa_meta_bitmap) && onCursorShape) {
+            const auto* source = SPA_PTROFF(bitmap, bitmap->offset, const std::uint8_t);
+            const int stride = bitmap->stride > 0 ? bitmap->stride : width * 4;
+            const bool opaque = bitmap->format == SPA_VIDEO_FORMAT_RGBx || bitmap->format == SPA_VIDEO_FORMAT_BGRx;
+            std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
+            for (int y = 0; y < height; ++y) {
+                const std::uint8_t* from = source + static_cast<std::size_t>(y) * stride;
+                std::uint8_t* to = pixels.data() + static_cast<std::size_t>(y) * width * 4;
+                for (int x = 0; x < width; ++x, from += 4, to += 4) {
+                    const std::uint8_t alpha = opaque ? 255 : from[3];
+                    // GNOME's picture is premultiplied; the viewers take plain colour.
+                    const auto plain = [alpha](std::uint8_t value) { return alpha == 0 ? std::uint8_t(0) : static_cast<std::uint8_t>(std::min(255, value * 255 / alpha)); };
+                    to[0] = plain(rgb ? from[2] : from[0]);
+                    to[1] = plain(from[1]);
+                    to[2] = plain(rgb ? from[0] : from[2]);
+                    to[3] = alpha;
+                }
+            }
+            onCursorShape(width, height, meta->hotspot.x, meta->hotspot.y, std::move(pixels));
+        }
+    }
+    cursorId_ = meta->id;
+    if (onCursor) {
+        onCursor(meta->position.x, meta->position.y, visible);
+    }
+}
+
+bool ScreenStream::open(int fd, std::uint32_t node, int fps, int width, int height) {
     close();
     pw_init(nullptr, nullptr);
     loop_ = pw_thread_loop_new("nexus-screen", nullptr);
@@ -95,27 +216,26 @@ bool ScreenStream::open(int fd, std::uint32_t node, int fps) {
         value.version = PW_VERSION_STREAM_EVENTS;
         value.param_changed = &ScreenStream::changed;
         value.process = &ScreenStream::process;
+        value.remove_buffer = &ScreenStream::removed;
         return value;
     }();
     stream_ = pw_stream_new(core_, "Nexus screen", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", nullptr));
     static spa_hook listener;
     pw_stream_add_listener(stream_, &listener, &events, this);
+    width_ = 0;
+    height_ = 0;
+    askWidth_ = width;
+    askHeight_ = height;
+    intervalNs_ = 1'000'000'000LL / std::max(1, fps);
+    rate_ = fps;
+    dueNs_ = 0;
+    lastPictureNs_ = monotonicNs();
+    timer_ = pw_loop_add_timer(pw_thread_loop_get_loop(loop_), &ScreenStream::due, this);
+    kick_ = pw_loop_add_timer(pw_thread_loop_get_loop(loop_), &ScreenStream::kick, this);
+    timespec second{1, 0};
+    pw_loop_update_timer(pw_thread_loop_get_loop(loop_), kick_, &second, &second, false);
     std::uint8_t buffer[1024];
-    spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
-    const spa_rectangle defaultSize = SPA_RECTANGLE(1920, 1080);
-    const spa_rectangle minSize = SPA_RECTANGLE(1, 1);
-    const spa_rectangle maxSize = SPA_RECTANGLE(8192, 8192);
-    const spa_fraction rate = SPA_FRACTION(static_cast<std::uint32_t>(fps), 1);
-    const spa_fraction minRate = SPA_FRACTION(0, 1);
-    const spa_fraction maxRate = SPA_FRACTION(static_cast<std::uint32_t>(fps), 1);
-    const spa_pod* params[1] = {static_cast<const spa_pod*>(spa_pod_builder_add_object(&builder,
-        SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBA),
-        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&defaultSize, &minSize, &maxSize),
-        SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&minRate),
-        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&rate, &minRate, &maxRate)))};
+    const spa_pod* params[1] = {format(buffer, sizeof buffer, fps)};
     const int result = pw_stream_connect(stream_, PW_DIRECTION_INPUT, node, static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS), params, 1);
     pw_thread_loop_unlock(loop_);
     if (result < 0) {
@@ -125,11 +245,61 @@ bool ScreenStream::open(int fd, std::uint32_t node, int fps) {
     return pw_thread_loop_start(loop_) == 0;
 }
 
+const spa_pod* ScreenStream::format(std::uint8_t* buffer, std::size_t size, int fps) const {
+    spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, static_cast<std::uint32_t>(size));
+    // A virtual monitor takes the size the stream asks for, so the range is that one size.
+    const bool sized = askWidth_ > 0 && askHeight_ > 0;
+    const spa_rectangle defaultSize = sized ? SPA_RECTANGLE(static_cast<std::uint32_t>(askWidth_), static_cast<std::uint32_t>(askHeight_)) : SPA_RECTANGLE(1920, 1080);
+    const spa_rectangle minSize = sized ? defaultSize : SPA_RECTANGLE(1, 1);
+    const spa_rectangle maxSize = sized ? defaultSize : SPA_RECTANGLE(8192, 8192);
+    // GNOME drops a picture that comes sooner than one interval after the last one, so on a 240 Hz
+    // monitor a limit of 60 gave every fifth refresh (48) and a limit of 120 about 90. Asking for
+    // twice the rate leaves room, and process() keeps the pictures that are due.
+    const spa_fraction rate = SPA_FRACTION(static_cast<std::uint32_t>(fps) * 2, 1);
+    const spa_fraction minRate = SPA_FRACTION(0, 1);
+    const spa_fraction maxRate = SPA_FRACTION(static_cast<std::uint32_t>(fps) * 2, 1);
+    return static_cast<const spa_pod*>(spa_pod_builder_add_object(&builder,
+        SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBA),
+        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&defaultSize, &minSize, &maxSize),
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&minRate),
+        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&rate, &minRate, &maxRate)));
+}
+
+void ScreenStream::setRate(int fps) {
+    if (loop_ == nullptr || stream_ == nullptr) {
+        return;
+    }
+    pw_thread_loop_lock(loop_);
+    // The pace changes at once; GNOME is asked for the new limit on the same stream, so the picture
+    // keeps coming. Opening the stream again left it without pictures.
+    intervalNs_ = 1'000'000'000LL / std::max(1, fps);
+    rate_ = fps;
+    dueNs_ = 0;
+    lastPictureNs_ = monotonicNs();
+    std::uint8_t buffer[1024];
+    const spa_pod* params[1] = {format(buffer, sizeof buffer, fps)};
+    pw_stream_update_params(stream_, params, 1);
+    pw_thread_loop_unlock(loop_);
+}
+
 void ScreenStream::close() {
     if (loop_ == nullptr) {
         return;
     }
     pw_thread_loop_stop(loop_);
+    if (timer_ != nullptr) {
+        pw_loop_destroy_source(pw_thread_loop_get_loop(loop_), timer_);
+        timer_ = nullptr;
+    }
+    if (kick_ != nullptr) {
+        pw_loop_destroy_source(pw_thread_loop_get_loop(loop_), kick_);
+        kick_ = nullptr;
+    }
+    // The stream frees the buffer that was waiting.
+    held_ = nullptr;
     if (stream_ != nullptr) {
         pw_stream_destroy(stream_);
         stream_ = nullptr;

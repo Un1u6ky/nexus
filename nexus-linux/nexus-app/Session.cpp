@@ -19,14 +19,6 @@
 namespace nexus {
 namespace {
 
-QString dataDirectory() {
-    const QString home = qEnvironmentVariable("XDG_DATA_HOME");
-    if (!home.isEmpty()) {
-        return home + "/nexus";
-    }
-    return QDir::homePath() + "/.local/share/nexus";
-}
-
 QString defaultDownloads() {
     const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     return downloads.isEmpty() ? QDir::homePath() : downloads;
@@ -118,11 +110,39 @@ void onMedia(const NexusMediaC* event, void* user) {
 
 Session::Session(QObject* parent) : QObject(parent) {}
 
+QString Session::dataDirectory() {
+    const QString home = qEnvironmentVariable("XDG_DATA_HOME");
+    if (!home.isEmpty()) {
+        return home + "/nexus";
+    }
+    return QDir::homePath() + "/.local/share/nexus";
+}
+
+bool Session::sendFilesTo(const QString& id, const QStringList& paths) {
+    const auto address = sendTarget(devices_, id.toStdString());
+    if (!address || !core_) {
+        return false;
+    }
+    bool sent = true;
+    for (const auto& path : paths) {
+        if (!core_->sendFile(address->id, path.toStdString())) {
+            status_ = QString::fromStdString(core_->error());
+            note(status_);
+            sent = false;
+            continue;
+        }
+        note("Sending " + fileNameOf(path));
+    }
+    emit changed();
+    return sent;
+}
+
 Session::~Session() {
     open_.store(false);
     if (core_ && core_->raw() != nullptr) {
         nexus_set_media_callback(core_->raw(), nullptr, nullptr);
         nexus_media_stop(core_->raw());
+        nexus_stream_stop(core_->raw());
     }
     core_.reset();
 }
@@ -219,11 +239,23 @@ void Session::refresh() {
         && std::equal(previousTrusted.begin(), previousTrusted.end(), trusted_.begin(), [](const TrustedRecord& left, const TrustedRecord& right) {
                return left.id == right.id && left.name == right.name && left.trust == right.trust && left.platform == right.platform;
            });
-    if (sameDevices && sameTrusted && previousSelected == selectedId_ && !logDirty_) {
-        return;
+    std::vector<QString> appeared;
+    for (const auto& device : devices_) {
+        if (device.trust != 1 || !device.online) {
+            continue;
+        }
+        const auto before = std::find_if(previousDevices.begin(), previousDevices.end(), [&](const Device& old) { return old.id == device.id; });
+        if (before == previousDevices.end() || !before->online || before->trust != 1 || before->capabilities != device.capabilities) {
+            appeared.push_back(QString::fromStdString(device.id));
+        }
     }
-    logDirty_ = false;
-    emit changed();
+    if (!(sameDevices && sameTrusted && previousSelected == selectedId_ && !logDirty_)) {
+        logDirty_ = false;
+        emit changed();
+    }
+    for (const auto& id : appeared) {
+        emit deviceAppeared(id);
+    }
 }
 
 void Session::select(const QString& id) {
@@ -357,6 +389,14 @@ void Session::dispatch(const AppEvent& event) {
     case NEXUS_EVENT_TRANSFER_REQUESTED:
         rememberTransfer(event.transferId.toStdString(), event.name.toStdString(), "Waiting");
         note("Incoming " + event.name);
+        if (const auto entry = expected_.find(event.deviceId); entry != expected_.end() && entry->second.first > 0 && entry->second.second > nowMs()) {
+            // Asked for from this computer (Photos › Download): no question.
+            if (--entry->second.first == 0) {
+                expected_.erase(entry);
+            }
+            answerTransfer(event.transferId, true);
+            break;
+        }
         emit transferRequested(event.transferId, event.name, event.deviceId, event.total);
         emit changed();
         break;
@@ -384,6 +424,8 @@ void Session::dispatch(const AppEvent& event) {
             row->finished = true;
             row->status = "Completed";
             row->done = row->total == 0 ? row->done : row->total;
+            // The core names the saved files of a received transfer, one per line.
+            row->path = event.message.section('\n', 0, 0).toStdString();
         }
         note("Transfer completed");
         emit changed();
@@ -417,6 +459,9 @@ void Session::dispatch(const AppEvent& event) {
         break;
     case NEXUS_EVENT_DRAG_FILES:
         emit dragFiles(event.deviceId, event.transferId, event.message.split('\n', Qt::SkipEmptyParts));
+        break;
+    case NEXUS_EVENT_FEATURE:
+        emit featureArrived(event.deviceId, event.name, event.message);
         break;
     case NEXUS_EVENT_ERROR:
         if (!event.message.isEmpty()) {
@@ -495,10 +540,80 @@ void Session::setMediaHandler(MediaHandler handler) {
     media_ = std::move(handler);
 }
 
+void Session::setStreamHandler(MediaHandler handler) {
+    std::lock_guard<std::mutex> guard(mediaLock_);
+    stream_ = std::move(handler);
+}
+
 void Session::deliverMedia(const NexusMediaC& event) {
     std::lock_guard<std::mutex> guard(mediaLock_);
+    if (event.kind >= NEXUS_MEDIA_STREAM_OPENED && event.kind <= NEXUS_MEDIA_STREAM_STOPPED) {
+        if (stream_) {
+            stream_(event);
+        }
+        return;
+    }
     if (media_) {
         media_(event);
+    }
+}
+
+bool Session::sendFeature(const QString& id, const QString& json) {
+    NexusUuid peer{};
+    if (!core_ || !parseUuid(id.toStdString(), peer.bytes)) {
+        return false;
+    }
+    return core_->check(nexus_send_feature(core_->raw(), &peer, json.toUtf8().constData()));
+}
+
+std::vector<const Device*> Session::peers(const QString& feature, bool phonesOnly) const {
+    std::vector<const Device*> list;
+    const std::string name = feature.toStdString();
+    for (const auto& device : devices_) {
+        if (device.trust != 1 || !device.online || std::find(device.capabilities.begin(), device.capabilities.end(), name) == device.capabilities.end()) {
+            continue;
+        }
+        if (phonesOnly && device.platform != "ios" && device.platform != "android") {
+            continue;
+        }
+        list.push_back(&device);
+    }
+    return list;
+}
+
+void Session::expectFiles(const QString& id, int count) {
+    expected_[id] = {count, nowMs() + 120000};
+}
+
+bool Session::openStream(const QString& id) {
+    const Device* found = device(id);
+    if (!core_ || found == nullptr || found->host.empty() || found->port <= 0) {
+        status_ = "The phone is not on this network.";
+        emit changed();
+        return false;
+    }
+    // The address list is comma separated; the first one is the LAN address.
+    const std::string host = found->host.substr(0, found->host.find(','));
+    if (!core_->check(nexus_stream_open(core_->raw(), host.c_str(), static_cast<std::uint16_t>(found->port), 48000, 2))) {
+        status_ = QString::fromStdString(core_->error());
+        emit changed();
+        return false;
+    }
+    return true;
+}
+
+void Session::sendStream(std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length) {
+    if (core_ && open_.load()) {
+        NexusResult result = nexus_stream_send(core_->raw(), timestampUs, bytes, length);
+        if (result.message != nullptr) {
+            nexus_string_free(result.message);
+        }
+    }
+}
+
+void Session::stopStream() {
+    if (core_) {
+        nexus_stream_stop(core_->raw());
     }
 }
 

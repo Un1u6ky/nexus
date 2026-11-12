@@ -56,14 +56,17 @@ Q_DECLARE_METATYPE(nexus::Subject)
 
 namespace nexus {
 
-void DeviceApproval::confirm(const QString& reason, std::function<void(ApprovalOutcome)> done) {
+void DeviceApproval::confirm(const QString&, std::function<void(ApprovalOutcome)> done) {
     qDBusRegisterMetaType<Subject>();
+    // Qt marshals a{ss} only once the type is registered; without it the call never left this process.
+    qDBusRegisterMetaType<QMap<QString, QString>>();
     Subject subject;
     subject.kind = "unix-process";
     subject.details.insert("pid", QVariant::fromValue(static_cast<quint32>(getpid())));
     subject.details.insert("start-time", QVariant::fromValue(processStartTime()));
-    QMap<QString, QString> details;
-    details.insert("polkit.message", reason);
+    // polkit lets only root or the action's owner pass details such as its own message, so the
+    // password dialog shows the message of the local.nexus.pair action.
+    const QMap<QString, QString> details;
 
     QDBusMessage call = QDBusMessage::createMethodCall(
         "org.freedesktop.PolicyKit1",
@@ -78,6 +81,7 @@ void DeviceApproval::confirm(const QString& reason, std::function<void(ApprovalO
         self->deleteLater();
         const QDBusMessage reply = self->reply();
         if (reply.type() == QDBusMessage::ErrorMessage) {
+            qWarning("Pairing approval: polkit answered %s: %s", qPrintable(reply.errorName()), qPrintable(reply.errorMessage()));
             done(approvalOutcome(false, false, (reply.errorName() + " " + reply.errorMessage()).toStdString()));
             return;
         }

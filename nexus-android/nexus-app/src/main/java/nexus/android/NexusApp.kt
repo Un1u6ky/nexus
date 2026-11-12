@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Notifications
@@ -461,6 +462,22 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                 TextButton(onClick = { runCatching { context.startActivity(NotificationRelay.settings(context)) } }) { Text(L.t("Open notification access")) }
             }
             Note(L.t("Sharing works while Nexus runs. Computers ask only while you allow it here."))
+            SectionTitle(L.t("Quiet mode"))
+            val quietAllowed = hub.quietAllowed()
+            Group(1) {
+                ToggleRow(
+                    L.t("Do Not Disturb with computers"),
+                    if (hub.shareQuiet && !quietAllowed) L.t("Allow Do Not Disturb access for Nexus in Android settings.") else L.t("Do Not Disturb turns on and off together on this phone and on a trusted Linux computer."),
+                    hub.shareQuiet,
+                    icon = Icons.Filled.DoNotDisturbOn,
+                ) { on ->
+                    hub.changeShareQuiet(on)
+                    if (on && !hub.quietAllowed()) runCatching { context.startActivity(hub.quietSettings()) }
+                }
+            }
+            if (hub.shareQuiet && !quietAllowed) {
+                TextButton(onClick = { runCatching { context.startActivity(hub.quietSettings()) } }) { Text(L.t("Open Do Not Disturb access")) }
+            }
             SectionTitle(L.t("Save folder"))
             Group(1) {
                 ItemRow(

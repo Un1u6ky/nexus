@@ -40,6 +40,16 @@ int main() {
     nexus::FramePacer restart;
     restart.due(0, 100000);
     expect(std::fabs(restart.due(10, 0) - 50) < 0.01, "a restart re-anchors");
+    // A late start (keyframe, decoder catching up) does not keep the picture behind for long.
+    nexus::FramePacer start;
+    start.due(0, 0);
+    start.due(190, 16.7);
+    double wait = 0;
+    for (int frame = 2; frame < 32; ++frame) {
+        const double now = frame * 16.7 + 5;
+        wait = start.due(now, frame * 16.7) - now;
+    }
+    expect(wait < nexus::FramePacer::kStartDelayMs + 5, "the start lag is gone within half a second");
 
     const auto fit = nexus::letterbox(1080, 1920, 1920, 1080);
     expect(fit.height == 1080 && fit.width == 606 && fit.x == 656 && fit.y == 0, "portrait in landscape");

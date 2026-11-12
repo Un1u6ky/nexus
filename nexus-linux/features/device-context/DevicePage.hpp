@@ -21,8 +21,9 @@ public:
     DevicePage(Session* session, QWidget* parent);
 
     QString title() const override { return "Device info"; }
+    QString group() const override { return "Devices"; }
     Glyph glyph() const override { return Glyph::Info; }
-    QWidget* side() override { return side_; }
+    QWidget* side() override { return nullptr; }
     QWidget* detail() override { return detail_; }
     void shown() override;
     void render() override;
@@ -34,7 +35,6 @@ private:
     void store();
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QWidget* detail_ = nullptr;
     QVBoxLayout* cards_ = nullptr;
     QString shownKey_;

@@ -1,3 +1,4 @@
+#include "L.hpp"
 #include "PointerEngine.hpp"
 
 #include "DesktopPortal.hpp"
@@ -533,7 +534,7 @@ void PointerEngine::keepDropped(const std::vector<std::string>& paths) {
     QDBusMessage show = QDBusMessage::createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems");
     show << shown << QString();
     QDBusConnection::sessionBus().call(show, QDBus::NoBlock);
-    session_->setStatus(shown.size() == 1 ? "A dragged file was saved to " + folder + "." : QString("%1 dragged files were saved to %2.").arg(shown.size()).arg(folder));
+    session_->setStatus(shown.size() == 1 ? L::f("A dragged file was saved to %@.", folder) : L::f("%lld dragged files were saved to %@.", static_cast<int>(shown.size()), folder));
 }
 
 void PointerEngine::handle(int kind, const QString& from, int x, int y, int button, bool down, int scroll) {

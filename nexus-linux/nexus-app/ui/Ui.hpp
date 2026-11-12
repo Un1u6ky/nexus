@@ -2,6 +2,7 @@
 
 #include "Icons.hpp"
 
+#include <QAbstractButton>
 #include <QFrame>
 #include <QListWidget>
 #include <QString>
@@ -9,24 +10,60 @@
 
 #include <vector>
 
+class QApplication;
+class QBoxLayout;
 class QLabel;
 class QLayout;
 class QPushButton;
+class QScrollArea;
 class QToolButton;
+class QVBoxLayout;
 
 namespace nexus {
 
-// Shared look for every page, after the Windows app: titles, notes, cards, buttons.
+// The colors and the style sheet of the whole window, light or dark.
+void applyTheme(QApplication& app, bool dark);
+
+// Shared look for every page: titles, notes, cards, buttons. Every text given to these
+// helpers goes through L::t, so a page passes the English text.
 QColor accentColor(const QWidget* widget);
 QColor secondaryColor(const QWidget* widget);
 QLabel* pageTitle(const QString& text, QWidget* parent = nullptr);
 QLabel* sectionTitle(const QString& text, QWidget* parent = nullptr);
 QLabel* noteLabel(const QString& text, QWidget* parent = nullptr);
+QLabel* label(const QString& text, QWidget* parent = nullptr);
 QLabel* errorLabel(QWidget* parent = nullptr);
+QPushButton* button(const QString& text, QWidget* parent = nullptr);
 QPushButton* accentButton(const QString& text, QWidget* parent = nullptr);
 QToolButton* iconButton(Glyph glyph, const QString& tip, QWidget* parent = nullptr);
 QFrame* card(const QString& title, const QString& caption, const std::vector<QPushButton*>& buttons, const QString& platform = {}, QWidget* parent = nullptr);
+// A card with a title and a note on the left and one control on the right, as in Settings.
+QFrame* settingRow(const QString& title, const QString& note, QWidget* control, QWidget* parent = nullptr);
+// An empty card to fill: the answer is its column.
+QVBoxLayout* cardColumn(QFrame*& frame, QWidget* parent = nullptr);
+// The centered title and hint a page shows when it has nothing to list.
+QWidget* emptyState(const QString& title, const QString& hint, QWidget* parent = nullptr, QLabel** titleOut = nullptr, QLabel** hintOut = nullptr);
+// A page that scrolls: the answer is the column to fill, `scroll` the widget to show.
+QVBoxLayout* scrollColumn(QScrollArea*& scroll, QWidget* parent = nullptr, int maxWidth = 720);
 void clearLayout(QLayout* layout);
+
+// An on/off switch, as on the phone and Windows apps.
+class Switch : public QAbstractButton {
+    Q_OBJECT
+
+public:
+    explicit Switch(QWidget* parent = nullptr);
+    QSize sizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void checkStateSet() override;
+    void nextCheckState() override;
+
+private:
+    void slide();
+    qreal position_ = 0;
+};
 
 struct ListRow {
     QString id;
@@ -35,7 +72,7 @@ struct ListRow {
     QString platform;
 };
 
-// A side list of devices: platform mark, name, summary, and a line between rows.
+// A side list of devices: platform mark, name, and summary.
 class DeviceListWidget : public QListWidget {
     Q_OBJECT
 
@@ -46,6 +83,9 @@ public:
 
 signals:
     void picked(QString id);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     bool filling_ = false;

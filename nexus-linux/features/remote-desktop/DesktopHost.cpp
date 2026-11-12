@@ -1,6 +1,7 @@
 #include "DesktopHost.hpp"
 
 #include "DesktopPortal.hpp"
+#include "L.hpp"
 #include "MacKeys.hpp"
 #include "Mdns.hpp"
 #include "Session.hpp"
@@ -67,11 +68,15 @@ private:
 
 }
 
-DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, QObject* parent)
-    : QObject(parent), session_(session), mdns_(mdns), allowFile_(dataDir + "/desktop-allow.txt") {
+DesktopHost* DesktopHost::active_ = nullptr;
+
+DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, QObject* parent, bool display)
+    : QObject(parent), session_(session), mdns_(mdns), allowFile_(dataDir + "/desktop-allow.txt"), display_(display) {
     portal_ = new DesktopPortal(dataDir + "/desktop-portal-token.txt", this);
     connect(portal_, &DesktopPortal::closed, this, [this] {
-        if (sharing_) {
+        if (sharing_ && display_) {
+            viewerLeft();
+        } else if (sharing_) {
             stopSharing();
             setStatus("Screen sharing ended.");
         }
@@ -81,6 +86,16 @@ DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, Q
         if (!viewer_) {
             return;
         }
+        if (trace_) {
+            const std::int64_t now = nowNs();
+            if (lastCaptureNs_ != 0) {
+                maxCaptureGapNs_ = std::max(maxCaptureGapNs_, now - lastCaptureNs_);
+            }
+            lastCaptureNs_ = now;
+            ++captured_;
+        }
+        streamWidth_ = width;
+        streamHeight_ = height;
         latest_.width = width;
         latest_.height = height;
         latest_.stride = stride;
@@ -89,10 +104,87 @@ DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, Q
         fresh_ = true;
         wake_.notify_one();
     };
+    stream_.onCursor = [this](int x, int y, bool visible) {
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            cursorX_ = x;
+            cursorY_ = y;
+            cursorVisible_ = visible;
+            cursorKnown_ = true;
+        }
+        sendCursor();
+    };
+    stream_.onCursorShape = [this](int width, int height, int hotX, int hotY, std::vector<std::uint8_t> pixels) {
+        std::lock_guard<std::mutex> guard(lock_);
+        cursorPixels_ = std::move(pixels);
+        cursorWidth_ = width;
+        cursorHeight_ = height;
+        cursorHotX_ = hotX;
+        cursorHotY_ = hotY;
+        ++cursorShape_;
+        cursorShapeSession_ = 0;
+    };
+}
+
+void DesktopHost::sendCursor() {
+    std::vector<DesktopPacket> packets;
+    std::optional<Viewer> viewer;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (!viewer_ || !cursorKnown_ || streamWidth_ <= 0 || streamHeight_ <= 0) {
+            return;
+        }
+        viewer = viewer_;
+        const std::int64_t now = nowMs();
+        if (!cursorPixels_.empty() && (cursorShapeSession_ != viewer->session || now - cursorShapeSentMs_ >= 2000)) {
+            cursorShapeSession_ = viewer->session;
+            cursorShapeSentMs_ = now;
+            const std::size_t step = DesktopPacket::kMaxPayload;
+            const std::size_t count = (cursorPixels_.size() + step - 1) / step;
+            for (std::size_t index = 0; index < count; ++index) {
+                DesktopPacket shape;
+                shape.kind = DesktopKind::Cursor;
+                shape.flags = DesktopPacket::kCursorShape;
+                shape.session = viewer->session;
+                shape.frameId = cursorShape_;
+                shape.fragmentIndex = static_cast<std::uint16_t>(index);
+                shape.fragmentCount = static_cast<std::uint16_t>(count);
+                // The hot spot, as two 16-bit numbers.
+                shape.timestamp = static_cast<std::uint32_t>(static_cast<std::uint16_t>(cursorHotX_)) << 16 | static_cast<std::uint16_t>(cursorHotY_);
+                shape.width = static_cast<std::uint16_t>(cursorWidth_);
+                shape.height = static_cast<std::uint16_t>(cursorHeight_);
+                shape.payload.assign(cursorPixels_.begin() + static_cast<std::ptrdiff_t>(index * step), cursorPixels_.begin() + static_cast<std::ptrdiff_t>(std::min(cursorPixels_.size(), (index + 1) * step)));
+                packets.push_back(std::move(shape));
+            }
+        }
+        // The place is counted in the pixels of the picture the viewer gets.
+        int width = 0;
+        int height = 0;
+        encodedSize(streamWidth_, streamHeight_, width, height);
+        const std::int32_t x = static_cast<std::int32_t>(static_cast<std::int64_t>(cursorX_) * width / streamWidth_);
+        const std::int32_t y = static_cast<std::int32_t>(static_cast<std::int64_t>(cursorY_) * height / streamHeight_);
+        DesktopPacket place;
+        place.kind = DesktopKind::Cursor;
+        place.flags = static_cast<std::uint16_t>(DesktopPacket::kCursorPosition | (cursorVisible_ ? DesktopPacket::kCursorVisible : 0));
+        place.session = viewer->session;
+        for (const std::int32_t value : {x, y}) {
+            for (int shift = 24; shift >= 0; shift -= 8) {
+                place.payload.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(value) >> shift));
+            }
+        }
+        packets.push_back(std::move(place));
+    }
+    for (const auto& packet : packets) {
+        send(packet, viewer->address, viewer->key);
+    }
 }
 
 DesktopHost::~DesktopHost() {
     stopSharing();
+}
+
+bool DesktopHost::canAddDisplay() const {
+    return portal_->virtualAvailable();
 }
 
 QString DesktopHost::encoder() const {
@@ -101,21 +193,25 @@ QString DesktopHost::encoder() const {
 }
 
 void DesktopHost::setStatus(const QString& text) {
-    status_ = text;
+    // Kept in the window's language: the pages show it as it is.
+    status_ = L::t(text);
     emit changed();
 }
 
 void DesktopHost::share(int fps) {
     if (sharing_) {
-        if (fps != fps_) {
-            fps_ = fps;
-            openStream();
+        if (fps != fps_.load()) {
+            fps_.store(fps);
+            stream_.setRate(fps);
         }
         return;
     }
     fps_ = fps;
-    setStatus("Waiting for GNOME to share the screen.");
-    portal_->start(true, [this](bool ok, const QString& error) {
+    if (active_ != nullptr && active_ != this) {
+        active_->stopSharing();
+    }
+    active_ = this;
+    const auto begin = [this](bool ok, const QString& error) {
         if (!ok) {
             setStatus(error);
             return;
@@ -140,16 +236,94 @@ void DesktopHost::share(int fps) {
         running_.store(true);
         receiver_ = std::thread([this] { receiveLoop(); });
         encoder_ = std::thread([this] { encodeLoop(); });
+        trace_ = qEnvironmentVariableIsSet("NEXUS_DESKTOP_SELFTEST");
+        if (trace_) {
+            selfTest();
+            if (display_) {
+                return;
+            }
+        }
+        if (display_) {
+            // The monitor is made when a viewer asks for one, in its size.
+            mdns_->publish("_nexusrd._udp", session_->deviceName(), kPort, {{"id", session_->localId()}, {"name", session_->deviceName()}, {"mode", "display"}});
+            setStatus("Waiting for a computer to use as a display.");
+            return;
+        }
         openStream();
         mdns_->publish("_nexusrd._udp", session_->deviceName(), kPort, {{"id", session_->localId()}, {"name", session_->deviceName()}});
         setStatus("Sharing this screen.");
-    }, monitor_);
+    };
+    if (display_) {
+        begin(true, {});
+        return;
+    }
+    setStatus("Waiting for GNOME to share the screen.");
+    portal_->start(true, begin, monitor_);
+}
+
+void DesktopHost::addDisplay(int width, int height) {
+    adding_ = true;
+    displayWidth_ = width;
+    displayHeight_ = height;
+    setStatus("Adding the display…");
+    portal_->startVirtual([this](bool ok, const QString& error) {
+        adding_ = false;
+        if (!ok || !sharing_) {
+            reject();
+            if (sharing_) {
+                setStatus(error.isEmpty() ? QString("The virtual display could not start.") : error);
+            }
+            return;
+        }
+        openStream();
+        allow();
+    });
+}
+
+void DesktopHost::selfTest() {
+    Viewer fake;
+    fake.address.sin_family = AF_INET;
+    fake.address.sin_port = htons(9);
+    inet_pton(AF_INET, "127.0.0.1", &fake.address.sin_addr);
+    fake.id = "selftest";
+    fake.session = 1;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        pending_ = fake;
+        pendingName_ = "Self test";
+    }
+    if (display_) {
+        const QStringList size = qEnvironmentVariable("NEXUS_DESKTOP_SELFTEST").split('x');
+        addDisplay(size.value(0).toInt() > 0 ? size.value(0).toInt() : 1920, size.value(1).toInt() > 0 ? size.value(1).toInt() : 1080);
+    } else {
+        allow();
+    }
+}
+
+void DesktopHost::viewerLeft() {
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        viewer_.reset();
+        pending_.reset();
+    }
+    for (int code : held_) {
+        portal_->key(code, false);
+    }
+    held_.clear();
+    if (display_) {
+        // The virtual monitor goes with its viewer.
+        stream_.close();
+        portal_->stop();
+        setStatus("Waiting for a computer to use as a display.");
+    } else {
+        setStatus("Sharing this screen.");
+    }
 }
 
 void DesktopHost::openStream() {
     stream_.close();
     const int fd = portal_->pipeWireFd();
-    if (fd < 0 || !stream_.open(fd, portal_->node(), fps_)) {
+    if (fd < 0 || !stream_.open(fd, portal_->node(), fps_.load(), display_ ? displayWidth_ : 0, display_ ? displayHeight_ : 0)) {
         setStatus("The screen stream could not open.");
         return;
     }
@@ -178,13 +352,19 @@ void DesktopHost::stopSharing() {
         ::close(socket_);
         socket_ = -1;
     }
-    mdns_->unpublish("_nexusrd._udp");
+    if (mdns_) {
+        mdns_->unpublish("_nexusrd._udp");
+    }
     portal_->stop();
     for (int code : held_) {
         portal_->key(code, false);
     }
     held_.clear();
     sharing_ = false;
+    adding_ = false;
+    if (active_ == this) {
+        active_ = nullptr;
+    }
     setStatus("");
 }
 
@@ -250,6 +430,11 @@ void DesktopHost::receiveLoop() {
             }
             key = viewer_->key;
         }
+        if (packet->kind == DesktopKind::Reject) {
+            // The viewer closed its window.
+            QMetaObject::invokeMethod(this, &DesktopHost::viewerLeft, Qt::QueuedConnection);
+            continue;
+        }
         auto open = reveal(*packet, key);
         if (!open) {
             continue;
@@ -280,9 +465,11 @@ void DesktopHost::hello(const DesktopPacket& packet, sockaddr_in from) {
             key = derived;
         }
     }
-    std::lock_guard<std::mutex> guard(lock_);
+    const bool wantsDisplay = (packet.flags & DesktopPacket::kVirtualDisplay) != 0 && packet.width >= 640 && packet.height >= 480;
+    std::unique_lock<std::mutex> guard(lock_);
     const std::uint32_t current = viewer_ ? viewer_->session : 0;
-    if (!key) {
+    // A host that offers a monitor answers only a Hello that asks for one.
+    if (!key || (display_ && !wantsDisplay)) {
         sendReject(from, current);
         return;
     }
@@ -309,6 +496,16 @@ void DesktopHost::hello(const DesktopPacket& packet, sockaddr_in from) {
     next.session = QRandomGenerator::global()->bounded(1u, 0x7fffffffu);
     pending_ = next;
     pendingName_ = record != nullptr ? QString::fromStdString(record->name) : QString("A computer");
+    if (display_) {
+        if (!adding_) {
+            // The viewer's screen in pixels, even and at most 3840×2160. Accept goes out once the monitor is there.
+            const int width = std::min<int>(packet.width, 3840) & ~1;
+            const int height = std::min<int>(packet.height, 2160) & ~1;
+            guard.unlock();
+            addDisplay(width, height);
+        }
+        return;
+    }
     QMetaObject::invokeMethod(this, &DesktopHost::allow, Qt::QueuedConnection);
 }
 
@@ -322,7 +519,9 @@ void DesktopHost::allow() {
     }
     viewer_ = pending_;
     pending_.reset();
-    remember(viewer_->id, addressText(viewer_->address));
+    if (viewer_->id != "selftest") {
+        remember(viewer_->id, addressText(viewer_->address));
+    }
     DesktopPacket accept;
     accept.kind = DesktopKind::Accept;
     accept.session = viewer_->session;
@@ -333,7 +532,7 @@ void DesktopHost::allow() {
     keyframeWanted_ = true;
     lastMouse_ = 0;
     seen_.clear();
-    status_ = pendingName_ + " is viewing this screen.";
+    status_ = L::f(display_ ? "%@ is this PC's display." : "%@ is viewing this screen.", pendingName_);
     QMetaObject::invokeMethod(this, [this] { emit changed(); }, Qt::QueuedConnection);
 }
 
@@ -346,10 +545,16 @@ void DesktopHost::reject() {
 }
 
 void DesktopHost::encodeLoop() {
+    int encodedRate = 0;
     HevcEncoder encoder;
     Pacer pacer;
     ScreenFrame frame;
     bool haveFrame = false;
+    std::int64_t traceStartNs = nowNs();
+    std::int64_t traceEncodeNs = 0;
+    std::int64_t traceEncodeMaxNs = 0;
+    std::size_t traceBytes = 0;
+    int traceFrames = 0;
     while (running_.load()) {
         bool keyframe = false;
         std::optional<Viewer> viewer;
@@ -384,8 +589,11 @@ void DesktopHost::encodeLoop() {
         int width = 0;
         int height = 0;
         encodedSize(frame.width, frame.height, width, height);
-        if (!encoder.isOpen() || encoder.width() != width || encoder.height() != height) {
-            if (!encoder.open(width, height, fps_)) {
+        // A new size, or a new rate picked while sharing: the encoder's rate control counts on its frame rate.
+        const int rate = fps_.load();
+        if (!encoder.isOpen() || encoder.width() != width || encoder.height() != height || encodedRate != rate) {
+            encodedRate = rate;
+            if (!encoder.open(width, height, rate)) {
                 QMetaObject::invokeMethod(this, [this] { setStatus("No HEVC encoder could start."); }, Qt::QueuedConnection);
                 std::this_thread::sleep_for(std::chrono::seconds(1));
                 continue;
@@ -397,7 +605,34 @@ void DesktopHost::encodeLoop() {
         if (keyframe) {
             lastKeyframeMs_ = nowMs();
         }
+        const std::int64_t encodeStart = nowNs();
         const auto units = encoder.encode(frame.pixels.data(), frame.width, frame.height, frame.stride, frame.pixelFormat, keyframe);
+        if (trace_) {
+            // One line a second: how evenly the pictures come and how long one takes to encode.
+            const std::int64_t took = nowNs() - encodeStart;
+            traceEncodeNs += took;
+            traceEncodeMaxNs = std::max(traceEncodeMaxNs, took);
+            ++traceFrames;
+            for (const auto& unit : units) traceBytes += unit.size();
+            if (encodeStart - traceStartNs >= 1'000'000'000LL) {
+                int captured = 0;
+                std::int64_t gap = 0;
+                {
+                    std::lock_guard<std::mutex> guard(lock_);
+                    captured = captured_;
+                    gap = maxCaptureGapNs_;
+                    captured_ = 0;
+                    maxCaptureGapNs_ = 0;
+                }
+                std::fprintf(stderr, "Desktop pace: %s %dx%d captured %d encoded %d, encode avg %.2f ms max %.2f ms, longest wait for a picture %.1f ms, %.1f Mbit/s\n",
+                    encoder.name().c_str(), width, height, captured, traceFrames, traceEncodeNs / 1e6 / std::max(1, traceFrames), traceEncodeMaxNs / 1e6, gap / 1e6, traceBytes * 8 / 1e6);
+                traceStartNs = encodeStart;
+                traceFrames = 0;
+                traceEncodeNs = 0;
+                traceEncodeMaxNs = 0;
+                traceBytes = 0;
+            }
+        }
         for (const auto& unit : units) {
             const bool isKey = hevcHasKeyframe(unit);
             const auto timestamp = static_cast<std::uint32_t>(nowMs());

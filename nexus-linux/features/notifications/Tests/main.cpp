@@ -1,0 +1,105 @@
+#include "Ancs.hpp"
+#include "NotificationList.hpp"
+
+#include <cstdlib>
+#include <iostream>
+
+namespace {
+
+void expect(bool value, const char* what) {
+    if (!value) {
+        std::cerr << "FAILED: " << what << "\n";
+        std::exit(1);
+    }
+}
+
+}
+
+int main() {
+    using namespace nexus;
+    NotificationList list;
+    list.post({"n1", "Pixel", "Messages", "Anna", "Hi", 1});
+    list.post({"n2", "Pixel", "Mail", "Report", "Ready", 2});
+    expect(list.items().size() == 2 && list.items().front().id == "n2", "the newest is first");
+    list.post({"n1", "Pixel", "Messages", "Anna", "Hi again", 3});
+    expect(list.items().size() == 2 && list.items().front().body == "Hi again", "the same id from the same phone is replaced");
+    list.post({"n1", "Galaxy", "Messages", "Bob", "Yo", 4});
+    expect(list.items().size() == 3, "the same id from another phone is another notification");
+    expect(!list.dismiss("n9", "Pixel"), "an unknown id takes nothing away");
+    const auto gone = list.dismiss("n1", "Pixel");
+    expect(gone && gone->body == "Hi again" && list.items().size() == 2, "a dismiss takes the one from that phone");
+    for (int index = 0; index < 150; ++index) {
+        list.post({"x" + std::to_string(index), "Pixel", "", "t", "", 0});
+    }
+    expect(list.items().size() == NotificationList::kLimit, "the list stops at 100");
+    list.post({"ancs-7", "iPhone", "Mail", "Report", "", 5});
+    expect(list.dropPrefix("ancs-") && list.items().size() == NotificationList::kLimit - 1, "the iPhone's go when it reconnects");
+    expect(!list.dropPrefix("ancs-"), "nothing more of the iPhone's is left");
+    list.clear();
+    expect(list.items().empty(), "clear empties it");
+
+    expect(oneTimeCode("Your code is 482913") == "482913", "a code after the word");
+    expect(oneTimeCode("123 456 is your verification code") == "123456", "two groups of three are one code");
+    expect(oneTimeCode("\xD0\x9A\xD0\xBE\xD0\xB4: 7731") == "7731", "a Russian message");
+    expect(!oneTimeCode("Meeting moved to 2026"), "a number without the word is not a code");
+    expect(!oneTimeCode("Your code: 12"), "two digits are not a code");
+    expect(!oneTimeCode("Password changed, you paid 1500.50"), "money is not a code");
+
+    // ANCS, the bytes of Apple's specification.
+    const auto added = parseAncsEvent({0, 0x18, 1, 1, 0x2A, 0x01, 0, 0});
+    expect(added && added->kind == AncsEventKind::Added && added->category == kAncsIncomingCall && added->uid == 0x12A, "an event is eight bytes");
+    expect(added->has(kAncsPositiveAction) && added->has(kAncsNegativeAction) && !added->has(kAncsSilent), "the flags of a call");
+    const auto removed = parseAncsEvent({2, 0x04, 4, 0, 7, 0, 0, 0});
+    expect(removed && removed->kind == AncsEventKind::Removed && removed->has(kAncsPreExisting), "a removed event");
+    expect(!parseAncsEvent({0, 0, 0, 0, 1, 0, 0}), "seven bytes are not an event");
+    expect(!parseAncsEvent({3, 0, 0, 0, 1, 0, 0, 0}), "an unknown event kind is turned away");
+    expect(ancsGetNotificationAttributes(0x01020304) == std::vector<std::uint8_t>({0, 4, 3, 2, 1, 0, 1, 128, 0, 2, 128, 0, 3, 0, 4, 5, 6, 7}), "title, subtitle, and message carry a maximum length");
+    expect(ancsGetAppAttributes("a.b") == std::vector<std::uint8_t>({1, 'a', '.', 'b', 0, 0}), "an app request ends the identifier with a zero");
+    expect(ancsPerformAction(9, false) == std::vector<std::uint8_t>({2, 9, 0, 0, 0, 1}) && ancsPerformAction(9, true) == std::vector<std::uint8_t>({2, 9, 0, 0, 0, 0}), "the two actions");
+
+    const auto attribute = [](std::uint8_t id, const std::string& text) {
+        std::vector<std::uint8_t> bytes{id, static_cast<std::uint8_t>(text.size() & 0xFF), static_cast<std::uint8_t>(text.size() >> 8)};
+        bytes.insert(bytes.end(), text.begin(), text.end());
+        return bytes;
+    };
+    std::vector<std::uint8_t> answer{0, 0x2A, 0x01, 0, 0};
+    const std::pair<std::uint8_t, std::string> call[] = {{kAncsAppIdentifier, "com.apple.mobilephone"}, {kAncsTitle, "Anna"}, {kAncsSubtitle, ""}, {kAncsMessage, "Incoming call"}, {kAncsDate, "20261108T143005"}, {kAncsPositiveLabel, ""}, {kAncsNegativeLabel, "Decline"}};
+    for (const auto& [id, text] : call) {
+        const auto bytes = attribute(id, text);
+        answer.insert(answer.end(), bytes.begin(), bytes.end());
+    }
+    AncsAssembler assembler;
+    expect(!assembler.add(answer), "an answer nobody asked for is dropped");
+    assembler.expectNotification();
+    expect(!assembler.add({1, 'x', 0}), "an answer to another command is not this one");
+    // The iPhone cuts the answer wherever the packet ends, also inside a length.
+    std::optional<AncsResponse> whole;
+    for (std::size_t at = 0; at < answer.size(); at += 20) {
+        expect(!whole, "the answer is whole only with its last packet");
+        whole = assembler.add(std::vector<std::uint8_t>(answer.begin() + static_cast<std::ptrdiff_t>(at), answer.begin() + static_cast<std::ptrdiff_t>(std::min(answer.size(), at + 20))));
+    }
+    expect(whole && !whole->app && whole->uid == 0x12A && whole->get(kAncsTitle) == "Anna" && whole->get(kAncsMessage) == "Incoming call", "the pieces make one answer");
+    expect(!assembler.waiting(), "a whole answer ends the wait");
+    const IphoneNotification ring = iphoneNotification(*added, *whole, "", 99);
+    expect(ring.call && ring.app == "mobilephone" && ring.heading() == "Anna" && ring.body() == "Incoming call", "a call with no app name falls back to the identifier");
+    expect(ring.positive == "Answer" && ring.negative == "Decline", "a missing label of a call is Answer");
+    expect(ring.time == *ancsDate("20261108T143005") && ring.time != 99, "the iPhone's date is taken");
+    assembler.expectApp();
+    std::vector<std::uint8_t> named{1, 'a', '.', 'b', 0};
+    const auto display = attribute(0, "Phone");
+    named.insert(named.end(), display.begin(), display.end());
+    const auto app = assembler.add(named);
+    expect(app && app->app && app->appIdentifier == "a.b" && app->get(0) == "Phone", "an app answer carries the display name");
+    AncsEvent plain;
+    plain.flags = kAncsSilent | kAncsNegativeAction;
+    AncsResponse bare;
+    bare.attributes[kAncsSubtitle] = "Re: plan";
+    bare.attributes[kAncsMessage] = "See you";
+    const IphoneNotification mail = iphoneNotification(plain, bare, "Mail", 99);
+    expect(mail.silent && mail.positive.empty() && mail.negative == "Clear" && mail.heading() == "Mail" && mail.body() == "Re: plan\nSee you" && mail.time == 99, "a plain notification");
+    expect(!ancsDate("2026-11-08") && !ancsDate("20261308T143005"), "a date in another shape is not taken");
+    expect(ancsErrorText(0xA2) == "The iPhone does not have that notification any more." && ancsErrorText(0x05).empty(), "the Control Point errors");
+    expect(looksLikeIphone("iPhone (Anna)") && looksLikeIphone("Anna's iPad") && !looksLikeIphone("Pixel 9"), "an iPhone by its Bluetooth name");
+    std::cout << "notifications tests passed\n";
+    return 0;
+}

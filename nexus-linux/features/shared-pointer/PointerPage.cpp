@@ -2,6 +2,7 @@
 
 #include "PointerEngine.hpp"
 #include "Session.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QCheckBox>
@@ -16,12 +17,12 @@ namespace {
 
 QString statusText(const QString& name, bool announced, bool heard) {
     if (heard) {
-        return "Move the pointer off the left or right edge. It appears on the opposite side of " + name + ". The far edge holds it there. Come back through the same edge.";
+        return L::f("Move the pointer off the left or right edge. It appears on the opposite side of %@. The far edge holds it there. Come back through the same edge.", name);
     }
     if (announced) {
-        return name + " is on. Waiting for its screen size.";
+        return L::f("%@ is on. Waiting for its screen size.", name);
     }
-    return name + " has shared pointer turned off.";
+    return L::f("%@ has shared pointer turned off.", name);
 }
 
 }
@@ -52,11 +53,11 @@ PointerPage::PointerPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(12);
     column->addWidget(pageTitle("Shared pointer", detail_));
-    enabled_ = new QCheckBox("Share pointer", detail_);
-    keyboard_ = new QCheckBox("Shared Keyboard", detail_);
+    enabled_ = new QCheckBox(L::t("Share pointer"), detail_);
+    keyboard_ = new QCheckBox(L::t("Shared Keyboard"), detail_);
     offNote_ = noteLabel("Shared pointer is off. The pointer stays on this computer.", detail_);
     hint_ = noteLabel("", detail_);
-    awayNote_ = new QLabel("The pointer is on the other computer.", detail_);
+    awayNote_ = new QLabel(L::t("The pointer is on the other computer."), detail_);
     error_ = errorLabel(detail_);
     column->addWidget(enabled_);
     column->addWidget(keyboard_);
@@ -121,7 +122,7 @@ void PointerPage::render() {
     keyboard_->setVisible(on);
     offNote_->setVisible(!on);
     awayNote_->setVisible(on && engine_->away());
-    error_->setText(engine_->error());
+    error_->setText(L::t(engine_->error()));
     error_->setVisible(!engine_->error().isEmpty());
     if (!on) {
         hint_->clear();
@@ -129,7 +130,7 @@ void PointerPage::render() {
     }
     const auto peer = std::find_if(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });
     if (peer == rows.end()) {
-        hint_->setText(rows.empty() ? "Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen." : "Select the computer that sits to the right of this screen.");
+        hint_->setText(L::t(rows.empty() ? "Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen." : "Select the computer that sits to the right of this screen."));
         return;
     }
     hint_->setText(statusText(peer->name, engine_->announced(selected_), engine_->heard(selected_)));

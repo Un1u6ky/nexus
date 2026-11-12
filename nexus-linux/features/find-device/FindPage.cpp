@@ -5,6 +5,7 @@
 #include "Presence.hpp"
 #include "Session.hpp"
 #include "Uuid.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QFile>
@@ -54,7 +55,7 @@ FindPage::FindPage(Session* session, QWidget* parent) : Page(parent), session_(s
     column->addWidget(noteLabel("Play a sound on that device, or stop it. This PC plays a sound only while Nexus is open.", panel));
     auto* buttons = new QHBoxLayout;
     auto* play = accentButton("Play", panel);
-    auto* stop = new QPushButton("Stop", panel);
+    auto* stop = button("Stop", panel);
     buttons->addWidget(play);
     buttons->addWidget(stop);
     buttons->addStretch();
@@ -118,7 +119,7 @@ void FindPage::send(bool play) {
     }
     std::vector<std::uint8_t> packet(kFindPacket);
     if (!core->check(nexus_find_seal(core->raw(), play ? 1 : 0, packet.data(), packet.size()))) {
-        error_->setText(QString::fromStdString(core->error()));
+        error_->setText(L::t(QString::fromStdString(core->error())));
         error_->show();
         return;
     }
@@ -190,7 +191,20 @@ void FindPage::startRadio() {
         NexusResult result = nexus_note_nearby_at(core->raw(), &uuid, found.name.c_str(), found.platform.c_str(), "", hosts.c_str(), found.port, 2);
         nexus_string_free(result.message);
     };
+    radio_->onSignal = [this](const QString& id, int rssi) {
+        if (onSignal) {
+            onSignal(id, rssi);
+        }
+    };
     radio_->start([this] { return presence(); });
+    radio_->setWatch(watch_);
+}
+
+void FindPage::setWatch(bool on) {
+    watch_ = on;
+    if (radio_ != nullptr) {
+        radio_->setWatch(on);
+    }
 }
 
 void FindPage::render() {

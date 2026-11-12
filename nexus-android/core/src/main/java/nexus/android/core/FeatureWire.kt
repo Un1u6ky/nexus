@@ -21,8 +21,10 @@ object FeatureName {
     const val CALENDAR = "calendar"
     /** The sound stream between a computer and a phone. Its own TLS connection, not a feature message. */
     const val MEDIA_STREAMING = "media-streaming"
+    /** Do not disturb, kept the same on this phone and a Linux computer. */
+    const val QUIET_MODE = "quiet-mode"
 
-    val all = listOf(HANDOFF, NOTIFICATIONS, CALLS, MESSAGES, DEVICE_CONTROL, MEDIA_CONTROL, PRESENCE, PHOTOS, CONTACTS, CALENDAR, MEDIA_STREAMING)
+    val all = listOf(HANDOFF, NOTIFICATIONS, CALLS, MESSAGES, DEVICE_CONTROL, MEDIA_CONTROL, PRESENCE, PHOTOS, CONTACTS, CALENDAR, MEDIA_STREAMING, QUIET_MODE)
 }
 
 data class FeatureEnvelope(val feature: String, val kind: String, val requestId: String?)

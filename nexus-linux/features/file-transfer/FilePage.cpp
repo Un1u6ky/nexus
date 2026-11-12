@@ -1,14 +1,20 @@
 #include "FilePage.hpp"
 
 #include "ByteFormat.hpp"
+#include "TrustSections.hpp"
 #include "Session.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -34,19 +40,27 @@ class DropZone : public QWidget {
 public:
     explicit DropZone(QWidget* parent) : QWidget(parent) {
         setAcceptDrops(true);
-        setMinimumHeight(240);
         auto* column = new QVBoxLayout(this);
         column->addStretch();
-        auto* title = new QLabel("Drop files or a folder", this);
-        QFont font = title->font();
-        font.setPointSizeF(font.pointSizeF() * 1.5);
-        title->setFont(font);
-        title->setAlignment(Qt::AlignCenter);
-        column->addWidget(title);
-        auto* hint = noteLabel("Or paste with Ctrl+V. They go to the selected computer.", this);
-        hint->setAlignment(Qt::AlignCenter);
-        column->addWidget(hint);
+        title_ = new QLabel(L::t("Drop files or a folder"), this);
+        large_ = title_->font();
+        large_.setPointSizeF(large_.pointSizeF() * 1.5);
+        small_ = title_->font();
+        title_->setAlignment(Qt::AlignCenter);
+        column->addWidget(title_);
+        hint_ = noteLabel("Or paste with Ctrl+V. They go to the selected computer.", this);
+        hint_->setAlignment(Qt::AlignCenter);
+        column->addWidget(hint_);
         column->addStretch();
+        setCompact(false);
+    }
+
+    // Small while transfers are listed under it, so the list gets the room.
+    void setCompact(bool compact) {
+        title_->setFont(compact ? small_ : large_);
+        hint_->setVisible(!compact);
+        setMinimumHeight(compact ? 64 : 240);
+        setMaximumHeight(compact ? 64 : QWIDGETSIZE_MAX);
     }
 
     std::function<void(const QStringList&)> dropped;
@@ -96,6 +110,10 @@ protected:
 
 private:
     bool hot_ = false;
+    QLabel* title_ = nullptr;
+    QLabel* hint_ = nullptr;
+    QFont large_;
+    QFont small_;
 };
 
 namespace {
@@ -104,15 +122,18 @@ QString bytes(std::uint64_t value) {
     return QString::fromStdString(formatBytes(value));
 }
 
+// Only the platform, or Offline: how the device is reached is on the Confirm devices page.
 QString subtitle(const Device& device) {
-    QStringList parts{QString::fromStdString(device.platform.empty() ? "unknown" : device.platform)};
-    if (device.lan) parts << "LAN";
-    if (device.bluetooth) parts << "BLE";
-    if (!device.host.empty() && device.port > 0) parts << QString::fromStdString(device.host) + ":" + QString::number(device.port);
-    if (device.trust == 1) parts << "Trusted";
-    if (device.trust == 2) parts << "Blocked";
-    if (!device.online) parts << "Offline";
-    return parts.join(" · ");
+    return L::t(device.online ? QString::fromStdString(platformName(device.platform)) : QString("Offline"));
+}
+
+// Opens the file manager with the file selected; a file manager without that opens the folder.
+void showInFiles(const QString& path) {
+    QDBusMessage show = QDBusMessage::createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems");
+    show << QStringList{QUrl::fromLocalFile(path).toString()} << QString();
+    if (QDBusConnection::sessionBus().call(show, QDBus::Block, 3000).type() != QDBusMessage::ReplyMessage) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    }
 }
 
 }
@@ -122,8 +143,8 @@ FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(s
     auto* sideColumn = new QVBoxLayout(side_);
     sideColumn->setContentsMargins(0, 0, 0, 0);
     sideColumn->setSpacing(8);
-    auto* sendButton = new QPushButton("Send", side_);
-    auto* logButton = new QPushButton("Log", side_);
+    auto* sendButton = button("Send", side_);
+    auto* logButton = button("Log", side_);
     auto* refresh = iconButton(Glyph::Refresh, "Refresh", side_);
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(sendButton);
@@ -141,7 +162,7 @@ FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(s
     sideColumn->addWidget(lists_, 1);
     auto* local = noteLabel("This PC", side_);
     name_ = new QLineEdit(side_);
-    auto* saveName = new QPushButton("Save name", side_);
+    auto* saveName = button("Save name", side_);
     sideColumn->addWidget(local);
     sideColumn->addWidget(name_);
     sideColumn->addWidget(saveName, 0, Qt::AlignLeft);
@@ -177,20 +198,21 @@ FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(s
     peerColumn->addLayout(heading);
     auto* actions = new QHBoxLayout;
     sendFiles_ = accentButton("Send files", peer);
-    sendFolder_ = new QPushButton("Send folder", peer);
-    auto* block = new QPushButton("Block", peer);
+    sendFolder_ = button("Send folder", peer);
+    auto* block = button("Block", peer);
     actions->addWidget(sendFiles_);
     actions->addWidget(sendFolder_);
     actions->addWidget(block);
     actions->addStretch();
     peerColumn->addLayout(actions);
-    auto* drop = new DropZone(peer);
-    drop->dropped = [this](const QStringList& paths) { sendPaths(paths); };
-    peerColumn->addWidget(drop, 1);
+    drop_ = new DropZone(peer);
+    drop_->dropped = [this](const QStringList& paths) { sendPaths(paths); };
+    peerColumn->addWidget(drop_, 1);
     auto* progressScroll = new QScrollArea(peer);
     progressScroll->setFrameShape(QFrame::NoFrame);
     progressScroll->setWidgetResizable(true);
-    progressScroll->setMaximumHeight(220);
+    progressScroll->hide();
+    transfers_ = progressScroll;
     auto* progressHost = new QWidget(progressScroll);
     progress_ = new QVBoxLayout(progressHost);
     progress_->setContentsMargins(0, 0, 0, 0);
@@ -204,13 +226,13 @@ FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(s
     detail_ = states_;
 
     connect(sendFiles_, &QPushButton::clicked, this, [this] {
-        const auto paths = QFileDialog::getOpenFileNames(detail_, "Send files");
+        const auto paths = QFileDialog::getOpenFileNames(detail_, L::t("Send files"));
         if (!paths.isEmpty()) {
             sendPaths(paths);
         }
     });
     connect(sendFolder_, &QPushButton::clicked, this, [this] {
-        const auto path = QFileDialog::getExistingDirectory(detail_, "Send folder");
+        const auto path = QFileDialog::getExistingDirectory(detail_, L::t("Send folder"));
         if (!path.isEmpty()) {
             sendPaths({path});
         }
@@ -272,8 +294,8 @@ void FilePage::render() {
 
     const Device* peer = selected.isEmpty() ? nullptr : session_->device(selected);
     if (peer == nullptr || peer->trust != 1) {
-        emptyTitle_->setText(rows.empty() ? "No confirmed devices" : "Confirmed devices");
-        emptyHint_->setText(rows.empty() ? "Confirm a device on the Confirm devices page. It shows up here when it is nearby." : "Select a computer to send files.");
+        emptyTitle_->setText(L::t(rows.empty() ? "No confirmed devices" : "Confirmed devices"));
+        emptyHint_->setText(L::t(rows.empty() ? "Confirm a device on the Confirm devices page. It shows up here when it is nearby." : "Select a computer to send files."));
         states_->setCurrentIndex(0);
         return;
     }
@@ -283,7 +305,7 @@ void FilePage::render() {
     const bool canSend = session_->canSend();
     sendFiles_->setEnabled(canSend);
     sendFolder_->setEnabled(canSend);
-    error_->setText(session_->status());
+    error_->setText(L::t(session_->status()));
     error_->setVisible(!session_->status().isEmpty());
     renderTransfers();
 }
@@ -291,23 +313,40 @@ void FilePage::render() {
 void FilePage::renderTransfers() {
     QString key;
     for (const auto& transfer : session_->transfers()) {
-        key += QString::fromStdString(transfer.id + transfer.status + transfer.name) + QString::number(transfer.done) + "/" + QString::number(transfer.total);
+        key += QString::fromStdString(transfer.id + transfer.status + transfer.name + transfer.path) + QString::number(transfer.done) + "/" + QString::number(transfer.total);
     }
     if (key == transfersKey_) {
         return;
     }
     transfersKey_ = key;
+    // With transfers to show, the drop area shrinks to one line and the list takes the page.
+    const bool any = !session_->transfers().empty();
+    drop_->setCompact(any);
+    transfers_->setVisible(any);
+    if (auto* column = qobject_cast<QVBoxLayout*>(drop_->parentWidget()->layout())) {
+        column->setStretchFactor(drop_, any ? 0 : 1);
+        column->setStretchFactor(transfers_, any ? 1 : 0);
+    }
     clearLayout(progress_);
     auto* host = progress_->parentWidget();
-    for (const auto& transfer : session_->transfers()) {
+    // The newest on top.
+    const auto& all = session_->transfers();
+    for (auto item = all.rbegin(); item != all.rend(); ++item) {
+        const auto& transfer = *item;
         const QString name = QString::fromStdString(transfer.name);
-        const QString line = transfer.total == 0 ? QString::fromStdString(transfer.status) : bytes(transfer.done) + " / " + bytes(transfer.total) + " · " + QString::fromStdString(transfer.status);
+        const QString status = L::t(QString::fromStdString(transfer.status));
+        const QString line = transfer.total == 0 ? status : bytes(transfer.done) + " / " + bytes(transfer.total) + " · " + status;
         std::vector<QPushButton*> buttons;
         if (!transfer.finished) {
-            auto* cancel = new QPushButton("Cancel");
+            auto* cancel = button("Cancel");
             const QString id = QString::fromStdString(transfer.id);
             connect(cancel, &QPushButton::clicked, this, [this, id] { session_->cancel(id); });
             buttons.push_back(cancel);
+        } else if (!transfer.path.empty()) {
+            auto* show = button("Show in Files");
+            const QString path = QString::fromStdString(transfer.path);
+            connect(show, &QPushButton::clicked, this, [path] { showInFiles(path); });
+            buttons.push_back(show);
         }
         progress_->addWidget(card(name, line, buttons, {}, host));
     }

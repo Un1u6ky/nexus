@@ -1,3 +1,5 @@
+#include "ChildProcess.hpp"
+#include "L.hpp"
 #include "DesktopViewer.hpp"
 
 #include "MacKeys.hpp"
@@ -46,8 +48,8 @@ std::uint8_t macModifiers(Qt::KeyboardModifiers modifiers) {
 
 }
 
-DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent)
-    : QWidget(parent, Qt::Window), session_(session), peerId_(std::move(peerId)), peerName_(std::move(peerName)) {
+DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent, bool display, QSize screen)
+    : QWidget(parent, Qt::Window), session_(session), display_(display), screen_(screen), peerId_(std::move(peerId)), peerName_(std::move(peerName)) {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(peerName_);
     if (const TrustedRecord* record = session_->trustedRecord(peerId_)) {
@@ -79,6 +81,7 @@ DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName,
     // GNOME takes Super+Space for itself, so the window never sees it. When the layout
     // changes while this window is in front, the other computer switches too.
     layoutWatch_ = new QProcess(this);
+    endWithNexus(layoutWatch_);
     connect(layoutWatch_, &QProcess::readyReadStandardOutput, this, [this] {
         layoutWatch_->readAllStandardOutput();
         if (isActiveWindow() && nowMs() - lastSwitchMs_ > 300) {
@@ -106,6 +109,11 @@ void DesktopViewer::sendHello() {
     }
     DesktopPacket hello;
     hello.kind = DesktopKind::Hello;
+    if (display_) {
+        hello.flags = DesktopPacket::kVirtualDisplay;
+        hello.width = static_cast<std::uint16_t>(std::min(screen_.width(), 3840) & ~1);
+        hello.height = static_cast<std::uint16_t>(std::min(screen_.height(), 2160) & ~1);
+    }
     const QByteArray id = session_->localId().toLower().toLatin1();
     hello.payload.assign(id.begin(), id.end());
     std::array<std::uint8_t, 65> own{};
@@ -349,7 +357,7 @@ void DesktopViewer::decodeLoop() {
                 ++frames_count_;
                 const std::int64_t now = nowMs();
                 if (now - fpsStart_ >= 1000) {
-                    setWindowTitle(QString("%1 · %2 fps").arg(peerName_).arg(qRound(frames_count_ * 1000.0 / (now - fpsStart_))));
+                    setWindowTitle(L::f("%@ · %lld fps", peerName_, qRound(frames_count_ * 1000.0 / (now - fpsStart_))));
                     frames_count_ = 0;
                     fpsStart_ = now;
                 }
@@ -393,7 +401,7 @@ void DesktopViewer::paintEvent(QPaintEvent*) {
     painter.fillRect(rect(), Qt::black);
     if (picture_.isNull()) {
         painter.setPen(Qt::white);
-        painter.drawText(rect(), Qt::AlignCenter, "Connecting to " + peerName_ + "…");
+        painter.drawText(rect(), Qt::AlignCenter, L::f("Connecting to %@…", peerName_));
         return;
     }
     const QRect area = pictureRect();
@@ -469,6 +477,12 @@ void DesktopViewer::handleKey(QKeyEvent* event, bool down) {
         return;
     }
     const auto evdev = static_cast<std::uint16_t>(native - 8);
+    // Ctrl+Alt+Shift+D leaves the full-screen display, as on Windows.
+    if (display_ && down && event->key() == Qt::Key_D
+        && (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) == (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) {
+        close();
+        return;
+    }
     std::uint8_t modifiers = macModifiers(QApplication::queryKeyboardModifiers());
     if (down && mackeys::isLanguageSwitch(evdev, modifiers)) {
         sendLanguageSwitch();
@@ -545,7 +559,14 @@ void DesktopViewer::closeEvent(QCloseEvent* event) {
         layoutWatch_->kill();
         layoutWatch_->waitForFinished(500);
     }
-    running_.store(false);
+    if (running_.exchange(false) && socket_ >= 0) {
+        // An open Reject tells the host this viewer is gone: it stops sending and takes a virtual monitor away.
+        DesktopPacket bye;
+        bye.kind = DesktopKind::Reject;
+        bye.session = session_id_;
+        const Bytes bytes = bye.encode();
+        ::sendto(socket_, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr*>(&host_), sizeof host_);
+    }
     QWidget::closeEvent(event);
 }
 

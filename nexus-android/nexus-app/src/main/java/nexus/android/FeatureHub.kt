@@ -51,6 +51,9 @@ import nexus.android.notifications.PhoneNotification
 import nexus.android.photos.PhotoSharing
 import nexus.android.presence.PresenceBook
 import nexus.android.presence.PresenceWatcher
+import nexus.android.quiet.QuietMode
+import nexus.android.quiet.QuietRules
+import nexus.android.quiet.QuietState
 import nexus.android.remote.RemotePeer
 import nexus.android.sound.ComputerSoundPlayer
 import nexus.android.sound.PhoneSoundShare
@@ -100,6 +103,12 @@ class FeatureHub(
     var shareNotifications by mutableStateOf(prefs.getBoolean("shareNotifications", false))
         private set
 
+    /** Keep Do Not Disturb the same on this phone and on trusted computers that have Quiet mode. */
+    var shareQuiet by mutableStateOf(prefs.getBoolean("shareQuiet", false))
+        private set
+    private val quiet = QuietMode(app) { main.post { quietChangedHere() } }
+    private var quietState = QuietState(false, prefs.getLong("quietSince", 0))
+
     var soundPlaying by mutableStateOf(false)
         private set
     var soundSource by mutableStateOf<String?>(null)
@@ -143,11 +152,14 @@ class FeatureHub(
 
     fun start() {
         watcher.start()
+        quietState = quietState.copy(on = quiet.current())
+        quiet.start()
         client?.onStreamAudio = { event -> if (player.playing) player.push(event.bytes) }
     }
 
     fun stop() {
         watcher.stop()
+        quiet.stop()
         player.stop()
         phoneSound?.stop()
         session?.release()
@@ -258,12 +270,52 @@ class FeatureHub(
     fun greet(id: UUID) {
         val device = devices().firstOrNull { it.id == id } ?: return
         if (device.capabilities.contains(FeatureName.PRESENCE)) deliver(presenceNow.encode(), id)
+        if (shareQuiet && device.capabilities.contains(FeatureName.QUIET_MODE)) deliver(quietState.encode(), id)
         sendHeldNotifications()
     }
 
     fun presenceOf(id: UUID): PresenceKind? {
         presenceTick
         return presence.state(id)
+    }
+
+    // Quiet mode
+
+    fun quietAllowed(): Boolean = quiet.allowed()
+
+    fun quietSettings(): Intent = quiet.settings()
+
+    fun changeShareQuiet(on: Boolean) {
+        shareQuiet = on
+        prefs.edit().putBoolean("shareQuiet", on).apply()
+        if (on) {
+            quietState = quietState.copy(on = quiet.current())
+            computers(FeatureName.QUIET_MODE).forEach { deliver(quietState.encode(), it.id) }
+        }
+    }
+
+    /** The person, or Android's schedule, changed Do Not Disturb on this phone. */
+    private fun quietChangedHere() {
+        val now = quiet.current()
+        if (now == quietState.on) return
+        quietState = QuietState(now, FeatureWire.now())
+        prefs.edit().putLong("quietSince", quietState.since).apply()
+        if (shareQuiet) computers(FeatureName.QUIET_MODE).forEach { deliver(quietState.encode(), it.id) }
+    }
+
+    private fun quietReceived(json: String, kind: String, from: UUID) {
+        if (!shareQuiet) return
+        if (kind == "state-request") {
+            deliver(quietState.encode(), from)
+            return
+        }
+        val incoming = QuietState.decode(json) ?: return
+        if (!QuietRules.takes(quietState, incoming)) return
+        // The change comes back through the receiver; it matches what is kept here, so it is not sent on.
+        if (quiet.set(incoming.on)) {
+            quietState = incoming
+            prefs.edit().putLong("quietSince", incoming.since).apply()
+        }
     }
 
     // Sharing switches
@@ -504,6 +556,7 @@ class FeatureHub(
             FeatureName.PHOTOS -> photos.handle(json, kind, from, sharePhotos)
             FeatureName.CONTACTS -> if (kind == "list") contacts.handle(json, from, shareContacts)
             FeatureName.CALENDAR -> if (kind == "list") calendar.handle(json, from, shareCalendar)
+            FeatureName.QUIET_MODE -> quietReceived(json, kind, from)
             // Android sends its notifications; it does not show a computer's.
             else -> Unit
         }

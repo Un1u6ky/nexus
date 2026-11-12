@@ -10,24 +10,26 @@ class QWidget;
 
 namespace nexus {
 
+class PresenceCenter;
 class Session;
 
 class ConfirmDevicesPage : public Page {
     Q_OBJECT
 
 public:
-    ConfirmDevicesPage(Session* session, QWidget* parent);
+    ConfirmDevicesPage(Session* session, PresenceCenter* presence, QWidget* parent);
 
     QString title() const override { return "Confirm devices"; }
+    QString group() const override { return "Devices"; }
     Glyph glyph() const override { return Glyph::Shield; }
-    QWidget* side() override { return side_; }
+    QWidget* side() override { return nullptr; }
     QWidget* detail() override { return detail_; }
     void shown() override;
     void render() override;
 
 private:
     Session* session_;
-    QWidget* side_ = nullptr;
+    PresenceCenter* presence_;
     QWidget* detail_ = nullptr;
     QLabel* status_ = nullptr;
     QVBoxLayout* panel_ = nullptr;

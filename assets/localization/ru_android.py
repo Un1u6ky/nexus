@@ -149,4 +149,10 @@ RU_ANDROID = {
     "The volume goes to zero while the sound plays on the computer and comes back afterwards.":
         "Пока звук играет на компьютере, громкость телефона на нуле, потом она возвращается.",
     "The clipboard holds a file. Send files from Files.": "В буфере обмена файл. Файлы отправляются из раздела «Файлы».",
+    # Quiet mode
+    "Quiet mode": "Не беспокоить",
+    "Do Not Disturb with computers": "«Не беспокоить» вместе с компьютерами",
+    "Do Not Disturb turns on and off together on this phone and on a trusted Linux computer.": "«Не беспокоить» включается и выключается вместе на этом телефоне и на доверенном компьютере с Linux.",
+    "Allow Do Not Disturb access for Nexus in Android settings.": "Разрешите Nexus доступ к режиму «Не беспокоить» в настройках Android.",
+    "Open Do Not Disturb access": "Открыть доступ к «Не беспокоить»",
 }

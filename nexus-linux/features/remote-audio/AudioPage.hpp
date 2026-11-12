@@ -25,6 +25,7 @@ public:
     AudioPage(Session* session, PhoneMedia* media, QWidget* parent);
 
     QString title() const override { return "Remote audio"; }
+    QString group() const override { return "Phone"; }
     Glyph glyph() const override { return Glyph::Microphone; }
     QWidget* side() override { return side_; }
     QWidget* detail() override { return detail_; }

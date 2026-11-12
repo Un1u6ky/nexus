@@ -1,0 +1,71 @@
+#pragma once
+
+#include "PresenceRule.hpp"
+
+#include <QHash>
+#include <QObject>
+#include <QString>
+
+#include <functional>
+#include <vector>
+
+namespace nexus {
+
+class Session;
+
+// Presence: tells trusted devices whether someone is at this PC (active, idle, or locked), keeps
+// what they said about themselves, and locks this PC when the chosen phone goes away.
+class PresenceCenter : public QObject {
+    Q_OBJECT
+
+public:
+    struct Phone {
+        QString id;
+        QString name;
+    };
+
+    PresenceCenter(Session* session, QObject* parent);
+
+    // The word for what a trusted device last said: Active, Idle, Locked, In background. English.
+    QString label(const QString& peerId) const;
+
+    // Settings › Lock when away.
+    bool awayOn() const { return awayOn_; }
+    QString awayPhone() const { return awayPhone_; }
+    void setAway(bool on, const QString& phoneId);
+    // Trusted phones, on the network or not.
+    std::vector<Phone> phones() const;
+    // The chosen phone's Bluetooth advertisement was heard this strong, in dBm.
+    void heard(const QString& deviceId, int rssi);
+    std::optional<double> signal() const { return away_.signal(); }
+    // Seconds since the phone was last heard.
+    std::optional<int> quiet() const;
+    // While the phone is connected some other way (an iPhone over ANCS), it is near even when its Nexus does not advertise.
+    std::function<bool(const QString& phoneId)> connectedOtherwise;
+
+signals:
+    void changed();
+    // Lock when away was turned on or off: the radio then listens without its pause.
+    void awayChanged(bool on);
+
+private:
+    void poll();
+    void evaluate();
+    void send(const QString& peerId);
+    void checkAway();
+    void save();
+
+    Session* session_;
+    QString state_ = "active";
+    std::uint64_t since_ = 0;
+    std::int64_t idleSeconds_ = 0;
+    bool locked_ = false;
+    QHash<QString, QString> states_;
+    QString file_;
+    bool awayOn_ = false;
+    QString awayPhone_;
+    AwayWatch away_;
+    int shownQuiet_ = -1;
+};
+
+}

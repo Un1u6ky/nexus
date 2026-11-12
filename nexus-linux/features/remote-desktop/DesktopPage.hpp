@@ -35,6 +35,7 @@ private:
     struct Sharing {
         QString id;
         QString host;
+        QString mode;
     };
     void view();
     void fillMonitors();

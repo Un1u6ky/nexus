@@ -1,0 +1,73 @@
+#pragma once
+
+#include "Page.hpp"
+
+#include <QPointer>
+#include <QStackedWidget>
+#include <QString>
+
+#include <map>
+
+class QComboBox;
+class QLabel;
+class QPushButton;
+
+namespace nexus {
+
+class DesktopHost;
+class DesktopViewer;
+class DeviceListWidget;
+class Mdns;
+class Session;
+
+// Virtual display: this computer gets a new monitor that another computer shows full screen,
+// or this computer's screen becomes the monitor of another one. The picture and input go over NXRD.
+class VirtualDisplayPage : public Page {
+    Q_OBJECT
+
+public:
+    VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* parent);
+
+    QString title() const override { return "Virtual display"; }
+    Glyph glyph() const override { return Glyph::Screens; }
+    QWidget* side() override { return side_; }
+    QWidget* detail() override { return detail_; }
+    void shown() override;
+    void render() override;
+
+private:
+    struct Offer {
+        QString id;
+        QString host;
+    };
+    void use();
+    int rate() const;
+    // In an X11 session: the Wayland session to switch to, read again whenever the page shows.
+    void readSession();
+    void switchToWayland();
+
+    Session* session_;
+    DesktopHost* host_ = nullptr;
+    QWidget* side_ = nullptr;
+    QStackedWidget* detail_ = nullptr;
+    DeviceListWidget* computers_ = nullptr;
+    QLabel* status_ = nullptr;
+    QComboBox* rate_ = nullptr;
+    QPushButton* add_ = nullptr;
+    QPushButton* stop_ = nullptr;
+    QPushButton* wayland_ = nullptr;
+    QLabel* waylandNote_ = nullptr;
+    // AccountsService's object for this person, the Wayland session to offer, and the saved one.
+    QString account_;
+    QString waylandTarget_;
+    QString savedSession_;
+    QString waylandError_;
+    QLabel* peerName_ = nullptr;
+    QLabel* error_ = nullptr;
+    QString selected_;
+    QString rateFile_;
+    std::map<QString, Offer> offers_;
+    QPointer<DesktopViewer> viewer_;
+};
+
+}

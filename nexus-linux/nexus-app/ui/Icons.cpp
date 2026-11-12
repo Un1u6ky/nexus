@@ -298,6 +298,95 @@ void paintGlyph(QPainter& painter, Glyph glyph, const QRectF& rect, const QColor
         painter.drawArc(g.r(8, 2, 14, 20), -60 * 16, 120 * 16);
         break;
     }
+    case Glyph::Remote:
+        painter.drawRoundedRect(g.r(7, 2.5, 10, 19), g.s(3), g.s(3));
+        painter.drawEllipse(g.p(12, 8), g.s(2.2), g.s(2.2));
+        painter.drawPoint(g.p(10, 14));
+        painter.drawPoint(g.p(14, 14));
+        painter.drawPoint(g.p(10, 17.5));
+        painter.drawPoint(g.p(14, 17.5));
+        break;
+    case Glyph::Link: {
+        QPainterPath path;
+        path.moveTo(g.p(10.5, 13.5));
+        path.cubicTo(g.p(8.5, 11.5), g.p(8.5, 9), g.p(10.5, 7));
+        path.lineTo(g.p(12.5, 5));
+        path.cubicTo(g.p(14.5, 3), g.p(17.5, 3), g.p(19.2, 4.8));
+        path.cubicTo(g.p(21, 6.5), g.p(21, 9.5), g.p(19, 11.5));
+        path.lineTo(g.p(17.5, 13));
+        path.moveTo(g.p(13.5, 10.5));
+        path.cubicTo(g.p(15.5, 12.5), g.p(15.5, 15), g.p(13.5, 17));
+        path.lineTo(g.p(11.5, 19));
+        path.cubicTo(g.p(9.5, 21), g.p(6.5, 21), g.p(4.8, 19.2));
+        path.cubicTo(g.p(3, 17.5), g.p(3, 14.5), g.p(5, 12.5));
+        path.lineTo(g.p(6.5, 11));
+        painter.drawPath(path);
+        break;
+    }
+    case Glyph::Screens:
+        painter.drawRoundedRect(g.r(2.5, 6, 12, 9), g.s(1.5), g.s(1.5));
+        painter.drawRoundedRect(g.r(11, 10, 10.5, 8), g.s(1.5), g.s(1.5));
+        painter.drawLine(g.p(6, 18.5), g.p(11, 18.5));
+        painter.drawLine(g.p(14, 21), g.p(18.5, 21));
+        break;
+    case Glyph::Headphones:
+        painter.drawArc(g.r(4, 4, 16, 16), 0, 180 * 16);
+        painter.drawRoundedRect(g.r(3.5, 12, 4, 7.5), g.s(1.5), g.s(1.5));
+        painter.drawRoundedRect(g.r(16.5, 12, 4, 7.5), g.s(1.5), g.s(1.5));
+        break;
+    case Glyph::Photo:
+        painter.drawRoundedRect(g.r(3, 4.5, 18, 15), g.s(2), g.s(2));
+        painter.drawEllipse(g.p(8.5, 9.5), g.s(1.6), g.s(1.6));
+        painter.drawPolyline(QPolygonF({g.p(4, 17.5), g.p(9.5, 12.5), g.p(13, 16), g.p(16, 13.5), g.p(20.5, 17.5)}));
+        break;
+    case Glyph::Person:
+        painter.drawEllipse(g.p(12, 8.5), g.s(4), g.s(4));
+        painter.drawArc(g.r(4.5, 14, 15, 13), 0, 180 * 16);
+        break;
+    case Glyph::Calendar:
+        painter.drawRoundedRect(g.r(3.5, 5, 17, 15.5), g.s(2), g.s(2));
+        painter.drawLine(g.p(3.5, 10), g.p(20.5, 10));
+        painter.drawLine(g.p(8, 3), g.p(8, 6.5));
+        painter.drawLine(g.p(16, 3), g.p(16, 6.5));
+        break;
+    case Glyph::Phone: {
+        QPainterPath path;
+        path.moveTo(g.p(5, 4));
+        path.lineTo(g.p(8.5, 4));
+        path.lineTo(g.p(10, 8.5));
+        path.lineTo(g.p(8, 10));
+        path.cubicTo(g.p(9, 12.5), g.p(11.5, 15), g.p(14, 16));
+        path.lineTo(g.p(15.5, 14));
+        path.lineTo(g.p(20, 15.5));
+        path.lineTo(g.p(20, 19));
+        path.cubicTo(g.p(20, 19.8), g.p(19.4, 20.4), g.p(18.6, 20.4));
+        path.cubicTo(g.p(10, 20), g.p(4, 14), g.p(3.6, 5.4));
+        path.cubicTo(g.p(3.6, 4.6), g.p(4.2, 4), g.p(5, 4));
+        painter.drawPath(path);
+        break;
+    }
+    case Glyph::Bell: {
+        QPainterPath path;
+        path.moveTo(g.p(5, 17));
+        path.cubicTo(g.p(7, 15), g.p(6.5, 12), g.p(6.5, 10));
+        path.cubicTo(g.p(6.5, 6.5), g.p(9, 4), g.p(12, 4));
+        path.cubicTo(g.p(15, 4), g.p(17.5, 6.5), g.p(17.5, 10));
+        path.cubicTo(g.p(17.5, 12), g.p(17, 15), g.p(19, 17));
+        path.closeSubpath();
+        painter.drawPath(path);
+        painter.drawArc(g.r(9.5, 16.5, 5, 4.5), 180 * 16, 180 * 16);
+        break;
+    }
+    case Glyph::Moon: {
+        QPainterPath path;
+        path.moveTo(g.p(19.5, 14));
+        path.cubicTo(g.p(14, 16), g.p(8.5, 11), g.p(10.5, 4.5));
+        path.cubicTo(g.p(5.5, 6), g.p(3, 11.5), g.p(5.5, 16));
+        path.cubicTo(g.p(8.5, 21), g.p(16.5, 21), g.p(19.5, 14));
+        path.closeSubpath();
+        painter.drawPath(path);
+        break;
+    }
     }
     painter.restore();
 }
@@ -324,12 +413,27 @@ void paintPlatform(QPainter& painter, const QString& platform, const QRectF& rec
         painter.restore();
         return;
     }
+    if (name == "person") {
+        painter.restore();
+        paintGlyph(painter, Glyph::Person, rect, color);
+        return;
+    }
     painter.setPen(line(color, rect));
     painter.setBrush(Qt::NoBrush);
     if (name == "macos") {
         painter.drawRoundedRect(g.r(4.5, 5, 15, 10.5), g.s(1.5), g.s(1.5));
         painter.drawLine(g.p(2, 18.5), g.p(22, 18.5));
-    } else if (name == "ios" || name == "android") {
+    } else if (name == "android") {
+        // Another phone than the iPhone: a squarer body with a punch-hole camera at the top and
+        // the three navigation keys at the bottom, where the iPhone has its home bar.
+        painter.drawRoundedRect(g.r(6.5, 2.5, 11, 19), g.s(1.2), g.s(1.2));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(g.p(12, 4.9), g.s(0.9), g.s(0.9));
+        painter.drawEllipse(g.p(9.6, 18.6), g.s(0.65), g.s(0.65));
+        painter.drawEllipse(g.p(12, 18.6), g.s(0.65), g.s(0.65));
+        painter.drawEllipse(g.p(14.4, 18.6), g.s(0.65), g.s(0.65));
+    } else if (name == "ios") {
         painter.drawRoundedRect(g.r(7, 2.5, 10, 19), g.s(2.5), g.s(2.5));
         painter.drawLine(g.p(10.5, 18.5), g.p(13.5, 18.5));
     } else {
@@ -338,6 +442,16 @@ void paintPlatform(QPainter& painter, const QString& platform, const QRectF& rec
         painter.drawLine(g.p(8, 20), g.p(16, 20));
     }
     painter.restore();
+}
+
+QColor platformColor(const QString& platform) {
+    const QString name = platform.toLower();
+    if (name == "macos") return QColor(0x8E, 0x8E, 0x93);
+    if (name == "windows") return QColor(0x00, 0x78, 0xD4);
+    if (name == "linux") return QColor(0xE9, 0x54, 0x20);
+    if (name == "ios") return QColor(0x32, 0xAD, 0xE6);
+    if (name == "android") return QColor(0x3D, 0xDC, 0x84);
+    return QColor(0x8E, 0x8E, 0x93);
 }
 
 QIcon platformIcon(const QString& platform, const QColor& color, int size) {

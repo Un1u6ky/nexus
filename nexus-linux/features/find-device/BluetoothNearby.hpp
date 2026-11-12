@@ -32,6 +32,10 @@ public:
 
     std::function<void(const Presence&)> onNearby;
     std::function<void(const std::vector<std::uint8_t>&)> onFind;
+    // A known Nexus device's advertisement and its signal in dBm, for Lock when away.
+    std::function<void(const QString& deviceId, int rssi)> onSignal;
+    // Scans without the once-a-minute pause while Lock when away follows a phone's signal.
+    void setWatch(bool on);
 
     QString introspect(const QString& path) const override;
     bool handleMessage(const QDBusMessage& message, const QDBusConnection& connection) override;
@@ -58,6 +62,7 @@ private:
     QString adapter_;
     bool registered_ = false;
     bool scanning_ = false;
+    bool watch_ = false;
     std::int64_t scanUntil_ = 0;
     QTimer* cycle_ = nullptr;
     std::map<QString, std::int64_t> lastRead_;

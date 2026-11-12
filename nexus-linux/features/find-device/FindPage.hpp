@@ -6,6 +6,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 class QLabel;
@@ -24,6 +25,7 @@ public:
     FindPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Find device"; }
+    QString group() const override { return "Devices"; }
     Glyph glyph() const override { return Glyph::Speaker; }
     QWidget* side() override { return side_; }
     QWidget* detail() override { return detail_; }
@@ -31,6 +33,10 @@ public:
 
     void stopHere();
     bool playing() const;
+    // Lock when away: how strong a known Nexus device's Bluetooth advertisement was, in dBm.
+    std::function<void(const QString& deviceId, int rssi)> onSignal;
+    // Listens without the once-a-minute pause while a phone's signal is followed.
+    void setWatch(bool on);
 
 signals:
     void playingChanged(bool playing);
@@ -52,6 +58,7 @@ private:
     QProcess* player_ = nullptr;
     BluetoothNearby* radio_ = nullptr;
     bool radioStarted_ = false;
+    bool watch_ = false;
 };
 
 }

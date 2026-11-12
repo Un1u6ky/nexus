@@ -3,6 +3,7 @@
 #include "DesktopHost.hpp"
 #include "DesktopViewer.hpp"
 #include "Session.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QComboBox>
@@ -12,6 +13,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScreen>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -37,13 +39,13 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
     column->addWidget(status_);
     column->addWidget(noteLabel("Frame rate", side_));
     fps_ = new QComboBox(side_);
-    fps_->addItems({"60 fps", "120 fps"});
+    fps_->addItems({L::t("60 fps"), L::t("120 fps")});
     column->addWidget(fps_);
     column->addWidget(noteLabel("Monitor", side_));
     monitor_ = new QComboBox(side_);
     column->addWidget(monitor_);
-    share_ = new QPushButton("Share screen", side_);
-    stopShare_ = new QPushButton("Stop sharing", side_);
+    share_ = button("Share screen", side_);
+    stopShare_ = button("Stop sharing", side_);
     column->addWidget(share_, 0, Qt::AlignLeft);
     column->addWidget(stopShare_, 0, Qt::AlignLeft);
     fillMonitors();
@@ -91,9 +93,9 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
     });
     connect(host_, &DesktopHost::changed, this, &DesktopPage::render);
     connect(host_, &DesktopHost::askAllow, this, [this](const QString& name) {
-        auto* box = new QMessageBox(QMessageBox::Question, name + " wants to view this screen", name + " wants to view this screen", QMessageBox::NoButton, detail_->window());
-        auto* allow = box->addButton("Allow", QMessageBox::AcceptRole);
-        box->addButton("Reject", QMessageBox::RejectRole);
+        auto* box = new QMessageBox(QMessageBox::Question, L::f("%@ wants to view this screen", name), L::f("%@ wants to view this screen", name), QMessageBox::NoButton, detail_->window());
+        auto* allow = box->addButton(L::t("Allow"), QMessageBox::AcceptRole);
+        box->addButton(L::t("Reject"), QMessageBox::RejectRole);
         box->setAttribute(Qt::WA_DeleteOnClose);
         connect(box, &QMessageBox::finished, this, [this, box, allow] {
             if (box->clickedButton() == allow) host_->allow(); else host_->reject();
@@ -104,7 +106,7 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
         if (type != "_nexusrd._udp") return;
         const QString id = service.txt.count("id") ? service.txt.at("id").toLower() : QString();
         if (!id.isEmpty()) {
-            sharing_[service.name] = {id, service.host};
+            sharing_[service.name] = {id, service.host, service.txt.count("mode") ? service.txt.at("mode") : QString()};
             render();
         }
     });
@@ -115,6 +117,16 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
         }
     });
     mdns_->browse("_nexusrd._udp");
+    if (qEnvironmentVariableIsSet("NEXUS_DESKTOP_SELFTEST") && !qEnvironmentVariable("NEXUS_DESKTOP_SELFTEST").contains('x')) {
+        // "120,60" starts at 120 and switches to 60 after six seconds, to time a change while sharing.
+        const QStringList rates = qEnvironmentVariable("NEXUS_DESKTOP_SELFTEST").split(',');
+        const auto rate = [](const QString& text) { return text.toInt() >= 120 ? 120 : 60; };
+        fps_->setCurrentIndex(rate(rates.value(0)) == 120 ? 1 : 0);
+        QTimer::singleShot(1500, this, [this, rates, rate] { host_->share(rate(rates.value(0))); });
+        if (rates.size() > 1) {
+            QTimer::singleShot(7500, this, [this, rates, rate] { fps_->setCurrentIndex(rate(rates.value(1)) == 120 ? 1 : 0); });
+        }
+    }
 }
 
 void DesktopPage::fillMonitors() {
@@ -147,7 +159,7 @@ void DesktopPage::view() {
     const QString name = device != nullptr ? QString::fromStdString(device->name) : found->first;
     viewer_ = new DesktopViewer(session_, selected_, name, host);
     connect(viewer_, &DesktopViewer::ended, this, [this](const QString& message) {
-        error_->setText(message);
+        error_->setText(L::t(message));
         error_->setVisible(!message.isEmpty());
     });
     error_->hide();
@@ -156,14 +168,14 @@ void DesktopPage::view() {
 }
 
 void DesktopPage::render() {
-    status_->setText(host_->status().isEmpty() ? "This screen is not shared." : host_->status() + (host_->encoder().isEmpty() ? QString() : "\nEncoder: " + host_->encoder()));
+    status_->setText(host_->status().isEmpty() ? L::t("This screen is not shared.") : host_->status() + (host_->encoder().isEmpty() ? QString() : "\n" + L::f("Encoder: %@", host_->encoder())));
     share_->setVisible(!host_->sharing());
     stopShare_->setVisible(host_->sharing());
 
     std::vector<ListRow> rows;
     for (const auto& [name, entry] : sharing_) {
         const TrustedRecord* record = session_->trustedRecord(entry.id);
-        if (record == nullptr || record->trust != 1 || record->platform == "ios" || record->platform == "android" || entry.id == session_->localId()) {
+        if (!entry.mode.isEmpty() || record == nullptr || record->trust != 1 || record->platform == "ios" || record->platform == "android" || entry.id == session_->localId()) {
             continue;
         }
         rows.push_back({entry.id, QString::fromStdString(record->name), "Sharing its screen", QString::fromStdString(record->platform)});

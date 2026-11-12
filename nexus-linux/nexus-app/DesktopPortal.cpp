@@ -134,7 +134,29 @@ void DesktopPortal::finishStart() {
     }
 }
 
-void DesktopPortal::startMutter(bool withScreen, const QString& connector) {
+bool DesktopPortal::virtualAvailable() const {
+    const bool wayland = qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland" || !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
+    return wayland && mutterAvailable();
+}
+
+void DesktopPortal::startVirtual(std::function<void(bool, QString)> done) {
+    if (running()) {
+        stop();
+    }
+    done_.push_back(std::move(done));
+    if (starting_) {
+        return;
+    }
+    if (!virtualAvailable()) {
+        fail("A virtual display needs GNOME on Wayland.");
+        return;
+    }
+    starting_ = true;
+    withScreen_ = true;
+    startMutter(true, {}, true);
+}
+
+void DesktopPortal::startMutter(bool withScreen, const QString& connector, bool virtualMonitor) {
     mutter_ = true;
     const QDBusMessage created = bus().call(QDBusMessage::createMethodCall("org.gnome.Mutter.RemoteDesktop", "/org/gnome/Mutter/RemoteDesktop", "org.gnome.Mutter.RemoteDesktop", "CreateSession"));
     if (created.type() == QDBusMessage::ErrorMessage || created.arguments().isEmpty()) {
@@ -159,9 +181,17 @@ void DesktopPortal::startMutter(bool withScreen, const QString& connector) {
         }
         castSession_ = castReply.arguments().first().value<QDBusObjectPath>().path();
         QVariantMap options;
-        options.insert("cursor-mode", 1u);
-        QDBusMessage record = QDBusMessage::createMethodCall("org.gnome.Mutter.ScreenCast", castSession_, "org.gnome.Mutter.ScreenCast.Session", "RecordMonitor");
-        record << connector << options;
+        // The pointer comes as metadata of the stream, not drawn into the picture: it then moves for
+        // the viewer while nothing else on the screen changes.
+        options.insert("cursor-mode", 2u);
+        QDBusMessage record = QDBusMessage::createMethodCall("org.gnome.Mutter.ScreenCast", castSession_, "org.gnome.Mutter.ScreenCast.Session", virtualMonitor ? "RecordVirtual" : "RecordMonitor");
+        if (virtualMonitor) {
+            // A platform monitor is laid out next to the real ones, so windows can be moved onto it.
+            options.insert("is-platform", true);
+            record << options;
+        } else {
+            record << connector << options;
+        }
         const QDBusMessage recordReply = bus().call(record);
         if (recordReply.type() == QDBusMessage::ErrorMessage || recordReply.arguments().isEmpty()) {
             std::fprintf(stderr, "Mutter: RecordMonitor %s failed: %s\n", qPrintable(connector), qPrintable(recordReply.errorMessage()));

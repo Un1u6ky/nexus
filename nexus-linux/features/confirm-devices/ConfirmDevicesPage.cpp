@@ -1,7 +1,9 @@
 #include "ConfirmDevicesPage.hpp"
 
+#include "PresenceCenter.hpp"
 #include "Session.hpp"
 #include "TrustSections.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QLabel>
@@ -11,10 +13,8 @@
 
 namespace nexus {
 
-ConfirmDevicesPage::ConfirmDevicesPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = noteLabel("Confirm a device here before using it from the other pages. Only confirmed devices can receive files, view this screen, or share theirs.", parent);
-    side_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-
+ConfirmDevicesPage::ConfirmDevicesPage(Session* session, PresenceCenter* presence, QWidget* parent) : Page(parent), session_(session), presence_(presence) {
+    connect(presence_, &PresenceCenter::changed, this, &ConfirmDevicesPage::render);
     auto* scroll = new QScrollArea(parent);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
@@ -52,14 +52,14 @@ void ConfirmDevicesPage::shown() {
 
 void ConfirmDevicesPage::render() {
     const QString status = session_->trustStatus();
-    status_->setText(status);
+    status_->setText(L::t(status));
     status_->setVisible(!status.isEmpty());
 
     const auto sections = trustSections(session_->devices(), session_->trusted(), session_->localId().toStdString());
     const QString trusting = session_->trusting();
     QString key = trusting;
     for (const auto& card : sections.waiting) key += "w" + QString::fromStdString(card.id + card.title + card.caption) + (card.canConfirm ? "1" : "0");
-    for (const auto& card : sections.confirmed) key += "c" + QString::fromStdString(card.id + card.title + card.caption);
+    for (const auto& card : sections.confirmed) key += "c" + QString::fromStdString(card.id + card.title + card.caption) + presence_->label(QString::fromStdString(card.id));
     for (const auto& card : sections.blocked) key += "b" + QString::fromStdString(card.id + card.title);
     if (key == shownKey_) {
         return;
@@ -86,11 +86,17 @@ void ConfirmDevicesPage::render() {
     }
     for (const auto& item : sections.confirmed) {
         const QString id = QString::fromStdString(item.id);
-        auto* remove = new QPushButton("Remove");
+        auto* remove = button("Remove");
         connect(remove, &QPushButton::clicked, this, [this, id] { session_->removeTrusted(id); });
-        auto* block = new QPushButton("Block");
+        auto* block = button("Block");
         connect(block, &QPushButton::clicked, this, [this, id] { session_->blockDevice(id); });
-        panel_->addWidget(card(QString::fromStdString(item.title), QString::fromStdString(item.caption), {remove, block}, QString::fromStdString(item.platform), host));
+        // What the device last said about itself: Active, Idle, Locked, In background.
+        QString caption = L::t(QString::fromStdString(item.caption));
+        const QString state = presence_->label(id);
+        if (!state.isEmpty() && item.caption.find("Offline") == std::string::npos) {
+            caption += " · " + L::t(state);
+        }
+        panel_->addWidget(card(QString::fromStdString(item.title), caption, {remove, block}, QString::fromStdString(item.platform), host));
     }
 
     panel_->addWidget(sectionTitle("Blocked", host));
@@ -99,7 +105,7 @@ void ConfirmDevicesPage::render() {
     }
     for (const auto& item : sections.blocked) {
         const QString id = QString::fromStdString(item.id);
-        auto* unblock = new QPushButton("Unblock");
+        auto* unblock = button("Unblock");
         connect(unblock, &QPushButton::clicked, this, [this, id] { session_->removeTrusted(id); });
         panel_->addWidget(card(QString::fromStdString(item.title), QString::fromStdString(item.caption), {unblock}, QString::fromStdString(item.platform), host));
     }

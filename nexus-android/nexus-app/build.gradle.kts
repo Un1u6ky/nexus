@@ -64,6 +64,7 @@ dependencies {
     implementation(project(":contacts"))
     implementation(project(":calendar"))
     implementation(project(":media-streaming"))
+    implementation(project(":quiet-mode"))
     val composeBom = platform("androidx.compose:compose-bom:2025.12.01")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.10.1")

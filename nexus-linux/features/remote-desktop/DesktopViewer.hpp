@@ -29,7 +29,8 @@ class DesktopViewer : public QWidget {
     Q_OBJECT
 
 public:
-    DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent = nullptr);
+    // display: ask the host for a new monitor the size of `screen` (Virtual display) instead of its own screen.
+    DesktopViewer(Session* session, QString peerId, QString peerName, QString host, QWidget* parent = nullptr, bool display = false, QSize screen = {});
     ~DesktopViewer() override;
 
 signals:
@@ -61,6 +62,8 @@ private:
     void finish(const QString& message);
 
     Session* session_;
+    bool display_ = false;
+    QSize screen_;
     QString peerId_;
     QString peerName_;
     QString fingerprint_;

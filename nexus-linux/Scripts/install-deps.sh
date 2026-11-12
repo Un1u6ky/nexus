@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-time setup for building and running Nexus on Ubuntu 24.04 or newer.
-# Installs the build libraries, the Nexus Camera loopback device, and the
+# Installs the build libraries, the Nautilus Python package for Share with Nexus
+# in the Files menu, the Nexus Camera loopback device, and the
 # polkit action that asks for the password when a new device pairs.
 set -euo pipefail
 
@@ -13,7 +14,8 @@ apt-get install -y \
     cmake g++ qt6-base-dev libgl-dev libxkbcommon-dev \
     libavcodec-dev libavutil-dev libswscale-dev libva-dev \
     libpipewire-0.3-dev libei-dev libssl-dev libavahi-client-dev \
-    v4l2loopback-dkms v4l-utils
+    v4l2loopback-dkms v4l-utils \
+    python3-nautilus wireplumber
 
 # Nexus Camera: one loopback device that apps see as a normal camera.
 cat > /etc/modprobe.d/nexus-camera.conf <<'CONF'
@@ -39,7 +41,9 @@ cat > /usr/share/polkit-1/actions/local.nexus.pair.policy <<'POLICY'
   <vendor>Nexus</vendor>
   <action id="local.nexus.pair">
     <description>Pair a new device with Nexus</description>
+    <description xml:lang="ru">Сопряжение нового устройства с Nexus</description>
     <message>Allow a new device to pair with this computer.</message>
+    <message xml:lang="ru">Разрешить новому устройству сопряжение с этим компьютером.</message>
     <defaults>
       <allow_any>auth_self</allow_any>
       <allow_inactive>auth_self</allow_inactive>

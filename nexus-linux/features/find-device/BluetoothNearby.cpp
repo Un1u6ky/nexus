@@ -87,7 +87,7 @@ void BluetoothNearby::start(std::function<std::vector<std::uint8_t>()> payload) 
     bus().connect("org.bluez", "", "org.freedesktop.DBus.Properties", "PropertiesChanged", this, SLOT(propertiesChanged(QDBusMessage)));
     findAdapter();
     cycle_ = new QTimer(this);
-    connect(cycle_, &QTimer::timeout, this, [this] { scan(kScanOn); });
+    connect(cycle_, &QTimer::timeout, this, [this] { scan(watch_ ? kScanEveryMs / 1000 + 5 : kScanOn); });
     cycle_->start(kScanEveryMs);
 }
 
@@ -169,6 +169,13 @@ void BluetoothNearby::scan(int seconds) {
     });
 }
 
+void BluetoothNearby::setWatch(bool on) {
+    watch_ = on;
+    if (on) {
+        scan(kScanEveryMs / 1000 + 5);
+    }
+}
+
 void BluetoothNearby::stopScan() {
     if (!scanning_ || adapter_.isEmpty()) {
         return;
@@ -210,6 +217,15 @@ void BluetoothNearby::propertiesChanged(const QDBusMessage& message) {
 }
 
 void BluetoothNearby::seen(const QString& path, const QVariantMap& device) {
+    // BlueZ keeps the signal of a device only while it is heard in a scan.
+    if (onSignal && device.contains("RSSI")) {
+        for (const auto& [id, known] : pathOf_) {
+            if (known == path) {
+                onSignal(id, device.value("RSSI").toInt());
+                break;
+            }
+        }
+    }
     if (device.contains("ManufacturerData")) {
         const auto data = qdbus_cast<ManufacturerMap>(device.value("ManufacturerData").value<QDBusArgument>());
         if (data.contains(kNearbyCompany)) {

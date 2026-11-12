@@ -2,6 +2,7 @@
 
 #include "Session.hpp"
 #include "Uuid.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QApplication>
@@ -83,7 +84,7 @@ ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), 
     column->setSpacing(12);
     header_ = pageTitle("Clipboard", host);
     column->addWidget(header_);
-    toggle_ = new QCheckBox("Sync clipboard", host);
+    toggle_ = new QCheckBox(L::t("Sync clipboard"), host);
     column->addWidget(toggle_);
     note_ = noteLabel("", host);
     column->addWidget(note_);
@@ -384,8 +385,8 @@ void ClipboardPage::render() {
         return;
     }
     states_->setCurrentIndex(1);
-    header_->setText(rows.size() == 1 ? rows.front().name : rows.size() > 1 ? "Trusted computers" : "Clipboard");
-    note_->setText(enabled() ? "Recent copies stay here. Copy puts that item back on this computer." : "Clipboard sync is off. Copies stay on this computer.");
+    header_->setText(rows.size() == 1 ? rows.front().name : rows.size() > 1 ? L::t("Trusted computers") : L::t("Clipboard"));
+    note_->setText(L::t(enabled() ? "Recent copies stay here. Copy puts that item back on this computer." : "Clipboard sync is off. Copies stay on this computer."));
 
     QString key = enabled() ? "on" : "off";
     for (const auto& item : history_.items()) {
@@ -402,7 +403,7 @@ void ClipboardPage::render() {
         return;
     }
     for (const auto& item : history_.items()) {
-        auto* copy = new QPushButton("Copy");
+        auto* copy = button("Copy");
         connect(copy, &QPushButton::clicked, this, [this, item] { putBack(item); });
         auto* frame = new QFrame(host);
         frame->setObjectName("card");
@@ -413,7 +414,7 @@ void ClipboardPage::render() {
         if (item.image) {
             const QImage image(QString::fromStdString(item.file));
             if (image.isNull()) {
-                content->setText("Photo");
+                content->setText(L::t("Photo"));
             } else {
                 content->setPixmap(QPixmap::fromImage(image.scaled(280, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
             }

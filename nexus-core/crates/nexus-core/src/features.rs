@@ -93,6 +93,7 @@ stub!(PhotoLibrary, "photo-library", Photos, "photos", PlatformSpecific, Unsuppo
 stub!(Contacts, "contacts", Contacts, "contacts", PlatformSpecific, Unsupported);
 stub!(CalendarFeature, "calendar", Calendar, "calendar", PlatformSpecific, Unsupported);
 stub!(MediaControl, "media-control", MediaControl, "accessibility", PlatformSpecific, Unsupported);
+stub!(QuietModeFeature, "quiet-mode", QuietMode, "notification-policy", PlatformSpecific, Unsupported);
 
 pub struct DeviceContextFeature;
 
@@ -247,6 +248,7 @@ pub fn feature_catalog() -> Vec<(&'static str, FeatureStatus, &'static str)> {
         ("contacts", FeatureStatus::PlatformSpecific, "contacts"),
         ("calendar", FeatureStatus::PlatformSpecific, "calendar"),
         ("media-control", FeatureStatus::PlatformSpecific, "accessibility"),
+        ("quiet-mode", FeatureStatus::PlatformSpecific, "notification-policy"),
     ]
 }
 
@@ -272,6 +274,7 @@ pub fn invoke_stub(name: &str) -> Result<(), NexusError> {
         "contacts" => Box::new(Contacts::new()),
         "calendar" => Box::new(CalendarFeature::new()),
         "media-control" => Box::new(MediaControl::new()),
+        "quiet-mode" => Box::new(QuietModeFeature::new()),
         "device-context" => {
             let mut feature = DeviceContextFeature;
             return feature.start();

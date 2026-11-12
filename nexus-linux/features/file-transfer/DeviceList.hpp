@@ -40,6 +40,8 @@ struct Transfer {
     std::uint64_t total = 0;
     std::string status;
     bool finished = false;
+    // Where the first received file was saved; empty for a file that was sent.
+    std::string path;
 };
 
 struct TrustedRecord {

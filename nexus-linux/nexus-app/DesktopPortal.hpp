@@ -24,6 +24,11 @@ public:
     // Opens the session if needed. withScreen adds the monitor stream; connector names the
     // monitor (DP-3, HDMI-1) and empty means the primary one.
     void start(bool withScreen, std::function<void(bool ok, QString error)> done, const QString& connector = {});
+    // GNOME only: adds a new monitor of this size that exists only as a stream (Virtual display).
+    // The monitor goes away when the session stops.
+    void startVirtual(std::function<void(bool ok, QString error)> done);
+    // Mutter makes virtual monitors only in a Wayland session.
+    bool virtualAvailable() const;
     void stop();
     bool running() const { return !session_.isEmpty(); }
     bool hasScreen() const { return node_ != 0; }
@@ -54,7 +59,7 @@ private:
     // On GNOME, Mutter's own screen cast and remote desktop: no dialog, and the monitor
     // is chosen by name. Elsewhere the xdg-desktop-portal.
     bool mutterAvailable() const;
-    void startMutter(bool withScreen, const QString& connector);
+    void startMutter(bool withScreen, const QString& connector, bool virtualMonitor = false);
     void finishStart();
     void request(const QString& interface, const QString& method, const QList<QVariant>& arguments, std::function<void(uint, QVariantMap)> next);
     void fail(const QString& error);

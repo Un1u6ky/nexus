@@ -1,11 +1,21 @@
+#include "DesktopEntry.hpp"
+#include "L.hpp"
 #include "MainWindow.hpp"
 #include "Session.hpp"
+#include "ui/Ui.hpp"
 
 #include <QApplication>
-#include <QColor>
-#include <QPalette>
+#include <QDir>
+#include <QFileInfo>
+#include <QIcon>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QProcess>
+#include <QSystemTrayIcon>
 #include <QTimer>
+#include <QUrl>
+
+#include <unistd.h>
 
 namespace {
 
@@ -19,52 +29,22 @@ bool prefersDark() {
     return gsettings.readAllStandardOutput().contains("dark");
 }
 
-void applyPalette(QApplication& app, bool dark) {
-    QPalette palette;
-    if (dark) {
-        const QColor window(32, 32, 32);
-        const QColor base(40, 40, 40);
-        const QColor text(232, 232, 232);
-        palette.setColor(QPalette::Window, window);
-        palette.setColor(QPalette::WindowText, text);
-        palette.setColor(QPalette::Base, base);
-        palette.setColor(QPalette::AlternateBase, window);
-        palette.setColor(QPalette::Text, text);
-        palette.setColor(QPalette::Button, QColor(52, 52, 52));
-        palette.setColor(QPalette::ButtonText, text);
-        palette.setColor(QPalette::Mid, QColor(70, 70, 70));
-        palette.setColor(QPalette::Highlight, QColor(76, 160, 255));
-        palette.setColor(QPalette::HighlightedText, QColor(10, 10, 10));
-        palette.setColor(QPalette::PlaceholderText, QColor(160, 160, 160));
-        palette.setColor(QPalette::ToolTipBase, base);
-        palette.setColor(QPalette::ToolTipText, text);
-    } else {
-        palette = app.palette();
-        palette.setColor(QPalette::Window, QColor(243, 243, 243));
-        palette.setColor(QPalette::Base, QColor(255, 255, 255));
-        palette.setColor(QPalette::Button, QColor(251, 251, 251));
-        palette.setColor(QPalette::Mid, QColor(222, 222, 222));
-        palette.setColor(QPalette::Highlight, QColor(0, 103, 192));
-        palette.setColor(QPalette::HighlightedText, Qt::white);
+// What this start was asked to open: files after --send or given as they are, and tel: or sms: links.
+QStringList wanted(const QStringList& arguments) {
+    QStringList out;
+    for (const QString& argument : arguments.mid(1)) {
+        if (argument.startsWith("--")) {
+            continue;
+        }
+        if (argument.startsWith("tel:", Qt::CaseInsensitive) || argument.startsWith("sms:", Qt::CaseInsensitive)) {
+            out << argument;
+        } else if (argument.startsWith("file://")) {
+            out << QUrl(argument).toLocalFile();
+        } else if (QFileInfo::exists(argument)) {
+            out << QFileInfo(argument).absoluteFilePath();
+        }
     }
-    app.setPalette(palette);
-
-    const QColor accent = palette.color(QPalette::Highlight);
-    const QColor card = dark ? QColor(44, 44, 44) : QColor(251, 251, 251);
-    const QColor stroke = dark ? QColor(60, 60, 60) : QColor(229, 229, 229);
-    const QColor drawer = dark ? QColor(38, 38, 38) : QColor(249, 249, 249);
-    const QString selected = QString("rgba(%1,%2,%3,36)").arg(accent.red()).arg(accent.green()).arg(accent.blue());
-    app.setStyleSheet(QString(
-        "QFrame#card { background: %1; border: 1px solid %2; border-radius: 8px; }"
-        "QFrame#infoBar { background: %6; border: 1px solid %2; border-radius: 6px; }"
-        "QWidget#drawer { background: %3; }"
-        "QPushButton#drawerItem { text-align: left; padding: 14px 20px; border: none; border-radius: 0; background: transparent; }"
-        "QPushButton#drawerItem:hover { background: rgba(127,127,127,30); }"
-        "QPushButton#drawerItem:checked { color: %4; background: %5; }"
-        "QPushButton#accent { background: %4; color: %7; border: 1px solid %4; border-radius: 4px; padding: 5px 14px; }"
-        "QPushButton#accent:disabled { background: %2; color: rgba(127,127,127,200); border-color: %2; }"
-        "QPushButton { padding: 5px 12px; }")
-        .arg(card.name(), stroke.name(), drawer.name(), accent.name(), selected, card.name(), palette.color(QPalette::HighlightedText).name()));
+    return out;
 }
 
 }
@@ -79,24 +59,76 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationName("Nexus");
     QApplication::setDesktopFileName("nexus");
     QApplication::setStyle("Fusion");
-    applyPalette(app, prefersDark());
+    QApplication::setWindowIcon(QIcon(":/nexus/logo.png"));
+
+    const QStringList arguments = QApplication::arguments();
+    const QStringList opens = wanted(arguments);
+    const bool snapshot = qEnvironmentVariableIsSet("NEXUS_SNAPSHOT");
+
+    // One Nexus per person: a second start hands its files or link to the first and leaves.
+    const QString channel = QString("nexus-%1").arg(getuid());
+    if (!snapshot) {
+        QLocalSocket running;
+        running.connectToServer(channel);
+        if (running.waitForConnected(300)) {
+            running.write(opens.join('\n').toUtf8());
+            running.waitForBytesWritten(1000);
+            running.disconnectFromServer();
+            return 0;
+        }
+    }
+
+    const QString dataDir = nexus::Session::dataDirectory();
+    QDir().mkpath(dataDir);
+    nexus::L::load(dataDir);
+    nexus::applyTheme(app, prefersDark());
+    nexus::installDesktopEntry();
+    nexus::installShareMenuOnce(dataDir);
 
     nexus::Session session;
     nexus::MainWindow window(&session);
-    window.show();
+    // The window can hide into the tray, so closing it does not end Nexus by itself.
+    QApplication::setQuitOnLastWindowClosed(false);
+    // An autostart entry written by an older Nexus opened the window; write it again with --hidden.
+    if (nexus::autostartOn()) {
+        nexus::setAutostart(true);
+    }
+    // Started at sign-in, Nexus stays in the tray until it is opened. The tray of the desktop may
+    // come up after Nexus, so the window waits for it instead of opening at once.
+    window.start(arguments.contains("--hidden"));
     session.start();
 
-    // A picture of the window for checks over ssh: NEXUS_SNAPSHOT=/path/to.png.
-    const QString snapshot = qEnvironmentVariable("NEXUS_SNAPSHOT");
-    if (!snapshot.isEmpty()) {
+    QLocalServer server;
+    if (!snapshot) {
+        QLocalServer::removeServer(channel);
+        server.listen(channel);
+        QObject::connect(&server, &QLocalServer::newConnection, &window, [&server, &window] {
+            QLocalSocket* socket = server.nextPendingConnection();
+            QObject::connect(socket, &QLocalSocket::disconnected, &window, [socket, &window] {
+                const QString text = QString::fromUtf8(socket->readAll());
+                socket->deleteLater();
+                window.open(text.split('\n', Qt::SkipEmptyParts));
+            });
+        });
+    }
+    if (!opens.isEmpty()) {
+        // The devices are found a moment after the start.
+        QTimer::singleShot(1200, &window, [&window, opens] { window.open(opens); });
+    }
+
+    // A picture of the window for checks over ssh: NEXUS_SNAPSHOT=/path/to.png, with
+    // NEXUS_SNAPSHOT_PAGE=<index> for a page or NEXUS_SNAPSHOT_SETTINGS=1 for Settings.
+    if (snapshot) {
+        const QString file = qEnvironmentVariable("NEXUS_SNAPSHOT");
         if (qEnvironmentVariableIsSet("NEXUS_SNAPSHOT_PAGE")) {
             QTimer::singleShot(1500, &window, [&window] { window.showPage(qEnvironmentVariableIntValue("NEXUS_SNAPSHOT_PAGE")); });
         }
-        if (qEnvironmentVariableIsSet("NEXUS_SNAPSHOT_MENU")) {
-            QTimer::singleShot(2000, &window, [&window] { window.openMenu(); });
+        if (qEnvironmentVariableIsSet("NEXUS_SNAPSHOT_SETTINGS")) {
+            QTimer::singleShot(1500, &window, [&window] { window.showSettings(); });
         }
-        QTimer::singleShot(qEnvironmentVariableIntValue("NEXUS_SNAPSHOT_MS") > 0 ? qEnvironmentVariableIntValue("NEXUS_SNAPSHOT_MS") : 3000, &window, [&window, snapshot] {
-            window.grab().save(snapshot);
+        QTimer::singleShot(qEnvironmentVariableIntValue("NEXUS_SNAPSHOT_MS") > 0 ? qEnvironmentVariableIntValue("NEXUS_SNAPSHOT_MS") : 3000, &window, [&window, file] {
+            window.grab().save(file);
+            QApplication::quit();
         });
     }
     return app.exec();

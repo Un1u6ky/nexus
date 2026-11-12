@@ -22,6 +22,16 @@ enum class Glyph {
     Microphone,
     Info,
     Speaker,
+    Remote,
+    Link,
+    Screens,
+    Headphones,
+    Photo,
+    Person,
+    Calendar,
+    Phone,
+    Bell,
+    Moon,
 };
 
 // Line icons drawn with QPainter, so they follow the palette and need no theme.
@@ -31,5 +41,8 @@ QIcon glyphIcon(Glyph glyph, const QColor& color, int size = 20);
 // The device mark for a platform name from the core: macos, windows, linux, ios, android.
 void paintPlatform(QPainter& painter, const QString& platform, const QRectF& rect, const QColor& color);
 QIcon platformIcon(const QString& platform, const QColor& color, int size = 28);
+// The platform's own colour, as on the Mac and Windows tiles: Mac grey, Windows blue, Linux orange,
+// iPhone light blue, Android green.
+QColor platformColor(const QString& platform);
 
 }

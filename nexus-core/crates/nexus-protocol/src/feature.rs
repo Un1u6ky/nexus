@@ -20,6 +20,7 @@ pub const FEATURE_NAMES: &[&str] = &[
     "photos",
     "contacts",
     "calendar",
+    "quiet-mode",
 ];
 
 const MAX_ID: usize = 128;
@@ -223,6 +224,15 @@ struct ErrorReply {
     reason: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuietState {
+    #[allow(dead_code)]
+    on: bool,
+    #[allow(dead_code)]
+    since: u64,
+}
+
 fn url_allowed(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     url.len() <= 8 * 1024
@@ -315,6 +325,10 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
             let body: PresenceState = parse(bytes)?;
             ensure(["active", "idle", "locked", "background"].contains(&body.state.as_str()))?;
         }
+        ("quiet-mode", "state") => {
+            let _: QuietState = parse(bytes)?;
+        }
+        ("quiet-mode", "state-request") => {}
         ("photos" | "contacts", "list") => check_list(bytes)?,
         ("photos", "items") => {
             let body: PageReply = parse(bytes)?;
@@ -397,6 +411,8 @@ mod tests {
             r#"{"feature":"calendar","kind":"list","requestId":"r","from":0,"to":86400}"#,
             r#"{"feature":"calendar","kind":"items","requestId":"r","items":[{"id":"e","title":"Lunch","start":10,"end":20,"allDay":false}]}"#,
             r#"{"feature":"contacts","kind":"error","requestId":"r","reason":"disabled"}"#,
+            r#"{"feature":"quiet-mode","kind":"state","on":true,"since":5}"#,
+            r#"{"feature":"quiet-mode","kind":"state-request"}"#,
         ];
         for sample in samples {
             assert_eq!(round(sample), ProtocolMessage::Feature(sample.as_bytes().to_vec()), "{sample}");
@@ -415,6 +431,7 @@ mod tests {
             r#"{"feature":"photos","kind":"list","requestId":"r","limit":5000}"#,
             r#"{"feature":"unknown","kind":"x"}"#,
             r#"{"feature":"presence","kind":"state","state":"asleep","since":1}"#,
+            r#"{"feature":"quiet-mode","kind":"state","on":"yes","since":1}"#,
             r#"not json"#,
         ];
         for sample in bad {

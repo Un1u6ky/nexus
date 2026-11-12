@@ -53,6 +53,46 @@ nexus_feature(nexus_remote_desktop features/remote-desktop
 nexus_feature(nexus_secure_approval features/secure-approval
     SOURCES features/secure-approval/ApprovalResult.cpp
     TESTS features/secure-approval/Tests/main.cpp)
+nexus_feature(nexus_activity_handoff features/activity-handoff
+    SOURCES features/activity-handoff/HandoffLink.cpp
+    TESTS features/activity-handoff/Tests/main.cpp)
+nexus_feature(nexus_device_control features/device-control
+    SOURCES features/device-control/VolumeStep.cpp
+    TESTS features/device-control/Tests/main.cpp)
+nexus_feature(nexus_media_control features/media-control
+    SOURCES features/media-control/MediaKeys.cpp
+    TESTS features/media-control/Tests/main.cpp)
+nexus_feature(nexus_virtual_display features/virtual-display
+    SOURCES features/virtual-display/DisplaySize.cpp features/virtual-display/WaylandSession.cpp
+    TESTS features/virtual-display/Tests/main.cpp)
+nexus_feature(nexus_media_streaming features/media-streaming
+    SOURCES features/media-streaming/SoundBuffer.cpp
+    TESTS features/media-streaming/Tests/main.cpp)
+nexus_feature(nexus_photo_library features/photo-library
+    SOURCES features/photo-library/ThumbQueue.cpp
+    TESTS features/photo-library/Tests/main.cpp)
+nexus_feature(nexus_contacts features/contacts
+    SOURCES features/contacts/ContactSearch.cpp
+    TESTS features/contacts/Tests/main.cpp)
+nexus_feature(nexus_calendar features/calendar
+    SOURCES features/calendar/CalendarDays.cpp
+    TESTS features/calendar/Tests/main.cpp)
+nexus_feature(nexus_calls features/calls
+    SOURCES features/calls/PhoneNumber.cpp
+    TESTS features/calls/Tests/main.cpp)
+nexus_feature(nexus_messages features/messages
+    SOURCES features/messages/MessageDraft.cpp
+    TESTS features/messages/Tests/main.cpp
+    LINKS nexus_calls)
+nexus_feature(nexus_notifications features/notifications
+    SOURCES features/notifications/NotificationList.cpp features/notifications/Ancs.cpp
+    TESTS features/notifications/Tests/main.cpp)
+nexus_feature(nexus_presence features/presence
+    SOURCES features/presence/PresenceRule.cpp
+    TESTS features/presence/Tests/main.cpp)
+nexus_feature(nexus_quiet_mode features/quiet-mode
+    SOURCES features/quiet-mode/QuietRules.cpp
+    TESTS features/quiet-mode/Tests/main.cpp)
 
 if(NOT EXISTS "${NEXUS_FFI}")
     add_custom_target(Nexus ALL
@@ -72,7 +112,11 @@ set(CMAKE_AUTORCC ON)
 add_executable(Nexus
     nexus-app/main.cpp
     nexus-app/MainWindow.cpp
-    nexus-app/Drawer.cpp
+    nexus-app/Sidebar.cpp
+    nexus-app/L.cpp
+    nexus-app/DesktopEntry.cpp
+    nexus-app/DesktopNotify.cpp
+    nexus-app/SendDialog.cpp
     nexus-app/Page.hpp
     nexus-app/Session.cpp
     nexus-app/Core.cpp
@@ -105,10 +149,25 @@ add_executable(Nexus
     features/shared-pointer/PointerEngine.cpp
     features/shared-pointer/PointerPage.cpp
     features/secure-approval/DeviceApproval.cpp
+    features/activity-handoff/HandoffPage.cpp
+    features/device-control/SystemControl.cpp
+    features/device-control/RemotePage.cpp
+    features/virtual-display/VirtualDisplayPage.cpp
+    features/media-streaming/PipeWireSound.cpp
+    features/media-streaming/SoundPage.cpp
+    features/photo-library/PhotosPage.cpp
+    features/contacts/ContactsPage.cpp
+    features/calendar/CalendarPage.cpp
+    features/calls/CallsPage.cpp
+    features/notifications/AncsClient.cpp
+    features/notifications/NotificationsPage.cpp
+    features/quiet-mode/QuietPage.cpp
+    features/presence/PresenceCenter.cpp
 )
 target_include_directories(Nexus PRIVATE
     nexus-app
     features/shared-pointer
+    features/device-control
     "${CMAKE_SOURCE_DIR}/../nexus-core/include"
 )
 target_link_libraries(Nexus PRIVATE
@@ -118,6 +177,19 @@ target_link_libraries(Nexus PRIVATE
     nexus_file_transfer
     nexus_confirm_devices
     nexus_secure_approval
+    nexus_activity_handoff
+    nexus_device_control
+    nexus_media_control
+    nexus_virtual_display
+    nexus_media_streaming
+    nexus_photo_library
+    nexus_contacts
+    nexus_calendar
+    nexus_calls
+    nexus_messages
+    nexus_notifications
+    nexus_quiet_mode
+    nexus_presence
     nexus_device_context
     nexus_clipboard_sync
     nexus_find_device

@@ -62,7 +62,8 @@ private:
     };
 
     void run();
-    void decode(const Unit& unit);
+    // show is false while newer frames wait: the picture is decoded for the ones after it, not shown.
+    void decode(const Unit& unit, bool show);
     void deliver(AVFrame* frame, std::uint64_t timestampUs);
     void close();
 
@@ -73,6 +74,8 @@ private:
     bool stopping_ = false;
     bool resetting_ = false;
     bool blanking_ = false;
+    // A keyframe came since the start or the last reset.
+    bool keyed_ = false;
     std::atomic<bool> preview_{false};
     AVCodecContext* codec_ = nullptr;
     AVFrame* frame_ = nullptr;

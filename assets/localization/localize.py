@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Writes ru.lproj/Localizable.strings for the Mac and iPhone apps from ru.py, ru.json for Windows from
-ru.py and ru_windows.py, and ru.json for Android from ru.py and ru_android.py. With --wrap it marks the
+ru.py and ru_windows.py, ru.json for Android from ru.py and ru_android.py, and ru.json for Linux from ru.py,
+ru_windows.py (Linux says "This PC" too), and ru_linux.py. With --wrap it marks the
 human-readable message strings in Swift model code with String(localized:) so they follow the app language.
 
     python3 assets/localization/localize.py                  # write the .strings files and both ru.json
     python3 assets/localization/localize.py --check          # Mac and iPhone UI strings that have no Russian yet
     python3 assets/localization/localize.py --check-windows  # the same for the Windows app
     python3 assets/localization/localize.py --check-android  # the same for the Android app, and literals not through L
+    python3 assets/localization/localize.py --check-linux    # the same for the Linux app
 """
 import glob
 import os
@@ -19,6 +21,16 @@ sys.path.insert(0, HERE)
 from ru import RU  # noqa: E402
 from ru_windows import RU_WINDOWS  # noqa: E402
 from ru_android import RU_ANDROID  # noqa: E402
+from ru_linux import RU_LINUX  # noqa: E402
+
+LINUX_TARGET = os.path.join(ROOT, "nexus-linux/nexus-app/ru.json")
+LINUX_SOURCES = [
+    "nexus-linux/nexus-app/*.cpp",
+    "nexus-linux/nexus-app/*.hpp",
+    "nexus-linux/nexus-app/ui/*.cpp",
+    "nexus-linux/features/*/*.cpp",
+    "nexus-linux/features/*/*.hpp",
+]
 
 ANDROID_TARGET = os.path.join(ROOT, "nexus-android/core/src/main/assets/ru.json")
 ANDROID_SOURCES = [
@@ -301,6 +313,77 @@ def check_android():
     print(f"{len(missing)} Android UI strings without Russian, {len(unwrapped)} not through L, {len(templated)} templates in L.t")
 
 
+def linux_table():
+    """ru.py, then the Windows wording ("This PC"), then the Linux wording. Keys keep %@ and %lld: L::f fills them in order."""
+    table = dict(RU)
+    table.update(RU_WINDOWS)
+    table.update(RU_LINUX)
+    return table
+
+
+def write_linux():
+    import json
+
+    table = linux_table()
+    with open(LINUX_TARGET, "w", encoding="utf-8") as handle:
+        json.dump(dict(sorted(table.items())), handle, ensure_ascii=False, indent=1)
+        handle.write("\n")
+    print(f"wrote {len(table)} strings to {os.path.relpath(LINUX_TARGET, ROOT)}")
+
+
+CPP_TEXT = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+# Text that goes through L::t or L::f, by itself or inside a helper of ui/Ui.hpp. The key must be in the table.
+CPP_WRAPPED = re.compile(
+    r"(?:L::[tf]|pageTitle|sectionTitle|noteLabel|label|button|accentButton|card|settingRow|emptyState|addGroup)\(\s*$|"
+    r"(?:iconButton\(Glyph::\w+|settingRow\(\"[^\"]*\"|emptyState\(\"[^\"]*\"),\s*$|"
+    r"L::[tf]\([^()]*\?\s*(?:\"[^\"]*\"\s*:\s*)?$"
+)
+# Text kept in a model or handed on, translated where it is drawn. The key must be in the table.
+CPP_LATER = re.compile(r"(?:return|\?|:|=|setStatus\(|say\(|fail\(|QString\()\s*$")
+# Text drawn as it is: it has to go through L.
+CPP_DRAWN = re.compile(r"(?:new QLabel|new QPushButton|new QCheckBox|setText|setToolTip|setPlaceholderText|setWindowTitle|addItem|addAction|drawText\([^\"]*,)\(?\s*$")
+
+
+# Not shown as text: the name of the camera device, and a value the kernel prints for the battery.
+CPP_SKIP = {"Nexus Camera", "Not charging", "Self test"}
+
+
+def check_linux():
+    table = linux_table() | dict.fromkeys(CPP_SKIP)
+    missing, unwrapped = {}, {}
+    paths = sorted({p for g in LINUX_SOURCES for p in glob.glob(os.path.join(ROOT, g), recursive=True)})
+    for path in paths:
+        rel = os.path.relpath(path, ROOT)
+        for number, line in enumerate(open(path, encoding="utf-8"), 1):
+            stripped = line.strip()
+            if stripped.startswith(("//", "*", "/*", "#")) or "fprintf" in line or "R\"(" in line:
+                continue
+            for match in CPP_TEXT.finditer(line):
+                before = line[: match.start()]
+                if before.count('"') % 2 == 1:
+                    continue
+                text = match.group(1).replace('\\"', '"').replace("\\n", "\n")
+                bare = re.sub(r"%@|%lld", "", text)
+                if not re.search(r"[A-Za-z]{2}", bare) or text == "Nexus" or text.startswith(("org.", "/", ":/", "--", "@", "nexus", "x-")):
+                    continue
+                where = f"{rel}:{number}"
+                head = before.rstrip()
+                if CPP_WRAPPED.search(head):
+                    if text not in table and not re.fullmatch(r"[a-z0-9.\-_:/%]+", text):
+                        missing.setdefault(text, where)
+                elif CPP_DRAWN.search(head):
+                    if re.search(r"[A-Z]", text[:1]) or " " in text:
+                        unwrapped.setdefault(text, where)
+                elif CPP_LATER.search(head) and " " in text and text[:1].isupper() and "%1" not in text and not text.endswith((":", " ")):
+                    if text not in table:
+                        missing.setdefault(text, where)
+    for key in sorted(missing):
+        print(f"{key!r}  # {missing[key]}")
+    for key in sorted(unwrapped):
+        print(f"not through L: {key!r}  # {unwrapped[key]}")
+    print(f"{len(missing)} Linux UI strings without Russian, {len(unwrapped)} not through L")
+
+
 if __name__ == "__main__":
     if "--wrap" in sys.argv:
         wrap()
@@ -308,9 +391,12 @@ if __name__ == "__main__":
         check_windows()
     elif "--check-android" in sys.argv:
         check_android()
+    elif "--check-linux" in sys.argv:
+        check_linux()
     elif "--check" in sys.argv:
         check()
     else:
         write()
         write_windows()
         write_android()
+        write_linux()

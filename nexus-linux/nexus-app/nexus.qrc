@@ -1,5 +1,11 @@
 <RCC>
     <qresource prefix="/nexus">
-        <file alias="logo.png">../../assets/windows/Nexus.png</file>
+        <file alias="logo.png">../../assets/linux/nexus-128.png</file>
+        <file alias="tray.png">../../assets/linux/nexus-64.png</file>
+        <file alias="icon-48.png">../../assets/linux/nexus-48.png</file>
+        <file alias="icon-128.png">../../assets/linux/nexus-128.png</file>
+        <file alias="icon-256.png">../../assets/linux/nexus-256.png</file>
+        <file alias="icon-512.png">../../assets/linux/nexus-512.png</file>
+        <file alias="ru.json">ru.json</file>
     </qresource>
 </RCC>

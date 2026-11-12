@@ -2,6 +2,7 @@
 
 #include "PhoneMedia.hpp"
 #include "Session.hpp"
+#include "L.hpp"
 #include "ui/Ui.hpp"
 
 #include <QHBoxLayout>
@@ -85,7 +86,7 @@ AudioPage::AudioPage(Session* session, PhoneMedia* media, QWidget* parent) : Pag
     column->addWidget(notice_);
     auto* buttons = new QHBoxLayout;
     start_ = accentButton("Start", panel);
-    stop_ = new QPushButton("Stop", panel);
+    stop_ = button("Stop", panel);
     buttons->addWidget(start_);
     buttons->addWidget(stop_);
     buttons->addStretch();
@@ -127,13 +128,13 @@ void AudioPage::render() {
     }
     detail_->setCurrentIndex(1);
     name_->setText(selected->name);
-    connection_->setText("Connection: " + media_->audioConnection);
-    QString state = media_->microphoneState;
+    connection_->setText(L::f("Connection: %@", L::t(media_->audioConnection)));
+    QString state = L::t(media_->microphoneState);
     if (microphone_->isOpen() && media_->audioConnection == "Connected") {
-        state += "\nSystem input: Nexus Microphone";
+        state += "\n" + L::f("System input: %@", "Nexus Microphone");
     }
     state_->setText(state);
-    notice_->setText(media_->notice);
+    notice_->setText(L::t(media_->notice));
     notice_->setVisible(!media_->notice.isEmpty());
     start_->setEnabled(media_->canStartAudio());
     stop_->setEnabled(media_->audioConnection != "Not connected");

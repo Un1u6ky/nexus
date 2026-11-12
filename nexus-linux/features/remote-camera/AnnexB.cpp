@@ -38,11 +38,16 @@ double FramePacer::due(double nowMs, double captureMs) {
     if (!anchored_ || captureMs < lastCapture_ - 1 || captureMs - lastCapture_ > jump) {
         offset_ = nowMs + kStartDelayMs - captureMs;
         anchored_ = true;
+        earliest_ = kMaxDelayMs;
+        counted_ = 0;
     }
     lastCapture_ = captureMs;
     double due = captureMs + offset_;
     if (due < nowMs) {
         offset_ += nowMs - due;
+        // A late frame needed all the delay there was: nothing is taken back in this window.
+        earliest_ = 0;
+        ++counted_;
         return nowMs;
     }
     if (due - nowMs > kMaxDelayMs) {
@@ -52,6 +57,19 @@ double FramePacer::due(double nowMs, double captureMs) {
     if (due - nowMs > kStartDelayMs) {
         offset_ -= shrink;
         due -= shrink;
+    }
+    // At the start the keyframe and the decoder catching up make a few frames late, and each late
+    // frame raises the delay; taken back 0.25 ms a frame, it kept the picture behind for ten
+    // seconds. When every frame of a window had more time than the start delay, that surplus is
+    // not needed for bunched frames and is taken back at once.
+    earliest_ = std::min(earliest_, due - nowMs);
+    if (++counted_ >= kWindow) {
+        if (earliest_ > kStartDelayMs) {
+            offset_ -= earliest_ - kStartDelayMs;
+            due -= earliest_ - kStartDelayMs;
+        }
+        earliest_ = kMaxDelayMs;
+        counted_ = 0;
     }
     return due;
 }

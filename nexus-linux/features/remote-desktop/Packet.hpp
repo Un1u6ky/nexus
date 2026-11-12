@@ -37,6 +37,8 @@ struct DesktopPacket {
     static constexpr std::uint16_t kKeyframe = 1;
     static constexpr std::uint16_t kPicture = 2;
     static constexpr std::uint16_t kNaturalScroll = 4;
+    // On a Hello: the viewer asks for a new monitor; width and height are its screen in pixels.
+    static constexpr std::uint16_t kVirtualDisplay = 8;
     static constexpr std::uint16_t kCursorPosition = 1;
     static constexpr std::uint16_t kCursorShape = 2;
     static constexpr std::uint16_t kCursorVisible = 4;
