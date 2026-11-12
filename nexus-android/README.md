@@ -28,6 +28,7 @@
 - **Звук.** Компьютер может играть свой звук на телефоне, с кнопками на экране блокировки. Телефон может отправить свой звук на выбранный компьютер (Android 10 и новее, после запроса Android) и на это время приглушить себя.
 - **Присутствие.** Телефон сообщает компьютерам, на экране ли Nexus, в фоне или телефон заблокирован, и показывает то же о компьютерах.
 - **Русский язык.** Следует языку системы; в настройках можно выбрать System, English или Русский.
+- **Обратная связь.** Settings › Feedback (в настройках): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 
 ### Что нужно
 
@@ -146,6 +147,7 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 - **Sound.** A computer can play its sound on the phone, with buttons on the lock screen. The phone can send its own sound to a chosen computer (Android 10 and newer, after Android asks) and mute itself meanwhile.
 - **Presence.** The phone tells computers whether Nexus is on screen, in the background, or the phone is locked, and shows the same about computers.
 - **Russian.** Follows the system language; Settings can pick System, English, or Русский.
+- **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 
 ### Requirements
 

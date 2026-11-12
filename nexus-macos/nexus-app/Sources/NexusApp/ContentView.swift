@@ -37,14 +37,6 @@ struct ContentView: View {
         } detail: {
             detail
                 .navigationTitle(LocalizedStringKey(paneTitle))
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        SettingsLink {
-                            Label("Settings", systemImage: "gearshape")
-                        }
-                        .help("Settings (⌘,)")
-                    }
-                }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.dismissStatus, model.clearStatus)
@@ -161,6 +153,9 @@ struct ContentView: View {
                     .tag(SidebarItem.planned(feature))
                 }
             }
+            }
+            Section {
+                areaRow(.settings)
             }
         }
         .listStyle(.sidebar)
@@ -293,6 +288,8 @@ struct ContentView: View {
                     start: model.startRemoteAudio,
                     stop: model.stopRemoteAudio
                 )
+            case .settings:
+                SettingsView(model: model)
             case .device:
                 DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: String(localized: "This Mac"))
             case .sharedPointer:
@@ -333,6 +330,7 @@ struct ContentView: View {
         case .calendar: return .red
         case .callsMessages: return .green
         case .notifications: return .red
+        case .settings: return .gray
         }
     }
 
@@ -374,6 +372,8 @@ struct ContentView: View {
             return "phone.fill"
         case .notifications:
             return "bell.badge.fill"
+        case .settings:
+            return "gearshape.fill"
         }
     }
 

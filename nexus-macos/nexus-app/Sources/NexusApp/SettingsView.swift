@@ -2,7 +2,7 @@ import AppKit
 import NexusCore
 import SwiftUI
 
-/// The Settings window (Nexus → Settings…, ⌘,).
+/// The Settings page of the main window: the last row of the sidebar, also Nexus → Settings… (⌘,).
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @State private var choosingFolder = false
@@ -68,16 +68,33 @@ struct SettingsView: View {
             }
 
             AwayLockSection(hub: model.features, phones: model.trusted.filter { $0.state == .trusted && ($0.platform == .ios || $0.platform == .android) })
+
+            FeedbackSection()
+
+            Section {
+            } footer: {
+                Text("Version \(Self.version)")
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 _ = url.startAccessingSecurityScopedResource()
                 model.chooseSaveDirectory(url)
             }
         }
+    }
+
+    /// The app's version as Finder shows it, with the build number when it differs.
+    static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty || build == short ? short : "\(short) (\(build))"
     }
 
     private var nameChanged: Bool {
@@ -193,5 +210,54 @@ private struct LanguageSection: View {
         relaunch.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
         try? relaunch.run()
         NSApp.terminate(nil)
+    }
+}
+
+/// Settings › Feedback: the address for bugs and ideas, a button that starts a mail to it, and one that copies it.
+private struct FeedbackSection: View {
+    static let address = "nexus_app_feedback@proton.me"
+    @State private var copied = false
+
+    private static var mail: URL? {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        var parts = URLComponents()
+        parts.scheme = "mailto"
+        parts.path = address
+        parts.queryItems = [
+            URLQueryItem(name: "subject", value: "Nexus feedback (Mac)"),
+            URLQueryItem(name: "body", value: "\n\n—\nNexus \(version), macOS \(os)"),
+        ]
+        return parts.url
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent("Email") {
+                Text(verbatim: Self.address)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                if copied {
+                    Text("Address copied")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Copy address") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Self.address, forType: .string)
+                    copied = true
+                }
+                Button("Write an email") {
+                    if let url = Self.mail { NSWorkspace.shared.open(url) }
+                }
+            }
+        } header: {
+            Text("Feedback")
+        } footer: {
+            Text("Found a bug or have an idea? Write to us. Say which devices you use and what happened.")
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

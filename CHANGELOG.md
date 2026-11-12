@@ -26,6 +26,7 @@
 - **Присутствие** и блокировка компьютера, когда телефон ушёл; одинаковый режим «Не беспокоить» на Linux и Android.
 - **Доверие по ключу**: сопряжение подтверждается биометрией или паролем, все соединения зашифрованы.
 - **Русский язык** во всех приложениях.
+- **Обратная связь** в настройках: письмо на nexus_app_feedback@proton.me; внизу настроек — версия приложения. На Mac настройки — страница в боковом списке.
 - Лицензия GPL-3.0-or-later.
 
 ## English
@@ -52,4 +53,5 @@ The first public version. Apps for macOS, Windows, iPhone, Android, and Linux on
 - **Presence** and locking the computer when the phone goes away; the same Do Not Disturb mode on Linux and Android.
 - **Trust by key**: pairing is confirmed with biometrics or a password, and every connection is encrypted.
 - **Russian** in every app.
+- **Feedback** in Settings: a mail to nexus_app_feedback@proton.me; the app version at the bottom of Settings. On the Mac, Settings is a page in the sidebar.
 - Licensed under GPL-3.0-or-later.

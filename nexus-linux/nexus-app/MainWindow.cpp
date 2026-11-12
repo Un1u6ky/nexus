@@ -35,7 +35,9 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -47,8 +49,11 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QSysInfo>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QUrl>
+#include <QUrlQuery>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -436,7 +441,47 @@ QWidget* MainWindow::buildSettings() {
     connect(share, &Switch::toggled, this, [](bool on) { setShareMenu(on); });
     column->addWidget(settingRow("Share with Nexus in the file manager", "Right-click a file in Files and choose Share with Nexus. Without the Nautilus Python package it is under Scripts.", share));
 
+    column->addWidget(sectionTitle("Feedback"));
+    static const QString feedbackMail = QStringLiteral("nexus_app_feedback@proton.me");
+    QFrame* feedback = nullptr;
+    auto* feedbackColumn = cardColumn(feedback);
+    feedbackColumn->addWidget(noteLabel("Found a bug or have an idea? Write to us. Say which devices you use and what happened.", feedback));
+    auto* feedbackRow = new QHBoxLayout;
+    auto* address = new QLabel(feedbackMail, feedback);
+    address->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    feedbackRow->addWidget(address, 1);
+    auto* copyAddress = button("Copy address", feedback);
+    auto* writeMail = accentButton("Write an email", feedback);
+    feedbackRow->addWidget(copyAddress);
+    feedbackRow->addWidget(writeMail);
+    feedbackColumn->addLayout(feedbackRow);
+    auto* feedbackNote = noteLabel("", feedback);
+    feedbackNote->hide();
+    feedbackColumn->addWidget(feedbackNote);
+    column->addWidget(feedback);
+    connect(copyAddress, &QPushButton::clicked, this, [copyAddress] {
+        QGuiApplication::clipboard()->setText(feedbackMail);
+        copyAddress->setText(L::t("Address copied"));
+    });
+    connect(writeMail, &QPushButton::clicked, this, [copyAddress, feedbackNote] {
+        QUrl mail(QStringLiteral("mailto:") + feedbackMail);
+        QUrlQuery query;
+        query.addQueryItem("subject", QStringLiteral("Nexus feedback (Linux)"));
+        query.addQueryItem("body", QStringLiteral("\n\n—\nNexus %1, %2").arg(QApplication::applicationVersion(), QSysInfo::prettyProductName()));
+        mail.setQuery(query);
+        if (!QDesktopServices::openUrl(mail)) {
+            QGuiApplication::clipboard()->setText(feedbackMail);
+            copyAddress->setText(L::t("Address copied"));
+            feedbackNote->setText(L::t("No mail app opened. The address is copied, paste it into your mail."));
+            feedbackNote->show();
+        }
+    });
+
     column->addStretch();
+    auto* version = noteLabel("", nullptr);
+    version->setText(L::f("Version %@", QApplication::applicationVersion()));
+    version->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    column->addWidget(version, 0, Qt::AlignHCenter);
     return scroll;
 }
 

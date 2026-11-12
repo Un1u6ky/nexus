@@ -24,6 +24,7 @@
 - **Звук iPhone на Mac.** На вкладке Media выберите компьютер и нажмите кнопку трансляции (или Пункт управления → долгое нажатие на «Запись экрана» → Nexus). Звук приложений на экране играет на Mac. Пока идёт трансляция, вверху горит красный индикатор, а выбор компьютера заблокирован: другой компьютер выбирается после остановки трансляции. Apple Music, Netflix и другой защищённый звук iOS не отдаёт. Переключатель «Глушить этот iPhone во время передачи» убирает громкость iPhone в ноль сразу, как трансляция началась, и возвращает её, когда трансляция остановлена и Nexus на экране. Переключатель «Mute this iPhone while sending» работает и во время трансляции. Если iOS сама завершила трансляцию, Nexus замечает это за несколько секунд, снимает статус отправки и возвращает громкость.
 - **Присутствие.** iPhone сообщает компьютерам, на экране ли Nexus, в фоне или телефон заблокирован; у подтверждённых устройств видно их состояние.
 - **Чего нет, потому что iOS не даёт:** чтение чужих уведомлений, SMS и iMessage, звонок и отправка без касания, снятие звука iPhone без системной трансляции и защищённого звука (Apple Music, Netflix), работа в фоне после того, как iOS приостановила Nexus.
+- **Обратная связь.** Settings › Feedback (отдельная страница в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 
 ### Что нужно
 
@@ -94,6 +95,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **iPhone sound on the Mac.** On the Media tab pick a computer and tap the broadcast button (or Control Center → touch and hold Screen Recording → Nexus). The sound of the apps on screen plays on the Mac. A red indicator shows at the top while the broadcast runs, and the choice of computer is locked: pick another computer after the broadcast stops. iOS keeps Apple Music, Netflix, and other protected sound out. Mute this iPhone while sending turns the iPhone's volume to zero as soon as the broadcast starts and brings it back once the broadcast stopped and Nexus is on screen. The "Mute this iPhone while sending" switch also works during a broadcast. When iOS ends the broadcast by itself, Nexus notices within a few seconds, clears the sending state, and brings the volume back.
 - **Presence.** The iPhone tells computers whether Nexus is on screen, in the background, or the phone is locked; confirmed devices show theirs.
 - **Not there, because iOS does not allow it:** reading other apps' notifications, SMS, and iMessage; calling or sending without a tap; capturing the iPhone's sound without the system broadcast, or protected sound (Apple Music, Netflix); working in the background once iOS suspended Nexus.
+- **Feedback.** Settings › Feedback (its own page in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 
 ### Requirements
 

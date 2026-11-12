@@ -423,4 +423,15 @@ RU = {
 
     # Shortcuts
     "Opens a link on a trusted computer, or puts text on its clipboard.": "Открывает ссылку на доверенном компьютере или кладёт текст в его буфер.",
+
+    # Settings › Feedback
+    "Feedback": "Обратная связь",
+    "Email": "Почта",
+    "Copy address": "Скопировать адрес",
+    "Write an email": "Написать письмо",
+    "Address copied": "Адрес скопирован",
+    "Found a bug or have an idea? Write to us. Say which devices you use and what happened.": "Нашли ошибку или есть идея? Напишите нам. Укажите, какие у вас устройства и что произошло.",
+    "Write an email opens your mail app.": "«Написать письмо» открывает почтовое приложение.",
+    "No mail app opened. The address is copied, paste it into your mail.": "Почтовое приложение не открылось. Адрес скопирован, вставьте его в письмо.",
+    "Version %@": "Версия %@",
 }

@@ -164,6 +164,7 @@ add_executable(Nexus
     features/quiet-mode/QuietPage.cpp
     features/presence/PresenceCenter.cpp
 )
+target_compile_definitions(Nexus PRIVATE NEXUS_VERSION="${PROJECT_VERSION}")
 target_include_directories(Nexus PRIVATE
     nexus-app
     features/shared-pointer

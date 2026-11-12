@@ -31,6 +31,7 @@
 - **Поделиться через Nexus.** Правый щелчок по файлу в «Файлах» отправляет его на выбранное устройство.
 - **Трей.** Значок Nexus в области уведомлений: открыть окно, отправить файлы, выйти. Закрытое окно прячется в трей, Nexus продолжает работать. Запущенный при входе Nexus сразу остаётся в трее.
 - **Русский язык.** Язык следует системе; в настройках можно выбрать «Как в системе», English или Русский.
+- **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 
 ### Что нужно
 
@@ -130,6 +131,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the
 - **Share with Nexus.** A right click on a file in Files sends it to the device you pick.
 - **Tray.** A Nexus icon in the notification area: open the window, send files, exit. A closed window hides to the tray and Nexus keeps running. Started at sign-in, Nexus stays in the tray.
 - **Russian.** The language follows the system; Settings picks System, English, or Русский.
+- **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 
 ### Requirements
 

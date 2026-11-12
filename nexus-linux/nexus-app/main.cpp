@@ -57,6 +57,7 @@ int main(int argc, char* argv[]) {
     }
     QApplication app(argc, argv);
     QApplication::setApplicationName("Nexus");
+    QApplication::setApplicationVersion(QStringLiteral(NEXUS_VERSION));
     QApplication::setDesktopFileName("nexus");
     QApplication::setStyle("Fusion");
     QApplication::setWindowIcon(QIcon(":/nexus/logo.png"));

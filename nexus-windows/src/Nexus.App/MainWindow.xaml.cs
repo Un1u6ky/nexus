@@ -107,6 +107,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        FeedbackAddress.Text = FeedbackMail;
+        AppVersionText.Text = L.F("Version {0}", AppVersion);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
@@ -945,6 +947,35 @@ public sealed partial class MainWindow : Window
     }
 
     private void SaveName(object sender, RoutedEventArgs e) => model.Rename(NameBox.Text);
+
+    private const string FeedbackMail = "nexus_app_feedback@proton.me";
+
+    /// The version from Directory.Build.props, as 1.0.0: the fourth part of the assembly version is always 0.
+    private static string AppVersion => typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "?";
+
+    /// Settings › Feedback: a mail to the Nexus address in the default mail app, with the version and Windows build.
+    private async void WriteFeedback(object sender, RoutedEventArgs e)
+    {
+        var body = $"\n\n—\nNexus {AppVersion}, {Environment.OSVersion.VersionString}";
+        var uri = new Uri($"mailto:{FeedbackMail}?subject={Uri.EscapeDataString("Nexus feedback (Windows)")}&body={Uri.EscapeDataString(body)}");
+        bool opened;
+        try { opened = await Windows.System.Launcher.LaunchUriAsync(uri); }
+        catch { opened = false; }
+        if (!opened)
+        {
+            CopyFeedbackAddress(sender, e);
+            FeedbackNote.Text = L.T("No mail app opened. The address is copied, paste it into your mail.");
+            FeedbackNote.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void CopyFeedbackAddress(object sender, RoutedEventArgs e)
+    {
+        var data = new DataPackage();
+        data.SetText(FeedbackMail);
+        Clipboard.SetContent(data);
+        CopyFeedbackButton.Content = L.T("Address copied");
+    }
 
     private async void SendFiles(object sender, RoutedEventArgs e)
     {

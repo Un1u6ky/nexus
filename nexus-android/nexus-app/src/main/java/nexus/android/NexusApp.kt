@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Notifications
@@ -488,8 +490,56 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
             }
             SectionTitle(L.t("Background"))
             BackgroundSettings(model)
+            SectionTitle(L.t("Feedback"))
+            FeedbackSettings()
+            val version = remember {
+                runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+            }
+            Text(
+                L.f("Version %@", version),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
+}
+
+private const val FEEDBACK_ADDRESS = "nexus_app_feedback@proton.me"
+
+/** Settings › Feedback: a mail to the Nexus address, or the address on the clipboard. */
+@Composable
+private fun FeedbackSettings() {
+    val context = LocalContext.current
+    Group(2) { index ->
+        when (index) {
+            0 -> ItemRow(
+                title = L.t("Write an email"),
+                detail = FEEDBACK_ADDRESS,
+                icon = Icons.Filled.Email,
+                onClick = {
+                    val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+                    val body = "\n\n—\nNexus $version, Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+                    val uri = android.net.Uri.parse(
+                        "mailto:$FEEDBACK_ADDRESS?subject=" + android.net.Uri.encode("Nexus feedback (Android)") + "&body=" + android.net.Uri.encode(body),
+                    )
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, uri)) }
+                        .onFailure { android.widget.Toast.makeText(context, L.t("No mail app on this phone. Copy the address instead."), android.widget.Toast.LENGTH_LONG).show() }
+                },
+            )
+            else -> ItemRow(
+                title = L.t("Copy address"),
+                icon = Icons.Filled.ContentCopy,
+                onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Nexus", FEEDBACK_ADDRESS))
+                    android.widget.Toast.makeText(context, L.t("Address copied"), android.widget.Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+    }
+    Note(L.t("Found a bug or have an idea? Write to us. Say which devices you use and what happened."))
 }
 
 @Composable

@@ -609,6 +609,14 @@ private struct SettingsView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
+    /// The app's version as the App Store shows it, with the build number when it differs.
+    static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty || build == short ? short : "\(short) (\(build))"
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -639,6 +647,21 @@ private struct SettingsView: View {
                 } footer: {
                     Text("Opens iOS Settings, where Nexus has its own language.")
                 }
+                Section {
+                    NavigationLink {
+                        FeedbackView()
+                    } label: {
+                        Label {
+                            Text("Feedback")
+                        } icon: {
+                            TileIcon(symbol: "envelope.fill", color: .blue)
+                        }
+                    }
+                } footer: {
+                    Text("Version \(Self.version)")
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 24)
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -653,6 +676,51 @@ private struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+/// Settings › Feedback: the address for bugs and ideas, a button that starts a mail to it, and one that copies it.
+private struct FeedbackView: View {
+    static let address = "nexus_app_feedback@proton.me"
+    @Environment(\.openURL) private var openURL
+    @State private var copied = false
+
+    private static var mail: URL? {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let device = UIDevice.current
+        var parts = URLComponents()
+        parts.scheme = "mailto"
+        parts.path = address
+        parts.queryItems = [
+            URLQueryItem(name: "subject", value: "Nexus feedback (iPhone)"),
+            URLQueryItem(name: "body", value: "\n\n—\nNexus \(version), \(device.systemName) \(device.systemVersion)"),
+        ]
+        return parts.url
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Found a bug or have an idea? Write to us. Say which devices you use and what happened.")
+            }
+            Section {
+                LabeledContent("Email") {
+                    Text(verbatim: Self.address)
+                        .textSelection(.enabled)
+                }
+                Button("Write an email") {
+                    if let url = Self.mail { openURL(url) }
+                }
+                Button(copied ? LocalizedStringKey("Address copied") : LocalizedStringKey("Copy address")) {
+                    UIPasteboard.general.string = Self.address
+                    copied = true
+                }
+            } footer: {
+                Text("Write an email opens your mail app.")
+            }
+        }
+        .navigationTitle("Feedback")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

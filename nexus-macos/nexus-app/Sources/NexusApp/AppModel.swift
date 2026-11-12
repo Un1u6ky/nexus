@@ -35,6 +35,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     case remoteAudio = "Remote audio"
     case findDevice = "Find device"
     case device = "Device info"
+    case settings = "Settings"
 
     var id: String { rawValue }
 }

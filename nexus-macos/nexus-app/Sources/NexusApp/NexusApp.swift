@@ -25,9 +25,15 @@ struct NexusMain: App {
         }
         .defaultSize(width: 1120, height: 680)
         .windowToolbarStyle(.unified)
-
-        Settings {
-            SettingsView(model: model)
+        .commands {
+            // Settings is a page of the main window, in the sidebar as on Windows and Linux; ⌘, opens it there.
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { [model] in
+                    model.selectArea(.settings)
+                    MainWindow.show()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
 
         Window("Nexus", id: "send") {

@@ -29,6 +29,7 @@
 - **Язык.** Settings › Language: как в системе, English или русский. Меняется после перезапуска Nexus.
 - **Sound on phone.** Звук Mac играет на iPhone или телефоне на Android, в том числе в наушниках и с выключенным экраном. В обратную сторону звук телефона (с вкладки Media на телефоне: трансляция на iPhone, захват звука на Android) играет на Mac. Переключатель «Mute this Mac while the phone plays» работает и на идущем потоке: звук глушится и возвращается сразу.
 - **Присутствие.** Mac сообщает, активен ли он, простаивает или заблокирован; у подтверждённых устройств видно их состояние.
+- **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 
 ### Что нужно
 
@@ -94,7 +95,7 @@ swift run nexus-handoff-tests   # и так же notifications, calls, messages,
 
 ### Полезно знать
 
-- Окно: слева боковая панель со страницами по группам Devices, Share и Phone. Группа Coming later появляется, только когда в ней есть заглушка. В File transfer файлы можно бросить прямо на плитку устройства. Имя Mac, запуск при входе и папка для файлов — в окне Settings: шестерёнка справа вверху окна, Nexus → Settings… (⌘,) или меню значка в строке меню.
+- Окно: слева боковая панель со страницами по группам Devices, Share и Phone. Группа Coming later появляется, только когда в ней есть заглушка. В File transfer файлы можно бросить прямо на плитку устройства. Имя Mac, запуск при входе и папка для файлов — на странице Settings: последний пункт боковой панели, как на Windows и Linux; Nexus → Settings… (⌘,) открывает её же.
 - При входе в систему окно не открывается, Nexus остаётся в строке меню.
 - Вторая сторона для проверки — ПК на Windows или команда `nexus` из корня ([README.md](../README.md#ядро-и-cli)). Без окна есть и своя проверка: `swift run nexus-cli listen --dir ~/Downloads` и `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Перетаскиваемые курсором файлы ждут в `~/Library/Application Support/Nexus/pointer-drop` и удаляются через час.
@@ -127,6 +128,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Language.** Settings › Language: the system's, English, or Russian. It changes after Nexus restarts.
 - **Sound on phone.** The Mac's sound plays on an iPhone or an Android phone, including headphones and with the screen off. The other way, the phone's sound (from the phone's Media tab: a broadcast on the iPhone, audio capture on Android) plays on the Mac. The "Mute this Mac while the phone plays" switch also works on a running stream: the sound is muted and comes back at once.
 - **Presence.** The Mac says whether it is active, idle, or locked; confirmed devices show theirs.
+- **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 
 ### Requirements
 
@@ -192,7 +194,7 @@ swift run nexus-handoff-tests   # and likewise notifications, calls, messages, d
 
 ### Good to know
 
-- The window has a sidebar with the pages in the Devices, Share, and Phone groups. The Coming later group shows only while it holds a stub. In File transfer, files can be dropped straight on a device tile. The Mac name, launch at login, and the save folder are in the Settings window: the gear at the top right of the window, Nexus → Settings… (⌘,), or the menu-bar icon menu.
+- The window has a sidebar with the pages in the Devices, Share, and Phone groups. The Coming later group shows only while it holds a stub. In File transfer, files can be dropped straight on a device tile. The Mac name, launch at login, and the save folder are on the Settings page: the last row of the sidebar, as on Windows and Linux; Nexus → Settings… (⌘,) opens it too.
 - A login launch does not open the window; Nexus stays in the menu bar.
 - The other side for a check can be a Windows PC or the `nexus` command from the root ([README.md](../README.md#core-and-cli)). There is also a check without the window: `swift run nexus-cli listen --dir ~/Downloads` and `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Files dragged with the pointer wait in `~/Library/Application Support/Nexus/pointer-drop` and are removed after an hour.

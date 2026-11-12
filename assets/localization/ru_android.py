@@ -155,4 +155,5 @@ RU_ANDROID = {
     "Do Not Disturb turns on and off together on this phone and on a trusted Linux computer.": "«Не беспокоить» включается и выключается вместе на этом телефоне и на доверенном компьютере с Linux.",
     "Allow Do Not Disturb access for Nexus in Android settings.": "Разрешите Nexus доступ к режиму «Не беспокоить» в настройках Android.",
     "Open Do Not Disturb access": "Открыть доступ к «Не беспокоить»",
+    "No mail app on this phone. Copy the address instead.": "На телефоне нет почтового приложения. Скопируйте адрес.",
 }

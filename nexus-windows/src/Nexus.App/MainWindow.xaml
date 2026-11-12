@@ -278,6 +278,24 @@
                                 </Grid>
                             </Border>
                             <StackPanel x:Name="SettingsExtra" Spacing="8" />
+                            <TextBlock Text="Feedback" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,12,0,0" />
+                            <Border Style="{StaticResource SettingsCard}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Found a bug or have an idea? Write to us. Say which devices you use and what happened." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="FeedbackAddress" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        <Button x:Name="CopyFeedbackButton" Grid.Column="1" Content="Copy address" Click="CopyFeedbackAddress" />
+                                        <Button Grid.Column="2" Content="Write an email" Click="WriteFeedback" Style="{StaticResource AccentButtonStyle}" />
+                                    </Grid>
+                                    <TextBlock x:Name="FeedbackNote" Visibility="Collapsed" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="AppVersionText" HorizontalAlignment="Center" Margin="0,16,0,8" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                         </StackPanel>
                     </ScrollViewer>
                     <Grid x:Name="LogDetail" Visibility="Collapsed">
