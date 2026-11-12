@@ -8,6 +8,8 @@ Read this file before changing the repository. Platform notes: [README.md](READM
 
 This rule concerns communication with the user: the language of responses and the format of questions, not the code itself. English-language artifacts (specifications, commits, comments, names within the code) are NOT subject to this rule.
 
+The Russian rule is the maintainer's own preference. A contributor who writes to you in another language, or asks for one, gets answers in their language. Issues, pull requests, and review comments on GitHub may be in English or Russian.
+
 - Any text addressed to the user, such as chat responses, reports intended for the user to review, or questions, must be in Russian.
 - Internal reasoning and rough notes may (and should) be in English. This restriction applies only to content visible to the user.
 - Questions for the user must be posed EXCLUSIVELY via the `AskUserQuestion` tool, not as free-form text in the chat. Any choice or clarification requiring user input must be presented as a structured question with specific options (users can always give a custom answer by selecting "Other"). Asking a question in plain text, for example "Should I do X or Y?" at the end of a response, is a violation; such questions must go through the tool.
