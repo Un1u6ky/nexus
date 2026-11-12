@@ -94,6 +94,10 @@ cargo build -p nexus-cli --release
   send 127.0.0.1:PORT ~/some-file
 ```
 
+### Лицензия
+
+Nexus распространяется по лицензии GNU General Public License версии 3 или, по вашему выбору, любой более поздней версии (GPL-3.0-or-later). Полный текст — в файле [LICENSE](LICENSE).
+
 ## English
 
 ### What it is
@@ -174,3 +178,7 @@ Send a file to `host:port`:
 ./target/release/nexus --data-dir /tmp/nexus-sender --name "Nexus Send" \
   send 127.0.0.1:PORT ~/some-file
 ```
+
+### License
+
+Nexus is licensed under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). The full text is in [LICENSE](LICENSE).
