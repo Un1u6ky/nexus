@@ -2,7 +2,7 @@
 
 Nexus sends files between a person's own computers, can show one computer's screen to another on the same LAN, and can take an iPhone or Android phone microphone and camera onto a Mac or Windows. The shared behavior lives in Rust. Each operating system keeps its own screen. This is not AirDrop and not an Apple protocol.
 
-Read this file before changing the repository. Platform notes: [README.md](README.md), [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [nexus-core/docs/protocol.md](nexus-core/docs/protocol.md), [nexus-core/docs/ffi.md](nexus-core/docs/ffi.md).
+Read this file before changing the repository. Platform notes: [README.md](README.md), [nexus-core/docs/architecture.md](nexus-core/docs/architecture.md), [nexus-core/docs/protocol.md](nexus-core/docs/protocol.md), [nexus-core/docs/ffi.md](nexus-core/docs/ffi.md), [nexus-core/docs/security.md](nexus-core/docs/security.md) (threat model).
 
 ## Communication with the user (MANDATORY, takes priority)
 
@@ -16,7 +16,7 @@ The Russian rule is the maintainer's own preference. A contributor who writes to
 
 ## Documentation (`nexus-core/docs/`, MANDATORY)
 
-Whenever a feature is implemented or updated, the corresponding documentation in `nexus-core/docs/` must be updated accordingly. If you implement something new or change the behavior of an existing feature, update the relevant document in `docs/` (e.g., `architecture.md`, `features.md`, `ffi.md`, or `protocol.md`) as part of the same task, so the documentation stays in sync with the code. A feature is not complete until its documentation is updated.
+Whenever a feature is implemented or updated, the corresponding documentation in `nexus-core/docs/` must be updated accordingly, in both its Russian and its English section. If you implement something new or change the behavior of an existing feature, update the relevant document in `docs/` (e.g., `architecture.md`, `features.md`, `ffi.md`, or `protocol.md`) as part of the same task, so the documentation stays in sync with the code. A feature is not complete until its documentation is updated.
 
 ## READMEs (MANDATORY)
 

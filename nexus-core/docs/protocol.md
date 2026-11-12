@@ -1,8 +1,12 @@
-# Протокол NXS1
+# Протокол NXS1 / NXS1 protocol
+
+[Русский](#русский) · [English](#english)
+
+## Русский
 
 Это протокол передачи файлов, буфера и медиа с телефона. Окна macOS, Windows и iOS говорят на нём через Rust-ядро. Общий курсор и удалённый стол по NXS1 не идут.
 
-## Кадр
+### Кадр
 
 Все числа big-endian. Заголовок 12 байт.
 
@@ -17,7 +21,7 @@
 
 Старший байт `type` — пространство фичи: `0x00` сессия, `0x01` передача файлов, `0x02` буфер, `0x03` камера и микрофон, `0x04` сообщения фич, `0x05` звук компьютера на телефоне. Управляющий payload — UTF-8 JSON в camelCase, не больше 64 КиБ. Данные чанка файла и куска медиа — не больше 64 КиБ. У чанка файла заголовок 32 байта, у куска медиа — 14.
 
-## Подпись
+### Подпись
 
 Подпись считается не по JSON, а по каноническим байтам. Алгоритм — ECDSA P-256 + SHA-256, подпись raw `R||S` (64 байта). Публичный ключ — несжатая точка `0x04 || X || Y` (65 байт). Приватный ключ на провод не попадает.
 
@@ -31,7 +35,7 @@
 
 В подписанные биты HELLO входят только возможности, которые знает каждое выпущенное ядро: от `file-transfer` до `find-device` (биты 0–21). `photos`, `contacts`, `calendar` и `media-control` идут в списке, но не в подписи. Старое ядро выбрасывает незнакомые имена до проверки подписи, и с новыми битами в подписи она бы не сошлась. Список всё равно идёт внутри взаимного TLS с закреплённым отпечатком сертификата.
 
-## Сессия
+### Сессия
 
 1. TCP и взаимный TLS 1.3. Сертификат самоподписанный, ключ тот же, что у identity. Проверка не использует системное доверие: отпечаток сертификата должен совпасть с подписанным `HELLO`.
 2. Клиент пишет `HELLO`, сервер читает и пишет свой `HELLO`, клиент читает.
@@ -44,7 +48,7 @@
 
 Trust — это `deviceId` плюс SHA-256 публичного ключа. Смена имени доверие не переносит. Другой ключ — другое устройство, даже при том же id. Состояния: trusted и blocked. Запись сессии живёт сутки.
 
-## Передача файла
+### Передача файла
 
 `FILE_TRANSFER_REQUEST`, затем N сообщений `FILE_METADATA` (не больше 64 файлов, файл не больше 100 ГиБ), затем `ACCEPT` или `REJECT`, затем чанки, затем `COMPLETE` отправителя. Получатель проверяет SHA-256 и отвечает `COMPLETE` или `ERROR`.
 
@@ -54,19 +58,19 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 На соединении сессии одновременно идут не больше одного файла и одного фото. Сессия отдаёт им ход пачками по 1 МиБ. Текст буфера и ping проходят между пачками. Кадр буфера или ping посередине файла не отменяет передачу. Второй файл или второе фото ждут, пока слот освободится. Сторона, которая сама открыла соединение, шлёт файл отдельным TLS-соединением.
 
-## Буфер
+### Буфер
 
 `CLIPBOARD_TEXT` — JSON `{ "text" }`. Текст не пустой. Если он не помещается в кадр управления на 64 КиБ, следом идут части с полями `offset` и `total` в байтах. Части уходят пачками примерно по 1 МиБ, и получатель показывает текст после последней части. Весь текст не длиннее 200 МиБ. Оба конца должны объявить `clipboard`.
 
 `CLIPBOARD_IMAGE` — не JSON. Заголовок 32 байта: id 16, offset u64, total u64, затем байты PNG. Кусок не больше 64 КиБ, всё фото не больше 200 МиБ. Картинка собирается по id и появляется у получателя после последнего куска. Скопированные файлы фото не считаются: значок или картинка, которую система кладёт рядом с файлом, не отправляется. Только один скопированный файл-картинка читается из самого файла и уходит как фото; остальные файлы через буфер не идут.
 
-## Сведения об устройстве
+### Сведения об устройстве
 
 `DEVICE_STATUS_REQUEST` — пустой JSON. Его принимает только доверенное устройство, которое само объявило `device-context`. Иначе кадр игнорируется.
 
 `DEVICE_STATUS` — JSON `{ "model", "system", "batteryPercent", "batteryState" }`. `batteryPercent` от 0 до 100 либо отсутствует. `batteryState`: `charging`, `full`, `unplugged`, `none`. При `none` процента нет.
 
-## Камера и микрофон
+### Камера и микрофон
 
 Одна медиасессия на процесс. Новый `MEDIA_OPEN` заменяет прежнюю и не шлёт ей ложный `Stopped`. Mac, Windows или Linux — клиент: он открывает сессию и может её остановить. iPhone или телефон на Android — сервер: он отвечает `MEDIA_READY` и шлёт куски.
 
@@ -78,7 +82,7 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 `MEDIA_VIDEO` и `MEDIA_AUDIO` — не JSON. Заголовок 14 байт: `timestamp_us` u64, `flags` u16, `index` u16, `count` u16, затем данные. Флаг `1` в `flags` — ключевой кадр видео. Куски одного кадра несут одну метку времени. Новая метка бросает недособранный кадр. Кадр не называет кодек. Приложение кладёт в видео H.264 Annex-B с телефона, в звук — PCM 48 кГц, моно, Int16, блоки около 20 мс.
 
-## Сообщения фич
+### Сообщения фич
 
 `FEATURE_MESSAGE` (`0x0401`) — JSON `{ "feature", "kind", ... }`, не больше 64 КиБ. Одна схема на все ОС лежит в `nexus-protocol/src/feature.rs`: ядро проверяет сообщение и перед отправкой, и при приёме, и не по схеме не отправляет и не отдаёт приложению. Кадр уходит только устройству, которое объявило эту фичу: старое ядро не знает типа и закрыло бы сессию. Принимается он только от доверенного устройства и только если эта сторона тоже объявила фичу. Иначе кадр молча пропускается. Ответ на запрос несёт тот же `requestId`. У любой фичи есть `kind: "error"` с полями `requestId` и `reason`: `disabled` (раздел выключен), `denied` (нет системного доступа) или текст для человека.
 
@@ -104,13 +108,13 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 Кто какую роль играет, решает приложение. Mac и Windows — управляемые компьютеры и смотрят фото, контакты и календарь телефона. iPhone — пульт и источник: команду `device-control` к нему он отклоняет ошибкой. Mac на запрос своих фото, контактов и календаря отвечает ошибкой. Linux — тоже управляемый компьютер и смотрит данные телефона; на запрос своих фото, контактов, календаря и на просьбу позвонить он отвечает ошибкой. `quiet-mode` объявляют Linux и Android: сторона берёт чужое `state`, если оно отличается от её режима и его `since` не меньше её собственного.
 
-## Звук компьютера на телефоне
+### Звук компьютера на телефоне
 
 Третье TLS-соединение с тем же рукопожатием. Компьютер — клиент: сразу после рукопожатия пишет `STREAM_OPEN` (`0x0501`) JSON `{ "version": 1, "sampleRate", "channels" }`, затем `STREAM_AUDIO` (`0x0502`) — тот же 14-байтный заголовок, что у `MEDIA_AUDIO`, с PCM Int16 little-endian, каналы вперемежку. `STREAM_STOP` (`0x0503`) — JSON `{ "reason" }` с любой стороны. Принимающая сторона берёт поток только от доверенного устройства, только если оба объявили `media-streaming`, и только 44 100 или 48 000 Гц и 1–2 канала. Роли не привязаны к ОС: кто открыл соединение, тот шлёт звук. Mac так играет свой звук на iPhone, а расширение трансляции iPhone (NexusBroadcast) — звук экрана iPhone на Mac. Один поток на процесс, в одну сторону. Он не мешает камере и микрофону.
 
 Сервер после рукопожатия ждёт первое сообщение около 80 мс: `MEDIA_OPEN` или `STREAM_OPEN` уводят сокет в медиапетлю или в поток звука, другое сообщение или тишина делают его файловой сессией. По Wi-Fi телефона первое сообщение часто приходит позже. Файловая сессия, получив `MEDIA_OPEN` или `STREAM_OPEN`, закрывает свою очередь команд (новые команды уйдут другим соединением) и отдаёт сокет той же медиапетле или потоку. Раньше такое опоздание рвало соединение как неожиданное сообщение, и звук iPhone на компьютер не начинался.
 
-## Типы
+### Типы
 
 | Тип | Значение |
 | --- | --- |
@@ -145,7 +149,7 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | STREAM_AUDIO | `0x0502` |
 | STREAM_STOP | `0x0503` |
 
-## Экран
+### Экран
 
 Это не кадр NXS1. UDP, порт 47623, объявление mDNS `_nexusrd._udp`. Если доверенный компьютер уже найден передачей файлов, стол открывается на его адресе и этом порту, в том числе на mesh-адресе вроде Tailscale. Заголовок NXRD 28 байт остаётся открытым, полезная нагрузка закрыта AES-256-GCM. Ключ — SHA-256 от ECDH двух устройств и строки `nexus-udp-v1`. Hello несёт id и открытый ключ, Accept отвечает своим ключом. Чужой ключ, чей отпечаток не в списке доверенных, не принимается. Датаграмма не длиннее 1200 байт, чтобы кадр прошёл путь в 1280 байт. В группе фрагментов два пакета чётности: обычный XOR и второй по полю GF(256), поэтому один или два потерянных фрагмента собираются обратно. Вид `11` — вторая чётность.
 
@@ -153,7 +157,7 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 На Windows поиск `_nexusrd._udp` открывается один раз и остаётся открытым, пока работает Nexus: он не отменяется и не запускается заново по таймеру. Компьютер, о котором поиск давно не напоминал, раз в несколько секунд проверяется одним запросом по его имени (второй запрос по тому же имени не уходит, пока не ответил первый), а если он молчит около 20 секунд, список убирает его сам. Имя, которое поиск называл, но которого нет в списке, проверяется раз в 30 секунд в течение десяти минут. Записи поиска и результат запроса освобождаются сразу после чтения.
 
-## Общий курсор
+### Общий курсор
 
 Это не кадр NXS1 и не TLS. UDP, порт 47621, объявление mDNS `_nexusptr._udp`. Объявление ключа начинается с `NXSK`: версия, ширина, высота, id и открытый ключ. Дальше пакет курсора закрыт: `NXSE`, nonce 12 байт, шифр 40 байт, метка 16 байт. Открытый пакет `NXSP` не принимается. Внутри, после расшифровки, те же 40 байт.
 
@@ -172,7 +176,7 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 У `enter` поле `down` = 1 и `button` = 0 значат, что левая кнопка зажата: курсор несёт перетаскивание. Принимающая сторона ничего не нажимает, пока файлы не пришли передачей с `dragId`. Потом она сама начинает системное перетаскивание под курсором, и `button` up от отправителя отпускает его над тем приложением, что под курсором. `leave` до отпускания отменяет перетаскивание без сброса. Если кнопку отпустили раньше, чем файлы дошли, они кладутся в папку сохранения.
 
-## Звук поиска
+### Звук поиска
 
 Команда идёт двумя путями сразу. По Bluetooth она пишется в характеристику `E7584E58-5553-426C-4500-4E6578757303` сервиса `…7301`. По локальной сети тот же пакет уходит кадром NXS1 `FIND` (`0x000C`) без JSON, 155 байт как есть, и только тому, кто объявил возможность `find-device`: старое приложение не знает этого кадра. Если сессии нет, отправитель сначала подключается по LAN. Срабатывает тот путь, что дошёл первым. Второй экземпляр того же пакета `nexus_find_open` отклоняет как повтор в течение минуты, поэтому звук не начинается заново. Пакет 155 байт. Подпись ECDSA P-256 стоит на первых 91 байтах. Принимающая сторона проверяет подпись, срок и то, что отпечаток ключа принадлежит уже доверенному устройству. Заблокированное и неизвестное устройство звук не включает. Собрать и проверить пакет: `nexus_find_seal` и `nexus_find_open`.
 
@@ -187,3 +191,239 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | подпись | 91, 64 байта |
 
 Отправитель ставит срок на 30 секунд вперёд. Пакет принимается, если срок не раньше чем на 20 секунд в прошлом и не дальше чем на 90 секунд в будущем.
+
+### Совместимость версий
+
+Устройства обновляются не одновременно: у одного человека может стоять одна версия Nexus на Mac и другая на телефоне. Ниже — как ядро ведёт себя сейчас и как менять протокол, чтобы старые и новые приложения продолжали работать вместе.
+
+Как сейчас:
+
+- **Версия кадра.** В заголовке каждого кадра `version` = `1`. Кадр с другой версией ядро не разбирает (`BadVersion`) и закрывает соединение.
+- **Версия протокола в `HELLO`.** Она тоже `1` и входит в подпись. Если версия другая, ядро отклоняет рукопожатие.
+- **Незнакомый тип кадра.** Ядро возвращает `UnknownType` и закрывает сессию. Поэтому новый тип кадра посылается только устройству, которое объявило соответствующую возможность.
+- **Возможности (`CAPABILITIES`) — главный способ добавлять новое.** Функция работает, только если её объявили оба устройства. Старое приложение незнакомые имена возможностей выбрасывает и просто не видит новую функцию, а соединение не рвётся.
+- **Подпись `HELLO`** охватывает только биты возможностей 0–21 (см. «Подпись»). Новые возможности идут в списке, но не в подписанных битах, иначе подпись нового устройства не сошлась бы у старого.
+- **Незнакомые поля JSON** ядро пропускает: схемы не запрещают лишних полей. Сообщение фичи с незнакомым `feature` или `kind` не проходит проверку схемы и молча пропускается, сессия остаётся.
+- **Свои версии у отдельных частей.** `MEDIA_OPEN` и `STREAM_OPEN` несут `version` = `1`: телефон отвечает на другую версию `MEDIA_STOP`, а поток звука с другой версией не принимается. У пакетов NXRD (экран), `NXSP` (общий курсор) и `NXFD` (звук поиска) байт версии тоже `1`; пакет с другой версией отбрасывается без ответа.
+- **Что видит человек.** Если версии кадра или протокола не совпали, устройства просто не соединяются: приложение не говорит, что дело в версии.
+
+Правила для изменений:
+
+1. **Новая функция — новая возможность.** Новое имя в списке возможностей и, если нужно, новые типы кадров в её пространстве `type`. Кадр уходит только устройству, которое объявило эту возможность. Версия кадра не меняется.
+2. **Новое поле в JSON — необязательное.** Получатель живёт без него, отправитель не рассчитывает, что старое устройство его поймёт.
+3. **Новый бит возможности не входит в подписанные биты `HELLO`.**
+4. **Версию кадра или протокола поднимать, только если меняется то, что нельзя объявить возможностью:** заголовок кадра, рукопожатие, подпись или TLS. Тогда новое ядро какое-то время понимает и прежнюю версию, а приложение при несовпадении показывает, какое устройство обновить, например «Обновите Nexus на Mac», а не молча не соединяется.
+5. **Изменение раскладки бинарного пакета** (NXRD, курсор, поиск, заголовки кусков медиа и чанков файла) — новая версия этого пакета, и получатель какое-то время принимает обе.
+
+## English
+
+This is the protocol for files, the clipboard, and phone media. The macOS, Windows, and iOS windows speak it through the Rust core. The shared pointer and remote desktop do not travel over NXS1.
+
+### Frame
+
+All numbers are big-endian. The header is 12 bytes.
+
+| Field | Size |
+| --- | --- |
+| magic | 4, ASCII `NXS1` |
+| version | u8, currently `1` |
+| type | u16 |
+| flags | u8 |
+| length | u32 |
+| payload | `length` bytes |
+
+The high byte of `type` is the feature space: `0x00` session, `0x01` file transfer, `0x02` clipboard, `0x03` camera and microphone, `0x04` feature messages, `0x05` a computer's sound on a phone. A control payload is UTF-8 JSON in camelCase, at most 64 KiB. The data of a file chunk and of a media piece is at most 64 KiB. A file chunk has a 32-byte header, a media piece a 14-byte one.
+
+### Signature
+
+The signature is computed over canonical bytes, not over the JSON. The algorithm is ECDSA P-256 + SHA-256, a raw `R||S` signature (64 bytes). The public key is the uncompressed point `0x04 || X || Y` (65 bytes). The private key never goes on the wire.
+
+`HELLO`: tag `NXS-HELLO`, deviceId 16, name length u16, UTF-8 name (1..=64), platform u8, protocol version u8, capability bits u64, public key 65, nonce 16, certificate fingerprint 32.
+
+`PAIR_REQUEST`: tag `NXS-PAIR-REQ`, deviceId 16, nonce 16.
+
+`PAIR_RESPONSE`: tag `NXS-PAIR-RES`, the responder's deviceId 16, accepted u8, echoed nonce 16.
+
+A repeated nonce is rejected.
+
+The signed HELLO bits hold only the capabilities every released core knows: `file-transfer` through `find-device` (bits 0–21). `photos`, `contacts`, `calendar`, and `media-control` are in the list but not in the signature. An old core drops unknown names before it checks the signature, and with new bits in the signature it would not match. The list still travels inside mutual TLS with a pinned certificate fingerprint.
+
+### Session
+
+1. TCP and mutual TLS 1.3. The certificate is self-signed, with the same key as the identity. The check does not use system trust: the certificate fingerprint must match the signed `HELLO`.
+2. The client writes `HELLO`, the server reads it and writes its own `HELLO`, the client reads it.
+3. The same, in turn, for `CAPABILITIES`.
+4. The client writes `PAIR_REQUEST`, the server answers `PAIR_RESPONSE`.
+5. Files go only after an accepted pairing and only if `file-transfer` is in the intersection. The clipboard goes over the same connection if `clipboard` is in the intersection.
+6. The camera and microphone go over a second TLS connection with the same handshake and the same trust. That connection does not take the file channel. Right after the handshake the Mac, Windows, or Linux writes `MEDIA_OPEN`. The iPhone or the Android phone moves that socket into the media loop. An old client does not write `MEDIA_OPEN`, so the ordinary session does not change.
+
+Timeouts: handshake 10 s, waiting for the pairing decision 120 s, transfer idle 30 s.
+
+Trust is the `deviceId` plus the SHA-256 of the public key. A new name does not carry trust over. Another key is another device, even with the same id. The states are trusted and blocked. A session record lives for a day.
+
+### File transfer
+
+`FILE_TRANSFER_REQUEST`, then N `FILE_METADATA` messages (at most 64 files, a file at most 100 GiB), then `ACCEPT` or `REJECT`, then the chunks, then the sender's `COMPLETE`. The receiver checks the SHA-256 and answers `COMPLETE` or `ERROR`.
+
+Files dragged over the screen edge with the shared pointer use the same transfer. `FILE_TRANSFER_REQUEST` then has an optional `dragId` field (a UUID), and all the dragged items travel as one transfer. An old receiver does not know the field and puts the files in the usual folder. A new one accepts such a transfer without asking, only from a trusted device, puts it in `pointer-drop/<dragId>/` in the data folder rather than in the save folder, and after `COMPLETE` sends a `DragFilesReady` event with the paths of the dragged items. A stranger gets `REJECT`. `pointer-drop` folders older than an hour are removed at launch.
+
+Chunk: transferId 16, fileIndex u32, offset u64, dataLen u32, data. It is written to `.{transferId}.{index}.partial`. Once the hash matches, the file is renamed. The name is cleaned of `..`, separators, NUL, control characters, and reserved Windows names. A collision gives `name (2).ext`. A cancel or a dropped connection removes the partial file.
+
+At most one file and one photo travel on a session connection at a time. The session gives them turns in 1 MiB batches. Clipboard text and ping pass between the batches. A clipboard or ping frame in the middle of a file does not cancel the transfer. A second file or a second photo waits until the slot is free. The side that opened the connection itself sends a file over a separate TLS connection.
+
+### Clipboard
+
+`CLIPBOARD_TEXT` is JSON `{ "text" }`. The text is not empty. If it does not fit in a 64 KiB control frame, parts with `offset` and `total` fields in bytes follow. The parts go in batches of about 1 MiB, and the receiver shows the text after the last part. The whole text is at most 200 MiB. Both ends must announce `clipboard`.
+
+`CLIPBOARD_IMAGE` is not JSON. A 32-byte header: id 16, offset u64, total u64, then the PNG bytes. A piece is at most 64 KiB, the whole picture at most 200 MiB. The picture is put together by id and appears at the receiver after the last piece. Copied files do not count as a picture: the icon or picture the system puts next to a file is not sent. Only a single copied image file is read from the file itself and goes as a picture; other files do not go through the clipboard.
+
+### Device info
+
+`DEVICE_STATUS_REQUEST` is empty JSON. Only a trusted device that announced `device-context` itself gets it accepted. Otherwise the frame is ignored.
+
+`DEVICE_STATUS` is JSON `{ "model", "system", "batteryPercent", "batteryState" }`. `batteryPercent` is 0 to 100 or absent. `batteryState`: `charging`, `full`, `unplugged`, `none`. With `none` there is no percent.
+
+### Camera and microphone
+
+One media session per process. A new `MEDIA_OPEN` replaces the old one and does not send it a false `Stopped`. The Mac, Windows, or Linux is the client: it opens the session and may stop it. The iPhone or the Android phone is the server: it answers `MEDIA_READY` and sends the pieces.
+
+`MEDIA_OPEN` is JSON `{ "version", "video", "audio", "maxWidth", "maxHeight", "maxFps" }`. `version` is currently `1`. A zero width, height, and rate mean there is no video in this opening.
+
+`MEDIA_READY` is JSON `{ "width", "height", "fps", "sampleRate", "channels" }`. A zero size means this side stopped the camera and the microphone is still live. A zero `sampleRate` means the microphone stopped and the camera is still live.
+
+`MEDIA_STOP` is JSON `{ "reason" }`. A dropped socket also ends the session.
+
+`MEDIA_VIDEO` and `MEDIA_AUDIO` are not JSON. A 14-byte header: `timestamp_us` u64, `flags` u16, `index` u16, `count` u16, then the data. Flag `1` in `flags` is a video keyframe. The pieces of one frame carry one timestamp. A new timestamp drops an unfinished frame. The frame does not name the codec. The app puts H.264 Annex-B from the phone in video, and PCM 48 kHz, mono, Int16, blocks of about 20 ms in audio.
+
+### Feature messages
+
+`FEATURE_MESSAGE` (`0x0401`) is JSON `{ "feature", "kind", ... }`, at most 64 KiB. One schema for every OS lives in `nexus-protocol/src/feature.rs`: the core checks a message both before sending and on receipt, and does not send or hand to the app what does not match the schema. The frame goes only to a device that announced this feature: an old core does not know the type and would close the session. It is accepted only from a trusted device and only if this side announced the feature too. Otherwise the frame is skipped silently. An answer to a request carries the same `requestId`. Every feature has `kind: "error"` with `requestId` and `reason` fields: `disabled` (the area is off), `denied` (no system access), or text for a person.
+
+| feature | kind | Fields |
+| --- | --- | --- |
+| `handoff` | `open` | `url` (`http`, `https`, `mailto`, `tel`, `sms`, up to 8 KiB) or `text` (up to 60,000 bytes) |
+| `notifications` | `post` | `id`, `app`, `title`, `body`, `time` (unix) |
+| `notifications` | `dismiss` | `id` |
+| `calls` | `dial` | `number` (digits and `+-().*#,;`, spaces), `name?` |
+| `messages` | `compose` | `recipients` (up to 20), `body` (up to 4096) |
+| `device-control` | `command` | `action`: `lock`, `sleep`, `display-sleep`, `volume-up`, `volume-down`, `mute`, `set-volume` with `value` from 0 to 1 |
+| `device-control` | `state-request`, `state` | `state`: `volume?`, `muted?`, `actions` — what the controlled computer can do |
+| `media-control` | `command` | `action`: `play-pause`, `next`, `previous` |
+| `presence` | `state` | `state`: `active`, `idle`, `locked`, `background`; `since` |
+| `photos` | `list` → `items` | `requestId`, `offset`, `limit` up to 200 → `total`, `offset`, `items` (`id`, `created`, `kind`: `photo`/`video`/`live`, `w`, `h`, `duration?`) |
+| `photos` | `thumbs` → `thumb` | `ids` (up to 60) → one `thumb` per photo: `id`, `jpeg` — base64, a JPEG of at most 40,000 bytes |
+| `photos` | `fetch` | `ids` (up to 60). The originals go as an ordinary file transfer |
+| `contacts` | `list` → `items` | `requestId`, `offset`, `limit` up to 200, `query?` → `total`, `offset`, `items` (`id`, `name`, `org?`, `phones`, `emails` — `{ label, value }`) |
+| `calendar` | `list` → `items` | `from`, `to` (unix, at most 62 days) → `items` (`id`, `title`, `start`, `end`, `allDay`, `location?`, `calendar?`, `color?` as `#RRGGBB`), `total?` |
+| `quiet-mode` | `state`, `state-request` | `state`: `on` (whether Do Not Disturb is on), `since` (unix, when it was last changed on this device). `state-request` asks for a `state` |
+
+A long answer is split into several frames with the same `requestId`: a page of photos and contacts has `offset` and `total`, the calendar has `total`.
+
+The app decides who plays which role. The Mac and Windows are controlled computers and view the phone's photos, contacts, and calendar. The iPhone is the remote and the source: it rejects a `device-control` command sent to it with an error. The Mac answers a request for its own photos, contacts, and calendar with an error. Linux is a controlled computer too and views the phone's data; it answers a request for its own photos, contacts, calendar, and a request to call with an error. `quiet-mode` is announced by Linux and Android: a side takes the other's `state` if it differs from its own mode and its `since` is not earlier than its own.
+
+### A computer's sound on a phone
+
+A third TLS connection with the same handshake. The computer is the client: right after the handshake it writes `STREAM_OPEN` (`0x0501`) JSON `{ "version": 1, "sampleRate", "channels" }`, then `STREAM_AUDIO` (`0x0502`) — the same 14-byte header as `MEDIA_AUDIO`, with PCM Int16 little-endian, channels interleaved. `STREAM_STOP` (`0x0503`) is JSON `{ "reason" }` from either side. The receiving side takes the stream only from a trusted device, only if both announced `media-streaming`, and only at 44,100 or 48,000 Hz and 1–2 channels. The roles are not tied to the OS: whoever opened the connection sends the sound. That is how the Mac plays its sound on the iPhone, and how the iPhone broadcast extension (NexusBroadcast) sends the iPhone screen's sound to the Mac. One stream per process, in one direction. It does not get in the way of the camera and microphone.
+
+After the handshake the server waits about 80 ms for the first message: `MEDIA_OPEN` or `STREAM_OPEN` moves the socket into the media loop or the sound stream, any other message or silence makes it a file session. Over a phone's Wi-Fi the first message often arrives later. A file session that gets `MEDIA_OPEN` or `STREAM_OPEN` closes its command queue (new commands go over another connection) and hands the socket to the same media loop or stream. Before, such a late message dropped the connection as an unexpected message, and the iPhone's sound did not start on the computer.
+
+### Types
+
+| Type | Value |
+| --- | --- |
+| HELLO | `0x0001` |
+| DEVICE_INFO | `0x0002` |
+| CAPABILITIES | `0x0003` |
+| PAIR_REQUEST | `0x0004` |
+| PAIR_RESPONSE | `0x0005` |
+| PING | `0x0006` |
+| PONG | `0x0007` |
+| ERROR | `0x0008` |
+| TRUST_REVOKE | `0x0009` |
+| DEVICE_STATUS_REQUEST | `0x000A` |
+| DEVICE_STATUS | `0x000B` |
+| FIND | `0x000C` |
+| FILE_TRANSFER_REQUEST | `0x0101` |
+| FILE_TRANSFER_ACCEPT | `0x0102` |
+| FILE_TRANSFER_REJECT | `0x0103` |
+| FILE_METADATA | `0x0104` |
+| FILE_CHUNK | `0x0105` |
+| FILE_TRANSFER_COMPLETE | `0x0106` |
+| FILE_TRANSFER_CANCEL | `0x0107` |
+| CLIPBOARD_TEXT | `0x0201` |
+| CLIPBOARD_IMAGE | `0x0202` |
+| MEDIA_OPEN | `0x0301` |
+| MEDIA_READY | `0x0302` |
+| MEDIA_VIDEO | `0x0303` |
+| MEDIA_AUDIO | `0x0304` |
+| MEDIA_STOP | `0x0305` |
+| FEATURE_MESSAGE | `0x0401` |
+| STREAM_OPEN | `0x0501` |
+| STREAM_AUDIO | `0x0502` |
+| STREAM_STOP | `0x0503` |
+
+### Screen
+
+This is not an NXS1 frame. UDP, port 47623, the mDNS announcement `_nexusrd._udp`. If file transfer has already found a trusted computer, the desktop opens at its address and this port, including a mesh address such as Tailscale. The 28-byte NXRD header stays in the clear, the payload is sealed with AES-256-GCM. The key is the SHA-256 of the two devices' ECDH and the string `nexus-udp-v1`. Hello carries the id and the public key, Accept answers with its own key. A foreign key whose fingerprint is not in the trusted list is not accepted. A datagram is at most 1200 bytes so the frame fits a 1280-byte path. A group of fragments has two parity packets: a plain XOR and a second one over GF(256), so one or two lost fragments are rebuilt. Kind `11` is the second parity.
+
+The virtual display uses the same NXRD. A Hello with flag `8` asks the host for a new display; the `width` and `height` fields of that Hello are the viewer's screen in pixels (at most 3840×2160, even numbers). A host that offers a display announces `_nexusrd._udp` with the TXT record `mode=display`, refuses a Hello without the flag, and sends Accept only once the display is created and capture runs. The remote-desktop page does not show computers with `mode=display`, the virtual-display page shows only them. A viewer that closes the window sends an open Reject: the host stops sending frames to that address, and a virtual display removes it. The Linux viewer does the same. A Linux host creates the display through Mutter (`RecordVirtual`) only in a Wayland session.
+
+On Windows the `_nexusrd._udp` browse is opened once and stays open while Nexus runs: it is not cancelled and not restarted on a timer. A computer the browse has not mentioned for a while is checked with one query by its name every few seconds (a second query for the same name does not go out until the first one answered), and if it stays silent for about 20 seconds the list removes it itself. A name the browse mentioned that is not in the list is checked every 30 seconds for ten minutes. The browse records and the query result are released right after they are read.
+
+### Shared pointer
+
+This is not an NXS1 frame and not TLS. UDP, port 47621, the mDNS announcement `_nexusptr._udp`. The key announcement starts with `NXSK`: version, width, height, id, and the public key. After that the pointer packet is sealed: `NXSE`, a 12-byte nonce, a 40-byte ciphertext, a 16-byte tag. An open `NXSP` packet is not accepted. Inside, after decryption, are the same 40 bytes.
+
+| Field | Offset |
+| --- | --- |
+| magic `NXSP` | 0, 4 bytes |
+| version `1` | 4 |
+| kind | 5 |
+| button | 6 |
+| down, `1` if the button is pressed | 7 |
+| device id | 8, 16 bytes |
+| x, y, width, height | 24, four u16 |
+| scroll | 32, i16 |
+
+Bytes 34–39 are zero. `kind`: `1` hello, `2` enter, `3` move, `4` button, `5` scroll, `6` leave, `7` key. For a key, `x` is the Mac key code, `button` the modifiers, `down` the press. Shift+Alt and Command+Space go as the language code `0x3F`. A short packet and a foreign tag are dropped. The id inside is accepted only if the packet was opened by that same device's key. An open `NXSK` announcement becomes a greeting only when its public key matches the trusted record for that id. Where to land on the other screen and how to put these bytes together is computed by `nexus_pointer_step`, `nexus_pointer_encode`, and `nexus_pointer_decode`. Input and the pointer stay on the platform.
+
+On `enter`, `down` = 1 and `button` = 0 mean the left button is held: the pointer carries a drag. The receiving side presses nothing until the files have arrived by a transfer with `dragId`. Then it starts a system drag under the pointer itself, and the sender's `button` up releases it over the app under the pointer. `leave` before the release cancels the drag without a drop. If the button was released before the files arrived, they go to the save folder.
+
+### Find sound
+
+The command goes two ways at once. Over Bluetooth it is written to the characteristic `E7584E58-5553-426C-4500-4E6578757303` of the service `…7301`. Over the local network the same packet goes as the NXS1 frame `FIND` (`0x000C`) without JSON, 155 bytes as they are, and only to a device that announced the `find-device` capability: an old app does not know this frame. If there is no session, the sender connects over the LAN first. Whichever way arrives first works. `nexus_find_open` rejects a second copy of the same packet as a repeat for a minute, so the sound does not start again. The packet is 155 bytes. The ECDSA P-256 signature covers the first 91 bytes. The receiving side checks the signature, the expiry, and that the key fingerprint belongs to an already trusted device. A blocked or unknown device does not start the sound. To build and check the packet: `nexus_find_seal` and `nexus_find_open`.
+
+| Field | Offset |
+| --- | --- |
+| magic `NXFD` | 0, 4 bytes |
+| version `1` | 4 |
+| command, `1` play, `2` stop | 5 |
+| expiry, unix u32 | 6 |
+| sender device id | 10, 16 bytes |
+| public key | 26, 65 bytes |
+| signature | 91, 64 bytes |
+
+The sender sets the expiry 30 seconds ahead. The packet is accepted if the expiry is no more than 20 seconds in the past and no more than 90 seconds in the future.
+
+### Version compatibility
+
+Devices are not updated at the same time: one person may have one version of Nexus on a Mac and another on a phone. Below is how the core behaves now and how to change the protocol so that old and new apps keep working together.
+
+How it is now:
+
+- **Frame version.** Every frame header has `version` = `1`. The core does not parse a frame with another version (`BadVersion`) and closes the connection.
+- **Protocol version in `HELLO`.** It is `1` too and is part of the signature. If the version differs, the core rejects the handshake.
+- **Unknown frame type.** The core returns `UnknownType` and closes the session. That is why a new frame type goes only to a device that announced the matching capability.
+- **Capabilities (`CAPABILITIES`) are the main way to add something new.** A feature works only if both devices announced it. An old app drops unknown capability names and simply does not see the new feature, and the connection stays up.
+- **The `HELLO` signature** covers only capability bits 0–21 (see Signature). New capabilities go in the list but not in the signed bits, or a new device's signature would not match on an old one.
+- **Unknown JSON fields** are skipped by the core: the schemas do not forbid extra fields. A feature message with an unknown `feature` or `kind` fails the schema check and is skipped silently; the session stays.
+- **Separate versions for separate parts.** `MEDIA_OPEN` and `STREAM_OPEN` carry `version` = `1`: the phone answers another version with `MEDIA_STOP`, and a sound stream with another version is not accepted. The NXRD (screen), `NXSP` (shared pointer), and `NXFD` (find sound) packets have a version byte of `1` too; a packet with another version is dropped without an answer.
+- **What a person sees.** If the frame or protocol versions do not match, the devices simply do not connect: the app does not say that the version is the reason.
+
+Rules for changes:
+
+1. **A new feature is a new capability.** A new name in the capability list and, if needed, new frame types in its `type` space. The frame goes only to a device that announced the capability. The frame version does not change.
+2. **A new JSON field is optional.** The receiver works without it, and the sender does not count on an old device understanding it.
+3. **A new capability bit is not part of the signed `HELLO` bits.**
+4. **Raise the frame or protocol version only when something changes that cannot be announced as a capability:** the frame header, the handshake, the signature, or TLS. Then the new core understands the previous version for a while too, and on a mismatch the app shows which device to update, for example "Update Nexus on the Mac", instead of silently not connecting.
+5. **A change to the layout of a binary packet** (NXRD, the pointer, find, the media-piece and file-chunk headers) is a new version of that packet, and the receiver accepts both for a while.

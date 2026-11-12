@@ -1,0 +1,131 @@
+# Конфиденциальность / Privacy
+
+[Русский](#русский) · [English](#english)
+
+## Русский
+
+Действует с 12 ноября 2026 года.
+
+### Коротко
+
+Nexus работает только между вашими устройствами. У него нет учётных записей, сервера и облака, нет аналитики, рекламы и отчётов о сбоях. Разработчик Nexus не получает никаких ваших данных.
+
+### Что Nexus читает
+
+Nexus читает данные только для функции, которой вы пользуетесь, и только с разрешения системы, если оно нужно:
+
+- **файлы и папки**, которые вы отправляете;
+- **буфер обмена** — текст и картинки, пока включена синхронизация буфера;
+- **экран и ввод компьютера** — пока включён показ экрана, общий курсор или виртуальный монитор;
+- **камеру и микрофон телефона** — только когда вы их запустили, и только пока Nexus открыт на телефоне (на iPhone микрофон может продолжать работать в фоне, система показывает это значком);
+- **звук устройства** — когда вы отправляете звук компьютера на телефон или звук телефона на компьютер;
+- **уведомления** — на Android с доступом к уведомлениям; уведомления iPhone на Windows и Linux приходят по Bluetooth от самой системы iPhone (ANCS);
+- **фото, контакты и календарь телефона** — только если они включены в настройках Nexus на телефоне и компьютер их запросил;
+- **сведения об устройстве** — модель, версию системы, заряд батареи;
+- **состояние** — используется ли устройство, заблокировано ли оно, включён ли режим «Не беспокоить».
+
+На старых версиях Android поиск устройств по Bluetooth требует разрешения на местоположение. Nexus не определяет и не сохраняет, где вы находитесь.
+
+### Куда это уходит
+
+- **Только на ваши доверенные устройства**, напрямую: по локальной сети, по сети вроде Tailscale или по Bluetooth. Соединения зашифрованы.
+- **В локальную сеть и рядом по Bluetooth** Nexus объявляет о себе, чтобы ваши устройства находили друг друга. В объявлении есть имя устройства, платформа, постоянный идентификатор, отпечаток ключа, список возможностей и сетевые адреса. Это видно любому в той же сети или рядом. Выберите имя устройства, которое вам не жалко показывать.
+- **Через Tailscale и похожие сети** трафик может идти через их узлы; он остаётся зашифрованным Nexus, а остальное определяет политика этой сети.
+- **Больше никуда.** Сам Nexus не обращается к серверам в интернете.
+
+### Что хранится на устройстве
+
+В папке данных Nexus на каждом устройстве:
+
+- ключ и идентификатор устройства (на Mac и iPhone ключ — в связке ключей, на Windows он закрыт средствами системы);
+- список доверенных и заблокированных устройств;
+- настройки;
+- история: ссылки, а также уведомления, просьбы позвонить и написать сообщение, присланные с компьютера;
+- последние сведения о других устройствах (модель, заряд);
+- на компьютере — копия контактов телефона, чтобы показать их без телефона рядом;
+- на Android — журнал соединений (последние 400 строк).
+
+Полученные файлы сохраняются в выбранную вами папку. Файлы, перетащенные общим курсором, временно лежат в папке данных и удаляются при следующем запуске, если им больше часа.
+
+### Как удалить данные
+
+- Удалите устройство из списка доверенных — оно перестанет получать что-либо.
+- Удалите Nexus или его папку данных — исчезнут ключ, список устройств, история и кэши. Полученные файлы остаются, где вы их сохранили.
+
+Разработчику удалять нечего: у него ваших данных нет.
+
+### Дети
+
+Nexus не собирает данные ни о ком, в том числе о детях.
+
+### Изменения
+
+Если что-то в этом тексте изменится, новая версия появится в этом файле, а изменения — в [CHANGELOG.md](CHANGELOG.md).
+
+### Вопросы
+
+Создайте issue в репозитории Nexus на GitHub. О проблемах безопасности сообщайте по правилам из [SECURITY.md](SECURITY.md).
+
+## English
+
+Effective 12 November 2026.
+
+### In short
+
+Nexus works only between your own devices. It has no accounts, no server, and no cloud; no analytics, no ads, and no crash reports. The developer of Nexus receives none of your data.
+
+### What Nexus reads
+
+Nexus reads data only for the feature you use, and only with the system's permission when one is needed:
+
+- **files and folders** you send;
+- **the clipboard** — text and pictures, while clipboard sync is on;
+- **a computer's screen and input** — while screen sharing, the shared pointer, or the virtual display is on;
+- **a phone's camera and microphone** — only when you started them, and only while Nexus is open on the phone (on the iPhone the microphone can keep running in the background; the system shows an indicator);
+- **a device's sound** — when you send a computer's sound to a phone or a phone's sound to a computer;
+- **notifications** — on Android with notification access; iPhone notifications on Windows and Linux come over Bluetooth from the iPhone's own system (ANCS);
+- **a phone's photos, contacts, and calendar** — only if they are turned on in Nexus's settings on the phone and a computer asked for them;
+- **device info** — model, system version, battery charge;
+- **state** — whether the device is in use, whether it is locked, whether Do Not Disturb is on.
+
+On older Android versions, finding devices over Bluetooth requires the location permission. Nexus does not determine or store where you are.
+
+### Where it goes
+
+- **Only to your trusted devices**, directly: over the local network, over a network such as Tailscale, or over Bluetooth. The connections are encrypted.
+- **To the local network and nearby over Bluetooth**, Nexus announces itself so your devices can find each other. The announcement holds the device name, the platform, a permanent identifier, the key fingerprint, the capability list, and network addresses. Anyone on the same network or nearby can see it. Pick a device name you do not mind showing.
+- **Over Tailscale and similar networks** traffic may pass through their nodes; it stays encrypted by Nexus, and the rest is governed by that network's policy.
+- **Nowhere else.** Nexus itself does not contact servers on the internet.
+
+### What is stored on the device
+
+In the Nexus data folder on each device:
+
+- the device key and identifier (on the Mac and iPhone the key is in the keychain; on Windows it is sealed by the system);
+- the list of trusted and blocked devices;
+- settings;
+- history: links, and notifications, call requests, and message requests sent from a computer;
+- the latest info about other devices (model, battery);
+- on a computer, a copy of the phone's contacts, to show them without the phone nearby;
+- on Android, a connection log (the last 400 lines).
+
+Received files are saved in the folder you chose. Files dragged with the shared pointer stay in the data folder for a while and are removed at the next launch once they are older than an hour.
+
+### How to delete data
+
+- Remove a device from the trusted list — it stops receiving anything.
+- Uninstall Nexus or delete its data folder — the key, the device list, history, and caches are gone. Received files stay where you saved them.
+
+The developer has nothing to delete: they have none of your data.
+
+### Children
+
+Nexus collects data about no one, children included.
+
+### Changes
+
+If anything in this text changes, the new version appears in this file, and the changes in [CHANGELOG.md](CHANGELOG.md).
+
+### Questions
+
+Open an issue in the Nexus repository on GitHub. Report security problems as described in [SECURITY.md](SECURITY.md).

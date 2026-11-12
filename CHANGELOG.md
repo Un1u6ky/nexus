@@ -1,0 +1,55 @@
+# Изменения / Changelog
+
+[Русский](#русский) · [English](#english)
+
+## Русский
+
+Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
+
+### 1.0 — не выпущена
+
+Первая публичная версия. Приложения для macOS, Windows, iPhone, Android и Linux на общем ядре на Rust.
+
+- **Передача файлов и папок** между всеми пятью системами, с проверкой SHA-256 и кнопкой, которая ведёт к полученному файлу.
+- **Буфер обмена**: текст и картинки между всеми пятью системами.
+- **Удалённый стол**: экран и управление между Mac, Windows и Linux, видео HEVC.
+- **Виртуальный монитор**: экран другого компьютера как второй монитор, 60 или 120 Гц, на Mac, Windows (свой драйвер Nexus Display) и Linux (GNOME на Wayland).
+- **Общий курсор и клавиатура** между Mac, Windows и Linux, с переносом файлов курсором.
+- **Камера и микрофон телефона** (iPhone и Android) на компьютере: Nexus Camera и Nexus Microphone.
+- **Звук компьютера на телефоне и звук телефона на компьютере.**
+- **Телефон как пульт**: медиаклавиши, громкость, блокировка и сон компьютера.
+- **Фото, контакты и календарь телефона** на компьютере.
+- **Уведомления телефона на компьютере**, включая уведомления iPhone по Bluetooth (ANCS) на Windows и Linux.
+- **Звонок и SMS через телефон**, ссылки и текст на другом устройстве (handoff).
+- **Найти устройство** звуком, по сети и по Bluetooth.
+- **Сведения об устройстве**: модель, система, заряд батареи.
+- **Присутствие** и блокировка компьютера, когда телефон ушёл; одинаковый режим «Не беспокоить» на Linux и Android.
+- **Доверие по ключу**: сопряжение подтверждается биометрией или паролем, все соединения зашифрованы.
+- **Русский язык** во всех приложениях.
+- Лицензия GPL-3.0-or-later.
+
+## English
+
+This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
+
+### 1.0 — unreleased
+
+The first public version. Apps for macOS, Windows, iPhone, Android, and Linux on a shared Rust core.
+
+- **File and folder transfer** between all five systems, with a SHA-256 check and a button that leads to the received file.
+- **Clipboard**: text and pictures between all five systems.
+- **Remote desktop**: screen and control between Mac, Windows, and Linux, HEVC video.
+- **Virtual display**: another computer's screen as a second monitor, 60 or 120 Hz, on Mac, Windows (Nexus's own Nexus Display driver), and Linux (GNOME on Wayland).
+- **Shared pointer and keyboard** between Mac, Windows, and Linux, with dragging files across.
+- **The phone's camera and microphone** (iPhone and Android) on a computer: Nexus Camera and Nexus Microphone.
+- **A computer's sound on a phone and a phone's sound on a computer.**
+- **The phone as a remote**: media keys, volume, locking the computer and putting it to sleep.
+- **The phone's photos, contacts, and calendar** on a computer.
+- **The phone's notifications on a computer**, including iPhone notifications over Bluetooth (ANCS) on Windows and Linux.
+- **Calls and SMS through the phone**, links and text on another device (handoff).
+- **Find a device** by sound, over the network and over Bluetooth.
+- **Device info**: model, system, battery charge.
+- **Presence** and locking the computer when the phone goes away; the same Do Not Disturb mode on Linux and Android.
+- **Trust by key**: pairing is confirmed with biometrics or a password, and every connection is encrypted.
+- **Russian** in every app.
+- Licensed under GPL-3.0-or-later.

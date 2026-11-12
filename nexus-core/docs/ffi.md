@@ -1,10 +1,14 @@
 # C ABI
 
+[Русский](#русский) · [English](#english)
+
+## Русский
+
 `include/nexus.h` и крейт `nexus-ffi` — граница ядра. `nexus-macos` и `nexus-ios` вызывают её из Swift, `nexus-windows` из C#, `nexus-android` из Kotlin через JNI. Проверка самого ABI — Rust-тесты `nexus-ffi` и программа `tests/ffi-harness`, которую собирает `cc` и линкует со статической библиотекой.
 
 Два `NexusCore` в harness — разные устройства: у каждого свой временный каталог и свой `identity.json`. Общий trust store не используется. Путь: create, start, connect, HELLO, CAPABILITIES, pair, trust, отправка файла, приём, сверка SHA-256, события, stop, destroy. После `destroy` оба каталога удаляются.
 
-## Память
+### Память
 
 Handle — непрозрачный `NexusCore *`. Снаружи нет `Vec`, `String`, `Result` и trait object.
 
@@ -14,13 +18,13 @@ Handle — непрозрачный `NexusCore *`. Снаружи нет `Vec`, 
 
 Указатели внутри `NexusEvent` живут только на время вызова callback. Их нельзя сохранять. Нужные строки копируются до возврата.
 
-## Потоки
+### Потоки
 
 Callback вызывается с отдельного потока, не из-под замка ядра. Перед `nexus_core_destroy` callback снимается: `nexus_set_event_callback(core, NULL, NULL)`. `user_data` возвращается как есть.
 
 Ошибки — целый код (`NEXUS_OK`, `NEXUS_NOT_IMPLEMENTED`, `NEXUS_UNSUPPORTED`, `NEXUS_PERMISSION_REQUIRED`, `NEXUS_INVALID_ARGUMENT`, `NEXUS_IO`, `NEXUS_PROTOCOL`) и текст. Вызов заглушки возвращает `NEXUS_NOT_IMPLEMENTED` или `NEXUS_UNSUPPORTED`.
 
-## Swift
+### Swift
 
 ```swift
 import Darwin
@@ -39,7 +43,7 @@ func nexus_core_create(
 func nexus_core_destroy(_ core: OpaquePointer?)
 ```
 
-## C#
+### C#
 
 ```csharp
 [DllImport("nexus_ffi", CallingConvention = CallingConvention.Cdecl)]
@@ -57,11 +61,11 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 Тот же заголовок подходит для CsWin32. Окна Mac, Windows и Linux уже вызывают его. В Windows-обёртке есть и `nexus_send_feature`, `nexus_stream_open`, `nexus_stream_send`, `nexus_stream_stop`: `NexusClient.SendFeature`, `OpenStream`, `SendStream`, `StopStream`.
 
-## Где сохранён полученный файл
+### Где сохранён полученный файл
 
 У `NEXUS_EVENT_TRANSFER_COMPLETED` (`3`) в `message` пути полученной передачи, по одному на строку: по одному на каждый файл или папку верхнего уровня, уже с суффиксом вроде `name (2).ext`, если имя было занято. У отправленной передачи и у перетаскивания курсором `message` пустой. По этим путям приложения показывают кнопку, которая ведёт к файлу.
 
-## Общий курсор
+### Общий курсор
 
 `nexus_pointer_step`, `nexus_pointer_encode` и `nexus_pointer_decode` не требуют `NexusCore`. Они не выделяют память, которую нужно освобождать. Захват мыши и постановка курсора через границу не проходят.
 
@@ -71,15 +75,15 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 Проверка формулы — `cargo test -p nexus-ffi pointer::`.
 
-## Звук поиска по сети
+### Звук поиска по сети
 
 `nexus_find_send(core, peer, packet, len)` отправляет пакет из `nexus_find_seal` по сессии NXS1 и при необходимости сначала подключается по LAN. Устройство без возможности `find-device` даёт `NEXUS_UNSUPPORTED`. На принимающей стороне событие `NEXUS_EVENT_FIND` (`18`): `device_id` — отправитель, `message` — пакет в hex. Приложение превращает его в байты и проверяет `nexus_find_open`, как пакет из Bluetooth. `nexus_find_open` отклоняет повтор того же пакета в течение минуты.
 
-## Перетаскивание общим курсором
+### Перетаскивание общим курсором
 
 `nexus_send_drag(core, peer, drag_id, paths, count)` отправляет `count` путей одной передачей с полем `dragId`. Ответ приходит, когда передача закончилась. На принимающей стороне событие `NEXUS_EVENT_DRAG_FILES` (`17`): `device_id` — отправитель, `transfer_id` — `drag_id`, `message` — пути перетащенных элементов в папке `pointer-drop`, по одному на строку. Системное перетаскивание с этими путями начинают Swift и C#.
 
-## Камера и микрофон
+### Камера и микрофон
 
 `nexus_set_media_callback` ставит отдельный callback, не `NexusEvent`. Указатели внутри `NexusMediaC` живут только на время вызова. Байты нужно скопировать до возврата.
 
@@ -87,11 +91,11 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 `kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. В `OPENED` бит 0 поля `flags` — видео, бит 1 — звук. Перед `nexus_core_destroy` callback снимается тем же вызовом с `NULL`.
 
-## Сообщения фич
+### Сообщения фич
 
 `nexus_send_feature(core, peer, json)` отправляет одно сообщение фичи (UTF-8 JSON, схемы — в `protocol.md`) доверенному устройству и сразу возвращается: ядро берёт живую сессию или само подключается по LAN. Сообщение не по схеме даёт `NEXUS_INVALID_ARGUMENT`. Если эта сторона не объявила фичу, тоже `NEXUS_INVALID_ARGUMENT`. Если устройство её не объявило, `NEXUS_UNSUPPORTED`. На принимающей стороне приходит событие `NEXUS_EVENT_FEATURE` (`19`): `device_id` — отправитель, `name` — фича, `message` — JSON, уже проверенный по схеме. Раскладка `NexusEvent` не изменилась, поэтому старые обёртки видят `19` как неизвестное событие и пропускают его. Обёртка Windows (`nexus-windows/src/Nexus.FFI/NexusClient.cs`) превращает `19` в `NexusEvent.Feature`, а медиа `7`, `8` и `9` — в `NexusMedia.StreamOpened`, `StreamAudio` и `StreamStopped`; JNI на Android (`nexus-android/core/src/main/cpp/nexus_jni.c`, `NexusClient.kt`) превращает `19` в `NexusEvent.Feature`, а `7`, `8` и `9` — в `NexusMedia.StreamOpened`, `StreamAudio` и `StreamStopped`; блоки звука идут прямо в `onStreamAudio` на потоке ядра, мимо главного потока. Он же обёртывает `nexus_send_feature`, `nexus_stream_open`, `nexus_stream_send` и `nexus_stream_stop`: `sendFeature`, `streamOpen`, `streamSend`, `streamStop`.
 
-## Звук компьютера на телефоне
+### Звук компьютера на телефоне
 
 `nexus_stream_open(core, host, port, sample_rate, channels)` открывает третье TLS-соединение к телефону, который объявил `media-streaming`. `sample_rate` — 44100 или 48000, `channels` — 1 или 2. `nexus_stream_send(core, timestamp_us, bytes, len)` отдаёт блок PCM Int16 little-endian, отсчёты каналов идут вперемежку. Блоки, отданные до ответа телефона, ждут в очереди. `nexus_stream_stop(core)` закрывает поток с любой из двух сторон.
 
@@ -100,3 +104,106 @@ public static extern void nexus_core_destroy(IntPtr core);
 `nexus_set_keychain_group(group)` на iPhone кладёт ключ устройства в связку ключей этой группы доступа — App Group, общей с расширением. Вызывается до `nexus_core_create`. Ключ, сохранённый раньше в группе самого приложения, при следующем чтении переносится в общую.
 
 На принимающей стороне заметки приходят в тот же callback, что и у камеры: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`) и `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` — причина). На компьютере приходит только `STREAM_STOPPED`, когда поток закончился.
+
+## English
+
+`include/nexus.h` and the `nexus-ffi` crate are the core's boundary. `nexus-macos` and `nexus-ios` call it from Swift, `nexus-windows` from C#, `nexus-android` from Kotlin through JNI. The ABI itself is checked by the `nexus-ffi` Rust tests and by the `tests/ffi-harness` program, which `cc` builds and links with the static library.
+
+The two `NexusCore`s in the harness are different devices: each has its own temporary folder and its own `identity.json`. No shared trust store is used. The path: create, start, connect, HELLO, CAPABILITIES, pair, trust, sending a file, receiving it, checking the SHA-256, events, stop, destroy. After `destroy` both folders are removed.
+
+### Memory
+
+The handle is an opaque `NexusCore *`. No `Vec`, `String`, `Result`, or trait object crosses outside.
+
+`NexusResult.message` belongs to the caller. It is freed with `nexus_string_free`. On success the pointer may be `NULL`, and `nexus_string_free(NULL)` does nothing.
+
+`NexusStringList` is an array of `char *` allocated by the core. It is freed as a whole with `nexus_string_list_free`. The individual strings of the list are not freed again.
+
+The pointers inside `NexusEvent` live only for the duration of the callback. They must not be kept. Copy the strings you need before returning.
+
+### Threads
+
+The callback is called from a separate thread, not from under the core's lock. Before `nexus_core_destroy` the callback is removed: `nexus_set_event_callback(core, NULL, NULL)`. `user_data` comes back as it is.
+
+Errors are an integer code (`NEXUS_OK`, `NEXUS_NOT_IMPLEMENTED`, `NEXUS_UNSUPPORTED`, `NEXUS_PERMISSION_REQUIRED`, `NEXUS_INVALID_ARGUMENT`, `NEXUS_IO`, `NEXUS_PROTOCOL`) plus text. A call to a stub returns `NEXUS_NOT_IMPLEMENTED` or `NEXUS_UNSUPPORTED`.
+
+### Swift
+
+```swift
+import Darwin
+
+@_silgen_name("nexus_core_create")
+func nexus_core_create(
+    _ dataDir: UnsafePointer<CChar>,
+    _ deviceName: UnsafePointer<CChar>,
+    _ saveDir: UnsafePointer<CChar>?,
+    _ autoAcceptPairing: Int32,
+    _ autoAcceptFiles: Int32,
+    _ loopbackOnly: Int32
+) -> OpaquePointer?
+
+@_silgen_name("nexus_core_destroy")
+func nexus_core_destroy(_ core: OpaquePointer?)
+```
+
+### C#
+
+```csharp
+[DllImport("nexus_ffi", CallingConvention = CallingConvention.Cdecl)]
+public static extern IntPtr nexus_core_create(
+    byte[] dataDir,
+    byte[] deviceName,
+    byte[] saveDir,
+    int autoAcceptPairing,
+    int autoAcceptFiles,
+    int loopbackOnly);
+
+[DllImport("nexus_ffi", CallingConvention = CallingConvention.Cdecl)]
+public static extern void nexus_core_destroy(IntPtr core);
+```
+
+The same header works for CsWin32. The Mac, Windows, and Linux windows already call it. The Windows wrapper also has `nexus_send_feature`, `nexus_stream_open`, `nexus_stream_send`, `nexus_stream_stop`: `NexusClient.SendFeature`, `OpenStream`, `SendStream`, `StopStream`.
+
+### Where a received file was saved
+
+For `NEXUS_EVENT_TRANSFER_COMPLETED` (`3`), `message` holds the paths of the received transfer, one per line: one for each top-level file or folder, already with a suffix such as `name (2).ext` if the name was taken. For a sent transfer and for a pointer drag `message` is empty. The apps use these paths for the button that leads to the file.
+
+### Shared pointer
+
+`nexus_pointer_step`, `nexus_pointer_encode`, and `nexus_pointer_decode` do not need a `NexusCore`. They allocate no memory that has to be freed. Mouse capture and pointer placement do not cross the boundary.
+
+`nexus_pointer_step` takes the current point, the movement, and the sizes of the two screens. `home_right` matters while the point is on the other screen: `0` — home only through its left edge, the right one is a wall; `1` — home only through the right one, the left one is a wall. `out_kind`: `0` stayed on this screen, `1` crossed over, `2` moves on the other one, `3` came back. `out_remote` is `0` or `1`. The coordinates are `out_x` and `out_y`.
+
+`nexus_pointer_encode` writes 40 bytes into `out`. `id` is 16 bytes already in packet order. `nexus_pointer_decode` reads them back. A short or foreign packet gives `NEXUS_PROTOCOL`. A null pointer gives `NEXUS_INVALID_ARGUMENT`.
+
+The formula is checked with `cargo test -p nexus-ffi pointer::`.
+
+### Find sound over the network
+
+`nexus_find_send(core, peer, packet, len)` sends a packet from `nexus_find_seal` over the NXS1 session and connects over the LAN first if needed. A device without the `find-device` capability gives `NEXUS_UNSUPPORTED`. On the receiving side there is the `NEXUS_EVENT_FIND` event (`18`): `device_id` is the sender, `message` is the packet in hex. The app turns it into bytes and checks it with `nexus_find_open`, like a packet from Bluetooth. `nexus_find_open` rejects a repeat of the same packet for a minute.
+
+### Shared-pointer drag
+
+`nexus_send_drag(core, peer, drag_id, paths, count)` sends `count` paths as one transfer with a `dragId` field. The call returns when the transfer is over. On the receiving side there is the `NEXUS_EVENT_DRAG_FILES` event (`17`): `device_id` is the sender, `transfer_id` is the `drag_id`, `message` holds the paths of the dragged items in the `pointer-drop` folder, one per line. Swift and C# start the system drag with these paths.
+
+### Camera and microphone
+
+`nexus_set_media_callback` sets a separate callback, not `NexusEvent`. The pointers inside `NexusMediaC` live only for the duration of the call. Copy the bytes before returning.
+
+`nexus_media_open` opens the second TLS session with an already trusted device. The Mac, Windows, and Linux call it. `video` and `audio` are `0` or `1`. `nexus_media_ready` and `nexus_media_send` are called by the iPhone and Android: the first reports the frame size and the sound format, the second hands over one frame or one PCM block. `video` in a send is `1` for a frame and `0` for sound. `nexus_media_stop` closes the session.
+
+`kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. In `OPENED`, bit 0 of `flags` is video and bit 1 is sound. Before `nexus_core_destroy` the callback is removed with the same call and `NULL`.
+
+### Feature messages
+
+`nexus_send_feature(core, peer, json)` sends one feature message (UTF-8 JSON; the schemas are in `protocol.md`) to a trusted device and returns at once: the core takes a live session or connects over the LAN itself. A message that does not match the schema gives `NEXUS_INVALID_ARGUMENT`. If this side did not announce the feature, also `NEXUS_INVALID_ARGUMENT`. If the device did not announce it, `NEXUS_UNSUPPORTED`. On the receiving side there is the `NEXUS_EVENT_FEATURE` event (`19`): `device_id` is the sender, `name` is the feature, `message` is the JSON, already checked against the schema. The `NexusEvent` layout did not change, so old wrappers see `19` as an unknown event and skip it. The Windows wrapper (`nexus-windows/src/Nexus.FFI/NexusClient.cs`) turns `19` into `NexusEvent.Feature`, and media `7`, `8`, and `9` into `NexusMedia.StreamOpened`, `StreamAudio`, and `StreamStopped`; the Android JNI (`nexus-android/core/src/main/cpp/nexus_jni.c`, `NexusClient.kt`) turns `19` into `NexusEvent.Feature`, and `7`, `8`, and `9` into `NexusMedia.StreamOpened`, `StreamAudio`, and `StreamStopped`; sound blocks go straight to `onStreamAudio` on the core's thread, past the main thread. It also wraps `nexus_send_feature`, `nexus_stream_open`, `nexus_stream_send`, and `nexus_stream_stop`: `sendFeature`, `streamOpen`, `streamSend`, `streamStop`.
+
+### A computer's sound on a phone
+
+`nexus_stream_open(core, host, port, sample_rate, channels)` opens a third TLS connection to a phone that announced `media-streaming`. `sample_rate` is 44100 or 48000, `channels` is 1 or 2. `nexus_stream_send(core, timestamp_us, bytes, len)` hands over a block of PCM Int16 little-endian, with channel samples interleaved. Blocks handed over before the phone answered wait in a queue. `nexus_stream_stop(core)` closes the stream from either side.
+
+The roles are not tied to the OS: whoever called `nexus_stream_open` sends, and the other side plays. The iPhone broadcast extension, which sends the screen's sound to the Mac, works the same way.
+
+`nexus_set_keychain_group(group)` on the iPhone puts the device key into the keychain of this access group — the App Group shared with the extension. It is called before `nexus_core_create`. A key saved earlier in the app's own group is moved into the shared one at the next read.
+
+On the receiving side the notices come into the same callback as for the camera: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`), and `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` is the reason). On the computer only `STREAM_STOPPED` comes, when the stream has ended.
