@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn mesh_address_stays_on_the_tunnel() {
         let nics = [nic("en0", "192.168.1.173", "255.255.255.0")];
-        let dest: Ipv4Addr = "100.105.132.34".parse().unwrap();
+        let dest: Ipv4Addr = "100.70.0.12".parse().unwrap();
         assert_eq!(lan_bind_target(dest, &nics), None);
     }
 

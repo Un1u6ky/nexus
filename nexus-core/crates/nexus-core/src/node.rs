@@ -1466,12 +1466,12 @@ mod tests {
     fn a_radio_mesh_address_is_reachable() {
         let node = temp_node("ble-mesh", false);
         let id = Uuid::new_v4();
-        node.note_observed(id, "Mac", "macos", "", "192.168.1.140,100.100.7.113", 47622, SightSource::Bluetooth);
+        node.note_observed(id, "Mac", "macos", "", "192.168.1.140,100.70.0.11", 47622, SightSource::Bluetooth);
         let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
         assert!(peer.bluetooth);
         assert!(peer.lan);
         assert_eq!(peer.port, 47622);
-        assert!(peer.endpoints.iter().any(|host| host == "100.100.7.113"));
+        assert!(peer.endpoints.iter().any(|host| host == "100.70.0.11"));
         assert!(peer.endpoints.iter().all(|host| host != "192.168.1.140"));
         let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
     }

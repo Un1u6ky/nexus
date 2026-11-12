@@ -1267,7 +1267,7 @@ mod tests {
         let mask: Ipv4Addr = "255.255.255.0".parse().unwrap();
         assert_eq!(broadcast_of(addr, mask), Some("192.168.1.255".parse().unwrap()));
         assert!(same_masked("192.168.1.20".parse().unwrap(), addr, mask));
-        assert!(!same_masked("100.105.132.34".parse().unwrap(), addr, mask));
+        assert!(!same_masked("100.70.0.12".parse().unwrap(), addr, mask));
     }
 
     #[test]
@@ -1377,7 +1377,7 @@ mod tests {
         assert!(publish_address("utun3", "26.4.5.6".parse().unwrap()));
         assert!(publish_address("utun3", "7.1.2.3".parse().unwrap()));
         assert!(publish_address("utun3", "9.1.2.3".parse().unwrap()));
-        assert!(publish_address("Tailscale", "100.111.2.8".parse().unwrap()));
+        assert!(publish_address("Tailscale", "100.70.0.13".parse().unwrap()));
         assert!(publish_address("Hamachi", "25.0.0.4".parse().unwrap()));
         assert!(publish_address("ZeroTier One", "10.147.17.2".parse().unwrap()));
         assert!(publish_address("Radmin VPN", "26.0.0.8".parse().unwrap()));
@@ -1394,7 +1394,7 @@ mod tests {
         assert!(rank_with(["26.17.73.153".parse().unwrap()], &phone).is_empty());
         assert!(rank_with(["25.8.8.8".parse().unwrap()], &phone).is_empty());
         // Tailscale on a phone hides its interface, so its address is still a route.
-        assert_eq!(rank_with(["100.100.7.113".parse().unwrap()], &phone), vec!["100.100.7.113".to_string()]);
+        assert_eq!(rank_with(["100.70.0.11".parse().unwrap()], &phone), vec!["100.70.0.11".to_string()]);
         // On the same Wi-Fi the Radmin address does not ride along behind the LAN one.
         let home = ["192.168.1.10".parse().unwrap()];
         assert_eq!(
@@ -1411,12 +1411,12 @@ mod tests {
         let mine = ["192.168.1.10".parse().unwrap(), "100.64.1.5".parse().unwrap()];
         let wifi: IpAddr = "192.168.1.20".parse().unwrap();
         let remote_wifi: IpAddr = "192.168.50.20".parse().unwrap();
-        let tailscale: IpAddr = "100.111.2.8".parse().unwrap();
+        let tailscale: IpAddr = "100.70.0.13".parse().unwrap();
         let hamachi: IpAddr = "25.8.8.8".parse().unwrap();
         assert!(address_rank(wifi, &mine) < address_rank(tailscale, &mine));
         let both = rank_with([tailscale, wifi], &mine);
-        assert_eq!(both, vec!["192.168.1.20".to_string(), "100.111.2.8".to_string()]);
-        assert_eq!(rank_with([remote_wifi, tailscale, hamachi], &mine), vec!["100.111.2.8".to_string()]);
+        assert_eq!(both, vec!["192.168.1.20".to_string(), "100.70.0.13".to_string()]);
+        assert_eq!(rank_with([remote_wifi, tailscale, hamachi], &mine), vec!["100.70.0.13".to_string()]);
         let hamachi_only = ["25.1.1.2".parse().unwrap(), "192.168.1.5".parse().unwrap()];
         assert_eq!(
             rank_with(["192.168.9.9".parse().unwrap(), "25.8.8.8".parse().unwrap()], &hamachi_only),
@@ -1429,15 +1429,15 @@ mod tests {
     fn same_wifi_stays_ahead_of_the_exit_node_path() {
         let phone = ["192.168.1.173".parse().unwrap()];
         let mac_lan: IpAddr = "192.168.1.140".parse().unwrap();
-        let tailscale: IpAddr = "100.105.132.34".parse().unwrap();
+        let tailscale: IpAddr = "100.70.0.12".parse().unwrap();
         assert_eq!(
             rank_with([tailscale, mac_lan], &phone),
-            vec!["192.168.1.140".to_string(), "100.105.132.34".to_string()]
+            vec!["192.168.1.140".to_string(), "100.70.0.12".to_string()]
         );
         let mac = ["192.168.1.140".parse().unwrap(), "100.64.1.5".parse().unwrap()];
         assert_eq!(
             rank_with([tailscale, "192.168.1.173".parse().unwrap()], &mac),
-            vec!["192.168.1.173".to_string(), "100.105.132.34".to_string()]
+            vec!["192.168.1.173".to_string(), "100.70.0.12".to_string()]
         );
     }
 
@@ -1445,15 +1445,15 @@ mod tests {
     fn hidden_mesh_outranks_a_lan_on_another_subnet() {
         let phone = ["192.168.2.37".parse().unwrap()];
         let mac_lan: IpAddr = "192.168.1.140".parse().unwrap();
-        let tailscale: IpAddr = "100.111.2.8".parse().unwrap();
+        let tailscale: IpAddr = "100.70.0.13".parse().unwrap();
         let ranked = rank_with([mac_lan, tailscale], &phone);
-        assert_eq!(ranked, vec!["100.111.2.8".to_string(), "192.168.1.140".to_string()]);
+        assert_eq!(ranked, vec!["100.70.0.13".to_string(), "192.168.1.140".to_string()]);
     }
 
     #[test]
     fn probe_reply_round_trips() {
         let id = Uuid::nil();
-        let packet = encode_probe_reply(id, 4312, "Mac", "macos", "abcd", "file-transfer", "100.111.2.8,192.168.1.140");
+        let packet = encode_probe_reply(id, 4312, "Mac", "macos", "abcd", "file-transfer", "100.70.0.13,192.168.1.140");
         assert!(probe_is_query(&probe_query()));
         assert!(!probe_is_query(&packet));
         let reply = decode_probe_reply(&packet).expect("reply");
@@ -1463,12 +1463,12 @@ mod tests {
         assert_eq!(reply.platform, "macos");
         assert_eq!(reply.fingerprint, "abcd");
         assert_eq!(reply.caps, "file-transfer");
-        assert_eq!(reply.addresses, "100.111.2.8,192.168.1.140");
-        let query = encode_probe_packet(1, id, 4312, "Mac", "macos", "abcd", "file-transfer", "100.100.7.113");
+        assert_eq!(reply.addresses, "100.70.0.13,192.168.1.140");
+        let query = encode_probe_packet(1, id, 4312, "Mac", "macos", "abcd", "file-transfer", "100.70.0.11");
         assert!(probe_is_query(&query));
         let heard = decode_probe_kind(&query, 1).expect("query");
         assert_eq!(heard.port, 4312);
-        assert_eq!(heard.addresses, "100.100.7.113");
+        assert_eq!(heard.addresses, "100.70.0.11");
         assert!(decode_probe_kind(&probe_query(), 1).is_none());
         let legacy = encode_probe_reply(id, 4312, "Mac", "macos", "abcd", "file-transfer", "");
         let without_addresses = &legacy[..legacy.len() - 1];
@@ -1480,13 +1480,13 @@ mod tests {
         let json = br#"{
             "Self": {"TailscaleIPs": ["100.64.0.1"]},
             "Peer": {
-                "a": {"Online": true, "TailscaleIPs": ["100.111.2.8", "fd7a:115c:a1e0::1"], "CurAddr": "192.168.1.173:41641", "Endpoints": ["[fd7a:115c:a1e0::1]:41641"]},
+                "a": {"Online": true, "TailscaleIPs": ["100.70.0.13", "fd7a:115c:a1e0::1"], "CurAddr": "192.168.1.173:41641", "Endpoints": ["[fd7a:115c:a1e0::1]:41641"]},
                 "b": {"Online": false, "TailscaleIPs": ["100.64.9.9"], "CurAddr": "10.1.1.1:41641"}
             }
         }"#;
         assert_eq!(
             peers_from_status(json),
-            vec!["100.111.2.8".parse::<Ipv4Addr>().unwrap(), "192.168.1.173".parse::<Ipv4Addr>().unwrap()]
+            vec!["100.70.0.13".parse::<Ipv4Addr>().unwrap(), "192.168.1.173".parse::<Ipv4Addr>().unwrap()]
         );
     }
 }
