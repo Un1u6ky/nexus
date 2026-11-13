@@ -340,13 +340,35 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         return (format, min(active, fps), CMVideoFormatDescriptionGetDimensions(format.formatDescription), .low)
     }
 
+    /// Of the formats with this size and frame rate, takes the one that offers the most
+    /// Control Center video effects. The frame rate is never lowered to get them.
     private static func pick(device: AVCaptureDevice, width: Int, height: Int, fps: Double) -> AVCaptureDevice.Format? {
-        device.formats.first { format in
+        let matching = device.formats.filter { format in
             let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
             let size = (Int(dims.width) == width && Int(dims.height) == height) || (Int(dims.width) == height && Int(dims.height) == width)
             let rate = format.videoSupportedFrameRateRanges.contains { $0.maxFrameRate + 0.1 >= fps && $0.minFrameRate - 0.1 <= fps }
             return size && rate
         }
+        var best: AVCaptureDevice.Format?
+        var bestScore = -1
+        for format in matching {
+            let score = effects(format)
+            if score > bestScore {
+                best = format
+                bestScore = score
+            }
+        }
+        return best
+    }
+
+    private static func effects(_ format: AVCaptureDevice.Format) -> Int {
+        var score = 0
+        if format.isPortraitEffectSupported { score += 1 }
+        if format.isStudioLightSupported { score += 1 }
+        if format.reactionEffectsSupported { score += 1 }
+        if format.isCenterStageSupported { score += 1 }
+        if #available(iOS 26.2, *), format.isEdgeLightSupported { score += 1 }
+        return score
     }
 
     private static func frontCamera() -> AVCaptureDevice? {

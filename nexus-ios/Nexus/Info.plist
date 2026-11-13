@@ -21,6 +21,14 @@
 	<string>Nexus uses Bluetooth to notice a nearby computer when it is not on the same network.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Nexus uses the camera when a trusted Mac asks to watch this iPhone.</string>
+	<key>NSCameraPortraitEffectEnabled</key>
+	<true/>
+	<key>NSCameraStudioLightEnabled</key>
+	<true/>
+	<key>NSCameraReactionEffectsEnabled</key>
+	<true/>
+	<key>NSCameraEdgeLightEnabled</key>
+	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nexus uses the microphone when a trusted Mac asks to listen to this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
