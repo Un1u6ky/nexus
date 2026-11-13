@@ -261,7 +261,8 @@ private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> U
         ) {
             shareParts.forEachIndexed { index, (label, area) ->
                 SegmentedButton(
-                    selected = model.area == area,
+                    // The page the pager is heading to, not the one it settles on: the bar moves with the swipe, as on the iPhone.
+                    selected = pager.targetPage == index,
                     onClick = { model.select(area) },
                     shape = SegmentedButtonDefaults.itemShape(index, shareParts.size),
                     icon = {},
