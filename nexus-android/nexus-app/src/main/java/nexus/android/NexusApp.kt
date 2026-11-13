@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,6 +63,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -238,6 +241,18 @@ fun NexusApp(model: AppModel) {
 
 @Composable
 private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> Unit) {
+    // A sideways swipe moves between Files, Clipboard, and Links, as the buttons at the top do.
+    val shown = shareParts.indexOfFirst { it.second == model.area }.coerceAtLeast(0)
+    val pager = rememberPagerState(initialPage = shown) { shareParts.size }
+    LaunchedEffect(shown) {
+        if (pager.currentPage != shown) pager.animateScrollToPage(shown)
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { page ->
+            val area = shareParts[page].second
+            if (model.area != area) model.select(area)
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(
             Modifier
@@ -253,8 +268,8 @@ private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> U
                 ) { Text(L.t(label), maxLines = 1) }
             }
         }
-        Box(Modifier.weight(1f)) {
-            when (model.area) {
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
+            when (shareParts[page].second) {
                 "Clipboard sync" -> ClipboardScreen(
                     enabled = model.clipboardEnabled,
                     onEnabled = { model.clipboardEnabled = it },

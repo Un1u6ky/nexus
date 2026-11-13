@@ -69,7 +69,7 @@ IPA для установки без кнопки Run: Product → Archive, за
 
 - Язык: Settings › Language открывает Настройки iOS, где у Nexus свой язык (русский или английский).
 
-- Разделы — четыре вкладки внизу экрана: Devices (с Device info, Find device и историей каждого устройства), Share (Files, Clipboard, Links), Media (камера и микрофон для компьютера и звук компьютера) и Remote. Настройки (имя iPhone, папка для файлов, Share from this iPhone) — шестерёнка справа вверху. Приложение работает и в вертикальной, и в горизонтальной ориентации: экран поворачивается вместе с iPhone.
+- Разделы — четыре вкладки внизу экрана: Devices (с Device info, Find device и историей каждого устройства), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (камера и микрофон для компьютера и звук компьютера) и Remote. Настройки (имя iPhone, папка для файлов, Share from this iPhone) — шестерёнка справа вверху. Приложение работает и в вертикальной, и в горизонтальной ориентации: экран поворачивается вместе с iPhone.
 - Уход приложения в фон останавливает и камеру, и микрофон. Пункт управления их не останавливает. Шторка уведомлений для iOS — уход в фон, поэтому Nexus ждёт 20 секунд: микрофон под шторкой работает, камера стоит на паузе, а после закрытия шторки всё продолжается. Если не вернуться за 20 секунд, захват останавливается.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с iPhone на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
@@ -140,6 +140,6 @@ Allow Local Network, Bluetooth, the camera, the microphone, and notifications. W
 
 - Language: Settings › Language opens iOS Settings, where Nexus has its own language (Russian or English).
 
-- The sections are four tabs at the bottom of the screen: Devices (with Device info, Find device, and each device's history), Share (Files, Clipboard, Links), Media (camera and microphone for a computer, and a computer's sound), and Remote. Settings (the iPhone name, the save folder, and Share from this iPhone) is the gear at the top right. The app works in portrait and in landscape: the screen turns with the iPhone.
+- The sections are four tabs at the bottom of the screen: Devices (with Device info, Find device, and each device's history), Share (Files, Clipboard, Links; swipe left or right to move between them), Media (camera and microphone for a computer, and a computer's sound), and Remote. Settings (the iPhone name, the save folder, and Share from this iPhone) is the gear at the top right. The app works in portrait and in landscape: the screen turns with the iPhone.
 - Sending the app to the background stops both the camera and the microphone. Control Center does not stop them. iOS treats Notification Center as leaving the app, so Nexus waits 20 seconds: the microphone keeps running under it, the camera pauses, and both go on once it is closed. If the app does not come back within 20 seconds, capture stops.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The iPhone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

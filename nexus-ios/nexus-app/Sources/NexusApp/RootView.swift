@@ -210,20 +210,18 @@ struct RootView: View {
     }
 
     private var sharePage: some View {
-        ZStack {
-            switch shareShown {
-            case .files: filesPage.transition(.opacity)
-            case .clipboard: clipboardPage.transition(.opacity)
-            case .links:
-                LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
-                    model.features.sendHandoff(message, to: peer)
-                }
-                .transition(.opacity)
+        // A paged TabView: a sideways swipe moves between Files, Clipboard, and Links, as the control at the top does.
+        TabView(selection: $shareShown.animation(.easeInOut(duration: 0.25))) {
+            filesPage.tag(SharePage.files)
+            clipboardPage.tag(SharePage.clipboard)
+            LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
+                model.features.sendHandoff(message, to: peer)
             }
+            .tag(SharePage.links)
         }
-        .animation(.easeInOut(duration: 0.2), value: shareShown)
+        .tabViewStyle(.page(indexDisplayMode: .never))
         .navigationBarTitleDisplayMode(.inline)
-        // The bar stays clear: while one page fades into the next, iOS would otherwise flash its background.
+        // The bar stays clear: while one page slides into the next, iOS would otherwise flash its background.
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {

@@ -113,7 +113,7 @@ adb install -r app/Nexus.apk
 
 ### Полезно знать
 
-- Разделы — вкладки внизу экрана, как на iPhone: Devices (с Find device и меню устройства по долгому нажатию: History, Remove, Block), Share (Files с журналом Log, Clipboard, Links), Media (камера, микрофон и звук) и Remote. Каждая вкладка прокручивается целиком. Настройки — шестерёнка справа вверху, они выезжают снизу. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
+- Разделы — вкладки внизу экрана, как на iPhone: Devices (с Find device и меню устройства по долгому нажатию: History, Remove, Block), Share (Files с журналом Log, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (камера, микрофон и звук) и Remote. Каждая вкладка прокручивается целиком. Настройки — шестерёнка справа вверху, они выезжают снизу. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
 - Фото, контакты, календарь и уведомления уходят на компьютер, только пока Nexus работает. Свой звук телефон отдаёт только из приложений, которые это разрешают: звонки и защищённый звук остаются на телефоне.
 - Камера и микрофон работают только на экране: Android не даёт включать их из фона.
 - В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
@@ -233,7 +233,7 @@ With background work on, tap Allow background work in Nexus Settings: Android th
 
 ### Good to know
 
-- The sections are tabs at the bottom of the screen, as on the iPhone: Devices (with Find device, and a device's menu on a long press: History, Remove, Block), Share (Files with its Log, Clipboard, Links), Media (camera, microphone, and sound), and Remote. Each tab scrolls as a whole. Settings is the gear at the top right and slides up from the bottom. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
+- The sections are tabs at the bottom of the screen, as on the iPhone: Devices (with Find device, and a device's menu on a long press: History, Remove, Block), Share (Files with its Log, Clipboard, Links; swipe left or right to move between them), Media (camera, microphone, and sound), and Remote. Each tab scrolls as a whole. Settings is the gear at the top right and slides up from the bottom. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
 - Photos, contacts, the calendar, and notifications reach a computer only while Nexus runs. The phone sends its own sound only from apps that allow it: calls and protected sound stay on the phone.
 - The camera and the microphone work only on screen: Android does not let an app start them from the background.
 - In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.
