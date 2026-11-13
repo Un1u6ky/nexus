@@ -15,7 +15,8 @@ static jmethodID key_seal;
 static jmethodID key_open;
 
 static JNIEnv *env_for_thread(void);
-static int key_store_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put);
+static int key_seal_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put);
+static int key_open_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put);
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *loaded, void *reserved) {
     (void)reserved;
@@ -44,7 +45,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *loaded, void *reserved) {
         key_open = (*env)->GetStaticMethodID(env, vault, "open", "(Ljava/lang/String;[B)[B");
     }
     if (key_vault && key_seal && key_open) {
-        nexus_set_key_store("android-keystore", key_store_call, key_store_call, &key_seal);
+        nexus_set_key_store("android-keystore", key_seal_call, key_open_call, NULL);
     } else {
         (*env)->ExceptionClear(env);
     }
@@ -216,13 +217,13 @@ static void on_media_callback(const NexusMediaC *event, void *user) {
     (*env)->PopLocalFrame(env, NULL);
 }
 
-/* Seal and open both go to KeyVault; the context says which. The key bytes are wiped from the Java array after use. */
-static int key_store_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put) {
+/* Seal and open both go to KeyVault; each has its own entry because the core passes the same context to both.
+ * The key bytes are wiped from the Java array after use. */
+static int key_store_call(jmethodID method, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put) {
     JNIEnv *env = env_for_thread();
-    if (!env || !key_vault || len > 0x7fffffff) {
+    if (!env || !key_vault || !method || len > 0x7fffffff) {
         return 1;
     }
-    jmethodID method = context == (void *)&key_seal ? key_seal : key_open;
     jstring name = jstr(env, account);
     jbyteArray input = jbytes(env, bytes, len);
     if (!name || !input) {
@@ -256,6 +257,16 @@ static int key_store_call(void *context, const char *account, const uint8_t *byt
     (*env)->DeleteLocalRef(env, input);
     (*env)->DeleteLocalRef(env, name);
     return status;
+}
+
+static int key_seal_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put) {
+    (void)context;
+    return key_store_call(key_seal, account, bytes, len, sink, put);
+}
+
+static int key_open_call(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put) {
+    (void)context;
+    return key_store_call(key_open, account, bytes, len, sink, put);
 }
 
 static NexusCore *core_of(jlong handle) {

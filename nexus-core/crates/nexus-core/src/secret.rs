@@ -33,11 +33,15 @@ fn key_store() -> Option<Arc<dyn KeyStore>> {
 }
 
 /// Seals with the app's store, or keeps the key in the file when there is none or it fails.
+/// The blob is opened once before it is kept: a store that does not give the same key back would
+/// otherwise lock the device out of its own identity at the next start.
 #[allow(dead_code)]
 fn seal_with(store: Option<&dyn KeyStore>, account: &str, key: &[u8]) -> Seal {
     if let Some(store) = store {
         if let Some(blob) = store.seal(account, key).filter(|blob| !blob.is_empty()) {
-            return Seal::Store { name: store.name().to_string(), blob };
+            if store.open(account, &blob).as_deref() == Some(key) {
+                return Seal::Store { name: store.name().to_string(), blob };
+            }
         }
     }
     Seal::Clear(key.to_vec())
@@ -634,6 +638,30 @@ mod tests {
         let key = b"device key bytes".to_vec();
         assert!(matches!(seal_with(Some(&Mask("test-store", false)), "id", &key), Seal::Clear(bytes) if bytes == key));
         assert!(matches!(seal_with(None, "id", &key), Seal::Clear(bytes) if bytes == key));
+    }
+
+    /// The store the Android app first registered: its open sealed again instead of opening.
+    struct SealsTwice;
+
+    impl KeyStore for SealsTwice {
+        fn name(&self) -> &str {
+            "test-store"
+        }
+        fn seal(&self, account: &str, key: &[u8]) -> Option<Vec<u8>> {
+            Mask("test-store", true).seal(account, key).map(|mut blob| {
+                blob.push(0);
+                blob
+            })
+        }
+        fn open(&self, account: &str, blob: &[u8]) -> Option<Vec<u8>> {
+            self.seal(account, blob)
+        }
+    }
+
+    #[test]
+    fn a_store_that_does_not_give_the_key_back_keeps_the_key_in_the_file() {
+        let key = b"device key bytes".to_vec();
+        assert!(matches!(seal_with(Some(&SealsTwice), "id", &key), Seal::Clear(bytes) if bytes == key));
     }
 
     #[test]
