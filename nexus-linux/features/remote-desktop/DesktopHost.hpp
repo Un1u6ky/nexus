@@ -64,6 +64,10 @@ private:
     void receiveLoop();
     void encodeLoop();
     void hello(const DesktopPacket& packet, sockaddr_in from);
+    // A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
+    void answerProbe(const DesktopPacket& packet, sockaddr_in from);
+    // The session key for a trusted computer whose key matches the one it paired with.
+    std::optional<DesktopKey> trustedKey(const QString& id, const Bytes& publicKey) const;
     void input(DesktopPacket packet);
     void send(const DesktopPacket& packet, const sockaddr_in& to, const std::optional<DesktopKey>& key);
     void sendReject(const sockaddr_in& to, std::uint32_t session);

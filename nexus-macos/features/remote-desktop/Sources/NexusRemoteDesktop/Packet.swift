@@ -14,6 +14,10 @@ public enum DesktopPacketKind: UInt8 {
     case parity2 = 11
     case trace = 12
     case cursor = 13
+    /// A viewer asks a trusted computer at a known address whether it shares its screen. Mesh networks carry no mDNS.
+    case probe = 14
+    /// The answer to a probe: the host's id and its mode.
+    case present = 15
 }
 
 public struct DesktopPacket {

@@ -75,7 +75,7 @@ static class DesktopGuard
         return plain is null ? null : Copy(packet, plain);
     }
 
-    static bool Clear(DesktopPacketKind kind) => kind is DesktopPacketKind.Hello or DesktopPacketKind.Accept or DesktopPacketKind.Reject;
+    static bool Clear(DesktopPacketKind kind) => kind is DesktopPacketKind.Hello or DesktopPacketKind.Accept or DesktopPacketKind.Reject or DesktopPacketKind.Probe or DesktopPacketKind.Present;
 
     static DesktopPacket Copy(DesktopPacket packet, byte[] payload) => new()
     {

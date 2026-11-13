@@ -45,7 +45,7 @@ enum DesktopGuard {
     }
 
     private static func clear(_ kind: DesktopPacketKind) -> Bool {
-        kind == .hello || kind == .accept || kind == .reject
+        kind == .hello || kind == .accept || kind == .reject || kind == .probe || kind == .present
     }
 
     private static func header(_ packet: DesktopPacket) -> Data {

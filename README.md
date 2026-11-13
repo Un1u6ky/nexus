@@ -51,7 +51,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 
 - **Ядро на Rust** (`nexus-core`) держит личность устройства, ключи, доверие, сопряжение, сессию `NXS1` поверх TCP + TLS 1.3, поиск в сети через mDNS `_nexus._tcp` и сами байты файлов. Все пять приложений вызывают его через C ABI из `nexus-core/include/nexus.h`.
 - **Доверие по ключу.** Новое устройство подтверждается один раз; окно подтверждения показывает отпечаток его ключа. Смена имени — то же устройство, смена ключа — новое.
-- **Сеть.** Файлы, буфер, камера и микрофон идут по Wi-Fi или Ethernet в одной сети или по mesh-сети вроде Tailscale. Экран и курсор идут отдельным зашифрованным UDP-каналом.
+- **Сеть.** Файлы, буфер, камера и микрофон идут по Wi-Fi или Ethernet в одной сети или по mesh-сети вроде Tailscale. Экран и курсор идут отдельным зашифрованным UDP-каналом; удалённый стол находится и по mesh-сети: Nexus спрашивает компьютер по адресу из передачи файлов.
 - **Bluetooth** показывает, что устройство рядом, и несёт команду «найти устройство». Байты файлов по нему не идут.
 - **Экран у каждой системы свой.** Захват экрана, видео и ввод остаются в Swift, C# и Kotlin, а не в Rust.
 
@@ -141,7 +141,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 
 - **The Rust core** (`nexus-core`) holds the device identity, keys, trust, pairing, the `NXS1` session over TCP + TLS 1.3, network discovery over mDNS `_nexus._tcp`, and the file bytes. All five apps call it through the C ABI in `nexus-core/include/nexus.h`.
 - **Trust by key.** A new device is confirmed once; the confirmation window shows its key fingerprint. A new name is the same device; a new key is a new device.
-- **Network.** Files, clipboard, camera, and microphone go over Wi-Fi or Ethernet on one network, or over a mesh network such as Tailscale. The screen and the pointer use a separate encrypted UDP channel.
+- **Network.** Files, clipboard, camera, and microphone go over Wi-Fi or Ethernet on one network, or over a mesh network such as Tailscale. The screen and the pointer use a separate encrypted UDP channel; remote desktop is found over a mesh network too: Nexus asks the computer at the file-transfer address.
 - **Bluetooth** shows that a device is nearby and carries the Find device command. File bytes never go over it.
 - **Each system keeps its own screen.** Screen capture, video, and input stay in Swift, C#, and Kotlin, not in Rust.
 

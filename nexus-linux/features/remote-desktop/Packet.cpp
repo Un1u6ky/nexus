@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+
+#include <arpa/inet.h>
 
 namespace nexus {
 namespace {
@@ -123,7 +126,7 @@ std::optional<DesktopPacket> DesktopPacket::decode(const std::uint8_t* data, std
     if (size < static_cast<std::size_t>(kHeaderSize) || data[0] != 'N' || data[1] != 'X' || data[2] != 'R' || data[3] != 'D' || data[4] != 1) {
         return std::nullopt;
     }
-    if (data[5] < 1 || data[5] > 13) {
+    if (data[5] < 1 || data[5] > 15) {
         return std::nullopt;
     }
     DesktopPacket packet;
@@ -330,6 +333,52 @@ bool hevcHasKeyframe(const Bytes& data) {
         }
     }
     return false;
+}
+
+Bytes probeRequest(const std::string& id, const std::uint8_t* publicKey) {
+    Bytes payload(id.begin(), id.end());
+    payload.insert(payload.end(), publicKey, publicKey + 65);
+    return payload;
+}
+
+Bytes probeReply(const std::string& id, const std::string& mode) {
+    Bytes payload(id.begin(), id.end());
+    payload.insert(payload.end(), mode.begin(), mode.end());
+    return payload;
+}
+
+std::optional<std::pair<std::string, std::string>> probeAnswer(const Bytes& payload) {
+    if (payload.size() < 36 || payload.size() > 64) {
+        return std::nullopt;
+    }
+    std::string id(payload.begin(), payload.begin() + 36);
+    for (std::size_t index = 0; index < id.size(); ++index) {
+        const char c = id[index];
+        const bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+        if (dash ? c != '-' : !std::isxdigit(static_cast<unsigned char>(c))) {
+            return std::nullopt;
+        }
+        id[index] = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return std::make_pair(id, std::string(payload.begin() + 36, payload.end()));
+}
+
+std::vector<std::string> probeHosts(const std::string& host) {
+    std::vector<std::string> hosts;
+    std::size_t start = 0;
+    while (start <= host.size()) {
+        std::size_t end = host.find(',', start);
+        if (end == std::string::npos) end = host.size();
+        std::string part = host.substr(start, end - start);
+        part.erase(0, part.find_first_not_of(' '));
+        part.erase(part.find_last_not_of(' ') + 1);
+        in_addr parsed{};
+        if (!part.empty() && ::inet_pton(AF_INET, part.c_str(), &parsed) == 1) {
+            hosts.push_back(part);
+        }
+        start = end + 1;
+    }
+    return hosts;
 }
 
 }

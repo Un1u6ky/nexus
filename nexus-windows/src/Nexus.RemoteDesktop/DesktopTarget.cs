@@ -58,7 +58,7 @@ public static class DesktopTarget
         return null;
     }
 
-    static bool Ipv4(string host)
+    internal static bool Ipv4(string host)
     {
         var octets = host.Split('.');
         if (octets.Length != 4)

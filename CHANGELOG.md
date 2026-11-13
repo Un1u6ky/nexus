@@ -12,7 +12,7 @@
 
 - **Передача файлов и папок** между всеми пятью системами, с проверкой SHA-256 и кнопкой, которая ведёт к полученному файлу.
 - **Буфер обмена**: текст и картинки между всеми пятью системами.
-- **Удалённый стол**: экран и управление между Mac, Windows и Linux, видео HEVC.
+- **Удалённый стол**: экран и управление между Mac, Windows и Linux, видео HEVC, в одной сети и по mesh-сети вроде Tailscale.
 - **Виртуальный монитор**: экран другого компьютера как второй монитор, 60 или 120 Гц, на Mac, Windows (свой драйвер Nexus Display) и Linux (GNOME на Wayland).
 - **Общий курсор и клавиатура** между Mac, Windows и Linux, с переносом файлов курсором.
 - **Камера и микрофон телефона** (iPhone и Android) на компьютере: Nexus Camera и Nexus Microphone.
@@ -39,7 +39,7 @@ The first public version. Apps for macOS, Windows, iPhone, Android, and Linux on
 
 - **File and folder transfer** between all five systems, with a SHA-256 check and a button that leads to the received file.
 - **Clipboard**: text and pictures between all five systems.
-- **Remote desktop**: screen and control between Mac, Windows, and Linux, HEVC video.
+- **Remote desktop**: screen and control between Mac, Windows, and Linux, HEVC video, on one network and over a mesh network such as Tailscale.
 - **Virtual display**: another computer's screen as a second monitor, 60 or 120 Hz, on Mac, Windows (Nexus's own Nexus Display driver), and Linux (GNOME on Wayland).
 - **Shared pointer and keyboard** between Mac, Windows, and Linux, with dragging files across.
 - **The phone's camera and microphone** (iPhone and Android) on a computer: Nexus Camera and Nexus Microphone.

@@ -2,6 +2,7 @@
 #include "Packet.hpp"
 #include "Seal.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 
@@ -105,6 +106,26 @@ int main() {
     }
     expect(nexus::hevcHasKeyframe({0, 0, 0, 1, 0x40, 1, 0, 0, 1, 0x26, 1}), "IDR_W_RADL is a keyframe");
     expect(!nexus::hevcHasKeyframe({0, 0, 0, 1, 0x02, 1}), "a trail picture is not");
+    // Over Tailscale no mDNS arrives, so the viewer probes the file-session address.
+    {
+        const std::string id = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+        std::array<std::uint8_t, 65> key{};
+        key.fill(4);
+        nexus::DesktopPacket probe;
+        probe.kind = nexus::DesktopKind::Probe;
+        probe.payload = nexus::probeRequest(id, key.data());
+        const nexus::Bytes wire = probe.encode();
+        const auto back = nexus::DesktopPacket::decode(wire.data(), wire.size());
+        expect(back && back->kind == nexus::DesktopKind::Probe && back->payload.size() == 101, "a probe survives the wire");
+        expect(nexus::clearKind(nexus::DesktopKind::Probe) && nexus::clearKind(nexus::DesktopKind::Present), "the probe and its answer are not sealed");
+        const auto answer = nexus::probeAnswer(nexus::probeReply("6F9619FF-8B86-D011-B42D-00C04FC964FF", "display"));
+        expect(answer && answer->first == id && answer->second == "display", "the answer carries the host id in lower case and the mode");
+        expect(nexus::probeAnswer(nexus::probeReply(id, ""))->second.empty(), "a shared screen answers with an empty mode");
+        expect(!nexus::probeAnswer(nexus::Bytes{'s', 'h', 'o', 'r', 't'}), "a broken answer is dropped");
+        const auto hosts = nexus::probeHosts("192.168.1.10, 100.64.1.8,fe80::1,");
+        expect(hosts.size() == 2 && hosts[0] == "192.168.1.10" && hosts[1] == "100.64.1.8", "every IPv4 session address is probed");
+        expect(static_cast<int>(nexus::DesktopKind::Probe) == 14 && static_cast<int>(nexus::DesktopKind::Present) == 15, "probe kinds match Mac and Windows");
+    }
     std::cout << checks << " checks passed\n";
     return 0;
 }

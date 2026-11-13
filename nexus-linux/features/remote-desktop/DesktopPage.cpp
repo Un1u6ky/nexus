@@ -1,6 +1,7 @@
 #include "DesktopPage.hpp"
 
 #include "DesktopHost.hpp"
+#include "DesktopProbe.hpp"
 #include "DesktopViewer.hpp"
 #include "Session.hpp"
 #include "L.hpp"
@@ -106,9 +107,23 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
         if (type != "_nexusrd._udp") return;
         const QString id = service.txt.count("id") ? service.txt.at("id").toLower() : QString();
         if (!id.isEmpty()) {
+            sharing_.erase(DesktopProbe::key(id));
             sharing_[service.name] = {id, service.host, service.txt.count("mode") ? service.txt.at("mode") : QString()};
             render();
         }
+    });
+    // Over a mesh network such as Tailscale no mDNS arrives: the probe asks at the file-session address.
+    auto* probe = new DesktopProbe(session_, this);
+    connect(probe, &DesktopProbe::answered, this, [this](const QString& id, const QString& host, const QString& mode) {
+        const QString key = DesktopProbe::key(id);
+        for (const auto& [name, entry] : sharing_) {
+            if (entry.id == id && name != key) return;
+        }
+        sharing_[key] = {id, host, mode};
+        render();
+    });
+    connect(probe, &DesktopProbe::expired, this, [this](const QString& id) {
+        if (sharing_.erase(DesktopProbe::key(id)) != 0) render();
     });
     connect(mdns_, &Mdns::lost, this, [this](const QString& type, const QString& name) {
         if (type == "_nexusrd._udp") {

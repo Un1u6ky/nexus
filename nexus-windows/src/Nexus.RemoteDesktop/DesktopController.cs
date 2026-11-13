@@ -4,7 +4,10 @@ public sealed class DesktopController : IDisposable
 {
     readonly DesktopBrowser browser = new();
     readonly DesktopAdvertiser advertiser = new();
+    readonly DesktopProbe probe = new();
+    Timer? probeTimer;
     List<DesktopPeer> discovered = new();
+    List<DesktopPeer> probed = new();
     List<DesktopComputer> computers = new();
     readonly object gate = new();
     readonly Timer viewingWatch;
@@ -58,6 +61,11 @@ public sealed class DesktopController : IDisposable
             discovered = found.ToList();
             PublishPeers();
         };
+        probe.PeersChanged += found =>
+        {
+            probed = found.ToList();
+            PublishPeers();
+        };
     }
 
     public void SetComputers(IReadOnlyList<DesktopComputer> found)
@@ -69,7 +77,8 @@ public sealed class DesktopController : IDisposable
     void PublishPeers()
     {
         var wanted = DisplayMode ? "display" : "";
-        var merged = DesktopTarget.Visible(discovered, computers).Where(peer => peer.Mode == wanted).ToList();
+        var found = DesktopProbeMessage.Merge(discovered, probed);
+        var merged = DesktopTarget.Visible(found, computers).Where(peer => peer.Mode == wanted).ToList();
         if (SamePeers(Peers, merged))
         {
             return;
@@ -126,12 +135,31 @@ public sealed class DesktopController : IDisposable
         selfId = id;
         browser.SelfId = id;
         browser.Start();
+        probeTimer ??= new Timer(_ => SendProbe(), null, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+    }
+
+    /// Asks each trusted computer at its file-session address, for networks that carry no mDNS.
+    void SendProbe()
+    {
+        if (selfId is not Guid id)
+        {
+            return;
+        }
+
+        try
+        {
+            probe.Send(DesktopProbeMessage.Targets(computers), id, localPublic);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     public void Refresh()
     {
         browser.SelfId = selfId;
         browser.RefreshSeen();
+        SendProbe();
     }
 
     public void Share(Guid id, string name)
@@ -177,7 +205,7 @@ public sealed class DesktopController : IDisposable
 
                 var display = DesktopDisplay.Choose(Monitors, MonitorIndex);
                 var size = DesktopResolution.Choose(DesktopResolution.Choices(display.Width, display.Height), ResolutionWidth, ResolutionHeight);
-                session = new DesktopHost();
+                session = new DesktopHost { LocalId = id };
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Peers);
                 session.Hello += peerName => Hello?.Invoke(peerName);
@@ -261,7 +289,7 @@ public sealed class DesktopController : IDisposable
             try
             {
                 var provider = DisplayProvider ?? throw new DesktopException("This PC cannot add a virtual display.");
-                session = new DesktopHost { DisplayRequested = provider };
+                session = new DesktopHost { DisplayRequested = provider, LocalId = id };
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Peers);
                 var current = session;
@@ -606,6 +634,8 @@ public sealed class DesktopController : IDisposable
     public void Dispose()
     {
         viewingWatch.Dispose();
+        probeTimer?.Dispose();
+        probe.Dispose();
         StopSharing();
         viewer?.Dispose();
         browser.Dispose();

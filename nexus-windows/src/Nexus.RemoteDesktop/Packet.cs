@@ -17,6 +17,10 @@ public enum DesktopPacketKind : byte
     Parity2 = 11,
     Trace = 12,
     Cursor = 13,
+    /// A viewer asks a trusted computer at a known address whether it shares its screen. Mesh networks carry no mDNS.
+    Probe = 14,
+    /// The answer to a probe: the host's id and its mode.
+    Present = 15,
 }
 
 public sealed class DesktopPacket

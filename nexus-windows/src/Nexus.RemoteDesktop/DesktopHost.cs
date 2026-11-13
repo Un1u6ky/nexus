@@ -40,6 +40,9 @@ public sealed class DesktopHost : IDisposable
     /// Set for a virtual display host. Called with the viewer's screen in pixels and the frame rate,
     /// returns the new monitor. Capture starts only after it returns.
     public Func<int, int, int, DesktopDisplay>? DisplayRequested { get; set; }
+
+    /// This computer's id, sent back to a viewer that probes the port.
+    public Guid LocalId { get; set; }
     (int Width, int Height)? pendingSize;
     int hostRate = 60;
     int preparing;
@@ -559,6 +562,9 @@ public sealed class DesktopHost : IDisposable
                 }
 
                 break;
+            case DesktopPacketKind.Probe:
+                AnswerProbe(packet, remote);
+                break;
             case DesktopPacketKind.Reject:
                 // The viewer closed. Only the viewer that holds the screen can end it.
                 if (!Accepted(remote))
@@ -619,6 +625,30 @@ public sealed class DesktopHost : IDisposable
         {
             return sessionKey;
         }
+    }
+
+    /// A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
+    /// The key is only checked here: the session key stays as it was until a hello.
+    void AnswerProbe(DesktopPacket packet, IPEndPoint remote)
+    {
+        if (LocalId == Guid.Empty || CallerId(packet.Payload) is not Guid caller || PeerPublic(packet.Payload) is not { } peerKey)
+        {
+            return;
+        }
+
+        Func<Guid, byte[], byte[]?>? current;
+        lock (gate)
+        {
+            current = agree;
+        }
+
+        if (current?.Invoke(caller, peerKey) is not { Length: 32 })
+        {
+            return;
+        }
+
+        var mode = DisplayRequested is null ? "" : "display";
+        socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Present, Payload = DesktopProbeMessage.Reply(LocalId, mode) }, remote);
     }
 
     static Guid? CallerId(byte[] payload)

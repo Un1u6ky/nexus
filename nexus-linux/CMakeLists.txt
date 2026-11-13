@@ -143,6 +143,7 @@ add_executable(Nexus
     features/remote-desktop/DesktopHost.cpp
     features/remote-desktop/DesktopViewer.cpp
     features/remote-desktop/DesktopPage.cpp
+    features/remote-desktop/DesktopProbe.cpp
     features/shared-pointer/PointerWire.cpp
     features/shared-pointer/DropPlan.cpp
     features/shared-pointer/PointerDrag.cpp

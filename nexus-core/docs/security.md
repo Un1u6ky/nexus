@@ -44,6 +44,7 @@ Nexus соединяет устройства одного человека. Ч�
 Кто угодно в той же Wi-Fi или в той же сети Tailscale:
 
 - **видит объявления Nexus**: mDNS `_nexus._tcp`, `_nexusrd._udp`, `_nexusptr._udp` и UDP-пробы присутствия. В них имя устройства (в нём часто есть имя владельца), платформа, постоянный идентификатор, отпечаток ключа, список возможностей и адреса устройства, включая адреса Tailscale. По постоянному идентификатору устройство можно узнать в другой сети;
+- **может спросить порт 47623**, показывает ли компьютер экран (вид `14`, Probe). Ответ (`15`, Present) уходит только тому, чей ключ в списке доверенных; чужому — тишина. Отправителя с подменённым адресом ответ не раскрывает больше, чем объявление `_nexusrd._udp` в той же сети;
 - **не видит содержимое**: файлы, буфер, сообщения фич, экран, курсор, камера и звук зашифрованы. Видны только размеры и время пакетов и открытый 28-байтный заголовок NXRD;
 - **может попросить сопряжение**: на устройстве появится окно подтверждения. Если человек по ошибке нажмёт «Разрешить», чужое устройство станет доверенным со всеми правами выше. Частые просьбы могут раздражать;
 - **может слать любые байты**: пакеты обнаружения, `HELLO` и пакеты NXRD разбираются ещё до проверки доверия. Ошибка в этом разборе — самое вероятное место для уязвимости, поэтому этот код надо особенно тщательно проверять и фаззить;
@@ -125,6 +126,7 @@ So trust only your own devices, and remove the ones you no longer need.
 Anyone on the same Wi-Fi or the same Tailscale network:
 
 - **sees Nexus's announcements**: mDNS `_nexus._tcp`, `_nexusrd._udp`, `_nexusptr._udp`, and the UDP presence probes. They hold the device name (it often contains the owner's name), the platform, a permanent identifier, the key fingerprint, the capability list, and the device's addresses, including Tailscale addresses. The permanent identifier lets the device be recognized on another network;
+- **can ask port 47623** whether the computer shares its screen (kind `14`, Probe). The answer (`15`, Present) goes only to a sender whose key is in the trusted list; anyone else gets silence. Even to a spoofed address the answer gives away no more than the `_nexusrd._udp` announcement on the same network;
 - **does not see the content**: files, the clipboard, feature messages, the screen, the pointer, the camera, and sound are encrypted. Only the sizes and timing of packets and the 28-byte NXRD header in the clear are visible;
 - **can ask to pair**: a confirmation window appears on the device. If the person presses Allow by mistake, the stranger's device becomes trusted with all the rights above. Frequent requests can be a nuisance;
 - **can send any bytes**: discovery packets, `HELLO`, and NXRD packets are parsed before trust is checked. A bug in that parsing is the most likely place for a vulnerability, so this code needs especially careful review and fuzzing;

@@ -25,6 +25,10 @@ enum class DesktopKind : std::uint8_t {
     Parity2 = 11,
     Trace = 12,
     Cursor = 13,
+    // A viewer asks a trusted computer at a known address whether it shares its screen. Mesh networks carry no mDNS.
+    Probe = 14,
+    // The answer to a probe: the host's id and its mode.
+    Present = 15,
 };
 
 struct DesktopPacket {
@@ -64,6 +68,15 @@ struct DesktopPacket {
     // A frame cut into 1142-byte shards, each group of 8 followed by an XOR and a GF(256) parity packet.
     static std::vector<DesktopPacket> protectedVideo(std::uint32_t session, std::uint32_t frameId, std::uint32_t timestamp, std::uint16_t width, std::uint16_t height, bool keyframe, const Bytes& payload);
 };
+
+// The probe payload: the viewer's id as 36 characters, then its 65-byte public key, as in a Hello.
+Bytes probeRequest(const std::string& id, const std::uint8_t* publicKey);
+// The answer payload: the host's id as 36 characters, then its mode, empty or "display".
+Bytes probeReply(const std::string& id, const std::string& mode);
+// The host id in lower case and its mode, or nothing for a broken answer.
+std::optional<std::pair<std::string, std::string>> probeAnswer(const Bytes& payload);
+// The IPv4 addresses in a file-session host such as "192.168.1.10, 100.64.1.8".
+std::vector<std::string> probeHosts(const std::string& host);
 
 struct AssembledFrame {
     std::uint32_t id = 0;

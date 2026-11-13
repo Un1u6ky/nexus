@@ -52,7 +52,7 @@ std::optional<Bytes> openBytes(const DesktopKey& key, const Bytes& extra, const 
 }
 
 bool clearKind(DesktopKind kind) {
-    return kind == DesktopKind::Hello || kind == DesktopKind::Accept || kind == DesktopKind::Reject;
+    return kind == DesktopKind::Hello || kind == DesktopKind::Accept || kind == DesktopKind::Reject || kind == DesktopKind::Probe || kind == DesktopKind::Present;
 }
 
 DesktopPacket protect(DesktopPacket packet, const std::optional<DesktopKey>& key) {

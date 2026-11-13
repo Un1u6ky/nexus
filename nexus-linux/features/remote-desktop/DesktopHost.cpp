@@ -422,6 +422,10 @@ void DesktopHost::receiveLoop() {
             QMetaObject::invokeMethod(this, [this, hello = *packet, from] { this->hello(hello, from); }, Qt::QueuedConnection);
             continue;
         }
+        if (packet->kind == DesktopKind::Probe) {
+            QMetaObject::invokeMethod(this, [this, probe = *packet, from] { answerProbe(probe, from); }, Qt::QueuedConnection);
+            continue;
+        }
         std::optional<DesktopKey> key;
         {
             std::lock_guard<std::mutex> guard(lock_);
@@ -449,6 +453,34 @@ void DesktopHost::receiveLoop() {
     }
 }
 
+std::optional<DesktopKey> DesktopHost::trustedKey(const QString& id, const Bytes& publicKey) const {
+    const TrustedRecord* record = session_->trustedRecord(id);
+    const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(publicKey.data()), 65), QCryptographicHash::Sha256).toHex();
+    if (record == nullptr || record->trust != 1 || QString::fromStdString(record->fingerprint).compare(QString::fromLatin1(hash), Qt::CaseInsensitive) != 0 || session_->core() == nullptr) {
+        return std::nullopt;
+    }
+    DesktopKey derived{};
+    if (!session_->core()->check(nexus_agree(session_->core()->raw(), publicKey.data(), publicKey.size(), derived.data()))) {
+        return std::nullopt;
+    }
+    return derived;
+}
+
+void DesktopHost::answerProbe(const DesktopPacket& packet, sockaddr_in from) {
+    if (packet.payload.size() < 36 + 65 || !sharing_) {
+        return;
+    }
+    const QString id = QString::fromLatin1(reinterpret_cast<const char*>(packet.payload.data()), 36).toLower();
+    const Bytes publicKey(packet.payload.begin() + 36, packet.payload.begin() + 36 + 65);
+    if (!trustedKey(id, publicKey)) {
+        return;
+    }
+    DesktopPacket present;
+    present.kind = DesktopKind::Present;
+    present.payload = probeReply(session_->localId().toLower().toStdString(), display_ ? "display" : "");
+    send(present, from, std::nullopt);
+}
+
 void DesktopHost::hello(const DesktopPacket& packet, sockaddr_in from) {
     if (packet.payload.size() < 36 + 65 || !sharing_) {
         return;
@@ -456,15 +488,7 @@ void DesktopHost::hello(const DesktopPacket& packet, sockaddr_in from) {
     const QString id = QString::fromLatin1(reinterpret_cast<const char*>(packet.payload.data()), 36).toLower();
     const Bytes publicKey(packet.payload.begin() + 36, packet.payload.begin() + 36 + 65);
     // Only a trusted computer whose key matches the one it paired with gets a session key.
-    const TrustedRecord* record = session_->trustedRecord(id);
-    const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(publicKey.data()), 65), QCryptographicHash::Sha256).toHex();
-    std::optional<DesktopKey> key;
-    if (record != nullptr && record->trust == 1 && QString::fromStdString(record->fingerprint).compare(QString::fromLatin1(hash), Qt::CaseInsensitive) == 0 && session_->core() != nullptr) {
-        DesktopKey derived{};
-        if (session_->core()->check(nexus_agree(session_->core()->raw(), publicKey.data(), publicKey.size(), derived.data()))) {
-            key = derived;
-        }
-    }
+    const std::optional<DesktopKey> key = trustedKey(id, publicKey);
     const bool wantsDisplay = (packet.flags & DesktopPacket::kVirtualDisplay) != 0 && packet.width >= 640 && packet.height >= 480;
     std::unique_lock<std::mutex> guard(lock_);
     const std::uint32_t current = viewer_ ? viewer_->session : 0;

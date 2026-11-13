@@ -14,6 +14,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     var onViewerLeft: (() -> Void)?
     var onDisplayFailed: ((String) -> Void)?
     var onAccepted: ((String) -> Void)?
+    /// This computer's id, sent back to a viewer that probes the port.
+    var localID: UUID?
     private var pendingSize: (width: Int, height: Int)?
     private var preparing = false
     private let lock = NSLock()
@@ -730,6 +732,12 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             } else {
                 lock.unlock()
             }
+        case .probe:
+            // A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
+            guard let id = localID, let caller = Self.callerID(packet.payload), let peerKey = Self.peerPublic(packet.payload),
+                  let secret = currentAgree?(caller, peerKey), secret.count == 32 else { return }
+            let mode = displayProvider != nil ? "display" : ""
+            socket.send(DesktopPacket(kind: .present, payload: DesktopProbeMessage.reply(id: id, mode: mode)), to: address)
         case .reject:
             // The viewer closed. Only the viewer that holds the screen can end it.
             guard controls(address) else { return }

@@ -17,6 +17,9 @@ public final class DesktopController: ObservableObject {
     @Published public private(set) var resolutionID = ""
 
     private let browser = DesktopBrowser()
+    private let probe = DesktopProbe()
+    private var probed: [DesktopPeer] = []
+    private var probeTimer: Timer?
     private let advertiser = DesktopAdvertiser()
     private var discovered: [DesktopPeer] = []
     private var computers: [DesktopComputer] = []
@@ -56,6 +59,11 @@ public final class DesktopController: ObservableObject {
             self.discovered = peers
             self.publishPeers()
         }
+        probe.onPeers = { [weak self] peers in
+            guard let self else { return }
+            self.probed = peers
+            self.publishPeers()
+        }
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()
         }
@@ -85,6 +93,13 @@ public final class DesktopController: ObservableObject {
 
     public func refreshList() {
         browser.refresh()
+        sendProbe()
+    }
+
+    /// Asks each trusted computer at its file-session address, for networks that carry no mDNS.
+    private func sendProbe() {
+        guard let selfID, let localPublic else { return }
+        probe.send(DesktopProbeMessage.targets(computers), localID: selfID, publicKey: localPublic)
     }
 
     public func setComputers(_ found: [DesktopComputer]) {
@@ -94,7 +109,8 @@ public final class DesktopController: ObservableObject {
 
     private func publishPeers() {
         let wanted = displayMode ? "display" : ""
-        let merged = DesktopTarget.visible(discovered: discovered, computers: computers).filter { $0.mode == wanted }
+        let found = DesktopProbeMessage.merge(discovered: discovered, probed: probed)
+        let merged = DesktopTarget.visible(discovered: found, computers: computers).filter { $0.mode == wanted }
         peers = merged
         host?.setPeers(merged)
         guard let id = viewingPeer, viewing else { return }
@@ -116,6 +132,11 @@ public final class DesktopController: ObservableObject {
         self.selfID = selfID
         browser.selfID = selfID
         browser.start()
+        probeTimer?.invalidate()
+        probeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sendProbe() }
+        }
+        sendProbe()
         refreshDisplays()
     }
 
@@ -188,6 +209,7 @@ public final class DesktopController: ObservableObject {
                 return
             }
             let session = DesktopHost(socket: socket)
+            session.localID = id
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.displayID = shown
@@ -240,6 +262,7 @@ public final class DesktopController: ObservableObject {
                 return
             }
             let session = DesktopHost(socket: socket)
+            session.localID = id
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.setPeers(peers)

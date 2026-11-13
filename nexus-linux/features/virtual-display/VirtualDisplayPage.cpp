@@ -1,6 +1,7 @@
 #include "VirtualDisplayPage.hpp"
 
 #include "DesktopHost.hpp"
+#include "DesktopProbe.hpp"
 #include "DesktopViewer.hpp"
 #include "DisplaySize.hpp"
 #include "L.hpp"
@@ -103,6 +104,7 @@ VirtualDisplayPage::VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* pa
         const QString id = service.txt.count("id") ? service.txt.at("id").toLower() : QString();
         const QString mode = service.txt.count("mode") ? service.txt.at("mode") : QString();
         if (!id.isEmpty() && mode == "display") {
+            offers_.erase(DesktopProbe::key(id));
             offers_[service.name] = {id, service.host};
         } else {
             offers_.erase(service.name);
@@ -113,6 +115,23 @@ VirtualDisplayPage::VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* pa
         if (type == "_nexusrd._udp" && offers_.erase(name) != 0) {
             render();
         }
+    });
+    // Over a mesh network such as Tailscale no mDNS arrives: the probe asks at the file-session address.
+    auto* probe = new DesktopProbe(session, this);
+    connect(probe, &DesktopProbe::answered, this, [this](const QString& id, const QString& host, const QString& mode) {
+        const QString key = DesktopProbe::key(id);
+        if (mode != "display") {
+            if (offers_.erase(key) != 0) render();
+            return;
+        }
+        for (const auto& [name, offer] : offers_) {
+            if (offer.id == id && name != key) return;
+        }
+        offers_[key] = {id, host};
+        render();
+    });
+    connect(probe, &DesktopProbe::expired, this, [this](const QString& id) {
+        if (offers_.erase(DesktopProbe::key(id)) != 0) render();
     });
 }
 
