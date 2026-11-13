@@ -1,16 +1,21 @@
-using Microsoft.Windows.AppNotifications;
-using Microsoft.Windows.AppNotifications.Builder;
 using Nexus.Localization;
 using Nexus.PhoneNotifications;
+using Windows.Data.Xml.Dom;
+using Windows.UI.Notifications;
 
 namespace Nexus.App;
 
-/// <summary>Windows toasts for iPhone notifications. Buttons carry the ANCS uid and the action back to Nexus.</summary>
+/// <summary>
+/// Windows toasts for phone notifications. Buttons carry the ANCS uid and the action back to Nexus.
+/// Classic Windows notifications under Nexus's own app id, so the installed app and the portable exe
+/// show them without a package or the Windows App SDK runtime.
+/// </summary>
 sealed class PhoneNotificationToasts : IDisposable
 {
     const string Group = "ancs";
     const string RemoteGroup = "nexus";
-    bool registered;
+    ToastRegistration? registration;
+    ToastNotifier? notifier;
 
     /// The toast or one of its buttons was clicked: uid, and the action or null for the toast itself. Comes on a background thread.
     public event Action<uint, AncsAction?>? Invoked;
@@ -19,97 +24,76 @@ sealed class PhoneNotificationToasts : IDisposable
 
     public void Register()
     {
-        if (registered)
+        if (notifier is not null)
         {
             return;
         }
 
         try
         {
-            if (!AppNotificationManager.IsSupported())
-            {
-                return;
-            }
-
-            AppNotificationManager.Default.NotificationInvoked += OnInvoked;
-            AppNotificationManager.Default.Register();
-            registered = true;
+            registration = new ToastRegistration(OnInvoked);
+            registration.Register();
+            notifier = ToastNotificationManager.CreateToastNotifier(ToastRegistration.AppId);
         }
         catch (Exception)
         {
+            registration?.Dispose();
+            registration = null;
+            notifier = null;
         }
     }
 
     public void Show(PhoneNotification item)
     {
-        if (!registered)
+        var uid = item.Uid.ToString();
+        var buttons = CodeButtons(item.Code);
+        if (item.PositiveLabel is { } positive)
         {
-            return;
+            buttons.Add(new ToastButton(positive, new Dictionary<string, string> { ["ancs"] = uid, ["action"] = "positive" }));
         }
 
-        try
+        if (item.NegativeLabel is { } negative)
         {
-            var builder = new AppNotificationBuilder()
-                .AddArgument("ancs", item.Uid.ToString())
-                .AddText(item.Code is { } code ? L.F("Code {0}", code) : item.Heading)
-                .SetAttributionText(item.Code is null ? item.App : $"{item.Heading} · {item.App}");
-            if (!string.IsNullOrWhiteSpace(item.Body))
-            {
-                builder.AddText(item.Body);
-            }
-
-            AddCodeButtons(builder, item.Code);
-
-            if (item.IsCall)
-            {
-                builder.SetScenario(AppNotificationScenario.IncomingCall);
-            }
-
-            if (item.PositiveLabel is { } positive)
-            {
-                builder.AddButton(new AppNotificationButton(positive).AddArgument("ancs", item.Uid.ToString()).AddArgument("action", "positive"));
-            }
-
-            if (item.NegativeLabel is { } negative)
-            {
-                builder.AddButton(new AppNotificationButton(negative).AddArgument("ancs", item.Uid.ToString()).AddArgument("action", "negative"));
-            }
-
-            var toast = builder.BuildNotification();
-            toast.Tag = item.Tag;
-            toast.Group = Group;
-            AppNotificationManager.Default.Show(toast);
+            buttons.Add(new ToastButton(negative, new Dictionary<string, string> { ["ancs"] = uid, ["action"] = "negative" }));
         }
-        catch (Exception)
-        {
-        }
+
+        Show(
+            ToastPayload.Xml(
+                new Dictionary<string, string> { ["ancs"] = uid },
+                [item.Code is { } code ? L.F("Code {0}", code) : item.Heading, item.Body],
+                item.Code is null ? item.App : $"{item.Heading} · {item.App}",
+                buttons,
+                item.IsCall),
+            item.Tag,
+            Group);
     }
 
     /// A notification another device shared over Nexus. Clicking it opens the Notifications page.
     public void Show(ReceivedNotification item)
     {
-        if (!registered)
+        Show(
+            ToastPayload.Xml(
+                new Dictionary<string, string> { ["nexus"] = "notifications" },
+                [item.Code is { } code ? L.F("Code {0}", code) : item.Title.Length > 0 ? item.Title : item.App, item.Body],
+                item.Code is null || item.Title.Length == 0 ? item.Caption : $"{item.Title} · {item.Caption}",
+                CodeButtons(item.Code),
+                false),
+            item.Tag,
+            RemoteGroup);
+    }
+
+    void Show(string payload, string tag, string group)
+    {
+        if (notifier is null)
         {
             return;
         }
 
         try
         {
-            var builder = new AppNotificationBuilder()
-                .AddArgument("nexus", "notifications")
-                .AddText(item.Code is { } code ? L.F("Code {0}", code) : item.Title.Length > 0 ? item.Title : item.App)
-                .SetAttributionText(item.Code is null || item.Title.Length == 0 ? item.Caption : $"{item.Title} · {item.Caption}");
-            if (!string.IsNullOrWhiteSpace(item.Body))
-            {
-                builder.AddText(item.Body);
-            }
-
-            AddCodeButtons(builder, item.Code);
-
-            var toast = builder.BuildNotification();
-            toast.Tag = item.Tag;
-            toast.Group = RemoteGroup;
-            AppNotificationManager.Default.Show(toast);
+            var xml = new XmlDocument();
+            xml.LoadXml(payload);
+            notifier.Show(new ToastNotification(xml) { Tag = tag, Group = group });
         }
         catch (Exception)
         {
@@ -118,80 +102,65 @@ sealed class PhoneNotificationToasts : IDisposable
 
     /// A message with a one-time code shows the code as its title and offers to put it into the field
     /// that has the keyboard, or to copy it.
-    static void AddCodeButtons(AppNotificationBuilder builder, string? code)
+    static List<ToastButton> CodeButtons(string? code)
     {
         if (code is null)
+        {
+            return [];
+        }
+
+        return
+        [
+            new ToastButton(L.T("Paste"), new Dictionary<string, string> { ["code"] = code, ["do"] = "paste" }),
+            new ToastButton(L.T("Copy"), new Dictionary<string, string> { ["code"] = code, ["do"] = "copy" }),
+        ];
+    }
+
+    public void Remove(ReceivedNotification item) => Quiet(() => ToastNotificationManager.History.Remove(item.Tag, RemoteGroup, ToastRegistration.AppId));
+
+    public void Remove(PhoneNotification item) => Quiet(() => ToastNotificationManager.History.Remove(item.Tag, Group, ToastRegistration.AppId));
+
+    public void RemoveAll() => Quiet(() => ToastNotificationManager.History.RemoveGroup(Group, ToastRegistration.AppId));
+
+    public void RemoveAllRemote() => Quiet(() => ToastNotificationManager.History.RemoveGroup(RemoteGroup, ToastRegistration.AppId));
+
+    void Quiet(Action action)
+    {
+        if (notifier is null)
         {
             return;
         }
 
-        builder.AddButton(new AppNotificationButton(L.T("Paste")).AddArgument("code", code).AddArgument("do", "paste"));
-        builder.AddButton(new AppNotificationButton(L.T("Copy")).AddArgument("code", code).AddArgument("do", "copy"));
-    }
-
-    public void Remove(ReceivedNotification item)
-    {
-        if (registered)
-        {
-            _ = Quiet(AppNotificationManager.Default.RemoveByTagAndGroupAsync(item.Tag, RemoteGroup).AsTask());
-        }
-    }
-
-    public void Remove(PhoneNotification item)
-    {
-        if (registered)
-        {
-            _ = Quiet(AppNotificationManager.Default.RemoveByTagAndGroupAsync(item.Tag, Group).AsTask());
-        }
-    }
-
-    public void RemoveAll()
-    {
-        if (registered)
-        {
-            _ = Quiet(AppNotificationManager.Default.RemoveByGroupAsync(Group).AsTask());
-        }
-    }
-
-    public void RemoveAllRemote()
-    {
-        if (registered)
-        {
-            _ = Quiet(AppNotificationManager.Default.RemoveByGroupAsync(RemoteGroup).AsTask());
-        }
-    }
-
-    static async Task Quiet(Task task)
-    {
         try
         {
-            await task;
+            action();
         }
         catch (Exception)
         {
         }
     }
 
-    void OnInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
+    void OnInvoked(string text)
     {
-        if (args.Arguments.TryGetValue("do", out var what) && args.Arguments.TryGetValue("code", out var code))
+        var arguments = ToastPayload.Parse(text);
+        if (arguments.TryGetValue("do", out var what) && arguments.TryGetValue("code", out var code))
         {
             CodeInvoked?.Invoke(code, what == "paste");
             return;
         }
 
-        if (args.Arguments.ContainsKey("nexus"))
+        if (arguments.ContainsKey("nexus"))
         {
             Invoked?.Invoke(0, null);
             return;
         }
 
-        if (!args.Arguments.TryGetValue("ancs", out var text) || !uint.TryParse(text, out var uid))
+        if (!arguments.TryGetValue("ancs", out var value) || !uint.TryParse(value, out var uid))
         {
             return;
         }
 
-        AncsAction? action = args.Arguments.TryGetValue("action", out var name)
+        AncsAction? action = arguments.TryGetValue("action", out var name)
             ? name == "positive" ? AncsAction.Positive : AncsAction.Negative
             : null;
         Invoked?.Invoke(uid, action);
@@ -199,22 +168,15 @@ sealed class PhoneNotificationToasts : IDisposable
 
     public void Dispose()
     {
-        if (!registered)
+        if (notifier is null)
         {
             return;
         }
 
-        try
-        {
-            RemoveAll();
-            RemoveAllRemote();
-            AppNotificationManager.Default.NotificationInvoked -= OnInvoked;
-            AppNotificationManager.Default.Unregister();
-        }
-        catch (Exception)
-        {
-        }
-
-        registered = false;
+        RemoveAll();
+        RemoveAllRemote();
+        registration?.Dispose();
+        registration = null;
+        notifier = null;
     }
 }
