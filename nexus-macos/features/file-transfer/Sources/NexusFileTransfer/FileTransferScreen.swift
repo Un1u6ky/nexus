@@ -11,15 +11,11 @@ public enum SidebarSection: String, CaseIterable, Identifiable {
 }
 
 public enum DeviceLink {
-    public static func line(lan: Bool, host: String?, port: UInt16?, online: Bool = true) -> String {
+    public static func line(lan: Bool, online: Bool = true) -> String {
         if !online {
             return String(localized: "Offline")
         }
         if lan {
-            if let host, let port, !host.isEmpty, port != 0 {
-                let address = "\(host):\(port)"
-                return String(localized: "On the local network · \(address)")
-            }
             return String(localized: "On the local network")
         }
         return String(localized: "Nearby via Bluetooth")
@@ -349,8 +345,6 @@ public struct DeviceDetailView: View {
                         StatusDot(online: device.online)
                         Text(DeviceLink.line(
                             lan: device.transports.contains(.localNetwork),
-                            host: device.lanService?.host,
-                            port: device.lanService?.port,
                             online: device.online
                         ))
                     }
