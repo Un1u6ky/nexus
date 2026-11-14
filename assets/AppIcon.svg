@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#121848"/>
+      <stop offset="1" stop-color="#2B2488"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#4C5BFF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#4C5BFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3F7BFF"/>
+      <stop offset="1" stop-color="#8A4DFF"/>
+    </linearGradient>
+    <linearGradient id="screen2" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#7A5CFF"/>
+      <stop offset="1" stop-color="#A24DFF"/>
+    </linearGradient>
+    <linearGradient id="screen3" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#36B8FF"/>
+      <stop offset="1" stop-color="#3F6BFF"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCE3FF"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="9" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#05082A" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#halo)"/>
+
+  <!-- links -->
+  <g stroke="#4FF3E8" stroke-width="22" stroke-linecap="round" fill="none" filter="url(#glow)">
+    <path d="M 612 222 H 712 Q 762 222 762 272 V 372"/>
+    <path d="M 612 282 H 672 Q 702 282 702 312 V 372"/>
+    <line x1="210" y1="530" x2="210" y2="610"/>
+    <line x1="270" y1="530" x2="270" y2="610"/>
+    <line x1="374" y1="766" x2="598" y2="766"/>
+    <line x1="374" y1="826" x2="598" y2="826"/>
+  </g>
+
+  <g filter="url(#shadow)">
+    <!-- laptop -->
+    <rect x="120" y="126" width="440" height="304" rx="34" fill="url(#body)"/>
+    <path d="M 80 446 H 600 Q 600 492 560 492 H 120 Q 80 492 80 446 Z" fill="url(#body)"/>
+    <rect x="292" y="454" width="96" height="14" rx="7" fill="#1A1F5C"/>
+
+    <!-- tablet -->
+    <rect x="640" y="420" width="268" height="400" rx="40" fill="url(#body)"/>
+    <rect x="750" y="440" width="48" height="10" rx="5" fill="#1A1F5C"/>
+    <circle cx="774" cy="790" r="14" fill="#1A1F5C"/>
+
+    <!-- phone -->
+    <rect x="150" y="650" width="180" height="290" rx="40" fill="url(#body)"/>
+    <rect x="216" y="666" width="48" height="10" rx="5" fill="#1A1F5C"/>
+    <circle cx="240" cy="912" r="13" fill="#1A1F5C"/>
+  </g>
+</svg>
