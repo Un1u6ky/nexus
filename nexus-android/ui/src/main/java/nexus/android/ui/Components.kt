@@ -60,7 +60,8 @@ fun Page(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier.padding(start = 8.dp, top = 12.dp),
     )
