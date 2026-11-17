@@ -36,8 +36,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import nexus.android.core.L
 
@@ -122,6 +125,8 @@ fun ItemRow(
     detail: String? = null,
     icon: ImageVector? = null,
     active: Boolean = false,
+    /** Green or grey dot on the icon. Null leaves the icon without one, as for a row that is not a device. */
+    online: Boolean? = null,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
@@ -135,9 +140,9 @@ fun ItemRow(
     ListItem(
         headlineContent = { Text(title, style = MaterialTheme.typography.titleMedium) },
         supportingContent = detail?.let { { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
-        leadingContent = leading ?: icon?.let { { IconBadge(it, active) } },
+        leadingContent = leading ?: icon?.let { { MarkedIcon(it, active, online) } },
         trailingContent = trailing,
-        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = modifier,
     )
 }
@@ -154,6 +159,42 @@ fun ToggleRow(title: String, detail: String?, checked: Boolean, enabled: Boolean
         trailing = { Switch(checked = checked, onCheckedChange = onChange, enabled = enabled) },
     )
 }
+
+/** The platform icon, with a presence dot when this row is a device. */
+@Composable
+private fun MarkedIcon(icon: ImageVector, active: Boolean, online: Boolean?) {
+    if (online == null) {
+        IconBadge(icon, active)
+        return
+    }
+    Box {
+        IconBadge(icon, active)
+        StatusDot(online, Modifier.align(Alignment.BottomEnd))
+    }
+}
+
+/** Green when the device answers on the network, grey when it is away. Same mark as on iPhone. */
+@Composable
+fun StatusDot(online: Boolean, modifier: Modifier = Modifier) {
+    val label = if (online) L.t("Online") else L.t("Offline")
+    Box(
+        modifier
+            .size(12.dp)
+            .semantics { contentDescription = label }
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (online) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant),
+        )
+    }
+}
+
+private val OnlineGreen = Color(0xFF34C759)
 
 /** A round tonal badge for a row icon. It fills in while the thing it stands for is on. */
 @Composable

@@ -24,7 +24,9 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.PhoneIphone
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -162,6 +164,7 @@ fun FileTransferScreen(
                         detail = sendLine(device),
                         icon = platformIcon(device.platform),
                         active = selected,
+                        online = device.online,
                         onClick = { onSelect(device.id) },
                         trailing = { RadioButton(selected = selected, onClick = { onSelect(device.id) }) },
                     )
@@ -187,10 +190,24 @@ fun FileTransferScreen(
                     }
                 } else {
                     item {
-                        Note(
-                            if (chosen.online) L.t("This computer is not ready for a file yet.")
-                            else L.t("Offline. Files can be sent when it is back on the network."),
-                        )
+                        val away = !chosen.online
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                if (away) Icons.Filled.WifiOff else Icons.Filled.HourglassEmpty,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                if (away) L.t("Offline. Files can be sent when it is back on the network.")
+                                else L.t("This computer is not ready for a file yet."),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                 }
             }
@@ -304,6 +321,7 @@ fun DevicesScreen(
                         title = device.name,
                         detail = deviceLine(device),
                         icon = platformIcon(device.platform),
+                        online = device.online,
                         trailing = if (device.canSendFiles) {
                             {
                                 Button(onClick = { onTrust(device.id) }, enabled = trusting != device.id) {
@@ -339,6 +357,7 @@ fun DevicesScreen(
                             detail = line,
                             icon = platformIcon(device.platform),
                             active = live?.online == true,
+                            online = live?.online == true,
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 menu = true

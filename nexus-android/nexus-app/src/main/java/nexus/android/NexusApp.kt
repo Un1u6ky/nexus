@@ -78,7 +78,9 @@ import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
 import nexus.android.core.TrustedDevice
 import nexus.android.device.DeviceScreen
+import nexus.android.files.DeviceLines
 import nexus.android.files.FileTransferScreen
+import nexus.android.files.platformIcon
 import nexus.android.find.findItems
 import nexus.android.find.findPlayingItem
 import nexus.android.handoff.HandoffScreen
@@ -374,7 +376,13 @@ private fun Dialogs(model: AppModel) {
                         )
                     } else {
                         model.shareDevices.forEach { device ->
-                            TextButton(onClick = { model.sendShared(device.id) }) { Text(device.name) }
+                            ItemRow(
+                                title = device.name,
+                                detail = DeviceLines.send(device).joinToString(" · ") { L.t(it) },
+                                icon = platformIcon(device.platform),
+                                online = device.online,
+                                onClick = { model.sendShared(device.id) },
+                            )
                         }
                     }
                 }
