@@ -4,22 +4,10 @@
       <stop offset="0" stop-color="#121848"/>
       <stop offset="1" stop-color="#2B2488"/>
     </linearGradient>
-    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.55">
+    <radialGradient id="halo" cx="0.5" cy="0.55" r="0.55">
       <stop offset="0" stop-color="#4C5BFF" stop-opacity="0.35"/>
       <stop offset="1" stop-color="#4C5BFF" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3F7BFF"/>
-      <stop offset="1" stop-color="#8A4DFF"/>
-    </linearGradient>
-    <linearGradient id="screen2" x1="0" y1="0" x2="0.6" y2="1">
-      <stop offset="0" stop-color="#7A5CFF"/>
-      <stop offset="1" stop-color="#A24DFF"/>
-    </linearGradient>
-    <linearGradient id="screen3" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0" stop-color="#36B8FF"/>
-      <stop offset="1" stop-color="#3F6BFF"/>
-    </linearGradient>
     <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FFFFFF"/>
       <stop offset="1" stop-color="#DCE3FF"/>
@@ -36,30 +24,30 @@
   <rect width="1024" height="1024" fill="url(#bg)"/>
   <rect width="1024" height="1024" fill="url(#halo)"/>
 
-  <!-- links -->
+  <!-- links: laptop to phone, laptop to tablet, phone to tablet -->
   <g stroke="#4FF3E8" stroke-width="22" stroke-linecap="round" fill="none" filter="url(#glow)">
-    <path d="M 612 222 H 712 Q 762 222 762 272 V 372"/>
-    <path d="M 612 282 H 672 Q 702 282 702 312 V 372"/>
-    <line x1="210" y1="530" x2="210" y2="610"/>
-    <line x1="270" y1="530" x2="270" y2="610"/>
-    <line x1="374" y1="766" x2="598" y2="766"/>
-    <line x1="374" y1="826" x2="598" y2="826"/>
+    <line x1="421" y1="467" x2="358" y2="575"/>
+    <line x1="369" y1="437" x2="307" y2="545"/>
+    <line x1="603" y1="467" x2="666" y2="575"/>
+    <line x1="655" y1="437" x2="717" y2="545"/>
+    <line x1="354" y1="712" x2="630" y2="712"/>
+    <line x1="354" y1="772" x2="630" y2="772"/>
   </g>
 
   <g filter="url(#shadow)">
-    <!-- laptop -->
-    <rect x="120" y="126" width="440" height="304" rx="34" fill="url(#body)"/>
-    <path d="M 80 446 H 600 Q 600 492 560 492 H 120 Q 80 492 80 446 Z" fill="url(#body)"/>
-    <rect x="292" y="454" width="96" height="14" rx="7" fill="#1A1F5C"/>
+    <!-- laptop, top center -->
+    <rect x="332" y="96" width="360" height="252" rx="30" fill="url(#body)"/>
+    <path d="M 292 360 H 732 Q 732 410 686 410 H 338 Q 292 410 292 360 Z" fill="url(#body)"/>
+    <rect x="472" y="368" width="80" height="13" rx="6.5" fill="#1A1F5C"/>
 
-    <!-- tablet -->
-    <rect x="640" y="420" width="268" height="400" rx="40" fill="url(#body)"/>
-    <rect x="750" y="440" width="48" height="10" rx="5" fill="#1A1F5C"/>
-    <circle cx="774" cy="790" r="14" fill="#1A1F5C"/>
+    <!-- phone, bottom left -->
+    <rect x="138" y="600" width="174" height="284" rx="40" fill="url(#body)"/>
+    <rect x="201" y="616" width="48" height="10" rx="5" fill="#1A1F5C"/>
+    <circle cx="225" cy="856" r="13" fill="#1A1F5C"/>
 
-    <!-- phone -->
-    <rect x="150" y="650" width="180" height="290" rx="40" fill="url(#body)"/>
-    <rect x="216" y="666" width="48" height="10" rx="5" fill="#1A1F5C"/>
-    <circle cx="240" cy="912" r="13" fill="#1A1F5C"/>
+    <!-- tablet, bottom right -->
+    <rect x="672" y="600" width="244" height="320" rx="40" fill="url(#body)"/>
+    <rect x="770" y="616" width="48" height="10" rx="5" fill="#1A1F5C"/>
+    <circle cx="794" cy="890" r="14" fill="#1A1F5C"/>
   </g>
 </svg>
