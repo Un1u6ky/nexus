@@ -112,7 +112,7 @@ struct Inner {
     hook: Mutex<Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>>,
     links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
     peers: Arc<Mutex<HashMap<Uuid, PeerInfo>>>,
-    pairing_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
+    pairing_wait: Arc<Mutex<HashMap<Uuid, Vec<oneshot::Sender<bool>>>>>,
     file_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
     port: AtomicU16,
     listen_port: AtomicU16,
@@ -869,14 +869,22 @@ impl NexusNode {
     }
 
     pub fn decide_pairing(&self, device_id: Uuid, accept: bool) -> Result<(), NexusError> {
-        let tx = self
+        let waiters = self
             .inner
             .pairing_wait
             .lock()
             .expect("pair")
             .remove(&device_id)
             .ok_or_else(|| NexusError::InvalidArgument("no pairing is waiting".into()))?;
-        tx.send(accept).map_err(|_| NexusError::Io("pairing waiter is gone".into()))
+        let mut delivered = false;
+        for tx in waiters {
+            delivered |= tx.send(accept).is_ok();
+        }
+        if delivered {
+            Ok(())
+        } else {
+            Err(NexusError::Io("pairing waiter is gone".into()))
+        }
     }
 
     pub fn decide_transfer(&self, transfer_id: Uuid, accept: bool) -> Result<(), NexusError> {
@@ -1336,7 +1344,9 @@ fn material_of(identity: &Identity) -> TlsMaterial {
 mod tests {
     use super::*;
     use crate::events::NexusEvent;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc;
+    use nexus_transport::HANDSHAKE_TIMEOUT;
 
     fn temp_node(name: &str, auto: bool) -> NexusNode {
         let dir = std::env::temp_dir().join(format!("nexus-node-{}-{}", name, Uuid::new_v4()));
@@ -1777,6 +1787,68 @@ mod tests {
         let server = handle.join().unwrap();
         assert!(server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
         let _ = client_id;
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_slow_pairing_answer_still_reaches_the_asking_device() {
+        let server = temp_node("slow-ask", false);
+        let port = server.start().unwrap();
+        let client = temp_node("slow-guest", true);
+        let (tx, rx) = mpsc::channel();
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingRequested { device_id, .. } = event {
+                let _ = tx.send(device_id);
+            }
+        })));
+        let handle = thread::spawn(move || {
+            let id = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            // Longer than the handshake timeout: the person takes a while to read the prompt.
+            thread::sleep(HANDSHAKE_TIMEOUT + Duration::from_secs(2));
+            server.decide_pairing(id, true).unwrap();
+            server
+        });
+        client.connect("127.0.0.1", port).unwrap();
+        let server = handle.join().unwrap();
+        assert!(server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn two_connections_from_one_device_share_one_pairing_answer() {
+        let server = Arc::new(temp_node("twice-ask", false));
+        let port = server.start().unwrap();
+        let client = Arc::new(temp_node("twice-guest", true));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&asked);
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if matches!(event, NexusEvent::PairingRequested { .. }) {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        })));
+        let connects: Vec<_> = (0..2)
+            .map(|_| {
+                let client = Arc::clone(&client);
+                thread::spawn(move || client.connect("127.0.0.1", port))
+            })
+            .collect();
+        let client_id = client.identity().device_id;
+        let started = Instant::now();
+        loop {
+            let waiting = server.inner.pairing_wait.lock().unwrap().get(&client_id).map(|w| w.len()).unwrap_or(0);
+            if waiting == 2 {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "both connections did not ask");
+            thread::sleep(Duration::from_millis(20));
+        }
+        server.decide_pairing(client_id, true).unwrap();
+        for connect in connects {
+            assert_eq!(connect.join().unwrap().unwrap(), server.identity().device_id);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }

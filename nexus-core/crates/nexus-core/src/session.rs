@@ -41,7 +41,8 @@ pub struct Shared {
     pub auto_accept_pairing: bool,
     pub auto_accept_files: bool,
     pub emit: Arc<dyn Fn(NexusEvent) + Send + Sync>,
-    pub pairing_wait: Arc<Mutex<std::collections::HashMap<Uuid, oneshot::Sender<bool>>>>,
+    /// Every connection from one device that waits for the person's answer. One answer settles them all.
+    pub pairing_wait: Arc<Mutex<std::collections::HashMap<Uuid, Vec<oneshot::Sender<bool>>>>>,
     pub file_wait: Arc<Mutex<std::collections::HashMap<Uuid, oneshot::Sender<bool>>>>,
     pub peers: Arc<Mutex<std::collections::HashMap<Uuid, PeerInfo>>>,
     pub cancel: Arc<AtomicBool>,
@@ -1483,7 +1484,12 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
             }),
         )
         .await?;
-        let ProtocolMessage::PairResponse(body) = recv_handshake(link).await? else {
+        // The other side may be waiting for a person to answer, so wait as long as it does.
+        let response = match tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link)).await {
+            Ok(result) => result?,
+            Err(_) => return Err(NexusError::Timeout),
+        };
+        let ProtocolMessage::PairResponse(body) = response else {
             return Err(NexusError::Protocol("expected pair response".into()));
         };
         verify_pair_response(&peer.public_key, &body, &nonce)?;
@@ -1514,13 +1520,23 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
         TrustDecision::Unknown if shared.auto_accept_pairing => true,
         TrustDecision::Unknown => {
             let (tx, rx) = oneshot::channel();
-            shared.pairing_wait.lock().expect("pair").insert(peer.info.device_id, tx);
-            (shared.emit)(NexusEvent::PairingRequested {
-                device_id: peer.info.device_id,
-                name: peer.info.name.clone(),
-                platform: peer.info.platform.clone(),
-                fingerprint: peer.info.fingerprint.clone(),
-            });
+            // A second connection from the same device (a retry, the camera or a file) used to replace the
+            // first waiter, which then read as a refusal. Now it joins the question already on screen.
+            let first = {
+                let mut wait = shared.pairing_wait.lock().expect("pair");
+                let waiters = wait.entry(peer.info.device_id).or_default();
+                waiters.retain(|waiter| !waiter.is_closed());
+                waiters.push(tx);
+                waiters.len() == 1
+            };
+            if first {
+                (shared.emit)(NexusEvent::PairingRequested {
+                    device_id: peer.info.device_id,
+                    name: peer.info.name.clone(),
+                    platform: peer.info.platform.clone(),
+                    fingerprint: peer.info.fingerprint.clone(),
+                });
+            }
             match tokio::time::timeout(PAIR_TIMEOUT, rx).await {
                 Ok(Ok(value)) => value,
                 _ => false,

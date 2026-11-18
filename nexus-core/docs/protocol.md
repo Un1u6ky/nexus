@@ -44,7 +44,7 @@
 5. Файлы идут только после принятого pairing и только если в пересечении есть `file-transfer`. Буфер идёт по тому же соединению, если в пересечении есть `clipboard`.
 6. Камера и микрофон идут вторым TLS-соединением с тем же рукопожатием и тем же доверием. Это соединение не занимает файловый канал. Сразу после рукопожатия Mac, Windows или Linux пишет `MEDIA_OPEN`. iPhone или телефон на Android уводит этот сокет в медиапетлю. Старый клиент `MEDIA_OPEN` не пишет, поэтому обычная сессия не меняется.
 
-Таймауты: рукопожатие 10 с, ожидание решения о pairing 120 с, простой передачи 30 с.
+Таймауты: рукопожатие 10 с, ожидание решения о pairing 120 с, простой передачи 30 с. Клиент ждёт `PAIR_RESPONSE` столько же, сколько сервер ждёт человека (120 с и ещё 10 с), а не 10 с рукопожатия. Если от одного устройства приходит несколько соединений, пока вопрос о pairing открыт (повтор, камера, файл), они ждут одного и того же ответа: вопрос показывается один раз, и решение человека уходит во все эти соединения.
 
 Trust — это `deviceId` плюс SHA-256 публичного ключа. Смена имени доверие не переносит. Другой ключ — другое устройство, даже при том же id. Состояния: trusted и blocked. Запись сессии живёт сутки.
 
@@ -257,7 +257,7 @@ The signed HELLO bits hold only the capabilities every released core knows: `fil
 5. Files go only after an accepted pairing and only if `file-transfer` is in the intersection. The clipboard goes over the same connection if `clipboard` is in the intersection.
 6. The camera and microphone go over a second TLS connection with the same handshake and the same trust. That connection does not take the file channel. Right after the handshake the Mac, Windows, or Linux writes `MEDIA_OPEN`. The iPhone or the Android phone moves that socket into the media loop. An old client does not write `MEDIA_OPEN`, so the ordinary session does not change.
 
-Timeouts: handshake 10 s, waiting for the pairing decision 120 s, transfer idle 30 s.
+Timeouts: handshake 10 s, waiting for the pairing decision 120 s, transfer idle 30 s. The client waits for `PAIR_RESPONSE` as long as the server waits for the person (120 s plus 10 s), not the 10 s handshake time. When several connections from one device arrive while a pairing question is open (a retry, the camera, a file), they wait for the same answer: the question is shown once, and the person's decision goes to all of them.
 
 Trust is the `deviceId` plus the SHA-256 of the public key. A new name does not carry trust over. Another key is another device, even with the same id. The states are trusted and blocked. A session record lives for a day.
 
