@@ -45,7 +45,7 @@ guard let parsed = DesktopPacket.decode(hello.encode()) else {
 }
 check(parsed.flags & DesktopPacket.virtualDisplayFlag != 0, "the virtual display flag survives")
 check(parsed.width == 2880 && parsed.height == 1800, "the screen size survives")
-check(DesktopPacket.virtualDisplayFlag & (DesktopPacket.keyframeFlag | DesktopPacket.pictureFlag | DesktopPacket.naturalScrollFlag) == 0, "the flag has its own bit")
+check(DesktopPacket.virtualDisplayFlag & (DesktopPacket.keyframeFlag | 2 | DesktopPacket.naturalScrollFlag) == 0, "the flag has its own bit")
 
 // Only computers that offer a display are listed on the page.
 let id = UUID()

@@ -75,12 +75,4 @@ std::string deviceSummary(const Device& device) {
     return text;
 }
 
-std::string deviceDetail(const Device& device) {
-    std::string text = deviceSummary(device);
-    if (!device.host.empty() && device.port > 0) {
-        text += " · " + device.host + ":" + std::to_string(device.port);
-    }
-    return text;
-}
-
 }

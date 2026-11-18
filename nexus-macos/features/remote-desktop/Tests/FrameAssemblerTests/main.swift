@@ -20,15 +20,6 @@ for packet in packets {
 }
 check(assembled?.payload == payload, "fragments rejoin into the original frame")
 check(assembled?.isKeyframe == true, "the keyframe flag survives")
-check(assembled?.isPicture == false, "a video frame is not a still picture")
-
-let picture = DesktopPacket.videoPackets(session: 7, frameID: 3, timestamp: 30, width: 16, height: 16, keyframe: false, picture: true, payload: Data([0xFF, 0xD8, 0xFF, 0xD9]))
-var pictureAssembler = FrameAssembler()
-var pictureFrame: AssembledFrame?
-for packet in picture {
-    pictureFrame = pictureAssembler.ingest(packet) ?? pictureFrame
-}
-check(pictureFrame?.isPicture == true && pictureFrame?.payload == Data([0xFF, 0xD8, 0xFF, 0xD9]), "a picture frame rejoins")
 check(assembled?.width == 320 && assembled?.height == 180, "frame size survives")
 
 var replaced = FrameAssembler()

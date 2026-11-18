@@ -32,15 +32,12 @@ public:
     void stop();
     bool running() const { return !session_.isEmpty(); }
     bool hasScreen() const { return node_ != 0; }
-    // Forget the remembered choice so GNOME asks for a monitor again.
-    void chooseAgain();
 
     quint32 node() const { return node_; }
     QRect streamRect() const { return rect_; }
     int pipeWireFd();
 
     void moveTo(double x, double y);
-    void moveBy(double dx, double dy);
     void button(int evdevButton, bool down);
     void scroll(double dx, double dy);
     void scrollSteps(int vertical);

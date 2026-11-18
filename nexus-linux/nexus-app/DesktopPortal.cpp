@@ -52,11 +52,6 @@ void DesktopPortal::saveToken(const QString& value) {
     }
 }
 
-void DesktopPortal::chooseAgain() {
-    QFile::remove(tokenFile_);
-    stop();
-}
-
 void DesktopPortal::request(const QString& interface, const QString& method, const QList<QVariant>& arguments, std::function<void(uint, QVariantMap)> next) {
     const QString handle = QString("nexus%1").arg(++counter_);
     QList<QVariant> args = arguments;
@@ -409,19 +404,6 @@ void DesktopPortal::moveTo(double x, double y) {
     if (session_.isEmpty() || node_ == 0) return;
     QDBusMessage message = portalCall(kRemote, "NotifyPointerMotionAbsolute");
     message << QVariant::fromValue(QDBusObjectPath(session_)) << QVariantMap() << node_ << x << y;
-    bus().call(message, QDBus::NoBlock);
-}
-
-void DesktopPortal::moveBy(double dx, double dy) {
-    if (mutter_ && !session_.isEmpty()) {
-        QDBusMessage message = QDBusMessage::createMethodCall("org.gnome.Mutter.RemoteDesktop", session_, "org.gnome.Mutter.RemoteDesktop.Session", "NotifyPointerMotionRelative");
-        message << dx << dy;
-        bus().call(message, QDBus::NoBlock);
-        return;
-    }
-    if (session_.isEmpty()) return;
-    QDBusMessage message = portalCall(kRemote, "NotifyPointerMotion");
-    message << QVariant::fromValue(QDBusObjectPath(session_)) << QVariantMap() << dx << dy;
     bus().call(message, QDBus::NoBlock);
 }
 

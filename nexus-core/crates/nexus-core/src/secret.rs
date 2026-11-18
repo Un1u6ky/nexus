@@ -367,6 +367,7 @@ extern "C" {
         data: *const u8,
     ) -> i32;
     fn SecKeychainItemFreeContent(attributes: *mut std::ffi::c_void, data: *mut std::ffi::c_void) -> i32;
+    #[cfg(test)]
     fn SecKeychainItemDelete(item: *mut std::ffi::c_void) -> i32;
 }
 

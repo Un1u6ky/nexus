@@ -984,10 +984,6 @@ impl NexusNode {
         self.media_send(MediaOut::Sample { video, timestamp_us, flags, data, queued: std::time::Instant::now() })
     }
 
-    pub fn stop_media(&self) {
-        self.stop_media_with("stop");
-    }
-
     pub fn stop_media_with(&self, reason: &str) {
         self.inner.media_generation.fetch_add(1, Ordering::SeqCst);
         let text = if reason.is_empty() { "stop" } else { reason };

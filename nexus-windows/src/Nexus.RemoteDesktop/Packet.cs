@@ -32,7 +32,7 @@ public sealed class DesktopPacket
     public const int ShardSize = MaxPayload - 2;
     public const int FecGroup = 8;
     public const ushort KeyframeFlag = 1;
-    public const ushort PictureFlag = 2;
+    // Flag 2 once marked a JPEG still picture. Nothing sends or reads it now; keep the bit free.
     public const ushort NaturalScrollFlag = 4;
     /// On a hello: the viewer asks the host for a new virtual monitor. Width and Height carry the viewer's screen in pixels.
     public const ushort VirtualDisplayFlag = 8;
@@ -53,7 +53,6 @@ public sealed class DesktopPacket
     public byte[] Payload { get; init; } = Array.Empty<byte>();
 
     public bool IsKeyframe => (Flags & KeyframeFlag) != 0;
-    public bool IsPicture => (Flags & PictureFlag) != 0;
 
     public byte[] Encode()
     {
@@ -105,16 +104,16 @@ public sealed class DesktopPacket
         };
     }
 
-    public static DesktopPacket[] VideoPackets(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload, bool picture = false)
+    public static DesktopPacket[] VideoPackets(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload)
     {
-        var chunks = Math.Max(1, (payload.Length + MaxPayload - 1) / MaxPayload);
+        var chunks = Math.Max(1, (payload.Length + ShardSize - 1) / ShardSize);
         var safeCount = (ushort)Math.Min(chunks, ushort.MaxValue);
         var packets = new DesktopPacket[safeCount];
-        var flags = (ushort)((keyframe ? KeyframeFlag : 0) | (picture ? PictureFlag : 0));
+        var flags = (ushort)(keyframe ? KeyframeFlag : 0);
         var offset = 0;
         for (var index = 0; index < safeCount; index++)
         {
-            var end = Math.Min(offset + MaxPayload, payload.Length);
+            var end = Math.Min(offset + ShardSize, payload.Length);
             var slice = offset < payload.Length ? payload[offset..end] : Array.Empty<byte>();
             packets[index] = new DesktopPacket
             {
@@ -184,32 +183,8 @@ public sealed class DesktopPacket
 
     public static DesktopPacket[] ProtectedVideoPackets(uint session, uint frameId, uint timestamp, ushort width, ushort height, bool keyframe, byte[] payload)
     {
-        var chunks = Math.Max(1, (payload.Length + ShardSize - 1) / ShardSize);
-        var safeCount = (ushort)Math.Min(chunks, ushort.MaxValue);
-        var video = new DesktopPacket[safeCount];
-        var flags = keyframe ? KeyframeFlag : (ushort)0;
-        var offset = 0;
-        for (var index = 0; index < safeCount; index++)
-        {
-            var end = Math.Min(offset + ShardSize, payload.Length);
-            var slice = offset < payload.Length ? payload[offset..end] : Array.Empty<byte>();
-            video[index] = new DesktopPacket
-            {
-                Kind = DesktopPacketKind.Video,
-                Flags = flags,
-                Session = session,
-                FrameId = frameId,
-                FragmentIndex = (ushort)index,
-                FragmentCount = safeCount,
-                Timestamp = timestamp,
-                Width = width,
-                Height = height,
-                Payload = slice,
-            };
-            offset = end;
-        }
-
-        var packets = new List<DesktopPacket>(safeCount + (safeCount + FecGroup - 1) / FecGroup);
+        var video = VideoPackets(session, frameId, timestamp, width, height, keyframe, payload);
+        var packets = new List<DesktopPacket>(video.Length + (video.Length + FecGroup - 1) / FecGroup);
         var groupStart = 0;
         while (groupStart < video.Length)
         {
@@ -318,7 +293,6 @@ public sealed class AssembledFrame
 {
     public required uint Id { get; init; }
     public required bool IsKeyframe { get; init; }
-    public bool IsPicture { get; init; }
     public required ushort Width { get; init; }
     public required ushort Height { get; init; }
     public required uint Timestamp { get; init; }
@@ -336,7 +310,6 @@ public struct FrameAssembler
     byte[][] parts = Array.Empty<byte[]>();
     int received;
     bool isKeyframe;
-    bool isPicture;
     ushort width;
     ushort height;
     uint timestamp;
@@ -404,11 +377,6 @@ public struct FrameAssembler
             isKeyframe = true;
         }
 
-        if (packet.IsPicture)
-        {
-            isPicture = true;
-        }
-
         if (packet.Width != 0)
         {
             width = packet.Width;
@@ -444,7 +412,6 @@ public struct FrameAssembler
         {
             Id = frameId,
             IsKeyframe = isKeyframe,
-            IsPicture = isPicture,
             Width = width,
             Height = height,
             Timestamp = timestamp,
@@ -674,7 +641,6 @@ public struct FrameAssembler
         parity.Clear();
         parity2.Clear();
         isKeyframe = packet.IsKeyframe;
-        isPicture = packet.IsPicture;
         width = packet.Width;
         height = packet.Height;
         timestamp = packet.Timestamp;

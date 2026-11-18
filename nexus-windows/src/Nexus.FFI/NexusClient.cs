@@ -426,12 +426,6 @@ public sealed class NexusClient : IDisposable
         }
     }
 
-    public MediaPace ReadMediaPace()
-    {
-        NexusNative.MediaPace(out var pace);
-        return pace;
-    }
-
     public void Dispose()
     {
         if (disposed)
@@ -625,17 +619,6 @@ sealed class NexusCoreHandle : SafeHandle
     }
 }
 
-[StructLayout(LayoutKind.Sequential)]
-public struct MediaPace
-{
-    public ulong TcpWaitUs;
-    public ulong WorkerUs;
-    public uint Bundled;
-    public uint Fresh;
-    public uint ReadBytes;
-    public int Ack;
-}
-
 static class NexusNative
 {
     const string Lib = "nexus_ffi";
@@ -775,9 +758,6 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_stop")]
     public static extern void MediaStop(IntPtr core);
-
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_pace")]
-    public static extern void MediaPace(out MediaPace pace);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_string_free")]
     public static extern void FreeString(IntPtr value);

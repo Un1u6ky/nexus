@@ -4,7 +4,6 @@ using Nexus.Battery;
 using Nexus.DeviceContext;
 using Nexus.DeviceDiscovery;
 using Nexus.FindDevice;
-using Nexus.LocalNetworkDiscovery;
 using Nexus.FileTransfer;
 using Nexus.Pairing;
 using Nexus.Protocol;

@@ -39,7 +39,7 @@ struct DesktopPacket {
     static constexpr int kShardSize = kMaxPayload - 2;
     static constexpr int kFecGroup = 8;
     static constexpr std::uint16_t kKeyframe = 1;
-    static constexpr std::uint16_t kPicture = 2;
+    // Flag 2 once marked a JPEG still picture. Nothing sends or reads it now; keep the bit free.
     static constexpr std::uint16_t kNaturalScroll = 4;
     // On a Hello: the viewer asks for a new monitor; width and height are its screen in pixels.
     static constexpr std::uint16_t kVirtualDisplay = 8;
@@ -59,7 +59,6 @@ struct DesktopPacket {
     Bytes payload;
 
     bool keyframe() const { return (flags & kKeyframe) != 0; }
-    bool picture() const { return (flags & kPicture) != 0; }
 
     Bytes encode() const;
     Bytes header() const;
@@ -81,7 +80,6 @@ std::vector<std::string> probeHosts(const std::string& host);
 struct AssembledFrame {
     std::uint32_t id = 0;
     bool keyframe = false;
-    bool picture = false;
     std::uint16_t width = 0;
     std::uint16_t height = 0;
     std::uint32_t timestamp = 0;
@@ -111,7 +109,6 @@ private:
     std::vector<Bytes> parts_;
     int received_ = 0;
     bool keyframe_ = false;
-    bool picture_ = false;
     std::uint16_t width_ = 0;
     std::uint16_t height_ = 0;
     std::uint32_t timestamp_ = 0;

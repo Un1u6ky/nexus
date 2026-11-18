@@ -30,7 +30,7 @@ public struct DesktopPacket {
     public static let fecGroup = 8
     public static let shardSize = maxPayload - 2
     public static let keyframeFlag: UInt16 = 1
-    public static let pictureFlag: UInt16 = 2
+    // Flag 2 once marked a JPEG still picture. Nothing sends or reads it now; keep the bit free.
     public static let naturalScrollFlag: UInt16 = 4
     /// On a hello: the viewer asks the host for a new virtual monitor. Width and height carry the viewer's screen in pixels.
     public static let virtualDisplayFlag: UInt16 = 8
@@ -71,7 +71,6 @@ public struct DesktopPacket {
     }
 
     public var isKeyframe: Bool { flags & Self.keyframeFlag != 0 }
-    public var isPicture: Bool { flags & Self.pictureFlag != 0 }
 
     public func encode() -> Data {
         var bytes = [UInt8](repeating: 0, count: Self.headerSize + payload.count)
@@ -120,7 +119,6 @@ public struct DesktopPacket {
         width: UInt16,
         height: UInt16,
         keyframe: Bool,
-        picture: Bool = false,
         payload: Data
     ) -> [DesktopPacket] {
         let chunks = max(1, (payload.count + shardSize - 1) / shardSize)
@@ -129,7 +127,6 @@ public struct DesktopPacket {
         packets.reserveCapacity(Int(safeCount))
         var flags: UInt16 = 0
         if keyframe { flags |= keyframeFlag }
-        if picture { flags |= pictureFlag }
         var offset = 0
         for index in 0..<safeCount {
             let end = min(offset + shardSize, payload.count)
@@ -158,10 +155,9 @@ public struct DesktopPacket {
         width: UInt16,
         height: UInt16,
         keyframe: Bool,
-        picture: Bool = false,
         payload: Data
     ) -> [DesktopPacket] {
-        let data = videoPackets(session: session, frameID: frameID, timestamp: timestamp, width: width, height: height, keyframe: keyframe, picture: picture, payload: payload)
+        let data = videoPackets(session: session, frameID: frameID, timestamp: timestamp, width: width, height: height, keyframe: keyframe, payload: payload)
         var packets: [DesktopPacket] = []
         packets.reserveCapacity(data.count + (data.count + fecGroup - 1) / fecGroup)
         var index = 0
@@ -337,7 +333,6 @@ enum Gf256 {
 public struct AssembledFrame: Equatable {
     public var id: UInt32
     public var isKeyframe: Bool
-    public var isPicture: Bool = false
     public var width: UInt16
     public var height: UInt16
     public var timestamp: UInt32
@@ -354,7 +349,6 @@ public struct FrameAssembler {
     private var parts: [Data] = []
     private var received = 0
     private var isKeyframe = false
-    private var isPicture = false
     private var width: UInt16 = 0
     private var height: UInt16 = 0
     private var timestamp: UInt32 = 0
@@ -409,7 +403,6 @@ public struct FrameAssembler {
             }
         }
         if packet.isKeyframe { isKeyframe = true }
-        if packet.isPicture { isPicture = true }
         if packet.width != 0 { width = packet.width }
         if packet.height != 0 { height = packet.height }
         timestamp = packet.timestamp
@@ -421,7 +414,7 @@ public struct FrameAssembler {
         guard received == Int(count) else { return nil }
         var payload = Data()
         for part in parts { payload.append(part) }
-        let frame = AssembledFrame(id: frameID, isKeyframe: isKeyframe, isPicture: isPicture, width: width, height: height, timestamp: timestamp, payload: payload)
+        let frame = AssembledFrame(id: frameID, isKeyframe: isKeyframe, width: width, height: height, timestamp: timestamp, payload: payload)
         active = false
         return frame
     }
@@ -460,7 +453,6 @@ public struct FrameAssembler {
         parity2 = [:]
         received = 0
         isKeyframe = packet.isKeyframe
-        isPicture = packet.isPicture
         width = packet.width
         height = packet.height
         timestamp = packet.timestamp

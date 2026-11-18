@@ -347,9 +347,6 @@ enum Role {
 pub struct TlsLink {
     role: Role,
     reader: FrameReader,
-    last_wait: Duration,
-    last_reads: u32,
-    last_bytes: usize,
 }
 
 impl TlsLink {
@@ -357,9 +354,6 @@ impl TlsLink {
         Self {
             role: Role::Client(stream),
             reader: FrameReader::default(),
-            last_wait: Duration::ZERO,
-            last_reads: 0,
-            last_bytes: 0,
         }
     }
 
@@ -367,9 +361,6 @@ impl TlsLink {
         Self {
             role: Role::Server(stream),
             reader: FrameReader::default(),
-            last_wait: Duration::ZERO,
-            last_reads: 0,
-            last_bytes: 0,
         }
     }
 
@@ -394,20 +385,6 @@ impl TlsLink {
         }
     }
 
-    /// How long the socket blocked to finish the protocol frame just read.
-    /// Zero means the frame was already sitting in the buffer from an earlier read.
-    pub fn last_wait(&self) -> Duration {
-        self.last_wait
-    }
-
-    pub fn last_reads(&self) -> u32 {
-        self.last_reads
-    }
-
-    pub fn last_bytes(&self) -> usize {
-        self.last_bytes
-    }
-
     pub async fn write_raw(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
         self.write_all(bytes).await
     }
@@ -419,20 +396,11 @@ impl TlsLink {
 
     pub async fn read_frame(&mut self) -> Result<Frame, TransportError> {
         let mut buf = [0u8; 16 * 1024];
-        self.last_wait = Duration::ZERO;
-        self.last_reads = 0;
-        self.last_bytes = 0;
         loop {
             if let Some(frame) = self.reader.next_frame()? {
                 return Ok(frame);
             }
-            let started = std::time::Instant::now();
             let n = self.read(&mut buf).await?;
-            self.last_wait += started.elapsed();
-            self.last_reads = self.last_reads.saturating_add(1);
-            if n > self.last_bytes {
-                self.last_bytes = n;
-            }
             if n == 0 {
                 return Err(TransportError::Io("connection closed".into()));
             }

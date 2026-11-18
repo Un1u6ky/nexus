@@ -25,8 +25,6 @@ public final class VirtualDisplayController: ObservableObject {
         }
     }
 
-    public var offering: Bool { desktop.sharing }
-
     public func offer(id: UUID, name: String) {
         desktop.share(id: id, name: name)
     }

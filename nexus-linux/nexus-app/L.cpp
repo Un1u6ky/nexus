@@ -74,10 +74,6 @@ void setChoice(const QString& value) {
     apply();
 }
 
-bool russian() {
-    return active;
-}
-
 QString t(const QString& english) {
     if (!active || english.isEmpty()) {
         return english;

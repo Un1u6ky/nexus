@@ -38,24 +38,6 @@ sealed class DesktopWgc : IDisposable
 
     public int Status { get; private set; } = unchecked((int)0xFFFFFFFF);
 
-    public int ComposeStatus { get; private set; } = unchecked((int)0xFFFFFFFF);
-
-    public int IntervalStatus { get; private set; } = unchecked((int)0xFFFFFFFF);
-
-    public string Label
-    {
-        get
-        {
-            if (!active)
-            {
-                return "dxgi:" + unchecked((uint)Status).ToString("X8");
-            }
-
-            var label = anchor != IntPtr.Zero ? "wgc" : "wgc:" + unchecked((uint)ComposeStatus).ToString("X8");
-            return IntervalStatus == 0 ? label : label + "/i" + unchecked((uint)IntervalStatus).ToString("X8");
-        }
-    }
-
     public void TryStart(IntPtr device, IntPtr monitor, int rate)
     {
         lock (gate)
@@ -294,7 +276,7 @@ sealed class DesktopWgc : IDisposable
 
         anchorTried = true;
         anchorThread = Environment.CurrentManagedThreadId;
-        ComposeStatus = OpenAnchor(x, y);
+        OpenAnchor(x, y);
     }
 
     void ApplyInterval(int rate)
@@ -310,13 +292,12 @@ sealed class DesktopWgc : IDisposable
         var iface = Com.Query(session, new Guid("67C0EA62-1F85-5061-925A-239BE0AC09CB"));
         if (iface == IntPtr.Zero)
         {
-            IntervalStatus = unchecked((int)0x80004002);
             return;
         }
 
         try
         {
-            IntervalStatus = Call<PutTimeFn>(iface, 7)(iface, ticks);
+            Call<PutTimeFn>(iface, 7)(iface, ticks);
         }
         finally
         {

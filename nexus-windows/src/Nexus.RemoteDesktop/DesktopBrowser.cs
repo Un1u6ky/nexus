@@ -353,17 +353,6 @@ internal sealed class DesktopPeerTable
         }
     }
 
-    public void ForgetRemovals(long now, long maxAge)
-    {
-        lock (gate)
-        {
-            foreach (var name in removedAt.Where(entry => now - entry.Value > maxAge).Select(entry => entry.Key).ToArray())
-            {
-                removedAt.Remove(name);
-            }
-        }
-    }
-
     public string? ServiceName(Guid id)
     {
         lock (gate)

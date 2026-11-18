@@ -133,17 +133,6 @@ public sealed class DesktopViewer : IDisposable
                 continue;
             }
 
-            if (frame.IsPicture)
-            {
-                if (last && picture.ShowJpeg(frame.Payload))
-                {
-                    NotePresented();
-                    Picture?.Invoke();
-                }
-
-                continue;
-            }
-
             if (!picture.Show(frame, last))
             {
                 if (picture.NeedsGpuTexture)
@@ -330,13 +319,10 @@ public sealed class DesktopViewer : IDisposable
                     needKeyframe = true;
                 }
 
-                if (frame.IsPicture || frame.IsKeyframe)
+                if (frame.IsKeyframe)
                 {
                     ready.Clear();
-                    if (frame.IsKeyframe)
-                    {
-                        needKeyframe = false;
-                    }
+                    needKeyframe = false;
                 }
 
                 ready.Add(frame);
@@ -349,7 +335,7 @@ public sealed class DesktopViewer : IDisposable
         var start = 0;
         for (var index = 0; index < ready.Count; index++)
         {
-            if (ready[index].IsKeyframe || ready[index].IsPicture)
+            if (ready[index].IsKeyframe)
             {
                 start = index;
             }

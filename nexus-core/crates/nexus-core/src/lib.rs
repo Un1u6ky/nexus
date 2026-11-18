@@ -19,7 +19,7 @@ pub use features::{feature_catalog, Feature, FeatureStatus};
 pub use identity::{Identity, IdentityStore, Platform};
 pub use node::{NodeConfig, NexusNode, PeerInfo, SightSource};
 pub use nexus_protocol::FIND_PACKET_LEN;
-pub use session::{note_media_worker, take_media_pace, MediaNotice, MediaPace};
+pub use session::MediaNotice;
 pub use permissions::{gate, PermissionRequirement};
 pub use secret::{set_key_store, set_keychain_group, KeyStore};
 pub use trust::{TrustDecision, TrustState, TrustStore};

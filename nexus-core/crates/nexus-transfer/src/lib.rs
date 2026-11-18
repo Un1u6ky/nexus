@@ -6,7 +6,6 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use uuid::Uuid;
 
 pub const CHUNK: usize = 64 * 1024;
 pub const MAX_FILES: u32 = 100_000;
@@ -234,10 +233,6 @@ pub fn unique_path(path: PathBuf) -> PathBuf {
     path
 }
 
-pub fn partial_path(directory: &Path, transfer_id: Uuid, index: u32) -> PathBuf {
-    directory.join(format!(".{transfer_id}.{index}.partial"))
-}
-
 pub struct ChunkWriter {
     file: File,
     hasher: Sha256,
@@ -310,7 +305,7 @@ mod tests {
 
     #[test]
     fn streaming_hash_matches_buffer() {
-        let dir = std::env::temp_dir().join(format!("nexus-hash-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("nexus-hash-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.bin");
         let bytes = vec![1u8, 2, 3, 4, 5];

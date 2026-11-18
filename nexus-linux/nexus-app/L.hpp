@@ -13,7 +13,6 @@ void load(const QString& dataDir);
 // "system", "en", or "ru".
 QString choice();
 void setChoice(const QString& value);
-bool russian();
 
 // Fixed text. A text that is not in the table is tried line by line and part by part
 // ("Mac · Offline"), and comes back as it is when nothing matches.

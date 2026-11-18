@@ -2,7 +2,6 @@ import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Foundation
-import ImageIO
 import VideoToolbox
 
 final class FrameStore: @unchecked Sendable {
@@ -242,10 +241,6 @@ final class DesktopViewer {
             if let frame {
                 if frame.width != 0 { frameWidth = Int(frame.width) }
                 if frame.height != 0 { frameHeight = Int(frame.height) }
-                if frame.isPicture {
-                    showPicture(frame)
-                    return
-                }
                 askAfterRecovery(keyframe: frame.isKeyframe)
                 decodeQueue.async { [weak self] in
                     guard let self else { return }
@@ -318,49 +313,6 @@ final class DesktopViewer {
         waitingForKeyframe = false
         keyframeRequestedAt = nil
         lock.unlock()
-    }
-
-    private func showPicture(_ frame: AssembledFrame) {
-        let data = frame.payload
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            return
-        }
-        let width = image.width
-        let height = image.height
-        guard width > 1, height > 1 else {
-            return
-        }
-        let attributes: [CFString: Any] = [
-            kCVPixelBufferCGImageCompatibilityKey: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
-            kCVPixelBufferMetalCompatibilityKey: true,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
-        ]
-        var buffer: CVPixelBuffer?
-        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &buffer) == kCVReturnSuccess, let buffer else {
-            return
-        }
-        CVPixelBufferLockBaseAddress(buffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer),
-              let context = CGContext(
-                data: base,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-              ) else {
-            return
-        }
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        noteFrame()
-        frames.store(buffer, width: width, height: height)
-        DispatchQueue.main.async { [weak self] in self?.onPicture?() }
     }
 
     private func noteSlotTimeout() {

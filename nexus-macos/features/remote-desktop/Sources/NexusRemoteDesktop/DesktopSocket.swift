@@ -52,28 +52,6 @@ final class DesktopSocket {
         return sent >= 0
     }
 
-    func sendVectors(_ vectors: [iovec], to address: sockaddr_in) {
-        var address = address
-        var vectors = vectors
-        var message = msghdr()
-        withUnsafeMutablePointer(to: &address) { addressPointer in
-            message.msg_name = UnsafeMutableRawPointer(addressPointer)
-            message.msg_namelen = socklen_t(MemoryLayout<sockaddr_in>.size)
-            vectors.withUnsafeMutableBufferPointer { buffer in
-                message.msg_iov = buffer.baseAddress
-                message.msg_iovlen = Int32(buffer.count)
-                var attempt = 0
-                while true {
-                    if sendmsg(fd, &message, 0) >= 0 || attempt == 8 { break }
-                    let error = errno
-                    if error != EAGAIN && error != EWOULDBLOCK && error != ENOBUFS { break }
-                    attempt += 1
-                    usleep(250)
-                }
-            }
-        }
-    }
-
     func receive() -> (DesktopPacket, sockaddr_in)? {
         var buffer = [UInt8](repeating: 0, count: 2048)
         var address = sockaddr_in()

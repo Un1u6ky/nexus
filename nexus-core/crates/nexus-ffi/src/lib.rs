@@ -157,16 +157,6 @@ pub struct NexusMediaC {
 
 pub type NexusMediaCallback = Option<unsafe extern "C" fn(*const NexusMediaC, *mut c_void)>;
 
-#[repr(C)]
-pub struct NexusMediaPace {
-    pub tcp_wait_us: u64,
-    pub worker_us: u64,
-    pub bundled: u32,
-    pub fresh: u32,
-    pub read_bytes: u32,
-    pub ack: i32,
-}
-
 pub struct NexusCore {
     node: NexusNode,
     worker: Mutex<Option<Worker>>,
@@ -485,8 +475,7 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
         MediaNotice::Ready { width, height, fps, sample_rate, channels } => {
             (NEXUS_MEDIA_READY, 0, 0, width, height, fps, sample_rate, channels, Vec::new())
         }
-        MediaNotice::Video { timestamp_us, keyframe, bytes, ready } => {
-            nexus_core::note_media_worker(ready.elapsed());
+        MediaNotice::Video { timestamp_us, keyframe, bytes } => {
             (NEXUS_MEDIA_VIDEO, u32::from(keyframe), timestamp_us, 0, 0, 0, 0, 0, bytes)
         }
         MediaNotice::Audio { timestamp_us, bytes } => (NEXUS_MEDIA_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
@@ -626,24 +615,6 @@ pub unsafe extern "C" fn nexus_media_stop_reason(core: *mut NexusCore, reason: *
         }
     };
     (*core).node.stop_media_with(&text);
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn nexus_media_pace(out: *mut NexusMediaPace) {
-    if out.is_null() {
-        return;
-    }
-    let pace = nexus_core::take_media_pace();
-    unsafe {
-        *out = NexusMediaPace {
-            tcp_wait_us: pace.tcp_wait_us,
-            worker_us: pace.worker_us,
-            bundled: pace.bundled.min(u32::MAX as u64) as u32,
-            fresh: pace.fresh.min(u32::MAX as u64) as u32,
-            read_bytes: pace.read_bytes.min(u32::MAX as u64) as u32,
-            ack: pace.ack,
-        };
-    }
 }
 
 #[no_mangle]

@@ -327,7 +327,6 @@ public sealed class DesktopHost : IDisposable
                 sending = destination is not null;
             }
 
-            var grabStarted = Stopwatch.GetTimestamp();
             try
             {
                 capture?.Grab(sending);
@@ -336,8 +335,6 @@ public sealed class DesktopHost : IDisposable
             {
             }
 
-            var grabMs = ElapsedMs(grabStarted);
-            var cursorStarted = Stopwatch.GetTimestamp();
             try
             {
                 PublishCursor();
@@ -345,8 +342,6 @@ public sealed class DesktopHost : IDisposable
             catch (Exception)
             {
             }
-
-            capture?.NoteLoop(grabMs, ElapsedMs(cursorStarted));
         }
 
         try
@@ -356,12 +351,6 @@ public sealed class DesktopHost : IDisposable
         catch (Exception)
         {
         }
-    }
-
-    static long ElapsedMs(long started)
-    {
-        var ticks = Stopwatch.GetTimestamp() - started;
-        return ticks <= 0 ? 0 : ticks * 1000 / Stopwatch.Frequency;
     }
 
     void EncodeLoop()
@@ -425,19 +414,12 @@ public sealed class DesktopHost : IDisposable
         {
             try
             {
-                var started = Stopwatch.GetTimestamp();
-                var packets = item.Frame.Picture
-                    ? DesktopPacket.VideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload, item.Frame.Picture)
-                    : DesktopPacket.ProtectedVideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload);
+                var packets = DesktopPacket.ProtectedVideoPackets(item.Session, item.Id, item.Timestamp, item.Frame.Width, item.Frame.Height, item.Frame.Keyframe, item.Frame.Payload);
                 for (var index = 0; index < packets.Length; index++)
                 {
                     PacketPacer.Wait(pacer.Next(Stopwatch.GetTimestamp()));
                     socket.Send(DesktopGuard.Protect(packets[index], item.Key), item.Address);
                 }
-
-                var elapsed = Stopwatch.GetTimestamp() - started;
-                var milliseconds = elapsed <= 0 ? 0 : elapsed * 1000 / Stopwatch.Frequency;
-                capture?.NoteSend(milliseconds, item.Frame.Payload.Length, packets.Length);
             }
             catch (Exception)
             {
@@ -713,7 +695,6 @@ public sealed class DesktopHost : IDisposable
         var point = DesktopPointer.DisplayPosition(packet.Width, packet.Height, capture.Width, capture.Height, capture.Monitor);
         var x = (int)Math.Round(point.X);
         var y = (int)Math.Round(point.Y);
-        capture.NoteMove();
         capture.PlacePointer(x, y);
         DesktopInput.Move(x, y);
         PublishCursor();

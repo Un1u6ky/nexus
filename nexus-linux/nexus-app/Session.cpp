@@ -282,10 +282,6 @@ void Session::sendFiles(const QStringList& paths) {
     emit changed();
 }
 
-void Session::sendFolder(const QString& path) {
-    sendFiles({path});
-}
-
 void Session::cancel(const QString& id) {
     if (core_) {
         core_->cancelTransfer(id.toStdString());

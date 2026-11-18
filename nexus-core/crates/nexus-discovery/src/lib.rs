@@ -524,16 +524,6 @@ fn peer_from_info(info: &mdns_sd::ServiceInfo) -> Option<DiscoveredPeer> {
     })
 }
 
-/// Prefer an IPv4 address on the same subnet as this computer. A HashSet of
-/// mDNS addresses is unordered, so the first one is often an unreachable IPv6.
-/// When a same-subnet address exists, the others are dropped: connecting to
-/// cellular, a bridge, or IPv6 and then reporting that last failure is what
-/// surfaces as "No route to host (os error 65)".
-/// A Tailscale, Hamachi, or other mesh address. Ordinary LAN addresses are not.
-pub fn mesh_host(host: &str) -> bool {
-    host.parse::<Ipv4Addr>().ok().and_then(overlay_id).is_some()
-}
-
 /// A mesh address this device can actually reach: one on a mesh this device is on, or a Tailscale address.
 /// Tailscale on a phone hides its own interface, so the phone cannot see that it is on the mesh. Hamachi,
 /// Radmin VPN, and the others have no such phone client: an address of theirs on a device that is not on
@@ -646,15 +636,6 @@ fn same_subnet(left: Ipv4Addr, right: Ipv4Addr) -> bool {
     (left & 0xffff_ff00) == (right & 0xffff_ff00)
 }
 
-pub fn local_ipv4() -> String {
-    let interfaces = lan_ipv4s();
-    let route = default_route_ipv4();
-    if interfaces.iter().any(|ip| ip == &route) {
-        return route;
-    }
-    interfaces.into_iter().next().unwrap_or(route)
-}
-
 /// Wi-Fi, Ethernet, and mesh adapters whose address another device on that
 /// network can reach. Cellular, corporate VPN tunnels, USB bridges and
 /// link-local addresses stay out.
@@ -702,17 +683,6 @@ fn lan_ipv4s() -> Vec<String> {
     extra.dedup();
     primary.append(&mut extra);
     primary
-}
-
-fn default_route_ipv4() -> String {
-    let socket = match UdpSocket::bind("0.0.0.0:0") {
-        Ok(socket) => socket,
-        Err(_) => return "127.0.0.1".into(),
-    };
-    if socket.connect("8.8.8.8:80").is_err() {
-        return "127.0.0.1".into();
-    }
-    socket.local_addr().map(|addr| addr.ip().to_string()).unwrap_or_else(|_| "127.0.0.1".into())
 }
 
 fn usable_lan(addr: Ipv4Addr) -> bool {

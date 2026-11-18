@@ -197,7 +197,6 @@ void FrameAssembler::begin(const DesktopPacket& packet) {
     parity_.clear();
     parity2_.clear();
     keyframe_ = packet.keyframe();
-    picture_ = packet.picture();
     width_ = packet.width;
     height_ = packet.height;
     timestamp_ = packet.timestamp;
@@ -228,7 +227,6 @@ std::optional<AssembledFrame> FrameAssembler::ingest(const DesktopPacket& packet
         ++received_;
     }
     keyframe_ = keyframe_ || packet.keyframe();
-    picture_ = picture_ || packet.picture();
     if (packet.width != 0) width_ = packet.width;
     if (packet.height != 0) height_ = packet.height;
     timestamp_ = packet.timestamp;
@@ -243,7 +241,6 @@ std::optional<AssembledFrame> FrameAssembler::complete() {
     AssembledFrame frame;
     frame.id = frameId_;
     frame.keyframe = keyframe_;
-    frame.picture = picture_;
     frame.width = width_;
     frame.height = height_;
     frame.timestamp = timestamp_;

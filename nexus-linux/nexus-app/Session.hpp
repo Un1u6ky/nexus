@@ -50,7 +50,6 @@ public:
     void refresh();
     void select(const QString& id);
     void sendFiles(const QStringList& paths);
-    void sendFolder(const QString& path);
     // Sends to a device by id, whatever is selected on the File transfer page. False when it is out of reach.
     bool sendFilesTo(const QString& id, const QStringList& paths);
     // Where Nexus keeps its files; known before the core starts.
