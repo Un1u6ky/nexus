@@ -15,5 +15,5 @@ check(FeatureWire.decode(PhotoItems.self, FeatureWire.encode(page) ?? "") == pag
 let thumb = PhotoThumb(requestId: "r", id: "A", jpeg: Data([0xFF, 0xD8, 0xFF]))
 check(Data(base64Encoded: thumb.jpeg) == Data([0xFF, 0xD8, 0xFF]), "a thumbnail carries its JPEG in base64")
 check(PhotoIdsRequest(kind: "fetch", ids: Array(repeating: "x", count: 100)).ids.count == 60, "one request asks for at most sixty photos")
-check(PhotoBrowserModel.explain("disabled").contains("Share from this iPhone"), "a phone that does not share photos says where to turn it on")
+check(PhotoBrowserModel.explain("disabled").contains("Share from this phone"), "a phone that does not share photos says where to turn it on")
 print("photo library tests passed")
