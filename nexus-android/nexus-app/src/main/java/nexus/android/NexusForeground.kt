@@ -16,6 +16,19 @@ class NexusForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Coming back while the phone turns off makes the power-off wait on the radios and end in a reboot.
+        if (PhoneShutdown.leaving(this, intent?.action)) {
+            NexusForeground.failed()
+            // Started in the foreground, Android waits for a notification and ends the app without one. Show it and leave at once.
+            runCatching {
+                val notification = NexusForeground.notification(this, false)
+                if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, NexusForeground.types(false, true))
+                else startForeground(NOTIFICATION_ID, notification)
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // A null intent is Android bringing the service back after it stopped the process.
         val camera = intent?.getBooleanExtra(EXTRA_CAMERA, false) == true
         val nearby = intent == null || intent.getBooleanExtra(EXTRA_NEARBY, false)
@@ -59,7 +72,8 @@ class NexusForegroundService : Service() {
             return START_NOT_STICKY
         }
         if (intent == null) nexus.startInBackground()
-        return if (nexus.background) START_STICKY else START_NOT_STICKY
+        val sticky = PhoneShutdown.sticky(nexus.background, PhoneShutdown.leaving(this, null))
+        return if (sticky) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {

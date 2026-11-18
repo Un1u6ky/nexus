@@ -119,6 +119,7 @@ adb install -r app/Nexus.apk
 - В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
 - После выключения и включения Bluetooth Nexus сам заново запускает своё объявление и службу Bluetooth, поэтому компьютер, который следит за телефоном (Lock when away на Mac), снова его находит.
 - Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия.
+- При выключении телефона Nexus сразу отпускает Bluetooth, Wi-Fi и уведомление и не перезапускается до следующей загрузки, поэтому выключение не затягивается и не превращается в перезагрузку.
 - Ключ устройства зашифрован ключом из Android Keystore (StrongBox, если есть) и в резервную копию не попадает. После переноса на новый телефон или восстановления из копии Nexus создаёт новый ключ, и телефон нужно заново подтвердить на компьютерах.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с телефона на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
@@ -239,5 +240,6 @@ With background work on, tap Allow background work in Nexus Settings: Android th
 - In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.
 - After Bluetooth is switched off and on again, Nexus starts its advertisement and its Bluetooth service again by itself, so a computer that watches the phone (Lock when away on a Mac) finds it again.
 - With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again.
+- When the phone powers off, Nexus lets go of Bluetooth, Wi-Fi, and its notification at once and does not start again until the next boot, so the power-off is not slowed down and does not turn into a reboot.
 - The device key is encrypted with a key from Android Keystore (StrongBox if there is one) and does not go into the backup. After a move to a new phone or a restore from a backup, Nexus makes a new key, and the phone has to be confirmed again on the computers.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The phone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

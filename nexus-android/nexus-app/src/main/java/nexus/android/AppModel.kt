@@ -299,6 +299,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Off screen with background work on: the radio saves the battery and the notification keeps Nexus alive. */
     private fun keepRunning() {
+        if (PhoneShutdown.inProcess) return
         main.removeCallbacks(releaseRadioTask)
         radioHeld = true
         radio?.setBackground(true)
@@ -315,6 +316,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Started by the system without the window: after a reboot, or when the service was brought back. */
     fun startInBackground() {
+        if (PhoneShutdown.leaving(getApplication(), null)) return
         start()
         if (!active) applyActive()
         if (!active && background) keepRunning()
@@ -328,6 +330,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun holdRadio() {
+        if (PhoneShutdown.inProcess) return
         radioHeld = true
         radio?.resume()
         NexusForeground.show(getApplication(), camera = camera != null, nearby = true) {}
@@ -348,6 +351,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshForeground() {
         val context = getApplication<Application>()
+        if (PhoneShutdown.inProcess) {
+            NexusForeground.hide(context)
+            return
+        }
         val playback = hub.soundPlaying
         val projection = hub.phoneSending
         when {
@@ -609,6 +616,28 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pendingFind = false
         tone.stop()
         findPlaying = false
+    }
+
+    /**
+     * The phone is turning off. Drop the notification first so nothing asks to come back, then let go of
+     * Bluetooth, the camera, the sound, and the Wi-Fi lock. The core closes its sockets off the main thread.
+     */
+    fun releaseForShutdown() {
+        wantActive = false
+        active = false
+        main.removeCallbacks(poll)
+        main.removeCallbacks(releaseRadioTask)
+        radioHeld = false
+        NexusForeground.hide(getApplication())
+        runCatching { camera?.stop() }
+        camera = null
+        runCatching { radio?.stop() }
+        runCatching { hub.stop() }
+        multicast?.takeIf { it.isHeld }?.release()
+        val core = client ?: return
+        client = null
+        hub.client = null
+        Thread({ runCatching { core.close() } }, "nexus-shutdown").apply { isDaemon = true }.start()
     }
 
     override fun onCleared() {

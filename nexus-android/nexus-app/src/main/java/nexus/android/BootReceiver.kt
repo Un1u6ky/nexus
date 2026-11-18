@@ -8,6 +8,7 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        PhoneShutdown.clear(context)
         val on = context.getSharedPreferences("nexus", Context.MODE_PRIVATE).getBoolean(BACKGROUND_KEY, false)
         if (!on || !BackgroundWork.permitted(context)) return
         context.nexus.startInBackground()
