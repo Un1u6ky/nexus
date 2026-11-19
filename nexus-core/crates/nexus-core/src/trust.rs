@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,6 +28,8 @@ pub struct TrustRecord {
     pub public_key_fingerprint: String,
     pub name: String,
     pub state: TrustState,
+    /// Older builds let trust lapse a day after the confirmation. Kept so their trust.json still loads; nothing reads it.
+    #[serde(default)]
     pub session_expires_unix: Option<i64>,
     #[serde(default)]
     pub platform: String,
@@ -78,11 +79,6 @@ impl TrustStore {
         let Some(record) = self.records.get(&device_id) else {
             return TrustDecision::Unknown;
         };
-        if let Some(expiry) = record.session_expires_unix {
-            if now_unix() > expiry {
-                return TrustDecision::Unknown;
-            }
-        }
         match record.state {
             TrustState::Trusted => TrustDecision::Trusted,
             TrustState::Blocked => TrustDecision::Blocked,
@@ -95,11 +91,6 @@ impl TrustStore {
         };
         if record.public_key_fingerprint != fingerprint {
             return TrustDecision::Unknown;
-        }
-        if let Some(expiry) = record.session_expires_unix {
-            if now_unix() > expiry {
-                return TrustDecision::Unknown;
-            }
         }
         match record.state {
             TrustState::Trusted => TrustDecision::Trusted,
@@ -121,7 +112,7 @@ impl TrustStore {
             if let Some(record) = self.records.get_mut(&device_id) {
                 record.name = name;
                 record.state = TrustState::Trusted;
-                record.session_expires_unix = Some(now_unix() + 86_400);
+                record.session_expires_unix = None;
                 if !platform.is_empty() {
                     record.platform = platform.to_string();
                 }
@@ -135,7 +126,7 @@ impl TrustStore {
                 public_key_fingerprint: fingerprint,
                 name,
                 state: TrustState::Trusted,
-                session_expires_unix: Some(now_unix() + 86_400),
+                session_expires_unix: None,
                 platform: platform.to_string(),
             },
         );
@@ -181,10 +172,6 @@ impl TrustStore {
     }
 }
 
-fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +187,18 @@ mod tests {
         assert_eq!(store.list()[0].platform, "windows");
         assert_eq!(store.evaluate(id, "aa"), TrustDecision::Trusted);
         assert_eq!(store.evaluate(id, "bb"), TrustDecision::Unknown);
+        assert_eq!(store.stored(id), TrustDecision::Trusted);
+    }
+
+    #[test]
+    fn trust_from_an_older_build_does_not_lapse() {
+        let text = r#"{"records":[{"deviceId":"4d2f2255-0379-4381-8f7b-bd4084c294d6","publicKeyFingerprint":"aa","name":"pc","state":"trusted","sessionExpiresUnix":1,"platform":"windows"}]}"#;
+        let path = std::env::temp_dir().join(format!("nexus-trust-{}.json", Uuid::new_v4()));
+        fs::write(&path, text).unwrap();
+        let store = TrustStore::load(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        let id = Uuid::parse_str("4d2f2255-0379-4381-8f7b-bd4084c294d6").unwrap();
+        assert_eq!(store.evaluate(id, "aa"), TrustDecision::Trusted);
         assert_eq!(store.stored(id), TrustDecision::Trusted);
     }
 

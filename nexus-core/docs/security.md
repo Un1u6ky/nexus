@@ -17,7 +17,7 @@ Nexus соединяет устройства одного человека. Ч�
 ### Как устроено доверие
 
 - У каждого устройства своя пара ключей ECDSA P-256 и случайный идентификатор. Идентификатор не выводится из IP, MAC-адреса или имени компьютера.
-- Доверенное устройство — это идентификатор плюс отпечаток (SHA-256) открытого ключа. Смена имени доверие не переносит, другой ключ — другое устройство.
+- Доверенное устройство — это идентификатор плюс отпечаток (SHA-256) открытого ключа. Смена имени доверие не переносит, другой ключ — другое устройство. Доверие не истекает: устройство остаётся подтверждённым, пока его не уберут или не заблокируют. Старые версии считали подтверждение действительным только сутки; оставшийся от них срок в `trust.json` больше не учитывается.
 - Новое сопряжение подтверждает человек на принимающем устройстве: Face ID, Touch ID или пароль на Mac и iPhone, Windows Hello на Windows, отпечаток, лицо или код экрана на Android, пароль пользователя через polkit на Linux. Окно подтверждения показывает имя, платформу и отпечаток ключа просящего устройства.
 - Все соединения NXS1 (файлы, буфер, сообщения фич, камера, микрофон, звук) идут по взаимному TLS 1.3. Сертификат самоподписанный и закреплён: его отпечаток должен совпасть с подписанным `HELLO`. Системные центры сертификации не участвуют.
 - Экран (NXRD) и общий курсор идут по UDP, но закрыты AES-256-GCM ключом из ECDH двух доверенных устройств. Пакет от ключа не из списка доверенных отбрасывается.
@@ -99,7 +99,7 @@ Nexus connects one person's devices. Files, the clipboard, a computer's screen a
 ### How trust works
 
 - Each device has its own ECDSA P-256 key pair and a random identifier. The identifier is not derived from the IP, the MAC address, or the computer's name.
-- A trusted device is an identifier plus the fingerprint (SHA-256) of its public key. A new name does not carry trust over; another key is another device.
+- A trusted device is an identifier plus the fingerprint (SHA-256) of its public key. A new name does not carry trust over; another key is another device. Trust does not expire: a device stays confirmed until it is removed or blocked. Older builds let a confirmation lapse after a day; the expiry they left in `trust.json` is no longer read.
 - A new pairing is confirmed by the person on the receiving device: Face ID, Touch ID, or the password on the Mac and iPhone, Windows Hello on Windows, a fingerprint, face, or screen passcode on Android, the user's password through polkit on Linux. The confirmation window shows the name, the platform, and the key fingerprint of the requesting device.
 - Every NXS1 connection (files, clipboard, feature messages, camera, microphone, sound) runs over mutual TLS 1.3. The certificate is self-signed and pinned: its fingerprint must match the signed `HELLO`. System certificate authorities play no part.
 - The screen (NXRD) and the shared pointer run over UDP but are sealed with AES-256-GCM using a key from the ECDH of the two trusted devices. A packet from a key that is not in the trusted list is dropped.
