@@ -1,4 +1,6 @@
-use std::net::{Ipv4Addr, SocketAddr};
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]
+use std::net::Ipv4Addr;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
@@ -164,12 +166,14 @@ fn lan_interface(dest: Ipv4Addr) -> Option<(String, Ipv4Addr, Option<u32>)> {
     Some((name, source, index))
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]
 struct Nic {
     name: String,
     addr: Ipv4Addr,
     mask: Ipv4Addr,
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn lan_bind_target(dest: Ipv4Addr, nics: &[Nic]) -> Option<(String, Ipv4Addr)> {
     if dest.is_loopback() || dest.is_link_local() || dest.is_unspecified() || dest.is_multicast() || dest.is_broadcast() {
         return None;
@@ -182,6 +186,7 @@ fn lan_bind_target(dest: Ipv4Addr, nics: &[Nic]) -> Option<(String, Ipv4Addr)> {
     found.first().map(|nic| (nic.name.clone(), nic.addr))
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn physical_nic(name: &str) -> bool {
     if name.is_empty() || virtual_nic(name) {
         return false;
@@ -204,6 +209,7 @@ fn physical_nic(name: &str) -> bool {
     }
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn virtual_nic(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     const NEEDLES: &[&str] = &[
@@ -213,6 +219,7 @@ fn virtual_nic(name: &str) -> bool {
     NEEDLES.iter().any(|needle| name.contains(needle))
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn same_net(dest: Ipv4Addr, addr: Ipv4Addr, mask: Ipv4Addr) -> bool {
     let mask = u32::from(mask);
     mask != 0 && (u32::from(dest) & mask) == (u32::from(addr) & mask)

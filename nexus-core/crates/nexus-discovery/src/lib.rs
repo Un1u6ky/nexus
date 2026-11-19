@@ -80,6 +80,8 @@ struct Advertisement {
 }
 
 struct PinnedProbe {
+    // Only Mac, iOS, and Windows pin a probe to a NIC and compare names.
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
     name: String,
     addr: Ipv4Addr,
     mask: Ipv4Addr,
@@ -1152,6 +1154,7 @@ fn tailscale_output(bin: &std::path::Path) -> std::io::Result<std::process::Outp
 
 #[cfg(any(test, not(target_os = "ios")))]
 fn tailscale_bins() -> Vec<PathBuf> {
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(unused_mut))]
     let mut bins = vec![PathBuf::from("tailscale")];
     #[cfg(target_os = "macos")]
     {
