@@ -80,6 +80,11 @@ impl Identity {
         hex::encode(fingerprint(&self.public_key))
     }
 
+    /// The key trusted devices use to recognize this device's rotating announcement id, in one generation.
+    pub fn presence_key(&self, generation: u32) -> [u8; nexus_protocol::PRESENCE_KEY_LEN] {
+        nexus_protocol::presence_key_at(&self.signing.to_bytes(), generation)
+    }
+
     /// Shared secret for the screen and pointer UDP channels. The peer key must be the trusted device key.
     pub fn agree(&self, peer: &[u8]) -> Result<[u8; 32], NexusError> {
         let public = p256::PublicKey::from_sec1_bytes(peer).map_err(|_| NexusError::Protocol("bad public key".into()))?;

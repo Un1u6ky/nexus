@@ -44,6 +44,10 @@ struct ContentView: View {
             model.bindDesktop { key, agree in
                 desktop.setIdentity(publicKey: key, agree: agree)
                 virtualDisplay.desktop.setIdentity(publicKey: key, agree: agree)
+                for controller in [desktop, virtualDisplay.desktop] {
+                    controller.presence = { model.presenceID() }
+                    controller.resolve = { model.resolvePresence($0) }
+                }
             }
             desktop.setComputers(desktopComputers)
             virtualDisplay.desktop.setComputers(desktopComputers)
@@ -70,6 +74,9 @@ struct ContentView: View {
         .task { model.start() }
         .sheet(item: $model.pairingPrompt) { prompt in
             PairingSheet(prompt: prompt, allow: model.allowPairing, reject: model.rejectPairing)
+        }
+        .sheet(item: $model.pairingCode) { notice in
+            PairingCodeSheet(notice: notice, close: model.dismissPairingCode)
         }
         .sheet(item: $model.incomingOffer) { offer in
             IncomingSheet(
@@ -443,16 +450,55 @@ private struct PairingSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("\(prompt.deviceName) wants to connect")
                 .font(.title2.bold())
+            if !prompt.code.isEmpty {
+                PairingCodeText(code: prompt.code)
+                Text("\(prompt.deviceName) shows a code too. Allow only if both codes match: another device on this network can take the same name. Allow asks for Touch ID or your password.")
+            } else {
+                Text("Allow this computer only if you recognize it. Trust is tied to its key, not its name. Allow asks for Touch ID or your password.")
+            }
             Text("\(prompt.platform) · \(prompt.fingerprintHex.prefix(16))")
-                .font(.body.monospaced())
+                .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
-            Text("Allow this computer only if you recognize it. Trust is tied to its key, not its name. Allow asks for Touch ID or your password.")
             HStack {
                 Spacer()
                 Button("Reject", role: .cancel, action: reject)
                     .keyboardShortcut(.cancelAction)
                 Button("Allow", action: allow)
                     .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+}
+
+/// The six pairing digits, large enough to read across a desk.
+private struct PairingCodeText: View {
+    let code: String
+
+    var body: some View {
+        Text(code)
+            .font(.system(size: 40, weight: .semibold, design: .monospaced))
+            .textSelection(.enabled)
+            .accessibilityLabel(Text("Pairing code \(code)"))
+    }
+}
+
+/// Shown on this Mac while the device it asked to pair decides.
+private struct PairingCodeSheet: View {
+    let notice: PairingCodeNotice
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Pairing with \(notice.deviceName)")
+                .font(.title2.bold())
+            PairingCodeText(code: notice.code)
+            Text("Check that \(notice.deviceName) shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place.")
+            HStack {
+                Spacer()
+                Button("Close", action: close)
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(24)

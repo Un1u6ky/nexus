@@ -89,6 +89,9 @@ public sealed class DesktopProbe : IDisposable
 
     public event Action<IReadOnlyList<DesktopPeer>>? PeersChanged;
 
+    /// Turns the rotating id in an answer into the trusted computer's id.
+    public Func<Guid, Guid>? ResolvePresence { get; set; }
+
     public void Send(IReadOnlyList<(Guid Id, string Host)> targets, Guid localId, byte[]? publicKey)
     {
         if (publicKey is not { Length: 65 })
@@ -188,15 +191,16 @@ public sealed class DesktopProbe : IDisposable
                 }
 
                 var host = remote.Address.ToString();
+                var answered = ResolvePresence?.Invoke(answer.Id) ?? answer.Id;
                 lock (gate)
                 {
                     // Only the computer that was asked at this address may answer for it.
-                    if (!expected.TryGetValue(host, out var id) || id != answer.Id)
+                    if (!expected.TryGetValue(host, out var id) || id != answered)
                     {
                         continue;
                     }
 
-                    seen[answer.Id] = (new DesktopPeer { Id = answer.Id, Name = "", Host = host, Port = DesktopTarget.Port, Mode = answer.Mode }, Environment.TickCount64);
+                    seen[answered] = (new DesktopPeer { Id = answered, Name = "", Host = host, Port = DesktopTarget.Port, Mode = answer.Mode }, Environment.TickCount64);
                 }
 
                 Publish();

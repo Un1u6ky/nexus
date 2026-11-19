@@ -105,7 +105,7 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
     });
     connect(mdns_, &Mdns::found, this, [this](const QString& type, const MdnsService& service) {
         if (type != "_nexusrd._udp") return;
-        const QString id = service.txt.count("id") ? service.txt.at("id").toLower() : QString();
+        const QString id = service.txt.count("id") ? session_->resolvePresence(service.txt.at("id")).toLower() : QString();
         if (!id.isEmpty()) {
             sharing_.erase(DesktopProbe::key(id));
             sharing_[service.name] = {id, service.host, service.txt.count("mode") ? service.txt.at("mode") : QString()};

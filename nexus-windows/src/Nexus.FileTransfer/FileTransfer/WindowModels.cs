@@ -87,4 +87,6 @@ public sealed class PairingPrompt
     public required string DeviceName { get; init; }
     public required string Platform { get; init; }
     public required string FingerprintHex { get; init; }
+    /// Six digits, "123 456". The asking device shows the same code.
+    public string Code { get; init; } = "";
 }

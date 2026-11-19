@@ -17,6 +17,7 @@ RU_LINUX = {
     "Incoming files are saved here.": "Сюда сохраняются входящие файлы.",
     "%@ wants to connect": "%@ хочет подключиться",
     "Allow this %@ device?\nKey fingerprint %@\n\nAllow asks for your password.": "Разрешить это устройство (%@)?\nОтпечаток ключа %@\n\n«Разрешить» спросит ваш пароль.",
+    "%@ shows a code too. Allow only if both codes match: another device on this network can take the same name.\nKey fingerprint %@\n\nAllow asks for your password.": "%@ тоже показывает код. Разрешайте, только если коды совпадают: другое устройство в этой сети может назваться так же.\nОтпечаток ключа %@\n\n«Разрешить» спросит ваш пароль.",
     "Pairing was not confirmed.": "Сопряжение не подтверждено.",
     "Pairing allowed": "Сопряжение разрешено",
     "Pairing declined": "Сопряжение отклонено",

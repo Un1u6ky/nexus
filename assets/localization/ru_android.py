@@ -13,6 +13,7 @@ RU_ANDROID = {
     "This phone": "Этот телефон",
     "Pairing": "Создание пары",
     "Pair with %@": "Пара с %@",
+    "Waiting for %@ to allow, code %@": "Жду разрешения от %@, код %@",
     "Accept asks for this phone's fingerprint, face, or passcode.": "«Принять» попросит отпечаток пальца, лицо или код этого телефона.",
     "%@ wants to send %@.": "%@ хочет отправить %@.",
     "%@ left": "%@ больше не видно", "%@ is confirmed": "%@ подтверждено", "Incoming file from %@": "Входящий файл от %@",

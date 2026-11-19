@@ -63,8 +63,13 @@ public struct NexusTransfer: Equatable, Sendable {
 public enum NexusEventModel: Sendable, Equatable {
     case deviceFound(UUID, String, String)
     case deviceLost(UUID)
-    case pairingRequested(UUID, String, String, String)
+    /// Another device asks to pair: its id, name, platform, key fingerprint, and the code both screens show.
+    case pairingRequested(UUID, String, String, String, String)
+    /// This device asked to pair: the other device, its name, platform, and the code to compare with its screen.
+    case pairingCode(UUID, String, String, String)
     case pairingCompleted(UUID)
+    /// A pairing ended without trust. Hide the code.
+    case pairingRejected(UUID)
     case trustChanged(UUID, String)
     case transferRequested(UUID, UUID, String, UInt64)
     case transferProgress(NexusTransfer)
@@ -247,6 +252,17 @@ public final class NexusClient: @unchecked Sendable {
         return Data(output)
     }
 
+    /// The screen and pointer key with a trusted device, from the public key the core stored for it.
+    public func agreeDevice(_ id: UUID) throws -> Data {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not read this Mac.")) }
+        var device = NexusUuid(bytes: id.uuid)
+        var output = [UInt8](repeating: 0, count: 32)
+        try output.withUnsafeMutableBufferPointer { buffer in
+            try check(nexus_agree_device(core, &device, buffer.baseAddress))
+        }
+        return Data(output)
+    }
+
     static func bytes(hex: String) -> Data {
         var data = Data(capacity: hex.count / 2)
         var index = hex.startIndex
@@ -350,6 +366,22 @@ public final class NexusClient: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// The rotating id to announce instead of the device id. It changes every 15 minutes and with the
+    /// network, so ask again before each announcement.
+    public func presenceID() -> UUID? {
+        var out = NexusUuid(bytes: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        guard (try? check(nexus_presence_id(core, &out))) != nil else { return nil }
+        return UUID(uuid: out.bytes)
+    }
+
+    /// The trusted device behind an announced id. Anyone else's id comes back unchanged.
+    public func resolvePresence(_ id: UUID) -> UUID {
+        var seen = NexusUuid(bytes: id.uuid)
+        var out = NexusUuid(bytes: id.uuid)
+        guard (try? check(nexus_resolve_presence(core, &seen, &out))) != nil else { return id }
+        return UUID(uuid: out.bytes)
     }
 
     public func connectDevice(_ id: UUID) throws -> UUID {
@@ -624,9 +656,13 @@ public final class NexusClient: @unchecked Sendable {
         case NEXUS_EVENT_DEVICE_LOST:
             return .deviceLost(device)
         case NEXUS_EVENT_PAIRING_REQUESTED:
-            return .pairingRequested(device, name, platform, fingerprint)
+            return .pairingRequested(device, name, platform, fingerprint, message)
+        case NEXUS_EVENT_PAIRING_CODE:
+            return .pairingCode(device, name, platform, message)
         case NEXUS_EVENT_PAIRING_COMPLETED:
             return .pairingCompleted(device)
+        case NEXUS_EVENT_PAIRING_REJECTED:
+            return .pairingRejected(device)
         case NEXUS_EVENT_TRUST_CHANGED:
             return .trustChanged(device, message)
         case NEXUS_EVENT_TRANSFER_REQUESTED:

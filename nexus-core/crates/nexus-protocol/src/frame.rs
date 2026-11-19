@@ -22,6 +22,10 @@ pub mod ty {
     pub const DEVICE_STATUS: u16 = 0x000B;
     /// A signed Find device packet, the same 155 bytes that also go over Bluetooth.
     pub const FIND: u16 = 0x000C;
+    /// One side's pairing nonce, for the short code both screens show. See `presence::pair_code`.
+    pub const PAIR_CODE: u16 = 0x000D;
+    /// The key that turns this device's rotating announcement id back into its device id. Sent only to a trusted peer.
+    pub const PRESENCE_KEY: u16 = 0x000E;
     pub const FILE_TRANSFER_REQUEST: u16 = 0x0101;
     pub const FILE_TRANSFER_ACCEPT: u16 = 0x0102;
     pub const FILE_TRANSFER_REJECT: u16 = 0x0103;

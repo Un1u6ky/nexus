@@ -45,8 +45,13 @@ public abstract record NexusEvent
 {
     public sealed record DeviceFound(Guid Id, string Name, string Platform) : NexusEvent;
     public sealed record DeviceLost(Guid Id) : NexusEvent;
-    public sealed record PairingRequested(Guid Id, string Name, string Platform, string Fingerprint) : NexusEvent;
+    /// Another device asks to pair. Code is the six digits its screen shows too.
+    public sealed record PairingRequested(Guid Id, string Name, string Platform, string Fingerprint, string Code) : NexusEvent;
+    /// This PC asked to pair: show Code until the pairing completes or is rejected.
+    public sealed record PairingCode(Guid Id, string Name, string Platform, string Code) : NexusEvent;
     public sealed record PairingCompleted(Guid Id) : NexusEvent;
+    /// A pairing ended without trust. Hide the code.
+    public sealed record PairingRejected(Guid Id) : NexusEvent;
     public sealed record TrustChanged(Guid Id, string State) : NexusEvent;
     public sealed record TransferRequested(Guid PeerId, Guid TransferId, string FileName, ulong Bytes) : NexusEvent;
     public sealed record Progress(NexusTransfer Transfer) : NexusEvent;
@@ -267,6 +272,40 @@ public sealed class NexusClient : IDisposable
     {
         var device = NexusNative.WriteUuid(id);
         Check(NexusNative.NoteNearbyAt(Handle, ref device, name, platform, fingerprint, hosts, listenPort, (int)source));
+    }
+
+    /// The rotating id to announce instead of the device id. It changes every 15 minutes and with the
+    /// network, so ask again before each announcement.
+    public Guid PresenceId()
+    {
+        var peer = new NexusNative.Uuid();
+        Check(NexusNative.PresenceId(Handle, ref peer));
+        return NexusNative.ReadUuid(peer);
+    }
+
+    /// The trusted device behind an announced id. Anyone else's id comes back unchanged.
+    public Guid ResolvePresence(Guid id)
+    {
+        var seen = NexusNative.WriteUuid(id);
+        var peer = new NexusNative.Uuid();
+        try
+        {
+            Check(NexusNative.ResolvePresence(Handle, ref seen, ref peer));
+            return NexusNative.ReadUuid(peer);
+        }
+        catch (NexusException)
+        {
+            return id;
+        }
+    }
+
+    /// The screen and pointer key with a trusted device, from the public key the core stored for it.
+    public byte[] AgreeDevice(Guid id)
+    {
+        var device = NexusNative.WriteUuid(id);
+        var secret = new byte[32];
+        Check(NexusNative.AgreeDevice(Handle, ref device, secret));
+        return secret;
     }
 
     public Guid ConnectDevice(Guid id)
@@ -490,7 +529,7 @@ public sealed class NexusClient : IDisposable
             }),
             3 => new NexusEvent.Completed(transfer, sha, message.Split('\n', StringSplitOptions.RemoveEmptyEntries)),
             4 => new NexusEvent.Failed(transfer, CleanMessage(message)),
-            5 => new NexusEvent.PairingRequested(device, name, platform, fingerprint),
+            5 => new NexusEvent.PairingRequested(device, name, platform, fingerprint, message),
             6 => new NexusEvent.Error(CleanMessage(message)),
             8 => new NexusEvent.TransferRequested(device, transfer, name, native.bytes_total),
             9 => new NexusEvent.DeviceLost(device),
@@ -504,6 +543,8 @@ public sealed class NexusClient : IDisposable
             17 => new NexusEvent.DragFiles(device, transfer, message.Split('\n', StringSplitOptions.RemoveEmptyEntries)),
             16 => new NexusEvent.DeviceStatus(device, NexusNative.Read(native.model), NexusNative.Read(native.system_name), NexusNative.Read(native.battery_state), native.battery_percent),
             19 => new NexusEvent.Feature(device, name, message),
+            20 => new NexusEvent.PairingCode(device, name, platform, message),
+            21 => new NexusEvent.PairingRejected(device),
             _ => new NexusEvent.Other(),
         };
         try
@@ -770,6 +811,15 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_agree")]
     public static extern Result Agree(IntPtr core, byte[] peer, nuint peerLength, byte[] key);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_agree_device")]
+    public static extern Result AgreeDevice(IntPtr core, ref Uuid device, byte[] key);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_presence_id")]
+    public static extern Result PresenceId(IntPtr core, ref Uuid id);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_resolve_presence")]
+    public static extern Result ResolvePresence(IntPtr core, ref Uuid seen, ref Uuid id);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_trusted_text")]
     public static extern Result Trusted(IntPtr core, out IntPtr text);

@@ -230,7 +230,10 @@ void BluetoothNearby::seen(const QString& path, const QVariantMap& device) {
         const auto data = qdbus_cast<ManufacturerMap>(device.value("ManufacturerData").value<QDBusArgument>());
         if (data.contains(kNearbyCompany)) {
             const QByteArray value = data.value(kNearbyCompany).variant().toByteArray();
-            if (const auto presence = parsePresence(bytes(value))) {
+            if (auto presence = parsePresence(bytes(value))) {
+                if (resolve) {
+                    resolve(*presence);
+                }
                 const QString id = QString::fromStdString(formatUuid(presence->id.data()));
                 pathOf_[id] = path;
                 if (onNearby) {
@@ -277,7 +280,10 @@ void BluetoothNearby::readInfo(const QString& path) {
                 done->deleteLater();
                 const QDBusMessage reply = done->reply();
                 if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-                    if (const auto presence = parsePresence(bytes(reply.arguments().first().toByteArray()))) {
+                    if (auto presence = parsePresence(bytes(reply.arguments().first().toByteArray()))) {
+                        if (resolve) {
+                            resolve(*presence);
+                        }
                         const QString id = QString::fromStdString(formatUuid(presence->id.data()));
                         pathOf_[id] = path;
                         if (onNearby) {

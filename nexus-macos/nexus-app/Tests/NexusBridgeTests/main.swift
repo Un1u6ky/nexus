@@ -47,7 +47,7 @@ struct NexusBridgeTests {
             lock.lock()
             receiverEvents.append(event)
             lock.unlock()
-            if case .pairingRequested(let id, _, _, _) = event {
+            if case .pairingRequested(let id, _, _, _, _) = event {
                 try? receiver.decidePairing(device: id, accept: true)
             }
             if case .transferRequested(_, let transfer, _, _) = event {
@@ -73,6 +73,24 @@ struct NexusBridgeTests {
         expect(listed.contains { $0.capabilities.contains("file-transfer") }, "capabilities are advertised by the core")
         let trusted = try receiver.trusted()
         expect(trusted.contains { $0.id == renamed.id && $0.state == .trusted }, "trust is stored by the core")
+        lock.lock()
+        let asked = receiverEvents.compactMap { event -> String? in
+            if case .pairingRequested(_, _, _, _, let code) = event { return code }
+            return nil
+        }.first
+        let shown = senderEvents.compactMap { event -> String? in
+            if case .pairingCode(_, _, _, let code) = event { return code }
+            return nil
+        }.first
+        lock.unlock()
+        expect(asked?.count == 7 && asked == shown, "both screens show the same pairing code")
+        let announced = try XCTUnwrapLike(sender.presenceID(), "the core gives a rotating id")
+        expect(announced != senderID.id, "the rotating id is not the device id")
+        waitUntil(lock: lock) { receiver.resolvePresence(announced) == senderID.id }
+        expect(receiver.resolvePresence(announced) == senderID.id, "a trusted device reads the rotating id back")
+        expect(sender.resolvePresence(announced) == senderID.id, "a device knows its own rotating id")
+        let stranger = UUID()
+        expect(receiver.resolvePresence(stranger) == stranger, "an unknown id stays as it is")
 
         let sha = try sender.sendFile(path: source.path, to: peer)
         let saved = try Data(contentsOf: bIn.appendingPathComponent("note.txt"))
@@ -123,6 +141,11 @@ private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
         fputs("FAIL \(message)\n", stderr)
         exit(1)
     }
+}
+
+private func XCTUnwrapLike<T>(_ value: T?, _ message: String) throws -> T {
+    guard let value else { fail(message) }
+    return value
 }
 
 private func fail(_ message: String) -> Never {

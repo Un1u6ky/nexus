@@ -181,6 +181,12 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
 
     connect(session_, &Session::changed, this, &MainWindow::render);
     connect(session_, &Session::pairingRequested, this, &MainWindow::askPairing);
+    connect(session_, &Session::pairingCode, this, &MainWindow::showPairingCode);
+    connect(session_, &Session::pairingEnded, this, [this](const QString& id) {
+        if (codeDialog_ && codeDevice_ == id) {
+            codeDialog_->close();
+        }
+    });
     connect(session_, &Session::transferRequested, this, [this](const QString& id, const QString& name, const QString&, quint64 bytes) {
         raiseWindow();
         const auto answer = QMessageBox::question(
@@ -485,7 +491,47 @@ QWidget* MainWindow::buildSettings() {
     return scroll;
 }
 
-void MainWindow::askPairing(const QString& id, const QString& name, const QString& platform, const QString& fingerprint) {
+// The six pairing digits, large enough to read next to the other screen.
+static QLabel* codeLabel(const QString& code, QWidget* parent) {
+    auto* label = new QLabel(code, parent);
+    QFont font = label->font();
+    font.setFamily("monospace");
+    font.setPointSizeF(font.pointSizeF() * 2.6);
+    font.setWeight(QFont::DemiBold);
+    label->setFont(font);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    return label;
+}
+
+// Shown on this PC while the device it asked to pair decides.
+void MainWindow::showPairingCode(const QString& id, const QString& name, const QString& code) {
+    if (codeDialog_) {
+        codeDialog_->close();
+    }
+    raiseWindow();
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(L::f("Pairing with %@", name));
+    auto* column = new QVBoxLayout(dialog);
+    column->setContentsMargins(24, 24, 24, 24);
+    column->setSpacing(12);
+    column->addWidget(sectionTitle(L::f("Pairing with %@", name), dialog));
+    column->addWidget(codeLabel(code, dialog));
+    auto* note = new QLabel(L::f("Check that %@ shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place.", name), dialog);
+    note->setWordWrap(true);
+    column->addWidget(note);
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    auto* close = button("Close", dialog);
+    buttons->addWidget(close);
+    column->addLayout(buttons);
+    connect(close, &QPushButton::clicked, dialog, &QDialog::close);
+    codeDialog_ = dialog;
+    codeDevice_ = id;
+    dialog->show();
+}
+
+void MainWindow::askPairing(const QString& id, const QString& name, const QString& platform, const QString& fingerprint, const QString& code) {
     raiseWindow();
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -494,7 +540,14 @@ void MainWindow::askPairing(const QString& id, const QString& name, const QStrin
     column->setContentsMargins(24, 24, 24, 24);
     column->setSpacing(12);
     column->addWidget(sectionTitle(L::f("%@ wants to connect", name), dialog));
-    column->addWidget(new QLabel(L::f("Allow this %@ device?\nKey fingerprint %@\n\nAllow asks for your password.", platform, fingerprint), dialog));
+    if (!code.isEmpty()) {
+        column->addWidget(codeLabel(code, dialog));
+        auto* note = new QLabel(L::f("%@ shows a code too. Allow only if both codes match: another device on this network can take the same name.\nKey fingerprint %@\n\nAllow asks for your password.", name, fingerprint), dialog);
+        note->setWordWrap(true);
+        column->addWidget(note);
+    } else {
+        column->addWidget(new QLabel(L::f("Allow this %@ device?\nKey fingerprint %@\n\nAllow asks for your password.", platform, fingerprint), dialog));
+    }
     auto* message = errorLabel(dialog);
     column->addWidget(message);
     auto* buttons = new QHBoxLayout;

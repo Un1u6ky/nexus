@@ -33,7 +33,12 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     private var central: CBCentralManager?
     private var peripheralManager: CBPeripheralManager?
-    private var deviceId = UUID()
+    /// The rotating id from the core, advertised instead of the device id, and the way back from a sighted
+    /// id to a trusted device. Without them the advertisement carries a random id for this launch.
+    var presence: (() -> UUID?)?
+    var resolve: ((UUID) -> UUID)?
+    private var advertisedId = UUID()
+    private var rotation: DispatchSourceTimer?
     private var deviceName = "Nexus"
     private var listenPort: UInt16 = 0
     private var seen: [UUID: CBPeripheral] = [:]
@@ -74,12 +79,24 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         central.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: watchSignal])
     }
 
-    func start(id: UUID, name: String, listenPort: UInt16) {
-        deviceId = id
+    func start(name: String, listenPort: UInt16) {
         deviceName = name
         self.listenPort = listenPort
         central = CBCentralManager(delegate: self, queue: .main)
         peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
+    }
+
+    /// The core draws a new id every 15 minutes and on another network. Advertise it once it changes.
+    private func watchRotation() {
+        guard rotation == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
+        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.setEventHandler { [weak self] in
+            guard let self, let next = self.presence?(), next != self.advertisedId else { return }
+            self.publish()
+        }
+        timer.resume()
+        rotation = timer
     }
 
     func rename(_ name: String) {
@@ -102,7 +119,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
         let ours = manufacturer.map { Self.nexusManufacturer($0) } ?? false
-        let parsed = ours ? manufacturer.flatMap { Self.parse($0, fallbackName: fallback) } : nil
+        let parsed = ours ? manufacturer.flatMap { resolvedSighting(from: $0, fallbackName: fallback) } : nil
         if let id = parsed?.id ?? nexusOf[peripheral.identifier], RSSI.intValue != 127, RSSI.intValue < 0 {
             onSignal?(id, RSSI.intValue)
         }
@@ -173,7 +190,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == Self.info else { return }
-        if let data = characteristic.value, let sighting = Self.parse(data, fallbackName: peripheral.name) {
+        if let data = characteristic.value, let sighting = resolvedSighting(from: data, fallbackName: peripheral.name) {
             remember(peripheral, nexus: sighting.id)
             infoAt[sighting.id] = Date()
             infoFailed[sighting.id] = nil
@@ -238,6 +255,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         advertisedFallback = false
         peripheralManager.stopAdvertising()
         peripheralManager.removeAllServices()
+        if let next = presence?() {
+            advertisedId = next
+        }
+        watchRotation()
         let payload = presencePayload()
         let characteristic = CBMutableCharacteristic(type: Self.info, properties: [.read], value: payload, permissions: [.readable])
         let find = CBMutableCharacteristic(type: Self.find, properties: [.write], value: nil, permissions: [.writeable])
@@ -266,7 +287,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private func presencePayload() -> Data {
         let addresses = Self.ipv4Addresses()
         var payload = Data([2, 1])
-        payload.append(contentsOf: withUnsafeBytes(of: deviceId.uuid) { Array($0) })
+        payload.append(contentsOf: withUnsafeBytes(of: advertisedId.uuid) { Array($0) })
         var listen = listenPort.bigEndian
         payload.append(contentsOf: withUnsafeBytes(of: &listen) { Array($0) })
         payload.append(UInt8(addresses.count))
@@ -275,6 +296,15 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         }
         payload.append(contentsOf: Data(deviceName.utf8))
         return payload
+    }
+
+    /// A parsed advertisement with its id turned back into a trusted device's id when the core knows it.
+    private func resolvedSighting(from data: Data, fallbackName: String?) -> NearbyAdvertisement? {
+        guard var parsed = Self.parse(data, fallbackName: fallbackName) else { return nil }
+        if let resolve {
+            parsed.id = resolve(parsed.id)
+        }
+        return parsed
     }
 
     private static func parse(_ data: Data, fallbackName: String?) -> NearbyAdvertisement? {

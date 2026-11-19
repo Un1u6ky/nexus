@@ -44,6 +44,10 @@ pub const NEXUS_EVENT_DRAG_FILES: i32 = 17;
 pub const NEXUS_EVENT_FIND: i32 = 18;
 /// A feature message from a trusted device. name is the feature, message the JSON (see protocol.md).
 pub const NEXUS_EVENT_FEATURE: i32 = 19;
+/// This device asked to pair. `message` is the code the other screen shows too.
+pub const NEXUS_EVENT_PAIRING_CODE: i32 = 20;
+/// A pairing ended without trust. Hide the code.
+pub const NEXUS_EVENT_PAIRING_REJECTED: i32 = 21;
 
 #[repr(C)]
 pub struct NexusResult {
@@ -230,6 +234,8 @@ fn event_kind(event: &NexusEvent) -> i32 {
         NexusEvent::DeviceLost { .. } => NEXUS_EVENT_DEVICE_LOST,
         NexusEvent::TrustChanged { .. } => NEXUS_EVENT_TRUST_CHANGED,
         NexusEvent::PairingCompleted { .. } => NEXUS_EVENT_PAIRING_COMPLETED,
+        NexusEvent::PairingCode { .. } => NEXUS_EVENT_PAIRING_CODE,
+        NexusEvent::PairingRejected { .. } => NEXUS_EVENT_PAIRING_REJECTED,
         NexusEvent::TransferCancelled { .. } => NEXUS_EVENT_TRANSFER_CANCELLED,
         NexusEvent::ClipboardReceived { .. } => NEXUS_EVENT_CLIPBOARD,
         NexusEvent::ClipboardImageReceived { .. } => NEXUS_EVENT_CLIPBOARD_IMAGE,
@@ -262,10 +268,13 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::TransferCancelled { transfer_id } => {
             (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
         }
-        NexusEvent::PairingRequested { device_id, name, platform, fingerprint } => {
-            (*device_id, Uuid::nil(), name.clone(), platform.clone(), fingerprint.clone(), String::new(), String::new(), 0, 0, 0, -1)
+        NexusEvent::PairingRequested { device_id, name, platform, fingerprint, code } => {
+            (*device_id, Uuid::nil(), name.clone(), platform.clone(), fingerprint.clone(), String::new(), code.clone(), 0, 0, 0, -1)
         }
-        NexusEvent::PairingCompleted { device_id } | NexusEvent::DeviceLost { device_id } => {
+        NexusEvent::PairingCode { device_id, name, platform, code } => {
+            (*device_id, Uuid::nil(), name.clone(), platform.clone(), String::new(), String::new(), code.clone(), 0, 0, 0, -1)
+        }
+        NexusEvent::PairingCompleted { device_id } | NexusEvent::PairingRejected { device_id } | NexusEvent::DeviceLost { device_id } => {
             (*device_id, Uuid::nil(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
         }
         NexusEvent::TrustChanged { device_id, state } => {
@@ -1010,6 +1019,20 @@ pub unsafe extern "C" fn nexus_agree(core: *mut NexusCore, peer: *const u8, peer
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nexus_agree_device(core: *mut NexusCore, device: *const NexusUuid, out_key: *mut u8) -> NexusResult {
+    if core.is_null() || device.is_null() || out_key.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    match (*core).node.agree_device(uuid_from(&*device)) {
+        Ok(key) => {
+            std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
+            ok()
+        }
+        Err(err) => fail(err),
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nexus_identity_text(core: *mut NexusCore, out_text: *mut *mut c_char) -> NexusResult {
     if core.is_null() || out_text.is_null() {
         return fail(NexusError::InvalidArgument("null argument".into()));
@@ -1192,6 +1215,24 @@ pub unsafe extern "C" fn nexus_note_nearby(
         }
     };
     (*core).node.note_nearby(uuid_from(&*device), &name, &platform, &fingerprint);
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_presence_id(core: *mut NexusCore, out_id: *mut NexusUuid) -> NexusResult {
+    if core.is_null() || out_id.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    *out_id = uuid_of((*core).node.presence_id());
+    ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexus_resolve_presence(core: *mut NexusCore, seen: *const NexusUuid, out_id: *mut NexusUuid) -> NexusResult {
+    if core.is_null() || seen.is_null() || out_id.is_null() {
+        return fail(NexusError::InvalidArgument("null argument".into()));
+    }
+    *out_id = uuid_of((*core).node.resolve_presence(uuid_from(&*seen)));
     ok()
 }
 

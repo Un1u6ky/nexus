@@ -29,7 +29,7 @@ Nexus читает данные только для функции, которо
 ### Куда это уходит
 
 - **Только на ваши доверенные устройства**, напрямую: по локальной сети, по сети вроде Tailscale или по Bluetooth. Соединения зашифрованы.
-- **В локальную сеть и рядом по Bluetooth** Nexus объявляет о себе, чтобы ваши устройства находили друг друга. В объявлении есть имя устройства, платформа, постоянный идентификатор, отпечаток ключа, список возможностей и сетевые адреса. Это видно любому в той же сети или рядом. Выберите имя устройства, которое вам не жалко показывать.
+- **В локальную сеть и рядом по Bluetooth** Nexus объявляет о себе, чтобы ваши устройства находили друг друга. В объявлении есть имя устройства, платформа, сменяемый идентификатор, список возможностей и сетевые адреса. Постоянного идентификатора и отпечатка ключа в нём нет: идентификатор меняется каждые 15 минут и при смене сети, и узнать в нём ваше устройство могут только ваши доверенные устройства. Это видно любому в той же сети или рядом. Выберите имя устройства, которое вам не жалко показывать.
 - **Через Tailscale и похожие сети** трафик может идти через их узлы; он остаётся зашифрованным Nexus, а остальное определяет политика этой сети.
 - **Больше никуда.** Сам Nexus не обращается к серверам в интернете.
 
@@ -93,7 +93,7 @@ On older Android versions, finding devices over Bluetooth requires the location 
 ### Where it goes
 
 - **Only to your trusted devices**, directly: over the local network, over a network such as Tailscale, or over Bluetooth. The connections are encrypted.
-- **To the local network and nearby over Bluetooth**, Nexus announces itself so your devices can find each other. The announcement holds the device name, the platform, a permanent identifier, the key fingerprint, the capability list, and network addresses. Anyone on the same network or nearby can see it. Pick a device name you do not mind showing.
+- **To the local network and nearby over Bluetooth**, Nexus announces itself so your devices can find each other. The announcement holds the device name, the platform, a rotating identifier, the capability list, and network addresses. It holds no permanent identifier and no key fingerprint: the identifier changes every 15 minutes and on another network, and only your trusted devices can recognize your device in it. Anyone on the same network or nearby can see it. Pick a device name you do not mind showing.
 - **Over Tailscale and similar networks** traffic may pass through their nodes; it stays encrypted by Nexus, and the rest is governed by that network's policy.
 - **Nowhere else.** Nexus itself does not contact servers on the internet.
 

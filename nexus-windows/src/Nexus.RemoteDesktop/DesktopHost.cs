@@ -43,6 +43,12 @@ public sealed class DesktopHost : IDisposable
 
     /// This computer's id, sent back to a viewer that probes the port.
     public Guid LocalId { get; set; }
+
+    /// The rotating id sent back to a probe instead of LocalId.
+    public Func<Guid?>? Presence { get; set; }
+
+    /// Turns a probe's rotating id into the trusted viewer's id.
+    public Func<Guid, Guid>? ResolvePresence { get; set; }
     (int Width, int Height)? pendingSize;
     int hostRate = 60;
     int preparing;
@@ -613,10 +619,13 @@ public sealed class DesktopHost : IDisposable
     /// The key is only checked here: the session key stays as it was until a hello.
     void AnswerProbe(DesktopPacket packet, IPEndPoint remote)
     {
-        if (LocalId == Guid.Empty || CallerId(packet.Payload) is not Guid caller || PeerPublic(packet.Payload) is not { } peerKey)
+        if (LocalId == Guid.Empty || CallerId(packet.Payload) is not Guid seen || PeerPublic(packet.Payload) is not { } peerKey)
         {
             return;
         }
+
+        // The probe carries the viewer's rotating id and no key: the core knows the trusted viewer and its key.
+        var caller = ResolvePresence?.Invoke(seen) ?? seen;
 
         Func<Guid, byte[], byte[]?>? current;
         lock (gate)
@@ -630,7 +639,7 @@ public sealed class DesktopHost : IDisposable
         }
 
         var mode = DisplayRequested is null ? "" : "display";
-        socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Present, Payload = DesktopProbeMessage.Reply(LocalId, mode) }, remote);
+        socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Present, Payload = DesktopProbeMessage.Reply(Presence?.Invoke() ?? LocalId, mode) }, remote);
     }
 
     static Guid? CallerId(byte[] payload)

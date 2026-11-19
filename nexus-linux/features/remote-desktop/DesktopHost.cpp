@@ -8,11 +8,13 @@
 #include "Uuid.hpp"
 
 #include <QCryptographicHash>
+#include <algorithm>
 #include <QDateTime>
 #include <QFile>
 #include <QMetaObject>
 #include <QRandomGenerator>
 #include <QTextStream>
+#include <QTimer>
 
 #include <arpa/inet.h>
 #include <chrono>
@@ -70,8 +72,30 @@ private:
 
 DesktopHost* DesktopHost::active_ = nullptr;
 
+void DesktopHost::announce(const QString& mode) {
+    if (!mdns_) {
+        return;
+    }
+    announcedId_ = session_->presenceId();
+    announcedMode_ = mode;
+    announced_ = true;
+    std::map<QString, QString> txt = {{"id", announcedId_}, {"name", session_->deviceName()}};
+    if (!mode.isEmpty()) {
+        txt["mode"] = mode;
+    }
+    mdns_->publish("_nexusrd._udp", session_->deviceName(), kPort, txt);
+}
+
 DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, QObject* parent, bool display)
     : QObject(parent), session_(session), mdns_(mdns), allowFile_(dataDir + "/desktop-allow.txt"), display_(display) {
+    // The core draws a new id every 15 minutes and on another network. The service follows it.
+    auto* rotation = new QTimer(this);
+    connect(rotation, &QTimer::timeout, this, [this] {
+        if (announced_ && sharing_ && session_->presenceId() != announcedId_) {
+            announce(announcedMode_);
+        }
+    });
+    rotation->start(30000);
     portal_ = new DesktopPortal(dataDir + "/desktop-portal-token.txt", this);
     connect(portal_, &DesktopPortal::closed, this, [this] {
         if (sharing_ && display_) {
@@ -245,12 +269,12 @@ void DesktopHost::share(int fps) {
         }
         if (display_) {
             // The monitor is made when a viewer asks for one, in its size.
-            mdns_->publish("_nexusrd._udp", session_->deviceName(), kPort, {{"id", session_->localId()}, {"name", session_->deviceName()}, {"mode", "display"}});
+            announce("display");
             setStatus("Waiting for a computer to use as a display.");
             return;
         }
         openStream();
-        mdns_->publish("_nexusrd._udp", session_->deviceName(), kPort, {{"id", session_->localId()}, {"name", session_->deviceName()}});
+        announce({});
         setStatus("Sharing this screen.");
     };
     if (display_) {
@@ -354,6 +378,7 @@ void DesktopHost::stopSharing() {
     }
     if (mdns_) {
         mdns_->unpublish("_nexusrd._udp");
+        announced_ = false;
     }
     portal_->stop();
     for (int code : held_) {
@@ -455,6 +480,17 @@ void DesktopHost::receiveLoop() {
 
 std::optional<DesktopKey> DesktopHost::trustedKey(const QString& id, const Bytes& publicKey) const {
     const TrustedRecord* record = session_->trustedRecord(id);
+    const bool keyless = publicKey.size() == 65 && std::all_of(publicKey.begin(), publicKey.end(), [](std::uint8_t byte) { return byte == 0; });
+    if (keyless) {
+        // A probe carries no key: the core takes the one it stored for this trusted computer.
+        NexusUuid device{};
+        DesktopKey derived{};
+        if (record == nullptr || record->trust != 1 || session_->core() == nullptr || !parseUuid(id.toStdString(), device.bytes)
+            || !session_->core()->check(nexus_agree_device(session_->core()->raw(), &device, derived.data()))) {
+            return std::nullopt;
+        }
+        return derived;
+    }
     const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(publicKey.data()), 65), QCryptographicHash::Sha256).toHex();
     if (record == nullptr || record->trust != 1 || QString::fromStdString(record->fingerprint).compare(QString::fromLatin1(hash), Qt::CaseInsensitive) != 0 || session_->core() == nullptr) {
         return std::nullopt;
@@ -470,14 +506,17 @@ void DesktopHost::answerProbe(const DesktopPacket& packet, sockaddr_in from) {
     if (packet.payload.size() < 36 + 65 || !sharing_) {
         return;
     }
-    const QString id = QString::fromLatin1(reinterpret_cast<const char*>(packet.payload.data()), 36).toLower();
+    // The probe carries the viewer's rotating id and no key: the core knows the trusted viewer and its key.
+    const QString seen = QString::fromLatin1(reinterpret_cast<const char*>(packet.payload.data()), 36);
+    const QString id = session_->resolvePresence(seen).toLower();
     const Bytes publicKey(packet.payload.begin() + 36, packet.payload.begin() + 36 + 65);
     if (!trustedKey(id, publicKey)) {
         return;
     }
+    const QString announced = session_->presenceId();
     DesktopPacket present;
     present.kind = DesktopKind::Present;
-    present.payload = probeReply(session_->localId().toLower().toStdString(), display_ ? "display" : "");
+    present.payload = probeReply((announced.isEmpty() ? session_->localId() : announced).toLower().toStdString(), display_ ? "display" : "");
     send(present, from, std::nullopt);
 }
 

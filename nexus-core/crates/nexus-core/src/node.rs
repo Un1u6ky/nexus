@@ -112,7 +112,8 @@ struct Inner {
     hook: Mutex<Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>>,
     links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
     peers: Arc<Mutex<HashMap<Uuid, PeerInfo>>>,
-    pairing_wait: Arc<Mutex<HashMap<Uuid, Vec<oneshot::Sender<bool>>>>>,
+    pairing_wait: Arc<Mutex<HashMap<Uuid, (String, Vec<oneshot::Sender<bool>>)>>>,
+    pair_refused: Arc<Mutex<HashMap<Uuid, (String, Instant)>>>,
     file_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
     port: AtomicU16,
     listen_port: AtomicU16,
@@ -141,9 +142,65 @@ struct Inner {
     seen_finds: Mutex<Vec<([u8; 32], std::time::Instant)>>,
     /// Answers LAN probes every second, whether or not the app asks for the device list.
     probe_ticker: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    presence_key: Arc<std::sync::RwLock<[u8; nexus_protocol::PRESENCE_KEY_LEN]>>,
+    /// This device's earlier presence keys, only to know its own old announcements still in a cache.
+    old_presence_keys: Mutex<Vec<[u8; nexus_protocol::PRESENCE_KEY_LEN]>>,
+    announce: Mutex<Announce>,
+}
+
+/// The rotating id this device announces over mDNS, the LAN probe, and Bluetooth instead of its device id.
+struct Announce {
+    id: [u8; nexus_protocol::PRESENCE_ID_LEN],
+    born: Instant,
+    addresses: String,
+    checked: Instant,
+}
+
+impl Announce {
+    fn new(key: &[u8; nexus_protocol::PRESENCE_KEY_LEN], addresses: String) -> Self {
+        let now = Instant::now();
+        Self {
+            id: nexus_protocol::presence_id(key, nexus_protocol::random_bytes()),
+            born: now,
+            addresses,
+            checked: now,
+        }
+    }
 }
 
 impl Inner {
+    /// The id to announce now. A new one is drawn every 15 minutes and whenever the addresses change,
+    /// so the same device cannot be followed from one network or one quarter hour to the next.
+    fn presence_id(&self) -> Uuid {
+        let mut announce = self.announce.lock().expect("announce");
+        let mut rotate = announce.born.elapsed() >= Duration::from_secs(nexus_protocol::PRESENCE_ROTATE_SECS);
+        if !rotate && announce.checked.elapsed() >= Duration::from_secs(5) {
+            announce.checked = Instant::now();
+            let addresses = nexus_discovery::announced_addresses();
+            if addresses != announce.addresses {
+                rotate = true;
+            }
+        }
+        if rotate {
+            let key = *self.presence_key.read().expect("presence key");
+            *announce = Announce::new(&key, nexus_discovery::announced_addresses());
+        }
+        Uuid::from_bytes(announce.id)
+    }
+
+    /// The device behind an announced id: a trusted device's own id, this device's id for one of its own
+    /// old announcements, or `id` itself for anyone else.
+    fn resolve_presence(&self, id: Uuid) -> Uuid {
+        let bytes = id.as_bytes();
+        let own = *self.presence_key.read().expect("presence key");
+        if nexus_protocol::presence_matches(&own, bytes)
+            || self.old_presence_keys.lock().expect("old keys").iter().any(|key| nexus_protocol::presence_matches(key, bytes))
+        {
+            return self.identity.device_id;
+        }
+        self.trust.lock().expect("trust").resolve_presence(bytes).unwrap_or(id)
+    }
+
     fn emit(self: &Arc<Self>, event: NexusEvent) {
         self.history.lock().expect("history").push(event.clone());
         let hook = self.hook.lock().expect("hook").clone();
@@ -165,6 +222,8 @@ impl Inner {
             auto_accept_files: self.auto_files.load(Ordering::Relaxed),
             emit: Arc::new(move |event| inner.emit(event)),
             pairing_wait: Arc::clone(&self.pairing_wait),
+            presence_key: Arc::clone(&self.presence_key),
+            pair_refused: Arc::clone(&self.pair_refused),
             file_wait: Arc::clone(&self.file_wait),
             peers: Arc::clone(&self.peers),
             cancel: Arc::clone(&self.cancel),
@@ -204,6 +263,7 @@ impl NexusNode {
         let identity = Arc::new(IdentityStore::load_or_create(&config.data_dir, &config.device_name)?);
         let trust_path = config.data_dir.join("trust.json");
         let trust = TrustStore::load(&trust_path)?;
+        let presence_key = identity.presence_key(trust.presence_generation());
         session::clear_old_drags(&config.data_dir.join("pointer-drop"), Duration::from_secs(3600));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -228,6 +288,7 @@ impl NexusNode {
                 links: Arc::new(Mutex::new(HashMap::new())),
                 peers: Arc::new(Mutex::new(HashMap::new())),
                 pairing_wait: Arc::new(Mutex::new(HashMap::new())),
+                pair_refused: Arc::new(Mutex::new(HashMap::new())),
                 file_wait: Arc::new(Mutex::new(HashMap::new())),
                 port: AtomicU16::new(0),
                 listen_port: AtomicU16::new(config.listen_port),
@@ -247,6 +308,9 @@ impl NexusNode {
                 status_connect: Mutex::new(HashSet::new()),
                 seen_finds: Mutex::new(Vec::new()),
                 probe_ticker: Mutex::new(None),
+                announce: Mutex::new(Announce::new(&presence_key, nexus_discovery::announced_addresses())),
+                presence_key: Arc::new(std::sync::RwLock::new(presence_key)),
+                old_presence_keys: Mutex::new(Vec::new()),
                 config,
             }),
         })
@@ -306,16 +370,15 @@ impl NexusNode {
         if !self.inner.config.loopback_only {
             let mut discovery = LocalNetworkDiscovery::new();
             discovery.start().map_err(|e| NexusError::Io(e.to_string()))?;
-            let id = self.inner.identity.device_id.to_string();
+            // No device id and no key fingerprint: a rotating id only trusted devices can read back.
+            let id = self.inner.presence_id().to_string();
             let name = self.inner.display_name.lock().expect("name").clone();
             let caps = capability_names(&self.inner.advertised.lock().expect("caps")).join(",");
-            let fingerprint = self.inner.identity.public_key_fingerprint();
             let platform = self.inner.identity.platform.as_str();
             let txt = [
                 ("id", id.as_str()),
                 ("name", name.as_str()),
                 ("caps", caps.as_str()),
-                ("fp", fingerprint.as_str()),
                 ("platform", platform),
             ];
             discovery
@@ -328,7 +391,9 @@ impl NexusNode {
                 every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     every.tick().await;
+                    let id = inner.presence_id().to_string();
                     if let Some(discovery) = inner.discovery.lock().expect("discovery").as_mut() {
+                        let _ = discovery.reannounce(&id);
                         discovery.tick();
                     }
                 }
@@ -432,6 +497,7 @@ impl NexusNode {
     /// write a LAN address. A mesh address in it is kept when this device can reach it:
     /// that is the Tailscale address an exit node would otherwise hide.
     pub fn note_observed(&self, id: Uuid, name: &str, platform: &str, fingerprint: &str, hosts: &str, port: u16, source: SightSource) {
+        let id = self.inner.resolve_presence(id);
         if id == self.inner.identity.device_id {
             return;
         }
@@ -821,6 +887,19 @@ impl NexusNode {
         self.inner.identity.agree(peer)
     }
 
+    /// The screen and pointer key with a trusted device, from the public key stored when it last connected.
+    /// Its announcement then carries no key, which would otherwise name the device on any network.
+    pub fn agree_device(&self, device_id: Uuid) -> Result<[u8; 32], NexusError> {
+        let key = self
+            .inner
+            .trust
+            .lock()
+            .expect("trust")
+            .trusted_key(device_id)
+            .ok_or_else(|| NexusError::InvalidArgument("unknown device".into()))?;
+        self.inner.identity.agree(&key)
+    }
+
     pub fn identity(&self) -> IdentityInfo {
         let id = &self.inner.identity;
         IdentityInfo {
@@ -845,7 +924,36 @@ impl NexusNode {
     pub fn remove_trust(&self, device_id: Uuid) -> Result<(), NexusError> {
         let mut trust = self.inner.trust.lock().expect("trust");
         trust.remove(device_id);
-        trust.save(&self.inner.trust_path)
+        trust.save(&self.inner.trust_path)?;
+        drop(trust);
+        self.close_links(device_id);
+        self.rotate_presence_key()
+    }
+
+    /// Moves to a new presence key, so a removed or blocked device no longer recognizes this device's
+    /// announcements. The new id goes out at once, and the trusted devices with an open session get the key
+    /// now; the others get it at their next connection.
+    fn rotate_presence_key(&self) -> Result<(), NexusError> {
+        let mut trust = self.inner.trust.lock().expect("trust");
+        let generation = trust.next_presence_generation();
+        trust.save(&self.inner.trust_path)?;
+        drop(trust);
+        let key = self.inner.identity.presence_key(generation);
+        let old = std::mem::replace(&mut *self.inner.presence_key.write().expect("presence key"), key);
+        self.inner.old_presence_keys.lock().expect("old keys").push(old);
+        *self.inner.announce.lock().expect("announce") = Announce::new(&key, nexus_discovery::announced_addresses());
+        let links: Vec<_> = self.inner.links.lock().expect("links").values().cloned().collect();
+        for tx in links {
+            let _ = tx.send(Command::SendPresence { key });
+        }
+        Ok(())
+    }
+
+    /// A device that is no longer trusted keeps no open session: its next connection asks again.
+    fn close_links(&self, device_id: Uuid) {
+        if let Some(tx) = self.inner.links.lock().expect("links").remove(&device_id) {
+            let _ = tx.send(Command::Close);
+        }
     }
 
     pub fn block(&self, device_id: Uuid) -> Result<(), NexusError> {
@@ -861,6 +969,8 @@ impl NexusNode {
         trust.block(device_id, fingerprint, name, &platform);
         trust.save(&self.inner.trust_path)?;
         drop(trust);
+        self.close_links(device_id);
+        self.rotate_presence_key()?;
         self.inner.emit(NexusEvent::TrustChanged {
             device_id,
             state: "blocked".into(),
@@ -869,13 +979,18 @@ impl NexusNode {
     }
 
     pub fn decide_pairing(&self, device_id: Uuid, accept: bool) -> Result<(), NexusError> {
-        let waiters = self
+        let (fingerprint, waiters) = self
             .inner
             .pairing_wait
             .lock()
             .expect("pair")
             .remove(&device_id)
             .ok_or_else(|| NexusError::InvalidArgument("no pairing is waiting".into()))?;
+        if !accept {
+            // The other device reconnects at once (a retry, the camera, status). Its next requests are refused
+            // without asking again for a minute, so a refusal does not bring the same window back.
+            self.inner.pair_refused.lock().expect("refused").insert(device_id, (fingerprint, Instant::now()));
+        }
         let mut delivered = false;
         for tx in waiters {
             delivered |= tx.send(accept).is_ok();
@@ -1085,6 +1200,16 @@ impl NexusNode {
         *self.inner.save_dir.lock().expect("save") = path;
     }
 
+    /// The id this device announces right now, for the Bluetooth advertisement and the screen and pointer services.
+    pub fn presence_id(&self) -> Uuid {
+        self.inner.presence_id()
+    }
+
+    /// Turns an announced id into the trusted device that sent it. Anyone else's id comes back unchanged.
+    pub fn resolve_presence(&self, id: Uuid) -> Uuid {
+        self.inner.resolve_presence(id)
+    }
+
     pub fn trust_label(&self, device_id: Uuid, fingerprint: &str) -> String {
         let trust = self.inner.trust.lock().expect("trust");
         let decision = if fingerprint.is_empty() {
@@ -1104,7 +1229,11 @@ impl NexusNode {
         let mut found = self.peers();
         if let Some(discovery) = self.inner.discovery.lock().expect("discovery").as_mut() {
             let peers = discovery.poll().map_err(|e| NexusError::Io(e.to_string()))?;
-            for peer in peers {
+            for mut peer in peers {
+                peer.device_id = self.inner.resolve_presence(peer.device_id);
+                if peer.device_id == myself {
+                    continue;
+                }
                 if peer.host.is_empty() || peer.port == 0 {
                     continue;
                 }
@@ -1143,6 +1272,13 @@ impl NexusNode {
             .expect("nearby")
             .iter()
             .filter_map(|(id, record)| observed_peer(*id, record, now))
+            .collect();
+        // A sighting filed under a rotating id before the device was paired is that device now: list it once.
+        let sights: Vec<_> = sights
+            .into_iter()
+            .map(|(id, name, platform, fingerprint, hosts, port, lan, bluetooth)| {
+                (self.inner.resolve_presence(id), name, platform, fingerprint, hosts, port, lan, bluetooth)
+            })
             .collect();
         for (id, name, platform, fingerprint, hosts, port, lan, bluetooth) in sights {
             if id == myself {
@@ -1761,28 +1897,113 @@ mod tests {
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
 
+    fn client_id_of(node: &NexusNode) -> Uuid {
+        node.identity().device_id
+    }
+
+    #[test]
+    fn a_refused_device_is_not_asked_about_again_at_once() {
+        let server = Arc::new(temp_node("refuse-ask", false));
+        let port = server.start().unwrap();
+        let client = temp_node("refuse-guest", true);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&asked);
+        let answer = Arc::clone(&server);
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingRequested { device_id, .. } = event {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let answer = Arc::clone(&answer);
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(100));
+                    let _ = answer.decide_pairing(device_id, false);
+                });
+            }
+        })));
+        assert!(matches!(client.connect("127.0.0.1", port), Err(NexusError::Rejected)));
+        // The phone or the computer tries again right away: the refusal stands without a second window.
+        assert!(matches!(client.connect("127.0.0.1", port), Err(NexusError::Rejected)));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(!server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_removed_device_no_longer_reads_the_rotating_id() {
+        let hub = temp_node("rotate-hub", true);
+        let port = hub.start().unwrap();
+        let kept = temp_node("rotate-kept", true);
+        let removed = temp_node("rotate-removed", true);
+        let hub_id = kept.connect("127.0.0.1", port).unwrap();
+        removed.connect("127.0.0.1", port).unwrap();
+        let wait = |node: &NexusNode, seen: Uuid| {
+            let start = Instant::now();
+            while node.resolve_presence(seen) != hub_id && start.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(20));
+            }
+            node.resolve_presence(seen)
+        };
+        let before = hub.presence_id();
+        assert_eq!(wait(&kept, before), hub_id);
+        assert_eq!(wait(&removed, before), hub_id);
+
+        hub.remove_trust(removed.identity().device_id).unwrap();
+        let after = hub.presence_id();
+        assert_ne!(after, before, "removing a device draws a new id at once");
+        // The device still trusted gets the new key over its open session, without reconnecting.
+        assert_eq!(wait(&kept, after), hub_id);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(removed.resolve_presence(after), after, "the removed device no longer recognizes this device");
+        assert_eq!(hub.resolve_presence(before), hub_id, "this device still knows its own old id");
+        for node in [&hub, &kept, &removed] {
+            let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+        }
+    }
+
     #[test]
     fn manual_pairing_waits_for_a_decision() {
         let server = temp_node("ask", false);
         let port = server.start().unwrap();
         let client = temp_node("guest", true);
-        let server_hook = server.inner.pairing_wait.clone();
         let (tx, rx) = mpsc::channel();
         server.set_event_hook(Some(Arc::new(move |event| {
-            if let NexusEvent::PairingRequested { device_id, .. } = event {
-                let _ = tx.send(device_id);
-                let _ = server_hook;
+            if let NexusEvent::PairingRequested { device_id, code, .. } = event {
+                let _ = tx.send((device_id, code));
+            }
+        })));
+        let (code_tx, code_rx) = mpsc::channel();
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingCode { code, .. } = event {
+                let _ = code_tx.send(code);
             }
         })));
         let handle = thread::spawn(move || {
-            let id = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (id, code) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            // The asking device shows its code before the person here answers.
+            let shown = code_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(code, shown);
+            assert_eq!(code.len(), 7);
             server.decide_pairing(id, true).unwrap();
             server
         });
         let client_id = client.connect("127.0.0.1", port).unwrap();
         let server = handle.join().unwrap();
         assert!(server.trusted().iter().any(|r| r.device_id == client.identity().device_id));
-        let _ = client_id;
+        // Each side now reads the other's rotating announcement id back as its device id.
+        let seen = client.presence_id();
+        assert_ne!(seen, client.identity().device_id);
+        let start = Instant::now();
+        while server.resolve_presence(seen) != client.identity().device_id && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(server.resolve_presence(seen), client.identity().device_id);
+        assert_eq!(client.resolve_presence(server.presence_id()), client_id);
+        let stranger = temp_node("stranger", true);
+        assert_eq!(stranger.resolve_presence(seen), seen);
+        let _ = std::fs::remove_dir_all(&stranger.inner.config.data_dir);
+        // The pointer and screen key comes from the stored public key, with nothing announced.
+        assert_eq!(server.agree_device(client_id_of(&client)).unwrap(), client.agree(&server.public_key_bytes()).unwrap());
+        assert!(stranger.agree_device(client_id_of(&client)).is_err());
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
@@ -1833,7 +2054,7 @@ mod tests {
         let client_id = client.identity().device_id;
         let started = Instant::now();
         loop {
-            let waiting = server.inner.pairing_wait.lock().unwrap().get(&client_id).map(|w| w.len()).unwrap_or(0);
+            let waiting = server.inner.pairing_wait.lock().unwrap().get(&client_id).map(|w| w.1.len()).unwrap_or(0);
             if waiting == 2 {
                 break;
             }
@@ -2140,6 +2361,11 @@ mod tests {
         phone.set_capabilities(vec![Capability::FileTransfer, Capability::MediaStreaming, Capability::Notifications]);
         phone.connect("127.0.0.1", port).unwrap();
         let id = phone.identity().device_id;
+        // The computer files the phone once the phone's presence key arrives, right after the answer.
+        let start = Instant::now();
+        while computer.features(id).is_err() && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(10));
+        }
         assert!(computer.features(id).unwrap().iter().any(|name| name == "notifications"));
 
         let mut config = NodeConfig::new(&phone.inner.config.data_dir, "helper-stream-phone");

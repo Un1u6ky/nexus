@@ -16,11 +16,20 @@ pub enum NexusEvent {
     DeviceLost {
         device_id: Uuid,
     },
+    /// Another device asks to pair. `code` is the six digits its screen shows too.
     PairingRequested {
         device_id: Uuid,
         name: String,
         platform: String,
         fingerprint: String,
+        code: String,
+    },
+    /// This device asked to pair and the other side is asking its person. Show `code` until the pairing ends.
+    PairingCode {
+        device_id: Uuid,
+        name: String,
+        platform: String,
+        code: String,
     },
     PairingCompleted {
         device_id: Uuid,

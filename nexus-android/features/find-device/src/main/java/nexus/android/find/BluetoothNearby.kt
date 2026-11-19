@@ -45,6 +45,10 @@ class BluetoothNearby(private val context: Context) {
     var onFind: ((ByteArray) -> Unit)? = null
     var onStatus: ((String) -> Unit)? = null
     var onBlocked: ((String?) -> Unit)? = null
+    /** The rotating id from the core, advertised instead of the device id. Without it a random id for this run. */
+    var presence: (() -> UUID?)? = null
+    /** Turns an advertised id back into a trusted device's id. */
+    var resolve: ((UUID) -> UUID)? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
@@ -52,7 +56,7 @@ class BluetoothNearby(private val context: Context) {
     private var server: BluetoothGattServer? = null
     private var scanning = false
     private var background = false
-    private var deviceId = UUID(0, 0)
+    private var advertisedId = UUID.randomUUID()
     private var deviceName = "Nexus"
     private var listenPort = 0
     private var fallback = false
@@ -63,6 +67,14 @@ class BluetoothNearby(private val context: Context) {
     private var registered = false
     private var notedBlock: String? = null
     private val retry = Runnable { if (scanning) drive() }
+    /** The core draws a new id every 15 minutes and on another network. Advertise it once it changes. */
+    private val rotation = object : Runnable {
+        override fun run() {
+            val next = presence?.invoke()
+            if (scanning && next != null && next != advertisedId) publish()
+            main.postDelayed(this, ROTATE_CHECK_MS)
+        }
+    }
     private val duty = Runnable { flip() }
     private val adapterState = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -87,8 +99,10 @@ class BluetoothNearby(private val context: Context) {
     private val informedAt = HashMap<UUID, Long>()
     private val infoFailedAt = HashMap<UUID, Long>()
 
-    fun start(id: UUID, name: String, port: Int) {
-        deviceId = id
+    fun start(name: String, port: Int) {
+        presence?.invoke()?.let { advertisedId = it }
+        main.removeCallbacks(rotation)
+        main.postDelayed(rotation, ROTATE_CHECK_MS)
         deviceName = name
         listenPort = port
         scanning = true
@@ -142,6 +156,7 @@ class BluetoothNearby(private val context: Context) {
     }
 
     fun stop() {
+        main.removeCallbacks(rotation)
         pause()
         if (registered) {
             runCatching { context.unregisterReceiver(adapterState) }
@@ -306,7 +321,7 @@ class BluetoothNearby(private val context: Context) {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val record = result.scanRecord
             val payload = record?.getManufacturerSpecificData(0x4E58)
-            val sighting = payload?.let { parse(it, result.device.name ?: record.deviceName) }
+            val sighting = payload?.let { parse(it, result.device.name ?: record.deviceName) }?.let(::resolved)
             if (sighting != null) {
                 remember(result.device, sighting.id)
                 if (sighting.hosts.isEmpty()) {
@@ -403,7 +418,7 @@ class BluetoothNearby(private val context: Context) {
         if (characteristic.uuid != INFO) return
         @Suppress("DEPRECATION")
         val bytes = value ?: characteristic.value ?: return
-        val sighting = parse(bytes, gatt.device.name) ?: return
+        val sighting = parse(bytes, gatt.device.name)?.let(::resolved) ?: return
         remember(gatt.device, sighting.id)
         reading.remove(sighting.id)
         infoFailedAt.remove(sighting.id)
@@ -519,6 +534,7 @@ class BluetoothNearby(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun publish() {
+        presence?.invoke()?.let { advertisedId = it }
         if (alternating && !advertiseOnly) return
         if (advertising || advertisePending) {
             advertising = false
@@ -630,7 +646,7 @@ class BluetoothNearby(private val context: Context) {
         val out = ByteArray(21)
         out[0] = 2
         out[1] = 5
-        nexus.android.core.uuidBytes(deviceId).copyInto(out, 2)
+        nexus.android.core.uuidBytes(advertisedId).copyInto(out, 2)
         out[18] = (listenPort shr 8).toByte()
         out[19] = listenPort.toByte()
         return out
@@ -690,6 +706,9 @@ class BluetoothNearby(private val context: Context) {
         return expected.indices.all { raw[start + it] == expected[it] }
     }
 
+    private fun resolved(sighting: NearbyAdvertisement): NearbyAdvertisement =
+        resolve?.let { sighting.copy(id = it(sighting.id)) } ?: sighting
+
     private fun remember(device: BluetoothDevice, id: UUID) {
         byRadio[device.address] = id
         byNexus[id] = device
@@ -698,7 +717,7 @@ class BluetoothNearby(private val context: Context) {
     private fun presence(): ByteArray {
         val addresses = ipv4()
         val name = deviceName.toByteArray(Charsets.UTF_8)
-        val id = nexus.android.core.uuidBytes(deviceId)
+        val id = nexus.android.core.uuidBytes(advertisedId)
         val out = ByteArray(2 + 16 + 2 + 1 + addresses.size * 4 + name.size)
         out[0] = 2
         out[1] = 5
@@ -713,6 +732,7 @@ class BluetoothNearby(private val context: Context) {
 
     companion object {
         private const val RETRY_MS = 2_000L
+        private const val ROTATE_CHECK_MS = 30_000L
         private const val DUTY_MS = 4_000L
         private const val ADVERT_GAP_MS = 300L
         val SERVICE: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")

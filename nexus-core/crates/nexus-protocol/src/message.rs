@@ -63,6 +63,21 @@ pub struct PairRequestBody {
     pub device_id: Uuid,
     pub nonce: String,
     pub signature: String,
+    /// SHA-256 over the client's pairing-code nonce, sent before it sees the server's. Empty from an older client.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub commitment: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairCodeBody {
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceKeyBody {
+    pub key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -72,6 +87,9 @@ pub struct PairResponseBody {
     pub accepted: bool,
     pub nonce: String,
     pub signature: String,
+    /// The server's presence key, only in an accepted response. The client answers with its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub presence: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -364,6 +382,8 @@ pub enum ProtocolMessage {
     Capabilities(CapabilitiesBody),
     PairRequest(PairRequestBody),
     PairResponse(PairResponseBody),
+    PairCode(PairCodeBody),
+    PresenceKey(PresenceKeyBody),
     Ping(PingBody),
     Pong(PingBody),
     Error(ErrorBody),
@@ -401,6 +421,8 @@ impl ProtocolMessage {
             Self::Capabilities(_) => ty::CAPABILITIES,
             Self::PairRequest(_) => ty::PAIR_REQUEST,
             Self::PairResponse(_) => ty::PAIR_RESPONSE,
+            Self::PairCode(_) => ty::PAIR_CODE,
+            Self::PresenceKey(_) => ty::PRESENCE_KEY,
             Self::Ping(_) => ty::PING,
             Self::Pong(_) => ty::PONG,
             Self::Error(_) => ty::ERROR,
@@ -437,6 +459,8 @@ pub fn encode_message(message: &ProtocolMessage) -> Result<Vec<u8>, ProtocolErro
         ProtocolMessage::Capabilities(b) => json(b)?,
         ProtocolMessage::PairRequest(b) => json(b)?,
         ProtocolMessage::PairResponse(b) => json(b)?,
+        ProtocolMessage::PairCode(b) => json(b)?,
+        ProtocolMessage::PresenceKey(b) => json(b)?,
         ProtocolMessage::Ping(b) | ProtocolMessage::Pong(b) => json(b)?,
         ProtocolMessage::Error(b) | ProtocolMessage::FileTransferReject(b) => json(b)?,
         ProtocolMessage::TrustRevoke(b) => json(b)?,
@@ -479,6 +503,8 @@ pub fn decode_message(frame: &Frame) -> Result<ProtocolMessage, ProtocolError> {
         ty::CAPABILITIES => ProtocolMessage::Capabilities(from_json(p)?),
         ty::PAIR_REQUEST => ProtocolMessage::PairRequest(from_json(p)?),
         ty::PAIR_RESPONSE => ProtocolMessage::PairResponse(from_json(p)?),
+        ty::PAIR_CODE => ProtocolMessage::PairCode(from_json(p)?),
+        ty::PRESENCE_KEY => ProtocolMessage::PresenceKey(from_json(p)?),
         ty::PING => ProtocolMessage::Ping(from_json(p)?),
         ty::PONG => ProtocolMessage::Pong(from_json(p)?),
         ty::ERROR => ProtocolMessage::Error(from_json(p)?),

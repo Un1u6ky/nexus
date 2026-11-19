@@ -159,7 +159,7 @@ def check_windows():
                             return "{%d}" % (count[0] - 1)
 
                         text = re.sub(r"\{0\}", renumber, text)
-                    found.append(text.replace('\\"', '"'))
+                    found.append(text.replace('\\"', '"').replace("\\n", "\n"))
             for text in found:
                 text = text.replace("&amp;", "&").replace("&#x2019;", "’")
                 if text in table or not re.search(r"[A-Za-z]{2}", text) or re.fullmatch(r"[a-z0-9.\-_:/]+", text):

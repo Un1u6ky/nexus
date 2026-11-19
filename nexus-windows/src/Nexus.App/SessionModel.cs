@@ -71,11 +71,45 @@ public sealed class SessionModel : IDisposable
         }
     }
 
+    /// The rotating id announced instead of this PC's device id.
+    public Guid? PresenceId()
+    {
+        try
+        {
+            return client?.PresenceId();
+        }
+        catch (NexusException)
+        {
+            return null;
+        }
+    }
+
+    /// The trusted device behind an announced id, or the id itself.
+    public Guid ResolvePresence(Guid id) => client?.ResolvePresence(id) ?? id;
+
     public byte[]? AgreeUdp(Guid id, byte[] peerPublic)
     {
         if (client is null || peerPublic.Length != 65)
         {
             return null;
+        }
+
+        // A rotating announcement carries no key: the core uses the one it stored for the trusted device.
+        if (peerPublic.All(value => value == 0))
+        {
+            if (!Trusted.Any(item => item.DeviceId == id))
+            {
+                return null;
+            }
+
+            try
+            {
+                return client.AgreeDevice(id);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         var hash = SHA256.HashData(peerPublic);
@@ -96,6 +130,25 @@ public sealed class SessionModel : IDisposable
     }
 
     public Func<PairingPrompt, Task<bool>>? PromptAsync { get; set; }
+    /// The code this PC shows while the device it asked to pair decides.
+    public NexusEvent.PairingCode? PairingCode { get; private set; }
+
+    public void ClosePairingCode()
+    {
+        PairingCode = null;
+        Changed?.Invoke();
+    }
+
+    void HidePairingCode(Guid id)
+    {
+        if (PairingCode?.Id != id)
+        {
+            return;
+        }
+
+        PairingCode = null;
+        Changed?.Invoke();
+    }
     public Func<IncomingOffer, Task<IncomingDecision>>? IncomingAsync { get; set; }
 
     string? saveDirectory;
@@ -683,9 +736,24 @@ public sealed class SessionModel : IDisposable
                 Note("[DISCOVERY] a device left");
                 dispatcher.TryEnqueue(Refresh);
                 break;
-            case NexusEvent.PairingCompleted:
+            case NexusEvent.PairingCompleted completed:
                 Note("[PAIRING] connected");
-                dispatcher.TryEnqueue(Refresh);
+                dispatcher.TryEnqueue(() =>
+                {
+                    HidePairingCode(completed.Id);
+                    Refresh();
+                });
+                break;
+            case NexusEvent.PairingCode code:
+                Note($"[PAIRING] waiting for {code.Name} to allow, code {code.Code}");
+                dispatcher.TryEnqueue(() =>
+                {
+                    PairingCode = code;
+                    Changed?.Invoke();
+                });
+                break;
+            case NexusEvent.PairingRejected rejected:
+                dispatcher.TryEnqueue(() => HidePairingCode(rejected.Id));
                 break;
             case NexusEvent.TrustChanged trust:
                 Note($"[PAIRING] trust {trust.State}");
@@ -699,6 +767,7 @@ public sealed class SessionModel : IDisposable
                     DeviceName = pairing.Name,
                     Platform = pairing.Platform,
                     FingerprintHex = pairing.Fingerprint,
+                    Code = pairing.Code,
                 }).GetAwaiter().GetResult();
                 try
                 {

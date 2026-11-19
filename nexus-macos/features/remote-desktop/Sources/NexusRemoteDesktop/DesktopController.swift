@@ -42,6 +42,16 @@ public final class DesktopController: ObservableObject {
     public var displayProvider: ((Int, Int, Int) async throws -> UInt32)?
     /// Display mode only. The viewer left or sharing stopped, so the virtual monitor can go.
     public var onDisplayReleased: (() -> Void)?
+    /// The rotating id from the core, announced instead of the device id. Without it a random id for this launch.
+    public var presence: (() -> UUID?)?
+    /// Turns an announced id into the trusted computer that sent it.
+    public var resolve: ((UUID) -> UUID)? {
+        didSet {
+            browser.resolve = resolve
+            probe.resolve = resolve
+        }
+    }
+    private let fallbackPresence = UUID()
     /// Called right before this controller starts listening for viewers.
     public var onWillShare: (() -> Void)?
 
@@ -84,11 +94,20 @@ public final class DesktopController: ObservableObject {
             }
         }
         viewingWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.watchViewing() }
+            Task { @MainActor in
+                self?.watchViewing()
+                self?.rotateAnnouncement()
+            }
         }
         viewer.onStopped = { [weak self] in
             self?.remoteClosed()
         }
+    }
+
+    /// The core draws a new id every 15 minutes and on another network. The service follows it.
+    private func rotateAnnouncement() {
+        guard sharing, let next = presence?() else { return }
+        advertiser.rotate(id: next)
     }
 
     public func refreshList() {
@@ -98,8 +117,9 @@ public final class DesktopController: ObservableObject {
 
     /// Asks each trusted computer at its file-session address, for networks that carry no mDNS.
     private func sendProbe() {
-        guard let selfID, let localPublic else { return }
-        probe.send(DesktopProbeMessage.targets(computers), localID: selfID, publicKey: localPublic)
+        guard selfID != nil, localPublic != nil else { return }
+        // A rotating id and no key, as in every announcement: the computer asked reads them back through its core.
+        probe.send(DesktopProbeMessage.targets(computers), localID: presence?() ?? fallbackPresence, publicKey: Data(count: 65))
     }
 
     public func setComputers(_ found: [DesktopComputer]) {
@@ -210,6 +230,8 @@ public final class DesktopController: ObservableObject {
             }
             let session = DesktopHost(socket: socket)
             session.localID = id
+            session.presence = presence
+            session.resolve = resolve
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.displayID = shown
@@ -230,7 +252,7 @@ public final class DesktopController: ObservableObject {
                     session.stop()
                     return
                 }
-                advertiser.publish(name: name, id: id, port: Int(port))
+                advertiser.publish(name: name, id: presence?() ?? fallbackPresence, port: Int(port))
                 if DesktopControl.isTrusted {
                     status = String(localized: "Sharing \(label).")
                 } else {
@@ -263,6 +285,8 @@ public final class DesktopController: ObservableObject {
             }
             let session = DesktopHost(socket: socket)
             session.localID = id
+            session.presence = presence
+            session.resolve = resolve
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.setPeers(peers)
@@ -297,7 +321,7 @@ public final class DesktopController: ObservableObject {
                     session.stop()
                     return
                 }
-                advertiser.publish(name: name, id: id, port: Int(port), mode: "display")
+                advertiser.publish(name: name, id: presence?() ?? fallbackPresence, port: Int(port), mode: "display")
                 if DesktopControl.isTrusted {
                     status = String(localized: "Waiting for a computer to use as a display.")
                 } else {

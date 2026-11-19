@@ -91,6 +91,11 @@ private:
     // Remote desktop and Virtual display use the same port, so one of them shares at a time.
     static DesktopHost* active_;
     bool sharing_ = false;
+    // The service record carries a rotating id, never the device id; these let it follow the core.
+    void announce(const QString& mode);
+    QString announcedId_;
+    QString announcedMode_;
+    bool announced_ = false;
     // Read by the encoder thread: a change while sharing opens the encoder again at the new rate.
     std::atomic<int> fps_{60};
     QString monitor_;

@@ -110,6 +110,9 @@ struct RootView: View {
         .sheet(item: $model.pairingPrompt) { prompt in
             PairingSheet(prompt: prompt, allow: model.allowPairing, reject: model.rejectPairing)
         }
+        .sheet(item: $model.pairingCode) { notice in
+            PairingCodeSheet(notice: notice, close: model.dismissPairingCode)
+        }
         .sheet(item: $model.incomingOffer) { offer in
             IncomingSheet(offer: offer, directory: model.saveDirectory, accept: model.acceptIncoming, decline: model.declineIncoming, chooseDirectory: model.chooseSaveDirectory)
         }
@@ -732,11 +735,17 @@ private struct PairingSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(prompt.deviceName)
                     .font(.title2.bold())
-                Text("\(prompt.platform) wants to pair. Compare this code on both screens. Allow asks for Face ID, Touch ID, or your passcode.")
+                if !prompt.code.isEmpty {
+                    PairingCodeText(code: prompt.code)
+                    Text("\(prompt.deviceName) shows a code too. Allow only if both codes match: another device on this network can take the same name. Allow asks for Face ID, Touch ID, or your passcode.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Allow this device only if you recognize it. Trust is tied to its key, not its name. Allow asks for Face ID, Touch ID, or your passcode.")
+                        .foregroundStyle(.secondary)
+                }
+                Text("\(prompt.platform) · \(prompt.fingerprintHex.prefix(16))")
+                    .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
-                Text(prompt.fingerprintHex)
-                    .font(.body.monospaced())
-                    .textSelection(.enabled)
                 HStack {
                     Button("Reject", role: .destructive, action: reject)
                     Spacer()
@@ -753,6 +762,44 @@ private struct PairingSheet: View {
     }
 }
 
+/// The six pairing digits, large enough to read next to the other screen.
+private struct PairingCodeText: View {
+    let code: String
+
+    var body: some View {
+        Text(code)
+            .font(.system(size: 40, weight: .semibold, design: .monospaced))
+            .textSelection(.enabled)
+            .accessibilityLabel(Text("Pairing code \(code)"))
+    }
+}
+
+/// Shown on this iPhone while the device it asked to pair decides.
+private struct PairingCodeSheet: View {
+    let notice: PairingCodeNotice
+    let close: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(notice.deviceName)
+                    .font(.title2.bold())
+                PairingCodeText(code: notice.code)
+                Text("Check that \(notice.deviceName) shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place.")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Close", action: close)
+                }
+                Spacer()
+            }
+            .padding(24)
+            .navigationTitle("Pair")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium])
+    }
+}
 
 /// The sheet for a message a computer wrote: identifiable so `.sheet(item:)` can show it.
 private struct ComposeSheet: Identifiable {

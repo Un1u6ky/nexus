@@ -37,6 +37,8 @@ final class AppModel: ObservableObject {
     @Published var selectedID: UUID?
     @Published var transfers: [UUID: TransferSnapshot] = [:]
     @Published var pairingPrompt: PairingPrompt?
+    /// The code this device shows while the device it asked decides.
+    @Published var pairingCode: PairingCodeNotice?
     @Published var incomingOffer: IncomingOffer?
     @Published var trusted: [TrustedDeviceRecord] = []
     @Published var logs: [String] = []
@@ -232,14 +234,17 @@ final class AppModel: ObservableObject {
                     source: .bluetooth
                 )
             }
-            radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort)
+            radio.presence = { [weak client] in client?.presenceID() }
+            radio.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+            radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
             let bridge = LanBridge(localPort: client.listeningPort)
             let advertiser = LanAdvertiser()
+            advertiser.presence = { [weak client] in client?.presenceID() }
             bridge.onReady = { [weak self] port in
                 try? self?.client?.setServicePort(port)
                 self?.radio?.updateListenPort(port)
-                advertiser.publish(id: identity.id, name: identity.name, fingerprint: identity.fingerprint, port: port)
+                advertiser.publish(name: identity.name, port: port)
             }
             bridge.start()
             self.bridge = bridge
@@ -898,6 +903,11 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Stops waiting on this screen. The other device still decides; its answer arrives later or times out.
+    func dismissPairingCode() {
+        pairingCode = nil
+    }
+
     func rejectPairing() {
         guard let id = pairingPrompt?.deviceId else { return }
         pairingPrompt = nil
@@ -1203,13 +1213,26 @@ final class AppModel: ObservableObject {
             refresh()
         case .pairingCompleted(let id):
             record("[PAIRING] \(peerNames[id] ?? "Device") connected")
+            if pairingCode?.deviceId == id {
+                pairingCode = nil
+            }
             refresh()
+        case .pairingCode(let id, let name, let platform, let code):
+            record("[PAIRING] waiting for \(name) to allow, code \(code)")
+            pairingCode = PairingCodeNotice(deviceId: id, deviceName: name, platform: platform, code: code)
+        case .pairingRejected(let id):
+            if pairingCode?.deviceId == id {
+                pairingCode = nil
+            }
+            if pairingPrompt?.deviceId == id {
+                pairingPrompt = nil
+            }
         case .trustChanged(let id, let state):
             record("[PAIRING] \(peerNames[id] ?? "Device") is \(state)")
             refresh()
-        case .pairingRequested(let id, let name, let platform, let fingerprint):
+        case .pairingRequested(let id, let name, let platform, let fingerprint, let code):
             record("[PAIRING] \(name) wants to connect")
-            pairingPrompt = PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint)
+            pairingPrompt = PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint, code: code)
         case .transferRequested(let peer, let transfer, let fileName, let bytes):
             fileNames[transfer] = fileName
             peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? String(localized: "Device")

@@ -26,6 +26,19 @@ public sealed class PointerEngine : IDisposable
     readonly PointerBrowser browser = new();
     readonly Dictionary<Guid, string> discovered = new();
     Guid identity;
+    /// The id in the current announcement and service record. Never the device id.
+    Guid announcedId = Guid.NewGuid();
+    string announcedLabel = "Windows";
+
+    /// The rotating id from the core, announced instead of the device id.
+    public Func<Guid?>? Presence { get; set; }
+
+    /// Turns a heard id into the trusted computer that sent it.
+    public Func<Guid, Guid>? Resolve
+    {
+        get => browser.ResolvePresence;
+        set => browser.ResolvePresence = value;
+    }
     Guid? target;
     bool enabled;
     bool keyboard;
@@ -105,7 +118,9 @@ public sealed class PointerEngine : IDisposable
 
         if (on)
         {
-            advertiser.Publish(label, id, PointerPacket.Port);
+            announcedLabel = label;
+            announcedId = Presence?.Invoke() ?? announcedId;
+            advertiser.Publish(label, announcedId, PointerPacket.Port);
             browser.SelfId = id;
             browser.Start();
             lock (inputGate)
@@ -1039,9 +1054,10 @@ public sealed class PointerEngine : IDisposable
                 IPEndPoint remote = new(IPAddress.Any, 0);
                 var data = client.Receive(ref remote);
                 var host = remote.Address.ToString();
-                if (PointerSeal.ReadAnnouncement(data, out var announced, out var width, out var height, out var publicKey))
+                if (PointerSeal.ReadAnnouncement(data, out var seen, out var width, out var height, out var publicKey))
                 {
-                    if (RememberKey(announced, publicKey) && width > 0 && height > 0)
+                    var announced = Resolve?.Invoke(seen) ?? seen;
+                    if (announced != identity && RememberKey(announced, publicKey) && width > 0 && height > 0)
                     {
                         Receive(new PointerPacket(PointerKind.Hello, announced, 0, 0, width, height, 0, false, 0), host);
                     }
@@ -1079,7 +1095,18 @@ public sealed class PointerEngine : IDisposable
             return;
         }
 
-        var bytes = PointerSeal.Announce(identity, width, height, key);
+        // A rotating id and no public key: a trusted computer reads the id back through its core
+        // and takes the key it stored when this PC connected.
+        if (Presence?.Invoke() is Guid next && next != announcedId)
+        {
+            announcedId = next;
+            if (enabled)
+            {
+                advertiser.Publish(announcedLabel, announcedId, PointerPacket.Port);
+            }
+        }
+
+        var bytes = PointerSeal.Announce(announcedId, width, height, new byte[65]);
         var sent = new HashSet<string>(StringComparer.Ordinal);
         void Once(string host)
         {

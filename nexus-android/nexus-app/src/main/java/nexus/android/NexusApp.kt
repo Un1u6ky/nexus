@@ -68,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import nexus.android.audio.AudioScreen
 import nexus.android.camera.CameraScreen
@@ -340,15 +341,43 @@ private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
     }
 }
 
+/** The six pairing digits, large enough to read next to the other screen. */
+@Composable
+private fun PairingCodeText(code: String) {
+    Text(code, style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
+}
+
 @Composable
 private fun Dialogs(model: AppModel) {
     model.pairing?.takeIf { !model.confirming }?.let { prompt ->
         AlertDialog(
             onDismissRequest = {},
             title = { Text(L.f("Pair with %@", prompt.name)) },
-            text = { Text(prompt.fingerprint + "\n\n" + L.t("Accept asks for this phone's fingerprint, face, or passcode.")) },
+            text = {
+                Column {
+                    if (prompt.code.isNotEmpty()) {
+                        PairingCodeText(prompt.code)
+                        Text(L.f("%@ shows a code too. Accept only if both codes match: another device on this network can take the same name.", prompt.name))
+                    }
+                    Text(prompt.fingerprint.take(16), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text(L.t("Accept asks for this phone's fingerprint, face, or passcode."))
+                }
+            },
             confirmButton = { TextButton(onClick = model::allowPairing) { Text(L.t("Accept")) } },
             dismissButton = { TextButton(onClick = model::rejectPairing) { Text(L.t("Decline")) } },
+        )
+    }
+    model.pairingCode?.takeIf { model.pairing == null }?.let { notice ->
+        AlertDialog(
+            onDismissRequest = model::closePairingCode,
+            title = { Text(L.f("Pairing with %@", notice.name)) },
+            text = {
+                Column {
+                    PairingCodeText(notice.code)
+                    Text(L.f("Check that %@ shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place.", notice.name))
+                }
+            },
+            confirmButton = { TextButton(onClick = model::closePairingCode) { Text(L.t("Close")) } },
         )
     }
     model.incoming?.let { offer ->

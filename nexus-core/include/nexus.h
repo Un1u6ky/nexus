@@ -34,6 +34,7 @@ typedef enum NexusEventKind {
     NEXUS_EVENT_TRANSFER_PROGRESS = 2,
     NEXUS_EVENT_TRANSFER_COMPLETED = 3,
     NEXUS_EVENT_TRANSFER_FAILED = 4,
+    /* Another device asks to pair. fingerprint is its key, message the six-digit code both screens show. */
     NEXUS_EVENT_PAIRING_REQUESTED = 5,
     NEXUS_EVENT_ERROR = 6,
     NEXUS_EVENT_OTHER = 7,
@@ -51,7 +52,11 @@ typedef enum NexusEventKind {
     /* A Find device packet came over the LAN. message is the 155-byte packet in hex, for nexus_find_open. */
     NEXUS_EVENT_FIND = 18,
     /* A feature message from a trusted device: name is the feature, message the JSON. */
-    NEXUS_EVENT_FEATURE = 19
+    NEXUS_EVENT_FEATURE = 19,
+    /* This device asked to pair. message is the six-digit code ("123 456") the other screen shows too. */
+    NEXUS_EVENT_PAIRING_CODE = 20,
+    /* A pairing this device asked for, or was asked about, ended without trust. Hide the code. */
+    NEXUS_EVENT_PAIRING_REJECTED = 21
 } NexusEventKind;
 
 /* String pointers are valid only for the duration of the callback. */
@@ -179,6 +184,11 @@ NexusResult nexus_rename(NexusCore *core, const char *name);
 NexusResult nexus_set_save_dir(NexusCore *core, const char *path);
 NexusResult nexus_note_nearby(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint);
 NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, NexusUuid *out_id);
+/* The rotating id to announce instead of the device id: Bluetooth, _nexusrd._udp, _nexusptr._udp.
+   It changes every 15 minutes and when the addresses change. Ask again before each announcement. */
+NexusResult nexus_presence_id(NexusCore *core, NexusUuid *out_id);
+/* Turns an announced id into the trusted device that sent it. Any other id is copied back unchanged. */
+NexusResult nexus_resolve_presence(NexusCore *core, const NexusUuid *seen, NexusUuid *out_id);
 /* source: 1 local network, 2 Bluetooth. A Bluetooth report does not supply the address. */
 NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port, int32_t source);
 void nexus_cancel_transfer(NexusCore *core, const NexusUuid *transfer);
@@ -232,6 +242,9 @@ NexusResult nexus_stream_send(NexusCore *core, uint64_t timestamp_us, const uint
 void nexus_stream_stop(NexusCore *core);
 NexusResult nexus_device_public_key(NexusCore *core, uint8_t *out_key);
 NexusResult nexus_agree(NexusCore *core, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
+/* The same 32-byte key with a trusted device, from the public key stored when it last connected.
+   A pointer announcement carries no key; use this when its key bytes are all zero. */
+NexusResult nexus_agree_device(NexusCore *core, const NexusUuid *device, uint8_t *out_key);
 int nexus_pointer_decode(
     const uint8_t *bytes,
     size_t len,

@@ -26,6 +26,8 @@ sealed class PointerBrowser : IDisposable
     }
 
     public Guid? SelfId { get; set; }
+    /// Turns a rotating announced id into a trusted computer's id.
+    public Func<Guid, Guid>? ResolvePresence { get; set; }
     public event Action<IReadOnlyList<PointerService>>? Found;
 
     public void Start()
@@ -226,6 +228,11 @@ sealed class PointerBrowser : IDisposable
             }
 
             var service = ReadInstance(instance);
+            if (service is not null && ResolvePresence is { } resolve)
+            {
+                service = service with { Id = resolve(service.Id) };
+            }
+
             if (service is null || (SelfId is Guid self && service.Id == self))
             {
                 return;

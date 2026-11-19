@@ -33,17 +33,35 @@ pub struct TrustRecord {
     pub session_expires_unix: Option<i64>,
     #[serde(default)]
     pub platform: String,
+    /// Hex. Turns the device's rotating announcement id back into `device_id`. Sent by the device after pairing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub presence_key: String,
+    /// Hex, 65 bytes. Lets the screen and pointer channels agree on a key without the peer announcing its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub public_key: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct TrustFile {
     records: Vec<TrustRecord>,
+    /// The generation of this device's own presence key. It goes up each time a device is removed or blocked.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    presence_generation: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Default)]
 pub struct TrustStore {
     records: HashMap<Uuid, TrustRecord>,
     seen_nonces: HashMap<String, ()>,
+    /// Presence keys of devices removed while this process runs, so a removed device is still listed once,
+    /// under its own id, and not again under each rotating id. Not saved.
+    forgotten: HashMap<Uuid, String>,
+    presence_generation: u32,
 }
 
 impl TrustStore {
@@ -60,6 +78,8 @@ impl TrustStore {
         Ok(Self {
             records,
             seen_nonces: HashMap::new(),
+            forgotten: HashMap::new(),
+            presence_generation: file.presence_generation,
         })
     }
 
@@ -69,6 +89,7 @@ impl TrustStore {
         }
         let file = TrustFile {
             records: self.records.values().cloned().collect(),
+            presence_generation: self.presence_generation,
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| NexusError::Io(e.to_string()))?;
         fs::write(path, text).map_err(|e| NexusError::Io(e.to_string()))
@@ -107,9 +128,18 @@ impl TrustStore {
     }
 
     pub fn trust(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str) {
+        self.trust_key(device_id, fingerprint, name, platform, None);
+    }
+
+    /// Like `trust`, and keeps the device's public key when the connection proved it.
+    pub fn trust_key(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str, public_key: Option<&[u8]>) {
+        let key = public_key.map(hex::encode).unwrap_or_default();
         let previous = self.records.get(&device_id);
         if previous.map(|r| r.public_key_fingerprint.as_str()) == Some(fingerprint.as_str()) {
             if let Some(record) = self.records.get_mut(&device_id) {
+                if !key.is_empty() {
+                    record.public_key = key;
+                }
                 record.name = name;
                 record.state = TrustState::Trusted;
                 record.session_expires_unix = None;
@@ -128,8 +158,46 @@ impl TrustStore {
                 state: TrustState::Trusted,
                 session_expires_unix: None,
                 platform: platform.to_string(),
+                presence_key: String::new(),
+                public_key: key,
             },
         );
+    }
+
+    /// The public key of a trusted device, when a connection since this build stored it.
+    pub fn trusted_key(&self, device_id: Uuid) -> Option<Vec<u8>> {
+        let record = self.records.get(&device_id)?;
+        if record.state != TrustState::Trusted {
+            return None;
+        }
+        let key = hex::decode(&record.public_key).ok()?;
+        (hex::encode(nexus_protocol::fingerprint(&key)) == record.public_key_fingerprint).then_some(key)
+    }
+
+    /// Stores the presence key a trusted device sent. Returns whether trust.json needs saving.
+    pub fn set_presence_key(&mut self, device_id: Uuid, fingerprint: &str, key: &[u8; nexus_protocol::PRESENCE_KEY_LEN]) -> bool {
+        let Some(record) = self.records.get_mut(&device_id) else {
+            return false;
+        };
+        if record.state != TrustState::Trusted || record.public_key_fingerprint != fingerprint {
+            return false;
+        }
+        let text = hex::encode(key);
+        if record.presence_key == text {
+            return false;
+        }
+        record.presence_key = text;
+        true
+    }
+
+    /// The device that announced `id`: a trusted or blocked one, or one removed while this process runs.
+    /// An id from anyone else stays unknown.
+    pub fn resolve_presence(&self, id: &[u8; nexus_protocol::PRESENCE_ID_LEN]) -> Option<Uuid> {
+        let saved = self.records.values().map(|record| (record.device_id, &record.presence_key));
+        saved.chain(self.forgotten.iter().map(|(device, key)| (*device, key))).find_map(|(device, key)| {
+            let key: [u8; nexus_protocol::PRESENCE_KEY_LEN] = hex::decode(key).ok()?.try_into().ok()?;
+            nexus_protocol::presence_matches(&key, id).then_some(device)
+        })
     }
 
     /// Fills a platform that was missing when the device was first trusted.
@@ -149,6 +217,10 @@ impl TrustStore {
 
     pub fn block(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str) {
         let kept = self.records.get(&device_id).map(|record| record.platform.clone()).unwrap_or_default();
+        // A blocked device stays recognizable under its rotating id, so it is not offered again as a new one.
+        let presence_key = self.records.get(&device_id).map(|record| record.presence_key.clone()).filter(|key| !key.is_empty())
+            .or_else(|| self.forgotten.get(&device_id).cloned())
+            .unwrap_or_default();
         let platform = if platform.is_empty() { kept } else { platform.to_string() };
         self.records.insert(
             device_id,
@@ -159,12 +231,28 @@ impl TrustStore {
                 state: TrustState::Blocked,
                 session_expires_unix: None,
                 platform,
+                presence_key,
+                public_key: String::new(),
             },
         );
     }
 
+    pub fn presence_generation(&self) -> u32 {
+        self.presence_generation
+    }
+
+    /// Moves this device to a new presence key, for after a device was removed or blocked.
+    pub fn next_presence_generation(&mut self) -> u32 {
+        self.presence_generation = self.presence_generation.wrapping_add(1);
+        self.presence_generation
+    }
+
     pub fn remove(&mut self, device_id: Uuid) {
-        self.records.remove(&device_id);
+        if let Some(record) = self.records.remove(&device_id) {
+            if !record.presence_key.is_empty() {
+                self.forgotten.insert(device_id, record.presence_key);
+            }
+        }
     }
 
     pub fn list(&self) -> Vec<TrustRecord> {
@@ -207,6 +295,28 @@ mod tests {
         let mut store = TrustStore::default();
         store.remember_nonce("n").unwrap();
         assert!(store.remember_nonce("n").is_err());
+    }
+
+    #[test]
+    fn presence_key_resolves_only_a_trusted_device() {
+        let mut store = TrustStore::default();
+        let id = Uuid::new_v4();
+        let key = nexus_protocol::presence_key(b"device");
+        let seen = nexus_protocol::presence_id(&key, [9; 8]);
+        assert!(!store.set_presence_key(id, "aa", &key));
+        store.trust(id, "aa".into(), "mac".into(), "macos");
+        assert!(!store.set_presence_key(id, "bb", &key));
+        assert!(store.set_presence_key(id, "aa", &key));
+        assert!(!store.set_presence_key(id, "aa", &key));
+        assert_eq!(store.resolve_presence(&seen), Some(id));
+        store.trust(id, "aa".into(), "renamed".into(), "");
+        assert_eq!(store.resolve_presence(&seen), Some(id));
+        store.remove(id);
+        assert_eq!(store.resolve_presence(&seen), Some(id), "a removed device is still listed under its own id");
+        store.block(id, "aa".into(), "mac".into(), "");
+        assert_eq!(store.resolve_presence(&seen), Some(id), "a blocked device is recognized, not offered again");
+        assert_eq!(store.stored(id), TrustDecision::Blocked);
+        assert_eq!(TrustStore::default().resolve_presence(&seen), None);
     }
 
     #[test]

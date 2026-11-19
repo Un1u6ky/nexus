@@ -85,6 +85,12 @@ class NexusClient {
         nativeNoteNearby(handle, uuidBytes(id), name, platform, fingerprint, hosts, port, source)
     }
 
+    /** The rotating id to advertise instead of the device id. Ask again before each advertisement. */
+    fun presenceId(): UUID? = runCatching { UUID.fromString(nativePresenceId(handle)) }.getOrNull()
+
+    /** The trusted device behind an advertised id. Anyone else's id comes back unchanged. */
+    fun resolvePresence(id: UUID): UUID = runCatching { UUID.fromString(nativeResolvePresence(handle, uuidBytes(id))) }.getOrDefault(id)
+
     fun connectDevice(id: UUID): UUID = UUID.fromString(nativeConnectDevice(handle, uuidBytes(id)))
 
     fun sendFile(id: UUID, path: String): String = nativeSendFile(handle, uuidBytes(id), path)
@@ -167,8 +173,10 @@ class NexusClient {
         val event: NexusEvent = when (kind) {
             1 -> NexusEvent.DeviceFound(deviceId, name, platform)
             9 -> NexusEvent.DeviceLost(deviceId)
-            5 -> NexusEvent.PairingRequested(deviceId, name, platform, fingerprint)
+            5 -> NexusEvent.PairingRequested(deviceId, name, platform, fingerprint, message)
+            20 -> NexusEvent.PairingCode(deviceId, name, platform, message)
             11 -> NexusEvent.PairingCompleted(deviceId)
+            21 -> NexusEvent.PairingRejected(deviceId)
             10 -> NexusEvent.TrustChanged(deviceId, message)
             8 -> NexusEvent.TransferRequested(deviceId, transferId, name, total)
             2 -> NexusEvent.TransferProgress(transferId, deviceId, name, done, total, speed, eta)
@@ -269,6 +277,8 @@ class NexusClient {
     private external fun nativeTrusted(handle: Long): String
     private external fun nativeNoteNearby(handle: Long, id: ByteArray, name: String, platform: String, fingerprint: String, hosts: String, port: Int, source: Int)
     private external fun nativeConnectDevice(handle: Long, id: ByteArray): String
+    private external fun nativePresenceId(handle: Long): String
+    private external fun nativeResolvePresence(handle: Long, id: ByteArray): String
     private external fun nativeSendFile(handle: Long, id: ByteArray, path: String): String
     private external fun nativeSendClipboard(handle: Long, id: ByteArray, text: String)
     private external fun nativeSendClipboardImage(handle: Long, id: ByteArray, bytes: ByteArray)

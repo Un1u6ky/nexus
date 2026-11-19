@@ -87,6 +87,10 @@ public:
     const Device* device(const QString& id) const;
     const TrustedRecord* trustedRecord(const QString& id) const;
     QString localId() const;
+    // The rotating id to announce instead of localId(). Ask again before each announcement.
+    QString presenceId() const;
+    // The trusted device behind an announced id, or the id itself.
+    QString resolvePresence(const QString& id) const;
     QString dataDir() const;
     QString trusting() const;
     QString trustStatus() const;
@@ -103,7 +107,11 @@ public:
 
 signals:
     void changed();
-    void pairingRequested(QString id, QString name, QString platform, QString fingerprint);
+    // code: the six digits both screens show.
+    void pairingRequested(QString id, QString name, QString platform, QString fingerprint, QString code);
+    // This PC asked to pair: show code until pairingEnded.
+    void pairingCode(QString id, QString name, QString code);
+    void pairingEnded(QString id);
     void transferRequested(QString id, QString name, QString peerId, quint64 bytes);
     void clipboardText(QString peerId, QString text);
     void clipboardImage(QString peerId, QString path);

@@ -20,6 +20,23 @@ public sealed class DesktopController : IDisposable
     int opening;
     byte[]? localPublic;
     Func<Guid, byte[], byte[]?>? agree;
+    readonly Guid fallbackPresence = Guid.NewGuid();
+
+    /// The rotating id from the core, announced instead of the device id.
+    public Func<Guid?>? Presence { get; set; }
+
+    /// Turns an announced id into the trusted computer that sent it.
+    public Func<Guid, Guid>? Resolve
+    {
+        get => browser.ResolvePresence;
+        set
+        {
+            browser.ResolvePresence = value;
+            probe.ResolvePresence = value;
+        }
+    }
+
+    Guid Announced() => Presence?.Invoke() ?? fallbackPresence;
 
     public bool Sharing { get; private set; }
     public int FramesPerSecond { get; private set; } = 60;
@@ -55,7 +72,15 @@ public sealed class DesktopController : IDisposable
             Status = "Not offered as a display.";
         }
 
-        viewingWatch = new Timer(_ => WatchViewing(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        viewingWatch = new Timer(_ =>
+        {
+            WatchViewing();
+            // The core draws a new id every 15 minutes and on another network. The service follows it.
+            if (Sharing)
+            {
+                advertiser.Rotate(Announced());
+            }
+        }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         browser.PeersChanged += found =>
         {
             discovered = found.ToList();
@@ -141,14 +166,15 @@ public sealed class DesktopController : IDisposable
     /// Asks each trusted computer at its file-session address, for networks that carry no mDNS.
     void SendProbe()
     {
-        if (selfId is not Guid id)
+        if (selfId is null || localPublic is null)
         {
             return;
         }
 
         try
         {
-            probe.Send(DesktopProbeMessage.Targets(computers), id, localPublic);
+            // A rotating id and no key, as in every announcement: the computer asked reads them back through its core.
+            probe.Send(DesktopProbeMessage.Targets(computers), Announced(), new byte[65]);
         }
         catch (Exception)
         {
@@ -205,7 +231,7 @@ public sealed class DesktopController : IDisposable
 
                 var display = DesktopDisplay.Choose(Monitors, MonitorIndex);
                 var size = DesktopResolution.Choose(DesktopResolution.Choices(display.Width, display.Height), ResolutionWidth, ResolutionHeight);
-                session = new DesktopHost { LocalId = id };
+                session = new DesktopHost { LocalId = id, Presence = Presence, ResolvePresence = Resolve };
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Peers);
                 session.Hello += peerName => Hello?.Invoke(peerName);
@@ -227,7 +253,7 @@ public sealed class DesktopController : IDisposable
                 }
 
                 session.SetFrameRate(FramesPerSecond);
-                advertiser.Publish(name, id, port);
+                advertiser.Publish(name, Announced(), port);
                 lock (gate)
                 {
                     if (token != shareToken)
@@ -289,7 +315,7 @@ public sealed class DesktopController : IDisposable
             try
             {
                 var provider = DisplayProvider ?? throw new DesktopException("This PC cannot add a virtual display.");
-                session = new DesktopHost { DisplayRequested = provider, LocalId = id };
+                session = new DesktopHost { DisplayRequested = provider, LocalId = id, Presence = Presence, ResolvePresence = Resolve };
                 session.SetIdentity(localPublic, agree);
                 session.SetPeers(Peers);
                 var current = session;
@@ -343,7 +369,7 @@ public sealed class DesktopController : IDisposable
                     return;
                 }
 
-                advertiser.Publish(name, id, port, "display");
+                advertiser.Publish(name, Announced(), port, "display");
                 Status = "Waiting for a computer to use as a display.";
             }
             catch (Exception exception)

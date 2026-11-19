@@ -495,6 +495,7 @@ public sealed partial class MainWindow : Window
         SyncProgress();
         ErrorText.Text = model.StartupError;
         RenderStatus();
+        RenderPairingCode();
     }
 
     private string statusShown = "";
@@ -534,6 +535,22 @@ public sealed partial class MainWindow : Window
     }
 
     private void CloseStatus(InfoBar sender, object args) => model.ClearStatus();
+
+    private void ClosePairingCode(InfoBar sender, object args) => model.ClosePairingCode();
+
+    /// While this PC waits for the device it asked, its code stays on every page.
+    private void RenderPairingCode()
+    {
+        var code = model.PairingCode;
+        PairingCodeBar.IsOpen = code is not null;
+        if (code is null)
+        {
+            return;
+        }
+
+        PairingCodeBar.Title = L.F("Pairing code {0}", code.Code);
+        PairingCodeBar.Message = L.F("Check that {0} shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place.", code.Name);
+    }
 
     private static ContentDialog Localized(ContentDialog dialog) => UiText.Localize(dialog);
 
@@ -1215,11 +1232,29 @@ public sealed partial class MainWindow : Window
 
         var status = new TextBlock { TextWrapping = TextWrapping.WrapWholeWords };
         var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(new TextBlock
+        if (prompt.Code.Length > 0)
         {
-            Text = $"Allow this {prompt.Platform} device?\nKey fingerprint {prompt.FingerprintHex}\n\nAllow asks for Windows Hello.",
-            TextWrapping = TextWrapping.WrapWholeWords,
-        });
+            body.Children.Add(new TextBlock
+            {
+                Text = prompt.Code,
+                FontSize = 40,
+                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+                IsTextSelectionEnabled = true,
+            });
+            body.Children.Add(new TextBlock
+            {
+                Text = $"{prompt.DeviceName} shows a code too. Allow only if both codes match: another device on this network can take the same name.\nKey fingerprint {prompt.FingerprintHex}\n\nAllow asks for Windows Hello.",
+                TextWrapping = TextWrapping.WrapWholeWords,
+            });
+        }
+        else
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = $"Allow this {prompt.Platform} device?\nKey fingerprint {prompt.FingerprintHex}\n\nAllow asks for Windows Hello.",
+                TextWrapping = TextWrapping.WrapWholeWords,
+            });
+        }
         body.Children.Add(status);
         var dialog = new ContentDialog
         {
@@ -2223,6 +2258,12 @@ public sealed partial class MainWindow : Window
             desktop.SetIdentity(deviceKey, model.AgreeUdp);
             display.Desktop.SetIdentity(deviceKey, model.AgreeUdp);
             pointer.SetCipher(deviceKey, model.AgreeUdp);
+            desktop.Presence ??= model.PresenceId;
+            desktop.Resolve ??= model.ResolvePresence;
+            display.Desktop.Presence ??= model.PresenceId;
+            display.Desktop.Resolve ??= model.ResolvePresence;
+            pointer.Presence ??= model.PresenceId;
+            pointer.Resolve ??= model.ResolvePresence;
         }
         pointer.SetHosts(model.Devices
             .Where(device => device.Trust == TrustState.Trusted && device.Platform != DevicePlatform.Ios && device.Platform != DevicePlatform.Android && !string.IsNullOrWhiteSpace(device.Lan?.Host))

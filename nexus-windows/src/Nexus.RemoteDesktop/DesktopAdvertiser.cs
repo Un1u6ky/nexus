@@ -6,6 +6,7 @@ public sealed class DesktopAdvertiser : IDisposable
 {
     readonly object gate = new();
     Registration? active;
+    (string Name, Guid Id, ushort Port, string Mode)? current;
     static readonly RegisterCallback CompleteCallback = OnComplete;
 
     public void Publish(string name, Guid id, ushort port, string mode = "")
@@ -25,6 +26,7 @@ public sealed class DesktopAdvertiser : IDisposable
                 try
                 {
                     active = Register(name, id, port, mode);
+                    current = (name, id, port, mode);
                     return;
                 }
                 catch (DesktopException exception)
@@ -43,6 +45,30 @@ public sealed class DesktopAdvertiser : IDisposable
         {
             Release(active);
             active = null;
+            current = null;
+        }
+    }
+
+    /// Announces the same service under a new rotating id.
+    public void Rotate(Guid id)
+    {
+        (string Name, Guid Id, ushort Port, string Mode) now;
+        lock (gate)
+        {
+            if (current is not { } published || published.Id == id)
+            {
+                return;
+            }
+
+            now = published;
+        }
+
+        try
+        {
+            Publish(now.Name, id, now.Port, now.Mode);
+        }
+        catch (DesktopException)
+        {
         }
     }
 

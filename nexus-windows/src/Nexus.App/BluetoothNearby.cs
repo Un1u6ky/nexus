@@ -31,7 +31,9 @@ sealed class BluetoothNearby : IDisposable
     GattServiceProvider? provider;
     GattLocalCharacteristic? infoCharacteristic;
     GattLocalCharacteristic? findCharacteristic;
+    /// This PC's device id, only to skip its own advertisement. It is never advertised.
     Guid deviceId;
+    readonly Guid fallbackPresence = Guid.NewGuid();
     string deviceName = "Nexus";
     bool reported;
 
@@ -792,7 +794,7 @@ sealed class BluetoothNearby : IDisposable
                 return false;
             }
 
-            var id = Guid.Parse(Convert.ToHexString(data.AsSpan(2, 16)));
+            var id = client.ResolvePresence(Guid.Parse(Convert.ToHexString(data.AsSpan(2, 16))));
             if (id == deviceId)
             {
                 return true;
@@ -830,7 +832,7 @@ sealed class BluetoothNearby : IDisposable
             return false;
         }
 
-        var legacyId = Guid.Parse(Convert.ToHexString(data.AsSpan(1, 16)));
+        var legacyId = client.ResolvePresence(Guid.Parse(Convert.ToHexString(data.AsSpan(1, 16))));
         if (legacyId == deviceId)
         {
             return true;
@@ -855,6 +857,19 @@ sealed class BluetoothNearby : IDisposable
         return true;
     }
 
+    /// The rotating id from the core, read fresh for every answer, so it follows the core's rotation.
+    Guid Presence()
+    {
+        try
+        {
+            return client.PresenceId();
+        }
+        catch (NexusException)
+        {
+            return fallbackPresence;
+        }
+    }
+
     byte[] Payload()
     {
         var name = System.Text.Encoding.UTF8.GetBytes(deviceName);
@@ -862,7 +877,7 @@ sealed class BluetoothNearby : IDisposable
         var payload = new byte[21 + ips.Count * 4 + name.Length];
         payload[0] = 2;
         payload[1] = Platform;
-        Convert.FromHexString(deviceId.ToString("N")).CopyTo(payload, 2);
+        Convert.FromHexString(Presence().ToString("N")).CopyTo(payload, 2);
         var listen = client.ListeningPort;
         payload[18] = (byte)(listen >> 8);
         payload[19] = (byte)listen;

@@ -9,6 +9,7 @@
 #include "Uuid.hpp"
 
 #include <QCryptographicHash>
+#include <algorithm>
 #include <QDateTime>
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -88,7 +89,8 @@ PointerEngine::PointerEngine(Session* session, Mdns* mdns, QObject* parent)
     };
     connect(mdns_, &Mdns::found, this, [this](const QString& type, const MdnsService& service) {
         if (type != "_nexusptr._udp" || !service.txt.count("id")) return;
-        const QString id = service.txt.at("id").toLower();
+        const QString id = session_->resolvePresence(service.txt.at("id")).toLower();
+        if (id == session_->localId()) return;
         std::lock_guard<std::mutex> guard(lock_);
         announced_.insert(id);
         mdnsHosts_[id] = service.host;
@@ -164,7 +166,8 @@ void PointerEngine::setEnabled(bool on) {
         catcher->place();
         catcher->show();
     }
-    mdns_->publish("_nexusptr._udp", session_->deviceName(), kPointerPort, {{"id", session_->localId()}, {"name", session_->deviceName()}});
+    announcedId_ = session_->presenceId();
+    mdns_->publish("_nexusptr._udp", session_->deviceName(), kPointerPort, {{"id", announcedId_}, {"name", session_->deviceName()}});
     // Input arrives through Mutter; the primary monitor's stream gives the absolute coordinates.
     const QString primary = QGuiApplication::primaryScreen() != nullptr ? QGuiApplication::primaryScreen()->name() : QString();
     inject_->start(true, [this](bool ok, const QString& error) {
@@ -226,10 +229,16 @@ void PointerEngine::announce() {
     if (socket_ < 0 || session_->core() == nullptr) {
         return;
     }
-    std::array<std::uint8_t, 65> publicKey{};
-    nexus_device_public_key(session_->core()->raw(), publicKey.data());
+    // A rotating id and no public key: a trusted computer reads the id back through its core and
+    // takes the key it stored when this computer connected.
+    const QString next = session_->presenceId();
+    if (!next.isEmpty() && next != announcedId_) {
+        announcedId_ = next;
+        mdns_->publish("_nexusptr._udp", session_->deviceName(), kPointerPort, {{"id", announcedId_}, {"name", session_->deviceName()}});
+    }
+    const std::array<std::uint8_t, 65> publicKey{};
     DeviceId id{};
-    parseUuid(session_->localId().toStdString(), id.data());
+    parseUuid(announcedId_.toStdString(), id.data());
     const QRect area = inject_->streamRect().isValid() && inject_->streamRect().width() > 0 ? inject_->streamRect() : QRect(QPoint(), QGuiApplication::primaryScreen()->size());
     const Bytes bytes = encodeAnnouncement(id, area.width(), area.height(), publicKey);
     std::set<QString> hosts = {"255.255.255.255"};
@@ -303,7 +312,7 @@ void PointerEngine::receiveLoop() {
 }
 
 void PointerEngine::announcement(const Announcement& value, const QString& host) {
-    const QString id = idText(value.id.data());
+    const QString id = session_->resolvePresence(idText(value.id.data())).toLower();
     if (id == session_->localId() || session_->core() == nullptr) {
         return;
     }
@@ -311,13 +320,22 @@ void PointerEngine::announcement(const Announcement& value, const QString& host)
     if (record == nullptr || record->trust != 1 || record->platform == "ios" || record->platform == "android") {
         return;
     }
-    const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(value.publicKey.data()), 65), QCryptographicHash::Sha256).toHex();
-    if (QString::fromStdString(record->fingerprint).compare(QString::fromLatin1(hash), Qt::CaseInsensitive) != 0) {
-        return;
-    }
     DesktopKey key{};
-    if (!session_->core()->check(nexus_agree(session_->core()->raw(), value.publicKey.data(), 65, key.data()))) {
-        return;
+    const bool keyless = std::all_of(value.publicKey.begin(), value.publicKey.end(), [](std::uint8_t byte) { return byte == 0; });
+    if (keyless) {
+        // A rotating announcement: the core takes the key it stored for this trusted computer.
+        NexusUuid device{};
+        if (!parseUuid(id.toStdString(), device.bytes) || !session_->core()->check(nexus_agree_device(session_->core()->raw(), &device, key.data()))) {
+            return;
+        }
+    } else {
+        const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(value.publicKey.data()), 65), QCryptographicHash::Sha256).toHex();
+        if (QString::fromStdString(record->fingerprint).compare(QString::fromLatin1(hash), Qt::CaseInsensitive) != 0) {
+            return;
+        }
+        if (!session_->core()->check(nexus_agree(session_->core()->raw(), value.publicKey.data(), 65, key.data()))) {
+            return;
+        }
     }
     bool fresh = false;
     {

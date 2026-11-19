@@ -65,6 +65,12 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 У `NEXUS_EVENT_TRANSFER_COMPLETED` (`3`) в `message` пути полученной передачи, по одному на строку: по одному на каждый файл или папку верхнего уровня, уже с суффиксом вроде `name (2).ext`, если имя было занято. У отправленной передачи и у перетаскивания курсором `message` пустой. По этим путям приложения показывают кнопку, которая ведёт к файлу.
 
+### Сопряжение и сменяемый идентификатор
+
+`NEXUS_EVENT_PAIRING_REQUESTED` (`5`): другое устройство просит сопряжение. `name`, `platform`, `fingerprint` — его имя, платформа и отпечаток ключа, `message` — шестизначный код `123 456`. Окно показывает код крупно. `NEXUS_EVENT_PAIRING_CODE` (`20`) приходит на просящее устройство, пока другое спрашивает человека: `device_id`, `name`, `platform` — то, у кого просят, `message` — тот же код. Его показывают, пока не придёт `NEXUS_EVENT_PAIRING_COMPLETED` (`11`) или `NEXUS_EVENT_PAIRING_REJECTED` (`21`) с тем же `device_id`. `21` приходит и на спрашивающее устройство, если вопрос закрылся без согласия, например по таймауту.
+
+`nexus_presence_id(core, out_id)` даёт сменяемый идентификатор, который объявляется вместо `deviceId`: в Bluetooth, в записях `_nexusrd._udp` и `_nexusptr._udp`, в `NXSK`, в `_nexus._tcp` на iPhone. Он меняется каждые 15 минут и при смене адресов, поэтому приложение спрашивает его заново перед каждым объявлением и раз в полминуты сверяет. `nexus_resolve_presence(core, seen, out_id)` превращает услышанный идентификатор в `deviceId` доверенного устройства; свой идентификатор даёт свой `deviceId`, чужой возвращается без изменений. `nexus_note_nearby_at` делает это сам. `nexus_agree_device(core, device, out_key)` даёт тот же 32-байтный ключ экрана и курсора, что `nexus_agree`, но по открытому ключу, который ядро сохранило для доверенного устройства. Его зовут, когда в `NXSK` вместо ключа нули.
+
 ### Общий курсор
 
 `nexus_pointer_step`, `nexus_pointer_encode` и `nexus_pointer_decode` не требуют `NexusCore`. Они не выделяют память, которую нужно освобождать. Захват мыши и постановка курсора через границу не проходят.
@@ -169,6 +175,12 @@ The same header works for CsWin32. The Mac, Windows, and Linux windows already c
 ### Where a received file was saved
 
 For `NEXUS_EVENT_TRANSFER_COMPLETED` (`3`), `message` holds the paths of the received transfer, one per line: one for each top-level file or folder, already with a suffix such as `name (2).ext` if the name was taken. For a sent transfer and for a pointer drag `message` is empty. The apps use these paths for the button that leads to the file.
+
+### Pairing and the rotating identifier
+
+`NEXUS_EVENT_PAIRING_REQUESTED` (`5`): another device asks to pair. `name`, `platform`, `fingerprint` are its name, platform, and key fingerprint, `message` is the six-digit code `123 456`. The window shows the code in large type. `NEXUS_EVENT_PAIRING_CODE` (`20`) arrives on the asking device while the other one asks its person: `device_id`, `name`, `platform` are the device being asked, `message` is the same code. It stays on screen until `NEXUS_EVENT_PAIRING_COMPLETED` (`11`) or `NEXUS_EVENT_PAIRING_REJECTED` (`21`) with the same `device_id` arrives. `21` also arrives on the asked device when the question closed without consent, for example on a timeout.
+
+`nexus_presence_id(core, out_id)` gives the rotating identifier announced in place of `deviceId`: over Bluetooth, in the `_nexusrd._udp` and `_nexusptr._udp` records, in `NXSK`, in `_nexus._tcp` on the iPhone. It changes every 15 minutes and when the addresses change, so the app asks for it again before each announcement and checks it every half minute. `nexus_resolve_presence(core, seen, out_id)` turns a heard identifier into a trusted device's `deviceId`; this device's own identifier gives its own `deviceId`, anyone else's comes back unchanged. `nexus_note_nearby_at` does this itself. `nexus_agree_device(core, device, out_key)` gives the same 32-byte screen and pointer key as `nexus_agree`, but from the public key the core stored for a trusted device. It is called when `NXSK` carries zeros in place of the key.
 
 ### Shared pointer
 

@@ -10,7 +10,7 @@
 
 ### Что умеет
 
-- **Устройства.** Поиск через mDNS `_nexus._tcp` в ядре и по Bluetooth LE. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Файлы, удалённый стол и курсор работают только с подтверждёнными. Новое сопряжение подтверждается Windows Hello: PIN, отпечатком или лицом.
+- **Устройства.** Поиск через mDNS `_nexus._tcp` в ядре и по Bluetooth LE. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Файлы, удалённый стол и курсор работают только с подтверждёнными. Новое сопряжение подтверждается Windows Hello: PIN, отпечатком или лицом. Оба устройства показывают один и тот же шестизначный код сопряжения; разрешайте, только если коды совпали.
 - **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой. У полученного файла кнопка Show in Explorer открывает Проводник с ним.
 - **Буфер обмена** с Mac, Linux, iPhone и Android: текст и фото. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer. Копия уходит только на подтверждённые устройства, которые сейчас в сети.
 - **Удалённый стол** с Mac и Linux в обе стороны. ПК отдаёт экран аппаратным HEVC и принимает мышь и клавиатуру.
@@ -120,7 +120,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 
 ### What it does
 
-- **Devices.** Discovery over mDNS `_nexus._tcp` in the core and over Bluetooth LE. The Confirm devices page trusts, blocks, or removes a device. Files, remote desktop, and the pointer work only with confirmed devices. A new pairing is confirmed with Windows Hello: a PIN, fingerprint, or face.
+- **Devices.** Discovery over mDNS `_nexus._tcp` in the core and over Bluetooth LE. The Confirm devices page trusts, blocks, or removes a device. Files, remote desktop, and the pointer work only with confirmed devices. A new pairing is confirmed with Windows Hello: a PIN, fingerprint, or face. Both devices show the same six-digit pairing code; allow only if the codes match.
 - **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel. A received file has Show in Explorer, which opens Explorer on it.
 - **Clipboard** with a Mac, Linux, an iPhone, and an Android phone: text and photos. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer. A copy goes only to confirmed devices that are on the network now.
 - **Remote desktop** with a Mac and Linux both ways. The PC shares its screen as hardware HEVC and takes the mouse and keyboard.

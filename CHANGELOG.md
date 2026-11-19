@@ -24,7 +24,7 @@
 - **Найти устройство** звуком, по сети и по Bluetooth.
 - **Сведения об устройстве**: модель, система, заряд батареи.
 - **Присутствие** и блокировка компьютера, когда телефон ушёл; одинаковый режим «Не беспокоить» на Linux и Android.
-- **Доверие по ключу**: сопряжение подтверждается биометрией или паролем, все соединения зашифрованы. Ключ устройства хранится в системном хранилище на всех пяти системах: связка ключей, DPAPI, Android Keystore, Secret Service.
+- **Доверие по ключу**: сопряжение подтверждается биометрией или паролем, а оба устройства показывают один и тот же шестизначный код из обоих ключей; все соединения зашифрованы. В объявлениях по сети и Bluetooth вместо постоянного идентификатора сменяемый. Ключ устройства хранится в системном хранилище на всех пяти системах: связка ключей, DPAPI, Android Keystore, Secret Service.
 - **Русский язык** во всех приложениях.
 - **Обратная связь** в настройках: письмо на nexus_app_feedback@proton.me; внизу настроек — версия приложения. На Mac настройки — страница в боковом списке.
 - Лицензия GPL-3.0-or-later.
@@ -51,7 +51,7 @@ The first public version. Apps for macOS, Windows, iPhone, Android, and Linux on
 - **Find a device** by sound, over the network and over Bluetooth.
 - **Device info**: model, system, battery charge.
 - **Presence** and locking the computer when the phone goes away; the same Do Not Disturb mode on Linux and Android.
-- **Trust by key**: pairing is confirmed with biometrics or a password, and every connection is encrypted. The device key lives in the system store on all five systems: the keychain, DPAPI, Android Keystore, the Secret Service.
+- **Trust by key**: pairing is confirmed with biometrics or a password, and both devices show the same six-digit code made from both keys; every connection is encrypted. Announcements on the network and over Bluetooth carry a rotating identifier in place of a permanent one. The device key lives in the system store on all five systems: the keychain, DPAPI, Android Keystore, the Secret Service.
 - **Russian** in every app.
 - **Feedback** in Settings: a mail to nexus_app_feedback@proton.me; the app version at the bottom of Settings. On the Mac, Settings is a page in the sidebar.
 - Licensed under GPL-3.0-or-later.

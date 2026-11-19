@@ -11,7 +11,8 @@ use nexus_protocol::{
     canonical_hello, canonical_pair_request, canonical_pair_response, decode_message, encode_message, fingerprint,
     random_bytes, sign_p256, verify_p256, CapabilitiesBody, ErrorBody, FileChunk, FileMetadataBody,
     ClipboardImageChunk, ClipboardTextBody, DeviceStatusBody, DeviceStatusRequestBody, FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MediaAssembler,
-    MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody, PairRequestBody, PairResponseBody, PingBody,
+    MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody, PairCodeBody, PairRequestBody, PairResponseBody, PingBody,
+    PresenceKeyBody, pair_code, pair_commitment,
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
 use nexus_transfer::{
@@ -42,7 +43,12 @@ pub struct Shared {
     pub auto_accept_files: bool,
     pub emit: Arc<dyn Fn(NexusEvent) + Send + Sync>,
     /// Every connection from one device that waits for the person's answer. One answer settles them all.
-    pub pairing_wait: Arc<Mutex<std::collections::HashMap<Uuid, Vec<oneshot::Sender<bool>>>>>,
+    /// Who waits for a pairing answer, per device: the key fingerprint asked about and every waiting connection.
+    pub pairing_wait: Arc<Mutex<std::collections::HashMap<Uuid, (String, Vec<oneshot::Sender<bool>>)>>>,
+    /// This device's current presence key. It changes when a device is removed or blocked.
+    pub presence_key: Arc<std::sync::RwLock<[u8; nexus_protocol::PRESENCE_KEY_LEN]>>,
+    /// Devices whose pairing the person refused, with the key and when. Asked again only after `PAIR_REFUSED_FOR`.
+    pub pair_refused: Arc<Mutex<std::collections::HashMap<Uuid, (String, std::time::Instant)>>>,
     pub file_wait: Arc<Mutex<std::collections::HashMap<Uuid, oneshot::Sender<bool>>>>,
     pub peers: Arc<Mutex<std::collections::HashMap<Uuid, PeerInfo>>>,
     pub cancel: Arc<AtomicBool>,
@@ -144,6 +150,10 @@ pub enum Command {
         battery_percent: Option<u8>,
         battery_state: String,
         ack: oneshot::Sender<Result<(), NexusError>>,
+    },
+    /// Hands a trusted device this device's new presence key over the open session.
+    SendPresence {
+        key: [u8; nexus_protocol::PRESENCE_KEY_LEN],
     },
     Close,
 }
@@ -751,7 +761,7 @@ impl Lane {
         let index = self.waiting.iter().position(|command| match command {
             Command::SendClipboardImage { .. } => self.image.is_none(),
             Command::SendFile { .. } => self.file.is_none(),
-            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::SendFind { .. } | Command::SendFeature { .. } | Command::Close => true,
+            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::SendFind { .. } | Command::SendFeature { .. } | Command::SendPresence { .. } | Command::Close => true,
         })?;
         self.waiting.remove(index)
     }
@@ -785,7 +795,7 @@ fn fail_command(command: Command, err: NexusError) {
         Command::Ping { ack } | Command::RequestDeviceStatus { ack } | Command::ReplyDeviceStatus { ack, .. } | Command::SendFind { ack, .. } | Command::SendFeature { ack, .. } => {
             let _ = ack.send(Err(err));
         }
-        Command::Close => {}
+        Command::SendPresence { .. } | Command::Close => {}
     }
 }
 
@@ -989,6 +999,7 @@ async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer
             let _ = ack.send(result);
             broken
         }
+        Command::SendPresence { key } => push_presence(link, shared, peer, &key).await.err().is_some_and(|err| link_closed(&err)),
         Command::Close => true,
     }
 }
@@ -1392,6 +1403,7 @@ fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>
 async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, client: bool) -> Result<bool, NexusError> {
     if client {
         let nonce: [u8; 16] = random_bytes();
+        let code_nonce: [u8; 16] = random_bytes();
         {
             let mut trust = shared.trust.lock().expect("trust");
             trust.remember_nonce(&hex::encode(nonce))?;
@@ -1404,22 +1416,17 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
                 device_id: shared.identity.device_id,
                 nonce: b64(&nonce),
                 signature: b64(&signature),
+                commitment: b64(&pair_commitment(&code_nonce)),
             }),
         )
         .await?;
-        // The other side may be waiting for a person to answer, so wait as long as it does.
-        let response = match tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link)).await {
-            Ok(result) => result?,
-            Err(_) => return Err(NexusError::Timeout),
-        };
-        let ProtocolMessage::PairResponse(body) = response else {
-            return Err(NexusError::Protocol("expected pair response".into()));
-        };
-        verify_pair_response(&peer.public_key, &body, &nonce)?;
-        if body.accepted {
-            store_trust(shared, peer);
+        let mut showed_code = false;
+        let outcome = client_pair_answer(link, shared, peer, &nonce, &code_nonce, &mut showed_code).await;
+        // The code on this screen goes away when the other side answers, refuses, or the link fails.
+        if showed_code && !matches!(outcome, Ok(true)) {
+            (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
         }
-        return Ok(body.accepted);
+        return outcome;
     }
 
     let ProtocolMessage::PairRequest(body) = recv_handshake(link).await? else {
@@ -1441,28 +1448,53 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
         TrustDecision::Blocked => false,
         TrustDecision::Trusted => true,
         TrustDecision::Unknown if shared.auto_accept_pairing => true,
+        // A client without a commitment cannot show the code, so the person would have nothing to compare.
+        TrustDecision::Unknown if body.commitment.is_empty() => false,
+        TrustDecision::Unknown if recently_refused(shared, peer) => false,
         TrustDecision::Unknown => {
             let (tx, rx) = oneshot::channel();
             // A second connection from the same device (a retry, the camera or a file) used to replace the
             // first waiter, which then read as a refusal. Now it joins the question already on screen.
+            // A connection with another key under the same device id is refused: the answer would trust that key too.
             let first = {
                 let mut wait = shared.pairing_wait.lock().expect("pair");
-                let waiters = wait.entry(peer.info.device_id).or_default();
-                waiters.retain(|waiter| !waiter.is_closed());
-                waiters.push(tx);
-                waiters.len() == 1
+                let entry = wait.entry(peer.info.device_id).or_insert_with(|| (peer.info.fingerprint.clone(), Vec::new()));
+                entry.1.retain(|waiter| !waiter.is_closed());
+                if entry.1.is_empty() {
+                    entry.0 = peer.info.fingerprint.clone();
+                }
+                if entry.0 == peer.info.fingerprint {
+                    entry.1.push(tx);
+                    Some(entry.1.len() == 1)
+                } else {
+                    None
+                }
             };
-            if first {
-                (shared.emit)(NexusEvent::PairingRequested {
-                    device_id: peer.info.device_id,
-                    name: peer.info.name.clone(),
-                    platform: peer.info.platform.clone(),
-                    fingerprint: peer.info.fingerprint.clone(),
-                });
-            }
-            match tokio::time::timeout(PAIR_TIMEOUT, rx).await {
-                Ok(Ok(value)) => value,
-                _ => false,
+            match first {
+                None => false,
+                Some(first) => {
+                    if first {
+                        let code = server_pair_code(link, shared, peer, &body.commitment).await;
+                        let code = match code {
+                            Ok(code) => code,
+                            Err(err) => {
+                                drop_waiters(shared, peer);
+                                return Err(err);
+                            }
+                        };
+                        (shared.emit)(NexusEvent::PairingRequested {
+                            device_id: peer.info.device_id,
+                            name: peer.info.name.clone(),
+                            platform: peer.info.platform.clone(),
+                            fingerprint: peer.info.fingerprint.clone(),
+                            code,
+                        });
+                    }
+                    match tokio::time::timeout(PAIR_TIMEOUT, rx).await {
+                        Ok(Ok(value)) => value,
+                        _ => false,
+                    }
+                }
             }
         }
     };
@@ -1475,18 +1507,125 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
             accepted,
             nonce: body.nonce,
             signature: b64(&signature),
+            presence: if accepted { b64(&current_presence(shared)) } else { String::new() },
         }),
     )
     .await?;
     if accepted {
         store_trust(shared, peer);
+        // A client that knows presence keys answers with its own right away.
+        if !body.commitment.is_empty() {
+            let ProtocolMessage::PresenceKey(key) = recv_handshake(link).await? else {
+                return Err(NexusError::Protocol("expected presence key".into()));
+            };
+            store_presence(shared, peer, &key.key);
+        }
     }
     Ok(accepted)
 }
 
+/// The client half after its pair request: an optional code exchange, then the answer.
+async fn client_pair_answer(
+    link: &mut TlsLink,
+    shared: &Shared,
+    peer: &VerifiedPeer,
+    nonce: &[u8; 16],
+    code_nonce: &[u8; 16],
+    showed_code: &mut bool,
+) -> Result<bool, NexusError> {
+    // The other side may be waiting for a person to answer, so wait as long as it does.
+    let mut response = match tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link)).await {
+        Ok(result) => result?,
+        Err(_) => return Err(NexusError::Timeout),
+    };
+    if let ProtocolMessage::PairCode(server) = &response {
+        let server_nonce = decode_array::<16>(&server.nonce)?;
+        send_msg(link, ProtocolMessage::PairCode(PairCodeBody { nonce: b64(code_nonce) })).await?;
+        let code = pair_code(&shared.identity.public_key, &peer.public_key, code_nonce, &server_nonce);
+        *showed_code = true;
+        (shared.emit)(NexusEvent::PairingCode {
+            device_id: peer.info.device_id,
+            name: peer.info.name.clone(),
+            platform: peer.info.platform.clone(),
+            code,
+        });
+        response = match tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link)).await {
+            Ok(result) => result?,
+            Err(_) => return Err(NexusError::Timeout),
+        };
+    }
+    let ProtocolMessage::PairResponse(body) = response else {
+        return Err(NexusError::Protocol("expected pair response".into()));
+    };
+    verify_pair_response(&peer.public_key, &body, nonce)?;
+    if body.accepted {
+        store_trust(shared, peer);
+        if !body.presence.is_empty() {
+            store_presence(shared, peer, &body.presence);
+            send_msg(link, ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(&current_presence(shared)) })).await?;
+        }
+    }
+    Ok(body.accepted)
+}
+
+/// The server half of the code exchange: its nonce goes out only after the client committed to its own.
+async fn server_pair_code(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, commitment: &str) -> Result<String, NexusError> {
+    let commitment = decode_array::<32>(commitment)?;
+    let server_nonce: [u8; 16] = random_bytes();
+    send_msg(link, ProtocolMessage::PairCode(PairCodeBody { nonce: b64(&server_nonce) })).await?;
+    let ProtocolMessage::PairCode(body) = recv_handshake(link).await? else {
+        return Err(NexusError::Protocol("expected pair code".into()));
+    };
+    let client_nonce = decode_array::<16>(&body.nonce)?;
+    if pair_commitment(&client_nonce) != commitment {
+        return Err(NexusError::Protocol("pair code commitment mismatch".into()));
+    }
+    Ok(pair_code(&peer.public_key, &shared.identity.public_key, &client_nonce, &server_nonce))
+}
+
+/// How long a refused device is turned away without a new question.
+pub(crate) const PAIR_REFUSED_FOR: Duration = Duration::from_secs(60);
+
+fn recently_refused(shared: &Shared, peer: &VerifiedPeer) -> bool {
+    let mut refused = shared.pair_refused.lock().expect("refused");
+    refused.retain(|_, (_, at)| at.elapsed() < PAIR_REFUSED_FOR);
+    refused.get(&peer.info.device_id).is_some_and(|(fingerprint, _)| *fingerprint == peer.info.fingerprint)
+}
+
+fn drop_waiters(shared: &Shared, peer: &VerifiedPeer) {
+    let mut wait = shared.pairing_wait.lock().expect("pair");
+    if wait.get(&peer.info.device_id).is_some_and(|entry| entry.0 == peer.info.fingerprint) {
+        wait.remove(&peer.info.device_id);
+    }
+}
+
+/// A copy of this device's presence key, so no lock is held across an await.
+fn current_presence(shared: &Shared) -> [u8; nexus_protocol::PRESENCE_KEY_LEN] {
+    *shared.presence_key.read().expect("presence key")
+}
+
+/// Sends the new presence key, only to a device this one still trusts.
+async fn push_presence(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, key: &[u8; nexus_protocol::PRESENCE_KEY_LEN]) -> Result<(), NexusError> {
+    let trusted = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
+    if !trusted {
+        return Ok(());
+    }
+    send_msg(link, ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(key) })).await
+}
+
+fn store_presence(shared: &Shared, peer: &VerifiedPeer, key: &str) {
+    let Ok(key) = decode_array::<32>(key) else {
+        return;
+    };
+    let mut trust = shared.trust.lock().expect("trust");
+    if trust.set_presence_key(peer.info.device_id, &peer.info.fingerprint, &key) {
+        let _ = trust.save(&shared.trust_path);
+    }
+}
+
 fn store_trust(shared: &Shared, peer: &VerifiedPeer) {
     let mut trust = shared.trust.lock().expect("trust");
-    trust.trust(peer.info.device_id, peer.info.fingerprint.clone(), peer.info.name.clone(), &peer.info.platform);
+    trust.trust_key(peer.info.device_id, peer.info.fingerprint.clone(), peer.info.name.clone(), &peer.info.platform, Some(&peer.public_key));
     let _ = trust.save(&shared.trust_path);
     drop(trust);
     (shared.emit)(NexusEvent::TrustChanged {
@@ -1705,6 +1844,11 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
             }
             Ok(())
         }
+        ProtocolMessage::PresenceKey(body) => {
+            // A trusted device moved to a new presence key after it removed or blocked another device.
+            store_presence(shared, peer, &body.key);
+            Ok(())
+        }
         ProtocolMessage::DeviceStatusRequest(_) => {
             if device_status_allowed(shared, peer) {
                 (shared.emit)(NexusEvent::DeviceStatusRequested { device_id: peer.info.device_id });
@@ -1745,6 +1889,7 @@ async fn handle_server_message(
             | ProtocolMessage::DeviceStatus(_)
             | ProtocolMessage::Find(_)
             | ProtocolMessage::Feature(_)
+            | ProtocolMessage::PresenceKey(_)
     ) {
         return handle_side(link, shared, peer, message).await;
     }
@@ -2006,7 +2151,7 @@ async fn drain_transfer_side(link: &mut TlsLink, shared: &Shared, peer: &Verifie
                 (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
                 return Ok(true);
             }
-            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_))) => {
+            Some(message @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_) | ProtocolMessage::PresenceKey(_))) => {
                 handle_side(link, shared, peer, message).await?;
             }
             Some(_) => return Err(NexusError::Protocol("unexpected transfer frame".into())),
@@ -2019,7 +2164,7 @@ async fn recv_skipping_side(link: &mut TlsLink, shared: &Shared, peer: &Verified
     loop {
         let message = recv(link).await?;
         match message {
-            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_)) => {
+            side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_) | ProtocolMessage::PresenceKey(_)) => {
                 handle_side(link, shared, peer, side).await?;
             }
             other => return Ok(other),
@@ -2083,6 +2228,7 @@ async fn side_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
                 let _ = ack.send(result);
                 Ok(broken)
             }
+            Command::SendPresence { key } => Ok(push_presence(link, shared, peer, &key).await.err().is_some_and(|err| link_closed(&err))),
             Command::Close => Ok(true),
             other => {
                 shared.later.lock().expect("later").entry(peer.info.device_id).or_default().push_back(other);
@@ -2381,7 +2527,7 @@ async fn receive_one(
                     (shared.emit)(NexusEvent::TransferCancelled { transfer_id: request.transfer_id });
                     return Err(NexusError::Cancelled);
                 }
-                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_)) => {
+                side @ (ProtocolMessage::ClipboardText(_) | ProtocolMessage::ClipboardImage(_) | ProtocolMessage::Ping(_) | ProtocolMessage::DeviceStatusRequest(_) | ProtocolMessage::DeviceStatus(_) | ProtocolMessage::Find(_) | ProtocolMessage::Feature(_) | ProtocolMessage::PresenceKey(_)) => {
                     handle_side(link, shared, peer, side).await?;
                 }
                 _ => return Err(NexusError::Protocol("unexpected transfer frame".into())),

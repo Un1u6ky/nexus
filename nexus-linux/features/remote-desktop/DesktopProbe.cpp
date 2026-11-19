@@ -55,11 +55,15 @@ void DesktopProbe::tick() {
     if (expected_.empty()) {
         return;
     }
-    std::array<std::uint8_t, 65> own{};
-    nexus_device_public_key(session_->core()->raw(), own.data());
+    // A rotating id and no key, as in every announcement: the computer asked reads them back through its core.
+    const QString announced = session_->presenceId().toLower();
+    if (announced.isEmpty()) {
+        return;
+    }
+    const std::array<std::uint8_t, 65> keyless{};
     DesktopPacket probe;
     probe.kind = DesktopKind::Probe;
-    probe.payload = probeRequest(self.toStdString(), own.data());
+    probe.payload = probeRequest(announced.toStdString(), keyless.data());
     const Bytes bytes = probe.encode();
     const QByteArray datagram(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size()));
     for (const auto& [host, id] : expected_) {
@@ -83,7 +87,7 @@ void DesktopProbe::read() {
         bool ok = false;
         const QHostAddress v4(sender.toIPv4Address(&ok));
         const QString host = ok ? v4.toString() : sender.toString();
-        const QString id = QString::fromStdString(answer->first);
+        const QString id = session_->resolvePresence(QString::fromStdString(answer->first)).toLower();
         // Only the computer that was asked at this address may answer for it.
         const auto asked = expected_.find(host);
         if (asked == expected_.end() || asked->second != id) {

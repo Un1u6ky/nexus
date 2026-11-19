@@ -373,10 +373,18 @@ void Session::dispatch(const AppEvent& event) {
         break;
     case NEXUS_EVENT_PAIRING_REQUESTED:
         note(event.name + " wants to connect");
-        emit pairingRequested(event.deviceId, event.name, event.platform, event.fingerprint);
+        emit pairingRequested(event.deviceId, event.name, event.platform, event.fingerprint, event.message);
+        break;
+    case NEXUS_EVENT_PAIRING_CODE:
+        note("Waiting for " + event.name + " to allow, code " + event.message);
+        emit pairingCode(event.deviceId, event.name, event.message);
+        break;
+    case NEXUS_EVENT_PAIRING_REJECTED:
+        emit pairingEnded(event.deviceId);
         break;
     case NEXUS_EVENT_PAIRING_COMPLETED:
         note("Paired");
+        emit pairingEnded(event.deviceId);
         refresh();
         break;
     case NEXUS_EVENT_TRUST_CHANGED:
@@ -615,6 +623,28 @@ void Session::stopStream() {
 
 Core* Session::core() const { return core_.get(); }
 QString Session::localId() const { return localId_; }
+
+QString Session::presenceId() const {
+    Core* core = this->core();
+    NexusUuid out{};
+    if (core == nullptr || !core->check(nexus_presence_id(core->raw(), &out))) {
+        return {};
+    }
+    return QString::fromStdString(formatUuid(out.bytes));
+}
+
+QString Session::resolvePresence(const QString& id) const {
+    Core* core = this->core();
+    NexusUuid seen{};
+    if (core == nullptr || !parseUuid(id.toStdString(), seen.bytes)) {
+        return id;
+    }
+    NexusUuid out{};
+    if (!core->check(nexus_resolve_presence(core->raw(), &seen, &out))) {
+        return id;
+    }
+    return QString::fromStdString(formatUuid(out.bytes));
+}
 QString Session::dataDir() const { return dataDir_; }
 QString Session::trusting() const { return trusting_; }
 QString Session::trustStatus() const { return trustStatus_; }

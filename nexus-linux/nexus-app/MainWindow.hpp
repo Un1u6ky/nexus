@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QDialog>
 #include <QMainWindow>
+#include <QPointer>
 #include <QStringList>
 
 #include <vector>
@@ -51,9 +53,12 @@ private:
     void buildTray();
     void waitForTray(int attempts);
     void renderAway();
-    void askPairing(const QString& id, const QString& name, const QString& platform, const QString& fingerprint);
+    void askPairing(const QString& id, const QString& name, const QString& platform, const QString& fingerprint, const QString& code);
+    void showPairingCode(const QString& id, const QString& name, const QString& code);
 
     Session* session_ = nullptr;
+    QPointer<QDialog> codeDialog_;
+    QString codeDevice_;
     std::vector<Page*> pages_;
     int current_ = 0;
     Sidebar* sidebar_ = nullptr;

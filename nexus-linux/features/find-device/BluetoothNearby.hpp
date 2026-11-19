@@ -31,6 +31,8 @@ public:
     bool running() const { return registered_; }
 
     std::function<void(const Presence&)> onNearby;
+    // Turns an advertised rotating id back into a trusted device's id before anything keys on it.
+    std::function<void(Presence&)> resolve;
     std::function<void(const std::vector<std::uint8_t>&)> onFind;
     // A known Nexus device's advertisement and its signal in dBm, for Lock when away.
     std::function<void(const QString& deviceId, int rssi)> onSignal;

@@ -24,6 +24,15 @@ public final class SharedPointerEngine {
     public var onAway: ((Bool) -> Void)?
     public var onAccessibility: ((Bool) -> Void)?
     public var onKey: ((UInt16, Bool, UInt8) -> Void)?
+    /// The rotating id from the core, announced instead of the device id, and the way back from a heard id
+    /// to a trusted device. Set both before enabling.
+    public var presence: (() -> UUID?)?
+    public var resolve: ((UUID) -> UUID)? {
+        didSet {
+            let resolve = resolve
+            DispatchQueue.main.async { [weak self] in self?.browser.resolve = resolve }
+        }
+    }
     public var draggedPaths: () -> [String] = { [] }
     /// The drag pasteboard's change count. A file drag that started after the mouse down changes it.
     public var dragBoardCount: () -> Int = { 0 }
@@ -53,6 +62,8 @@ public final class SharedPointerEngine {
     private let dropSource = PointerDropSource()
     private var languageArmed = false
     private var identity = UUID()
+    /// The id in the current announcement and service record. Never the device id.
+    private var announcedID = UUID()
     private var name = "Mac"
     private var trusted: Set<UUID> = []
     private var localPublic: Data?
@@ -715,7 +726,10 @@ public final class SharedPointerEngine {
 
     private func advertise() {
         let service = NetService(domain: "local.", type: "_nexusptr._udp.", name: name, port: Int32(PointerPacket.port))
-        let record: [String: Data] = ["id": Data(identity.uuidString.utf8), "name": Data(name.utf8)]
+        if let next = presence?() {
+            announcedID = next
+        }
+        let record: [String: Data] = ["id": Data(announcedID.uuidString.utf8), "name": Data(name.utf8)]
         service.setTXTRecord(NetService.data(fromTXTRecord: record))
         service.publish()
         self.service = service
@@ -759,9 +773,16 @@ public final class SharedPointerEngine {
         }
     }
 
+    /// The announcement carries a rotating id and no public key: a trusted computer reads the id back
+    /// through its core and takes the key it stored when this Mac connected.
     private func announce(width: Int, height: Int) {
         guard let key = localPublic, key.count == 65, socket >= 0 else { return }
-        let bytes = [UInt8](PointerSeal.announce(id: identity, width: width, height: height, publicKey: key))
+        if let next = presence?(), next != announcedID {
+            announcedID = next
+            service?.stop()
+            advertise()
+        }
+        let bytes = [UInt8](PointerSeal.announce(id: announcedID, width: width, height: height, publicKey: Data(count: 65)))
         var sent = Set<String>()
         func once(_ host: String) {
             guard sent.insert(host).inserted else { return }
@@ -811,8 +832,9 @@ public final class SharedPointerEngine {
             guard count > 0 else { continue }
             let data = Data(buffer.prefix(count))
             if let announced = PointerSeal.readAnnouncement(data) {
-                if rememberKey(announced.id, publicKey: announced.publicKey), announced.width > 0, announced.height > 0 {
-                    let hello = PointerPacket(kind: .hello, id: announced.id, width: announced.width, height: announced.height)
+                let id = resolve?(announced.id) ?? announced.id
+                if id != identity, rememberKey(id, publicKey: announced.publicKey), announced.width > 0, announced.height > 0 {
+                    let hello = PointerPacket(kind: .hello, id: id, width: announced.width, height: announced.height)
                     queue.async { self.receive(hello, host: Self.hostText(address)) }
                 }
                 continue

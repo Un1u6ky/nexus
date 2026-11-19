@@ -50,6 +50,8 @@ signals:
     void changed();
 
 private:
+    // The id in the announcement and the service record. Never the device id.
+    QString announcedId_;
     void tick();
     void announce();
     void receiveLoop();

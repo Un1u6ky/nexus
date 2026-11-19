@@ -34,6 +34,7 @@ RU_WINDOWS = {
     "Confirm a device here before using it from the other pages. Trust follows the key, not the display name.": "Подтвердите устройство здесь, прежде чем пользоваться им на других страницах. Доверие привязано к ключу, а не к имени.",
     "Devices on this network that still need confirmation show up here.": "Здесь появляются устройства в этой сети, которые ещё нужно подтвердить.",
     "Allow this %@ device?\nKey fingerprint %@\n\nAllow asks for Windows Hello.": "Разрешить это устройство (%@)?\nОтпечаток ключа %@\n\n«Разрешить» спросит Windows Hello.",
+    "%@ shows a code too. Allow only if both codes match: another device on this network can take the same name.\nKey fingerprint %@\n\nAllow asks for Windows Hello.": "%@ тоже показывает код. Разрешайте, только если коды совпадают: другое устройство в этой сети может назваться так же.\nОтпечаток ключа %@\n\n«Разрешить» спросит Windows Hello.",
     "Model, system, and battery of this PC and of paired devices nearby.": "Модель, система и батарея этого ПК и подключённых устройств рядом.",
     "Windows PC": "ПК с Windows",
     "%@%, charging": "%@%, заряжается",
@@ -51,7 +52,6 @@ RU_WINDOWS = {
     "Shared pointer is off. The pointer stays on this computer.": "Общий курсор выключен. Курсор остаётся на этом компьютере.",
     "Shared Keyboard": "Общая клавиатура",
     "The pointer is on the other computer.": "Курсор на другом компьютере.",
-    "Move the pointer off the left or right edge. It appears on the opposite side of %@. The far edge holds it there. Come back through the same edge.": "Уведите курсор за левый или правый край. Он появится с другой стороны %@. Дальний край держит его там. Возвращайтесь через тот же край.",
 
     # Remote desktop and virtual display
     "Share screen": "Показать экран",

@@ -534,6 +534,7 @@ version = "1.0.0"
 dependencies = [
  "base64",
  "hex",
+ "hmac",
  "p256",
  "rand",
  "serde",

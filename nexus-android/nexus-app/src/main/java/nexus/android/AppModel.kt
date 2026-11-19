@@ -62,7 +62,10 @@ import nexus.android.find.FindTone
 import org.json.JSONArray
 import org.json.JSONObject
 
-class PairingPrompt(val id: UUID, val name: String, val fingerprint: String)
+class PairingPrompt(val id: UUID, val name: String, val fingerprint: String, val code: String = "")
+
+/** This phone asked a device to pair. Its person compares code with the one on the other screen. */
+class PairingCodeNotice(val id: UUID, val name: String, val code: String)
 
 class IncomingFile(val device: UUID, val transfer: UUID, val peer: String, val name: String, val bytes: Long)
 
@@ -107,6 +110,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val clearStatus = Runnable { statusText = null }
     var startupError by mutableStateOf<String?>(null)
     var pairing by mutableStateOf<PairingPrompt?>(null)
+    var pairingCode by mutableStateOf<PairingCodeNotice?>(null)
     var confirming by mutableStateOf(false)
     var incoming by mutableStateOf<IncomingFile?>(null)
     var shareOpen by mutableStateOf(false)
@@ -257,7 +261,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
-            nearby.start(identity.id, identity.name, core.port())
+            nearby.presence = { core.presenceId() }
+            nearby.resolve = { core.resolvePresence(it) }
+            nearby.start(identity.name, core.port())
             radio = nearby
             refresh()
             applyActive()
@@ -469,6 +475,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         status = null
     }
 
+    /** Stops showing the code here. The other device still decides. */
+    fun closePairingCode() {
+        pairingCode = null
+    }
+
     fun rejectPairing() {
         val prompt = pairing ?: return
         runCatching { client?.decidePairing(prompt.id, false) }
@@ -656,10 +667,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun apply(event: NexusEvent) {
         when (event) {
-            is NexusEvent.DeviceFound, is NexusEvent.DeviceLost, is NexusEvent.TrustChanged, is NexusEvent.PairingCompleted -> refresh()
+            is NexusEvent.DeviceFound, is NexusEvent.DeviceLost, is NexusEvent.TrustChanged -> refresh()
+            is NexusEvent.PairingCompleted -> {
+                if (pairingCode?.id == event.id) pairingCode = null
+                refresh()
+            }
             is NexusEvent.PairingRequested -> {
-                pairing = PairingPrompt(event.id, event.name, event.fingerprint)
+                pairing = PairingPrompt(event.id, event.name, event.fingerprint, event.code)
                 log("${event.name} wants to connect", LogTag.PAIRING)
+            }
+            is NexusEvent.PairingCode -> {
+                pairingCode = PairingCodeNotice(event.id, event.name, event.code)
+                log("Waiting for ${event.name} to allow, code ${event.code}", LogTag.PAIRING)
+            }
+            is NexusEvent.PairingRejected -> {
+                if (pairingCode?.id == event.id) pairingCode = null
+                if (pairing?.id == event.id && !confirming) pairing = null
             }
             is NexusEvent.TransferRequested -> {
                 val peer = devices.firstOrNull { it.id == event.device }?.name ?: "A computer"

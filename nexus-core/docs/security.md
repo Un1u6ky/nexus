@@ -18,7 +18,7 @@ Nexus соединяет устройства одного человека. Ч�
 
 - У каждого устройства своя пара ключей ECDSA P-256 и случайный идентификатор. Идентификатор не выводится из IP, MAC-адреса или имени компьютера.
 - Доверенное устройство — это идентификатор плюс отпечаток (SHA-256) открытого ключа. Смена имени доверие не переносит, другой ключ — другое устройство. Доверие не истекает: устройство остаётся подтверждённым, пока его не уберут или не заблокируют. Старые версии считали подтверждение действительным только сутки; оставшийся от них срок в `trust.json` больше не учитывается.
-- Новое сопряжение подтверждает человек на принимающем устройстве: Face ID, Touch ID или пароль на Mac и iPhone, Windows Hello на Windows, отпечаток, лицо или код экрана на Android, пароль пользователя через polkit на Linux. Окно подтверждения показывает имя, платформу и отпечаток ключа просящего устройства.
+- Новое сопряжение подтверждает человек на принимающем устройстве: Face ID, Touch ID или пароль на Mac и iPhone, Windows Hello на Windows, отпечаток, лицо или код экрана на Android, пароль пользователя через polkit на Linux. Окно подтверждения показывает имя, платформу, отпечаток ключа просящего устройства и шестизначный код сопряжения. Тот же код в это время показывает просящее устройство. Код считается из обоих открытых ключей и двух случайных чисел: просящее устройство сначала присылает хеш своего числа, получает число второй стороны и только потом раскрывает своё. Поэтому посредник в сети не может подобрать ключ под нужный код: совпадение у него выходит с вероятностью один на миллион. Коды совпали — на другом конце то самое устройство.
 - Все соединения NXS1 (файлы, буфер, сообщения фич, камера, микрофон, звук) идут по взаимному TLS 1.3. Сертификат самоподписанный и закреплён: его отпечаток должен совпасть с подписанным `HELLO`. Системные центры сертификации не участвуют.
 - Экран (NXRD) и общий курсор идут по UDP, но закрыты AES-256-GCM ключом из ECDH двух доверенных устройств. Пакет от ключа не из списка доверенных отбрасывается.
 - Команда «найти устройство» подписана ключом отправителя, живёт около 30 секунд и не повторяется. Звук включает только доверенное устройство.
@@ -43,8 +43,8 @@ Nexus соединяет устройства одного человека. Ч�
 
 Кто угодно в той же Wi-Fi или в той же сети Tailscale:
 
-- **видит объявления Nexus**: mDNS `_nexus._tcp`, `_nexusrd._udp`, `_nexusptr._udp` и UDP-пробы присутствия. В них имя устройства (в нём часто есть имя владельца), платформа, постоянный идентификатор, отпечаток ключа, список возможностей и адреса устройства, включая адреса Tailscale. По постоянному идентификатору устройство можно узнать в другой сети;
-- **может спросить порт 47623**, показывает ли компьютер экран (вид `14`, Probe). Ответ (`15`, Present) уходит только тому, чей ключ в списке доверенных; чужому — тишина. Отправителя с подменённым адресом ответ не раскрывает больше, чем объявление `_nexusrd._udp` в той же сети;
+- **видит объявления Nexus**: mDNS `_nexus._tcp`, `_nexusrd._udp`, `_nexusptr._udp`, UDP-пробы присутствия и объявление `NXSK` общего курсора. В них имя устройства (в нём часто есть имя владельца), платформа, список возможностей и адреса устройства, включая адреса Tailscale. Идентификатора устройства, отпечатка и открытого ключа в них нет: вместо идентификатора идёт сменяемый, который меняется каждые 15 минут и при смене адресов. Узнать в нём своё устройство может только доверенное: у него есть ключ присутствия, полученный после сопряжения. Имя устройства остаётся видно, оно нужно для первого сопряжения, поэтому по редкому имени и адресам устройство всё ещё можно узнать. Если это важно, дайте устройству общее имя, например «Ноутбук». Когда устройство удаляют из доверенных или блокируют, у этого устройства меняется ключ присутствия и сразу меняется идентификатор: удалённое устройство больше не узнаёт его объявления, а оставшиеся доверенные получают новый ключ по открытой сессии или при следующем подключении;
+- **может спросить порт 47623**, показывает ли компьютер экран (вид `14`, Probe). Ответ (`15`, Present) уходит только доверенному устройству, которое ядро узнало по сменяемому идентификатору; чужому — тишина. Сама проба тоже несёт только сменяемый идентификатор и не несёт ключа, поэтому по пробе, ушедшей на старый адрес, чужой компьютер ничего не узнаёт. Отправителя с подменённым адресом ответ не раскрывает больше, чем объявление `_nexusrd._udp` в той же сети;
 - **не видит содержимое**: файлы, буфер, сообщения фич, экран, курсор, камера и звук зашифрованы. Видны только размеры и время пакетов и открытый 28-байтный заголовок NXRD;
 - **может попросить сопряжение**: на устройстве появится окно подтверждения. Если человек по ошибке нажмёт «Разрешить», чужое устройство станет доверенным со всеми правами выше. Частые просьбы могут раздражать;
 - **может слать любые байты**: пакеты обнаружения, `HELLO` и пакеты NXRD разбираются ещё до проверки доверия. Ошибка в этом разборе — самое вероятное место для уязвимости, поэтому этот код надо особенно тщательно проверять и фаззить;
@@ -52,7 +52,7 @@ Nexus соединяет устройства одного человека. Ч�
 
 ### Посторонний рядом по Bluetooth
 
-- Телефон и компьютер объявляют сервис Nexus по Bluetooth LE. В объявлении и в читаемой характеристике лежат постоянный идентификатор, порт, IPv4-адреса и имя устройства. Любой рядом может это прочитать и узнать устройство при следующей встрече.
+- Телефон и компьютер объявляют сервис Nexus по Bluetooth LE. В объявлении и в читаемой характеристике лежат сменяемый идентификатор (тот же, что в mDNS), порт, IPv4-адреса и имя устройства. Постоянного идентификатора нет; узнать устройство при следующей встрече посторонний может по имени и адресам, но не по идентификатору. Bluetooth-адрес радио меняют сами системы (iOS, macOS, Android); BlueZ на Linux и Windows могут держать постоянный адрес.
 - Команда поиска по Bluetooth проверяется так же, как по сети: подпись, срок, доверенный ключ.
 - Уведомления iPhone на Windows и Linux идут по ANCS через обычное системное сопряжение Bluetooth. Их защищает шифрование Bluetooth, а не Nexus.
 
@@ -66,6 +66,7 @@ Nexus соединяет устройства одного человека. Ч�
   - Android — в `identity.json`, зашифрованный AES-256-GCM ключом из Android Keystore (StrongBox, если он есть в телефоне, иначе TEE). Ключ Keystore не покидает защищённое железо, поэтому одного файла мало, чтобы получить ключ устройства.
 
   Ключ Android Keystore не переносится в резервную копию и на новый телефон, поэтому `identity.json` в копию больше не входит. После восстановления или переноса телефон получает новый ключ, и его нужно заново подтвердить на остальных устройствах. Файл, который нельзя открыть, Nexus откладывает как `identity-unreadable-<время>.json` и создаёт новый ключ. Перед записью ядро один раз открывает только что зашифрованный ключ: если хранилище не вернуло тот же ключ, он остаётся в файле с правами 0600, а не запирается насовсем. Включайте шифрование диска (FileVault, BitLocker, LUKS) и блокировку экрана.
+- **Кто может открыть ключ на этом же компьютере.** Ключ зашифрован на всех системах. На Mac связка ключей отдаёт его без вопроса только Nexus, а другой программе — после ответа человека. На iPhone и Android другую программу к ключу не пускает песочница. На Windows (DPAPI) и Linux (Secret Service) ключ закрыт паролем входа и привязан к учётной записи: на другом компьютере или под другой учётной записью файл бесполезен, а программы того же пользователя в открытом сеансе система между собой не различает. Это часть общего правила: от вредоносной программы под той же учётной записью Nexus не защищает (см. ниже).
 - Список доверенных устройств, история и кэши (например, контакты телефона на компьютере) лежат в папке данных Nexus без отдельного шифрования.
 
 ### Чего Nexus не защищает
@@ -76,13 +77,6 @@ Nexus соединяет устройства одного человека. Ч�
 - **От анализа трафика**: по размеру и времени пакетов видно, что идёт передача, экран или звук.
 - **От отказа в обслуживании** в локальной сети.
 - **Драйвер виртуального монитора на Windows.** `NexusDisplaySetup.exe` добавляет самоподписанный сертификат сборочного компьютера в доверенные `Root` и `TrustedPublisher`. Тот, кто получит закрытый ключ этого сертификата, сможет подписывать программы, которым этот компьютер будет доверять. Ставьте драйвер, только собранный вами или тем, кому вы доверяете.
-
-### Известные ограничения
-
-- **Отпечаток на сопряжении не с чем сравнить.** Окно подтверждения показывает отпечаток просящего устройства, но само просящее устройство свой отпечаток в окне не показывает (только `nexus` в командной строке). На деле первое сопряжение держится на том, что человек узнаёт устройство по имени и платформе. Злоумышленник в той же сети может назваться так же, как ваше устройство. Нужно: показывать на обоих экранах один и тот же короткий код из обоих ключей.
-- **Постоянный идентификатор в объявлениях** позволяет узнавать устройство в разных сетях и рядом по Bluetooth.
-- **Пакеты, разобранные до проверки доверия**, не проверяются фаззингом.
-- **На Linux Secret Service — программное хранилище**, а не TPM: ключ закрыт паролем входа, но программа под той же учётной записью в открытом сеансе может его прочитать. Без Secret Service ключ лежит в файле.
 
 ## English
 
@@ -100,7 +94,7 @@ Nexus connects one person's devices. Files, the clipboard, a computer's screen a
 
 - Each device has its own ECDSA P-256 key pair and a random identifier. The identifier is not derived from the IP, the MAC address, or the computer's name.
 - A trusted device is an identifier plus the fingerprint (SHA-256) of its public key. A new name does not carry trust over; another key is another device. Trust does not expire: a device stays confirmed until it is removed or blocked. Older builds let a confirmation lapse after a day; the expiry they left in `trust.json` is no longer read.
-- A new pairing is confirmed by the person on the receiving device: Face ID, Touch ID, or the password on the Mac and iPhone, Windows Hello on Windows, a fingerprint, face, or screen passcode on Android, the user's password through polkit on Linux. The confirmation window shows the name, the platform, and the key fingerprint of the requesting device.
+- A new pairing is confirmed by the person on the receiving device: Face ID, Touch ID, or the password on the Mac and iPhone, Windows Hello on Windows, a fingerprint, face, or screen passcode on Android, the user's password through polkit on Linux. The confirmation window shows the name, the platform, the key fingerprint of the requesting device, and a six-digit pairing code. The requesting device shows the same code at the same time. The code comes from both public keys and two random numbers: the requesting device first sends a hash of its number, gets the other side's number, and only then reveals its own. So a man in the middle cannot grind a key for the code he needs: a match comes out one time in a million. If the codes match, the other end is that very device.
 - Every NXS1 connection (files, clipboard, feature messages, camera, microphone, sound) runs over mutual TLS 1.3. The certificate is self-signed and pinned: its fingerprint must match the signed `HELLO`. System certificate authorities play no part.
 - The screen (NXRD) and the shared pointer run over UDP but are sealed with AES-256-GCM using a key from the ECDH of the two trusted devices. A packet from a key that is not in the trusted list is dropped.
 - The find-device command is signed with the sender's key, lives for about 30 seconds, and is not repeated. Only a trusted device starts the sound.
@@ -125,8 +119,8 @@ So trust only your own devices, and remove the ones you no longer need.
 
 Anyone on the same Wi-Fi or the same Tailscale network:
 
-- **sees Nexus's announcements**: mDNS `_nexus._tcp`, `_nexusrd._udp`, `_nexusptr._udp`, and the UDP presence probes. They hold the device name (it often contains the owner's name), the platform, a permanent identifier, the key fingerprint, the capability list, and the device's addresses, including Tailscale addresses. The permanent identifier lets the device be recognized on another network;
-- **can ask port 47623** whether the computer shares its screen (kind `14`, Probe). The answer (`15`, Present) goes only to a sender whose key is in the trusted list; anyone else gets silence. Even to a spoofed address the answer gives away no more than the `_nexusrd._udp` announcement on the same network;
+- **sees Nexus's announcements**: mDNS `_nexus._tcp`, `_nexusrd._udp`, `_nexusptr._udp`, the UDP presence probes, and the shared pointer's `NXSK` announcement. They hold the device name (it often contains the owner's name), the platform, the capability list, and the device's addresses, including Tailscale addresses. They hold no device identifier, no fingerprint, and no public key: in place of the identifier goes a rotating one that changes every 15 minutes and when the addresses change. Only a trusted device can recognize its own device in it: it has the presence key it got after pairing. The device name stays visible because the first pairing needs it, so a rare name and the addresses still let the device be recognized. If that matters, give the device a common name such as "Laptop". When a device is removed from trust or blocked, this device moves to a new presence key and a new identifier at once: the removed device no longer recognizes its announcements, and the remaining trusted devices get the new key over an open session or at their next connection;
+- **can ask port 47623** whether the computer shares its screen (kind `14`, Probe). The answer (`15`, Present) goes only to a trusted device the core recognized by its rotating identifier; anyone else gets silence. The probe itself carries only a rotating identifier and no key, so a probe that went to an old address tells a stranger's computer nothing. Even to a spoofed address the answer gives away no more than the `_nexusrd._udp` announcement on the same network;
 - **does not see the content**: files, the clipboard, feature messages, the screen, the pointer, the camera, and sound are encrypted. Only the sizes and timing of packets and the 28-byte NXRD header in the clear are visible;
 - **can ask to pair**: a confirmation window appears on the device. If the person presses Allow by mistake, the stranger's device becomes trusted with all the rights above. Frequent requests can be a nuisance;
 - **can send any bytes**: discovery packets, `HELLO`, and NXRD packets are parsed before trust is checked. A bug in that parsing is the most likely place for a vulnerability, so this code needs especially careful review and fuzzing;
@@ -134,7 +128,7 @@ Anyone on the same Wi-Fi or the same Tailscale network:
 
 ### A stranger nearby over Bluetooth
 
-- The phone and the computer announce a Nexus service over Bluetooth LE. The announcement and a readable characteristic hold the permanent identifier, the port, the IPv4 addresses, and the device name. Anyone nearby can read them and recognize the device next time.
+- The phone and the computer announce a Nexus service over Bluetooth LE. The announcement and a readable characteristic hold the rotating identifier (the same as in mDNS), the port, the IPv4 addresses, and the device name. There is no permanent identifier; a stranger can recognize the device next time by its name and addresses, but not by an identifier. The systems change the radio's Bluetooth address themselves (iOS, macOS, Android); BlueZ on Linux and Windows may keep a fixed one.
 - The find command over Bluetooth is checked the same way as over the network: signature, expiry, trusted key.
 - iPhone notifications on Windows and Linux come over ANCS through ordinary system Bluetooth pairing. Bluetooth encryption protects them, not Nexus.
 
@@ -148,6 +142,7 @@ Anyone on the same Wi-Fi or the same Tailscale network:
   - Android — in `identity.json`, encrypted with AES-256-GCM by a key from Android Keystore (StrongBox if the phone has it, otherwise the TEE). The Keystore key never leaves the secure hardware, so the file alone does not give the device key.
 
   The Android Keystore key does not go into a backup or to a new phone, so `identity.json` is no longer part of the backup. After a restore or a move, the phone gets a new key and has to be confirmed again on the other devices. A file that cannot be opened is set aside as `identity-unreadable-<time>.json`, and Nexus makes a new key. Before it writes the file, the core opens the freshly sealed key once: if the store does not give the same key back, the key stays in the 0600 file instead of being locked away for good. Turn on disk encryption (FileVault, BitLocker, LUKS) and a screen lock.
+- **Who can open the key on the same computer.** The key is encrypted on every system. On the Mac the keychain gives it without a prompt only to Nexus, and to another program only after the person answers. On the iPhone and Android the sandbox keeps other programs away from the key. On Windows (DPAPI) and Linux (Secret Service) the key is locked with the sign-in password and tied to the account: the file is useless on another computer or under another account, and the system does not tell programs of the same user apart in an open session. This is part of the general rule: Nexus does not protect against malware under the same account (see below).
 - The list of trusted devices, history, and caches (for example, the phone's contacts on a computer) live in the Nexus data folder without separate encryption.
 
 ### What Nexus does not protect against
@@ -158,10 +153,3 @@ Anyone on the same Wi-Fi or the same Tailscale network:
 - **Traffic analysis**: the size and timing of packets show that a transfer, a screen, or sound is running.
 - **Denial of service** on the local network.
 - **The Windows virtual display driver.** `NexusDisplaySetup.exe` adds a self-signed certificate of the build computer to the trusted `Root` and `TrustedPublisher` stores. Whoever gets that certificate's private key can sign programs that this computer will trust. Install only a driver built by you or by someone you trust.
-
-### Known limitations
-
-- **The pairing fingerprint has nothing to compare against.** The confirmation window shows the requesting device's fingerprint, but the requesting device does not show its own fingerprint in its window (only the `nexus` command line does). In practice the first pairing rests on the person recognizing the device by name and platform. An attacker on the same network can take the same name as your device. Needed: show the same short code, derived from both keys, on both screens.
-- **The permanent identifier in announcements** lets the device be recognized on different networks and nearby over Bluetooth.
-- **Packets parsed before the trust check** are not fuzzed.
-- **On Linux the Secret Service is a software store**, not a TPM: the key is locked with the sign-in password, but a program under the same account in an open session can read it. Without a Secret Service the key lives in the file.

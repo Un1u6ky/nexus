@@ -42,8 +42,13 @@ data class NexusIdentity(val id: UUID, val name: String, val fingerprint: String
 sealed class NexusEvent {
     data class DeviceFound(val id: UUID, val name: String, val platform: String) : NexusEvent()
     data class DeviceLost(val id: UUID) : NexusEvent()
-    data class PairingRequested(val id: UUID, val name: String, val platform: String, val fingerprint: String) : NexusEvent()
+    /** Another device asks to pair. code is the six digits its screen shows too. */
+    data class PairingRequested(val id: UUID, val name: String, val platform: String, val fingerprint: String, val code: String = "") : NexusEvent()
+    /** This phone asked to pair: show code until the pairing completes or is rejected. */
+    data class PairingCode(val id: UUID, val name: String, val platform: String, val code: String) : NexusEvent()
     data class PairingCompleted(val id: UUID) : NexusEvent()
+    /** A pairing ended without trust. Hide the code. */
+    data class PairingRejected(val id: UUID) : NexusEvent()
     data class TrustChanged(val id: UUID, val message: String) : NexusEvent()
     data class TransferRequested(val device: UUID, val transfer: UUID, val name: String, val bytes: Long) : NexusEvent()
     data class TransferProgress(val transfer: UUID, val device: UUID, val name: String, val done: Long, val total: Long, val speed: Long, val eta: Long) : NexusEvent()

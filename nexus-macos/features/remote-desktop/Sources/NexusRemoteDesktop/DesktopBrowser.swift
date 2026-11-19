@@ -26,6 +26,8 @@ public struct DesktopRequest: Identifiable, Equatable {
 final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     var includeSelf = false
     var selfID: UUID?
+    /// Turns a rotating announced id into a trusted computer's id.
+    var resolve: ((UUID) -> UUID)?
     var onPeers: (([DesktopPeer]) -> Void)?
     private let browser = NetServiceBrowser()
     private var services: [NetService] = []
@@ -94,7 +96,8 @@ final class DesktopBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
         guard let data = sender.addresses?.compactMap(ipv4).first else { return }
         let record = sender.txtRecordData().map { NetService.dictionary(fromTXTRecord: $0) } ?? [:]
         let idText = record["id"].flatMap { String(data: $0, encoding: .utf8) }
-        let id = idText.flatMap(UUID.init(uuidString:)) ?? UUID()
+        let seen = idText.flatMap(UUID.init(uuidString:)) ?? UUID()
+        let id = resolve?(seen) ?? seen
         if !includeSelf, id == selfID { return }
         let name = record["name"].flatMap { String(data: $0, encoding: .utf8) } ?? sender.name
         let mode = record["mode"].flatMap { String(data: $0, encoding: .utf8) } ?? ""
@@ -137,6 +140,12 @@ final class DesktopAdvertiser: NSObject, NetServiceDelegate {
             return
         }
         begin(current)
+    }
+
+    /// Announces the same service under a new rotating id.
+    func rotate(id: UUID) {
+        guard let pending, pending.id != id else { return }
+        publish(name: pending.name, id: id, port: pending.port, mode: pending.mode)
     }
 
     func stop() {

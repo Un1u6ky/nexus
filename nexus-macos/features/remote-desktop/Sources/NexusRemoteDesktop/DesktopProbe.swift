@@ -8,6 +8,8 @@ final class DesktopProbe {
     static let lifetime: TimeInterval = 15
 
     var onPeers: (([DesktopPeer]) -> Void)?
+    /// Turns the rotating id in an answer into the trusted computer's id.
+    var resolve: ((UUID) -> UUID)?
     private let lock = NSLock()
     private var socket: DesktopSocket?
     private var expected: [String: UUID] = [:]
@@ -15,6 +17,8 @@ final class DesktopProbe {
     private var running = false
 
     /// Sends one probe to every address of every target. The socket opens on the first call.
+    /// `localID` is this computer's rotating id and `publicKey` 65 zero bytes: a probe that reaches a stranger
+    /// at an old address names nothing.
     func send(_ targets: [(id: UUID, host: String)], localID: UUID, publicKey: Data) {
         guard publicKey.count == 65 else { return }
         lock.lock()
@@ -69,14 +73,15 @@ final class DesktopProbe {
 
     private func receive(_ packet: DesktopPacket, from address: sockaddr_in) {
         guard packet.kind == .present, let answer = DesktopProbeMessage.answer(packet.payload) else { return }
+        let id = resolve?(answer.id) ?? answer.id
         let host = DesktopSocket.host(address)
         lock.lock()
         // Only the computer that was asked at this address may answer for it.
-        guard expected[host] == answer.id else {
+        guard expected[host] == id else {
             lock.unlock()
             return
         }
-        seen[answer.id] = (DesktopPeer(id: answer.id, name: "", host: host, port: DesktopTarget.port, mode: answer.mode), Date())
+        seen[id] = (DesktopPeer(id: id, name: "", host: host, port: DesktopTarget.port, mode: answer.mode), Date())
         lock.unlock()
         publish()
     }

@@ -101,7 +101,7 @@ VirtualDisplayPage::VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* pa
     connect(host_, &DesktopHost::changed, this, &VirtualDisplayPage::render);
     connect(mdns, &Mdns::found, this, [this](const QString& type, const MdnsService& service) {
         if (type != "_nexusrd._udp") return;
-        const QString id = service.txt.count("id") ? service.txt.at("id").toLower() : QString();
+        const QString id = service.txt.count("id") ? session_->resolvePresence(service.txt.at("id")).toLower() : QString();
         const QString mode = service.txt.count("mode") ? service.txt.at("mode") : QString();
         if (!id.isEmpty() && mode == "display") {
             offers_.erase(DesktopProbe::key(id));

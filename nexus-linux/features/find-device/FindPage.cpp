@@ -139,8 +139,14 @@ void FindPage::send(bool play) {
 }
 
 std::vector<std::uint8_t> FindPage::presence() const {
+    // A rotating id from the core, never the device id: only trusted devices can read it back.
     std::array<std::uint8_t, 16> id{};
-    parseUuid(session_->localId().toStdString(), id.data());
+    if (Core* core = session_->core()) {
+        NexusUuid announced{};
+        if (core->check(nexus_presence_id(core->raw(), &announced))) {
+            std::copy(std::begin(announced.bytes), std::end(announced.bytes), id.begin());
+        }
+    }
     std::vector<Ipv4> primary;
     std::vector<Ipv4> extra;
     for (const auto& face : QNetworkInterface::allInterfaces()) {
@@ -174,6 +180,18 @@ void FindPage::startRadio() {
     radioStarted_ = true;
     radio_ = new BluetoothNearby(this);
     radio_->onFind = [this](const std::vector<std::uint8_t>& packet) { received(packet); };
+    radio_->resolve = [this](Presence& found) {
+        Core* core = session_->core();
+        if (core == nullptr) {
+            return;
+        }
+        NexusUuid seen{};
+        std::copy(found.id.begin(), found.id.end(), seen.bytes);
+        NexusUuid owner{};
+        if (core->check(nexus_resolve_presence(core->raw(), &seen, &owner))) {
+            std::copy(std::begin(owner.bytes), std::end(owner.bytes), found.id.begin());
+        }
+    };
     radio_->onNearby = [this](const Presence& found) {
         Core* core = session_->core();
         if (core == nullptr) {

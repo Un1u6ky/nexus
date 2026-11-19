@@ -46,6 +46,8 @@ final class AppModel: ObservableObject {
     @Published var selectedID: UUID?
     @Published var transfers: [UUID: TransferSnapshot] = [:]
     @Published var pairingPrompt: PairingPrompt?
+    /// The code this device shows while the device it asked decides.
+    @Published var pairingCode: PairingCodeNotice?
     @Published var incomingOffer: IncomingOffer?
     @Published var trusted: [TrustedDeviceRecord] = []
     @Published var logs: [String] = []
@@ -260,6 +262,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The rotating id announced instead of this Mac's device id.
+    func presenceID() -> UUID? {
+        client?.presenceID()
+    }
+
+    /// The trusted device behind an announced id, or the id itself.
+    func resolvePresence(_ id: UUID) -> UUID {
+        client?.resolvePresence(id) ?? id
+    }
+
     func localIdentity() -> (id: UUID, name: String)? {
         guard let client, let identity = try? client.identity() else { return nil }
         return (identity.id, identity.name)
@@ -321,7 +333,11 @@ final class AppModel: ObservableObject {
             }
             radio.watchSignal = features.lockWhenAway
             features.watchSignal = { [weak radio] on in radio?.watchSignal = on }
-            radio.start(id: identity.id, name: identity.name, listenPort: client.listeningPort)
+            pointer.presence = { [weak client] in client?.presenceID() }
+            pointer.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+            radio.presence = { [weak client] in client?.presenceID() }
+            radio.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+            radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
             refresh()
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -1180,6 +1196,11 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Stops waiting on this screen. The other device still decides; its answer arrives later or times out.
+    func dismissPairingCode() {
+        pairingCode = nil
+    }
+
     func rejectPairing() {
         guard let id = pairingPrompt?.deviceId else { return }
         pairingPrompt = nil
@@ -1345,6 +1366,11 @@ final class AppModel: ObservableObject {
 
     private func agreeUdp(id: UUID, peer: Data) -> Data? {
         guard peer.count == 65, let client else { return nil }
+        // A rotating announcement carries no key: the core uses the one it stored for the trusted device.
+        if peer.allSatisfy({ $0 == 0 }) {
+            guard trusted.contains(where: { $0.deviceId == id }) else { return nil }
+            return try? client.agreeDevice(id)
+        }
         let hash = Data(SHA256.hash(data: peer))
         guard trusted.contains(where: { $0.deviceId == id && $0.publicKeyFingerprint == hash }) else { return nil }
         return try? client.agree(peer: peer)
@@ -1366,13 +1392,26 @@ final class AppModel: ObservableObject {
             refresh()
         case .pairingCompleted(let id):
             record("[PAIRING] \(peerNames[id] ?? "Device") connected")
+            if pairingCode?.deviceId == id {
+                pairingCode = nil
+            }
             refresh()
+        case .pairingCode(let id, let name, let platform, let code):
+            record("[PAIRING] waiting for \(name) to allow, code \(code)")
+            pairingCode = PairingCodeNotice(deviceId: id, deviceName: name, platform: platform, code: code)
+        case .pairingRejected(let id):
+            if pairingCode?.deviceId == id {
+                pairingCode = nil
+            }
+            if pairingPrompt?.deviceId == id {
+                pairingPrompt = nil
+            }
         case .trustChanged(let id, let state):
             record("[PAIRING] \(peerNames[id] ?? "Device") is \(state)")
             refresh()
-        case .pairingRequested(let id, let name, let platform, let fingerprint):
+        case .pairingRequested(let id, let name, let platform, let fingerprint, let code):
             record("[PAIRING] \(name) wants to connect")
-            pairingPrompt = PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint)
+            pairingPrompt = PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint, code: code)
         case .transferRequested(let peer, let transfer, let fileName, let bytes):
             fileNames[transfer] = fileName
             if features.takesTransfer(from: peer) {

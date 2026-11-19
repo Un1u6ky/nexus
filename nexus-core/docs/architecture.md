@@ -31,7 +31,7 @@ Nexus — общее ядро экосистемы устройств. Rust-яд
 | `nexus-protocol` | Кадры `NXS1`, JSON-тела, канонические подписи |
 | `nexus-core` | Identity, capabilities, events, permissions, pairing, сессия, фичи |
 | `nexus-transport` | Trait `Transport`. Реализован TCP + TLS 1.3. Bluetooth и P2P возвращают `Unsupported` |
-| `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`, UDP-пробы присутствия. Ядро само раз в секунду отвечает на пробы и шлёт свои, даже если приложение не спрашивает список: иначе телефон в фоне через несколько секунд выглядел бы офлайн. BLE — тот же trait без реализации |
+| `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`, UDP-пробы присутствия. В объявлениях вместо `DeviceId` сменяемый идентификатор (раз в 15 минут и при смене адресов); `nexus-core` узнаёт в нём доверенное устройство по ключу присутствия. Ядро само раз в секунду отвечает на пробы и шлёт свои, даже если приложение не спрашивает список: иначе телефон в фоне через несколько секунд выглядел бы офлайн. BLE — тот же trait без реализации |
 | `nexus-transfer` | Поток файла: хеш, прогресс, санитизация имени, частичный файл |
 | `nexus-ffi` | Стабильный C ABI. Там же формула общего курсора, без пикселей и ввода |
 | `nexus-cli` | Команды `nexus` для проверки ядра без GUI |
@@ -101,7 +101,7 @@ The boundaries are drawn by modules, not by a dozen empty crates.
 | `nexus-protocol` | `NXS1` frames, JSON bodies, canonical signatures |
 | `nexus-core` | Identity, capabilities, events, permissions, pairing, the session, features |
 | `nexus-transport` | The `Transport` trait. TCP + TLS 1.3 is implemented. Bluetooth and P2P return `Unsupported` |
-| `nexus-discovery` | The `DiscoveryProvider` trait, merging by `DeviceId`, mDNS `_nexus._tcp`, UDP presence probes. The core itself answers probes and sends its own once a second, even if the app does not ask for the list: otherwise a phone in the background would look offline after a few seconds. BLE is the same trait without an implementation |
+| `nexus-discovery` | The `DiscoveryProvider` trait, merging by `DeviceId`, mDNS `_nexus._tcp`, UDP presence probes. Announcements carry a rotating identifier in place of the `DeviceId` (every 15 minutes and when the addresses change); `nexus-core` recognizes a trusted device in it by its presence key. The core itself answers probes and sends its own once a second, even if the app does not ask for the list: otherwise a phone in the background would look offline after a few seconds. BLE is the same trait without an implementation |
 | `nexus-transfer` | The file stream: hash, progress, name sanitizing, the partial file |
 | `nexus-ffi` | The stable C ABI. It also holds the shared-pointer formula, without pixels or input |
 | `nexus-cli` | The `nexus` commands that check the core without a GUI |

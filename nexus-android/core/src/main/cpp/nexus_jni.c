@@ -477,6 +477,32 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeNoteNearby(
     release_utf(env, hosts, device_hosts);
 }
 
+JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusClient_nativePresenceId(JNIEnv *env, jobject thiz, jlong handle) {
+    (void)thiz;
+    NexusUuid out_id;
+    if (failed(env, nexus_presence_id(core_of(handle), &out_id))) {
+        return NULL;
+    }
+    char text[37];
+    uuid_text(out_id.bytes, text);
+    return jstr(env, text);
+}
+
+JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusClient_nativeResolvePresence(JNIEnv *env, jobject thiz, jlong handle, jbyteArray id) {
+    (void)thiz;
+    NexusUuid seen;
+    NexusUuid out_id;
+    if (!read_uuid(env, id, &seen)) {
+        return NULL;
+    }
+    if (failed(env, nexus_resolve_presence(core_of(handle), &seen, &out_id))) {
+        return NULL;
+    }
+    char text[37];
+    uuid_text(out_id.bytes, text);
+    return jstr(env, text);
+}
+
 JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusClient_nativeConnectDevice(JNIEnv *env, jobject thiz, jlong handle, jbyteArray id) {
     (void)thiz;
     NexusUuid device;

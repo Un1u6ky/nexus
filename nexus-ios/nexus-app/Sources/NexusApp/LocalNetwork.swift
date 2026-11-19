@@ -437,20 +437,38 @@ private final class PeerResolve {
 final class LanAdvertiser {
     private var service: DNSServiceRef?
     private var source: DispatchSourceRead?
+    /// The rotating id from the core. The announcement never carries the device id or the key fingerprint.
+    var presence: (() -> UUID?)?
     private var id = UUID()
     private var name = ""
-    private var fingerprint = ""
     private var port: UInt16 = 0
+    private var rotation: DispatchSourceTimer?
 
-    func publish(id: UUID, name: String, fingerprint: String, port: UInt16) {
+    func publish(name: String, port: UInt16) {
         bonjourQueue.async { [weak self] in
             guard let self, port != 0 else { return }
-            self.id = id
+            if let next = self.presence?() {
+                self.id = next
+            }
             self.name = name
-            self.fingerprint = fingerprint
             self.port = port
             self.register()
+            self.watchRotation()
         }
+    }
+
+    /// The core draws a new id every 15 minutes and on another network. Announce it once it changes.
+    private func watchRotation() {
+        guard rotation == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: bonjourQueue)
+        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.port != 0, self.service != nil, let next = self.presence?(), next != self.id else { return }
+            self.id = next
+            self.register()
+        }
+        timer.resume()
+        rotation = timer
     }
 
     func stop() {
@@ -484,7 +502,6 @@ final class LanAdvertiser {
             ("id", id.uuidString.lowercased()),
             ("name", name),
             ("caps", "file-transfer,clipboard"),
-            ("fp", fingerprint),
             ("platform", "ios"),
         ])
         var created: DNSServiceRef?

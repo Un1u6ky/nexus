@@ -8,6 +8,8 @@ struct PointerService: Equatable {
 
 final class PointerBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     var selfID: UUID?
+    /// Turns a rotating announced id into a trusted device's id.
+    var resolve: ((UUID) -> UUID)?
     var onPeers: (([PointerService]) -> Void)?
     private let browser = NetServiceBrowser()
     private var services: [NetService] = []
@@ -73,7 +75,8 @@ final class PointerBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDeleg
     func netServiceDidResolveAddress(_ sender: NetService) {
         guard let host = sender.addresses?.compactMap(pointerIPv4).first, host.port != 0 else { return }
         let record = sender.txtRecordData().map { NetService.dictionary(fromTXTRecord: $0) } ?? [:]
-        guard let idText = record["id"].flatMap({ String(data: $0, encoding: .utf8) }), let id = UUID(uuidString: idText) else { return }
+        guard let idText = record["id"].flatMap({ String(data: $0, encoding: .utf8) }), let seen = UUID(uuidString: idText) else { return }
+        let id = resolve?(seen) ?? seen
         if id == selfID { return }
         peers[sender.name] = (PointerService(id: id, host: host.host), wave)
         publish()

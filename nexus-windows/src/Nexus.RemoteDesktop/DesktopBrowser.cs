@@ -428,6 +428,8 @@ public sealed class DesktopBrowser : IDisposable
     }
 
     public Guid? SelfId { get; set; }
+    /// Turns a rotating announced id into a trusted computer's id.
+    public Func<Guid, Guid>? ResolvePresence { get; set; }
     public event Action<IReadOnlyList<DesktopPeer>>? PeersChanged;
     public event Action<string, long>? ServiceGone;
     public event Action<string, long>? ServiceFound;
@@ -830,6 +832,11 @@ public sealed class DesktopBrowser : IDisposable
             }
 
             var peer = ReadInstance(instance);
+            if (peer is not null && ResolvePresence is { } resolve)
+            {
+                peer = new DesktopPeer { Id = resolve(peer.Id), Name = peer.Name, Host = peer.Host, Port = peer.Port, Mode = peer.Mode };
+            }
+
             if (Volatile.Read(ref alive) == 0 || peer is null || (SelfId is Guid self && peer.Id == self))
             {
                 if (state is not null)

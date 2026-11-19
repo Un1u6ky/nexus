@@ -136,6 +136,32 @@ impl LocalNetworkDiscovery {
         self.refresh_advertisement()
     }
 
+    /// Announce under a new rotating id: the instance name, its host name, and the `id` TXT value change.
+    /// The old record is withdrawn, so a listener cannot tie the two together by timing alone.
+    pub fn reannounce(&mut self, id: &str) -> Result<(), DiscoveryError> {
+        let Some(ad) = &mut self.ad else {
+            return Ok(());
+        };
+        if ad.instance == id {
+            return Ok(());
+        }
+        let old = format!("{}.{SERVICE_TYPE}", ad.instance);
+        ad.instance = id.to_string();
+        for (key, value) in ad.txt.iter_mut() {
+            if key == "id" {
+                *value = id.to_string();
+            }
+        }
+        ad.host.clear();
+        #[cfg(not(target_os = "ios"))]
+        if let Some(daemon) = &self.daemon {
+            let _ = daemon.unregister(&old);
+        }
+        #[cfg(target_os = "ios")]
+        let _ = old;
+        self.refresh_advertisement()
+    }
+
     /// Keep accepting on the bound port, but tell the network a different one.
     /// iOS accepts LAN peers on a system listener and forwards them locally.
     pub fn set_service_port(&mut self, port: u16) -> Result<(), DiscoveryError> {
@@ -655,6 +681,11 @@ fn interfaces() -> std::io::Result<Vec<if_addrs::Interface>> {
     let list = if_addrs::get_if_addrs()?;
     *slot = Some((Instant::now(), list.clone()));
     Ok(list)
+}
+
+/// The addresses this device would announce, joined. A change means it moved to another network.
+pub fn announced_addresses() -> String {
+    lan_ipv4s().join(",")
 }
 
 fn lan_ipv4s() -> Vec<String> {

@@ -6,6 +6,7 @@ mod feature;
 mod find;
 mod frame;
 mod message;
+mod presence;
 mod sign;
 
 pub use audio::AudioQueue;
@@ -17,7 +18,10 @@ pub use message::{
     decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, DeviceStatusBody,
     DeviceStatusRequestBody, ErrorBody, FileChunk, FileMetadataBody,
     FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MEDIA_KEYFRAME, MediaAssembler, MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody,
-    PairRequestBody, PairResponseBody, PingBody, ProtocolMessage, StreamOpenBody, TrustRevokeBody,
+    PairCodeBody, PairRequestBody, PairResponseBody, PresenceKeyBody, PingBody, ProtocolMessage, StreamOpenBody, TrustRevokeBody,
+};
+pub use presence::{
+    pair_code, pair_commitment, presence_id, presence_key, presence_key_at, presence_matches, PRESENCE_ID_LEN, PRESENCE_KEY_LEN, PRESENCE_ROTATE_SECS,
 };
 pub use sign::{
     canonical_hello, canonical_pair_request, canonical_pair_response, fingerprint, public_key_of, random_bytes,
