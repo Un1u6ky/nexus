@@ -11,11 +11,13 @@
 class QComboBox;
 class QLabel;
 class QPushButton;
+class QTimer;
 class QVBoxLayout;
 
 namespace nexus {
 
 class AncsClient;
+class DesktopPortal;
 class Session;
 class Switch;
 
@@ -41,10 +43,21 @@ signals:
     // How many came since the page was last on screen.
     void unreadChanged(int count);
 
+private slots:
+    // Copy or Paste was pressed on a desktop notification.
+    void actionInvoked(uint id, const QString& key);
+    void notificationClosed(uint id, uint reason);
+
 private:
+    // The one-time code of a notification; a call has none.
+    static std::optional<std::string> codeOf(const PhoneNotification& item, bool call);
+    // A new notification: its code goes to the clipboard at once, and it pops up.
+    void arrived(const QString& key, const PhoneNotification& item, bool call);
+    // Types the code into the window that has the keyboard, the way AutoFill puts in a code.
+    void paste(const QString& code);
     void receive(const QString& peerId, const QString& json);
     void fill();
-    void popup(const QString& key, const PhoneNotification& item);
+    void popup(const QString& key, const PhoneNotification& item, const std::optional<std::string>& code);
     void iphonePosted(const IphoneNotification& item);
     void iphoneRemoved(quint32 uid);
     void iphoneCleared();
@@ -62,6 +75,11 @@ private:
     QString file_;
     NotificationList list_;
     QHash<QString, quint32> shown_;
+    // The code each shown desktop notification carries, by its id.
+    QHash<quint32, QString> codes_;
+    // GNOME's remote desktop, held only while a code is typed for Paste.
+    DesktopPortal* typer_ = nullptr;
+    QTimer* typerStop_ = nullptr;
     QString nearbyText_;
     // The iPhone side: on or off, the paired iPhone that was picked, and what the client says.
     AncsClient* ancs_ = nullptr;

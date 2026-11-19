@@ -38,12 +38,23 @@ int main() {
     list.clear();
     expect(list.items().empty(), "clear empties it");
 
-    expect(oneTimeCode("Your code is 482913") == "482913", "a code after the word");
-    expect(oneTimeCode("123 456 is your verification code") == "123456", "two groups of three are one code");
-    expect(oneTimeCode("\xD0\x9A\xD0\xBE\xD0\xB4: 7731") == "7731", "a Russian message");
-    expect(!oneTimeCode("Meeting moved to 2026"), "a number without the word is not a code");
+    // The same messages as the Mac and Windows tests.
+    expect(oneTimeCode("Your verification code is 482913. Do not share it.") == "482913", "the code after the word is found");
+    expect(oneTimeCode("123456 is your Nexus code") == "123456", "the code before the word is found");
+    expect(oneTimeCode("Код подтверждения: 4821. Никому его не сообщайте.") == "4821", "a Russian message gives its code");
+    expect(oneTimeCode("Покупка 2500 руб. Код: 907 114") == "907114", "a price is skipped and a spaced code is joined");
+    expect(oneTimeCode("Пароль 55120 для входа, звонок с +79161234567") == "55120", "a phone number is not a code");
+    expect(!oneTimeCode("Оплата 1500 ₽ прошла 10.11.2026 в 12:45"), "a message without the word has no code");
+    expect(!oneTimeCode("Your code expires on 2026-11-10"), "a date is not a code");
+    expect(!oneTimeCode("Meet at 1830 near the cafe"), "a plain number is not a code");
+    // And a few more of Linux's own.
+    expect(oneTimeCode("123-456 is your verification code") == "123456", "two groups with a hyphen are one code");
+    expect(oneTimeCode("КОД: 7731") == "7731", "the word in capitals");
     expect(!oneTimeCode("Your code: 12"), "two digits are not a code");
     expect(!oneTimeCode("Password changed, you paid 1500.50"), "money is not a code");
+    expect(!oneTimeCode("Your code: 4821 USD"), "an amount in dollars is not a code");
+    expect(!oneTimeCode("Barcode 482913"), "a word that only ends in code does not name one");
+    expect(oneTimeCode("PIN 1234, card 5555 6666") == "1234", "the first number after the word");
 
     // ANCS, the bytes of Apple's specification.
     const auto added = parseAncsEvent({0, 0x18, 1, 1, 0x2A, 0x01, 0, 0});

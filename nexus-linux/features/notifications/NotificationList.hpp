@@ -36,8 +36,9 @@ private:
     std::vector<PhoneNotification> items_;
 };
 
-// The one-time code in a message, when it carries one: four to eight digits next to a word such as
-// "code" or «код». A year or an amount of money on its own is not a code.
+// The one-time code in a message, when it carries one: four to eight digits, or two groups of three,
+// in a text with a word such as "code" or «код». The same rule as on the Mac and Windows: a date, a
+// time, an amount of money, and a phone number are not a code, and the number after the word wins.
 std::optional<std::string> oneTimeCode(const std::string& text);
 
 }

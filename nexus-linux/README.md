@@ -26,7 +26,7 @@
 - **Звук на телефоне.** Звук этого компьютера играет на телефоне, а звук телефона — здесь. Один поток в одну сторону.
 - **Фото, контакты и календарь телефона.** Сетка фото с загрузкой оригиналов в папку для файлов, контакты с поиском (остаются на диске, когда телефона нет рядом), календарь на две недели.
 - **Звонки и сообщения.** Linux просит телефон набрать номер или открыть готовое сообщение; коснуться «Позвонить» или «Отправить» нужно на телефоне. Ссылки `tel:` и `sms:` можно открывать в Nexus.
-- **Уведомления.** Уведомления iPhone (по Bluetooth, ANCS) и телефона на Android показываются на странице и как уведомления рабочего стола; у одноразового кода есть кнопка «Копировать», у звонка с iPhone — «Ответить» и «Отклонить».
+- **Уведомления.** Уведомления iPhone (по Bluetooth, ANCS) и телефона на Android показываются на странице и как уведомления рабочего стола; одноразовый код (по тому же правилу, что на Mac и Windows) сразу копируется и стоит в заголовке уведомления с кнопками «Копировать» и, в GNOME, «Вставить», которая печатает код в окно с курсором ввода; у звонка с iPhone — «Ответить» и «Отклонить».
 - **Не беспокоить (Quiet mode).** Режим «Не беспокоить» одинаков на этом компьютере и на телефоне с Android: включили на одном — включился на другом.
 - **Поделиться через Nexus.** Правый щелчок по файлу в «Файлах» отправляет его на выбранное устройство.
 - **Трей.** Значок Nexus в области уведомлений: открыть окно, отправить файлы, выйти. Закрытое окно прячется в трей, Nexus продолжает работать. Запущенный при входе Nexus сразу остаётся в трее.
@@ -102,6 +102,7 @@ ctest --test-dir build
 - На RTX 3070 в 2560×1440 кадр кодируется за 5 мс (NVENC), и Nexus отдаёт ровно 60 или 120 кадров в секунду: он просит у GNOME вдвое больше и сам оставляет кадры, которым пришло время. Раньше GNOME на мониторе 240 Гц отдавал около 48 при 60 и около 90 при 120. `NEXUS_DESKTOP_SELFTEST=120 ./app/Nexus` печатает раз в секунду, сколько кадров пришло и сколько заняло кодирование, без второго компьютера.
 - Ключ устройства лежит в связке ключей GNOME (Secret Service) под именем «Nexus device key»; в `identity.json` только отметка. Без Secret Service, например при запуске без графического сеанса, ключ остаётся в `identity.json` с правами `0600`. Связка ключей открывается паролем входа; с автовходом GNOME может спросить его при первом запуске Nexus.
 - Громкость меняется через `wpctl`, медиаклавиши идут плееру через MPRIS, блокировка и сон — через logind. Пароль для этого не нужен.
+- «Вставить» у одноразового кода печатает его через удалённый стол GNOME, поэтому на секунду-две в верхней панели появляется значок удалённого управления. Код в любом случае уже лежит в буфере обмена.
 
 ## English
 
@@ -127,7 +128,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the
 - **Sound on phone.** This computer's sound plays on the phone, and the phone's sound plays here. One stream, one direction at a time.
 - **The phone's photos, contacts, and calendar.** A photo grid that downloads originals into the save folder, contacts with search (kept on disk for when the phone is away), and a two-week calendar.
 - **Calls and messages.** Linux asks the phone to dial a number or open a ready message; Call or Send is tapped on the phone. `tel:` and `sms:` links can open in Nexus.
-- **Notifications.** An iPhone's notifications (over Bluetooth, ANCS) and an Android phone's show on the page and as desktop notifications; a one-time code has a Copy button, and an iPhone call has Answer and Decline.
+- **Notifications.** An iPhone's notifications (over Bluetooth, ANCS) and an Android phone's show on the page and as desktop notifications; a one-time code (found by the same rule as on the Mac and Windows) is copied at once and is the notification's title, with Copy and, on GNOME, Paste, which types the code into the window that has the keyboard; an iPhone call has Answer and Decline.
 - **Quiet mode.** Do not disturb is the same on this computer and on an Android phone: turned on on one, it turns on on the other.
 - **Share with Nexus.** A right click on a file in Files sends it to the device you pick.
 - **Tray.** A Nexus icon in the notification area: open the window, send files, exit. A closed window hides to the tray and Nexus keeps running. Started at sign-in, Nexus stays in the tray.
@@ -204,3 +205,4 @@ Each feature has its own test in `features/<name>/Tests`. They need neither a sc
 - On an RTX 3070 at 2560×1440 a frame encodes in 5 ms (NVENC), and Nexus gives exactly 60 or 120 frames a second: it asks GNOME for twice the rate and keeps the frames that are due itself. Before, GNOME on a 240 Hz monitor gave about 48 at 60 and about 90 at 120. `NEXUS_DESKTOP_SELFTEST=120 ./app/Nexus` prints once a second how many frames came and how long encoding took, with no second computer.
 - The device key lives in the GNOME keyring (Secret Service) as "Nexus device key"; `identity.json` holds only a marker. Without a Secret Service, for example when started without a graphical session, the key stays in `identity.json` with `0600` permissions. The keyring opens with the sign-in password; with automatic login GNOME may ask for it the first time Nexus starts.
 - The volume is set through `wpctl`, media keys reach the player through MPRIS, lock and sleep go through logind. None of it needs a password.
+- Paste on a one-time code types it through GNOME's remote desktop, so the remote-control icon shows in the top bar for a second or two. The code is on the clipboard either way.

@@ -461,4 +461,17 @@ void DesktopPortal::key(int evdevKey, bool down) {
     bus().call(message, QDBus::NoBlock);
 }
 
+void DesktopPortal::keysym(quint32 keysym, bool down) {
+    if (mutter_ && !session_.isEmpty()) {
+        QDBusMessage message = QDBusMessage::createMethodCall("org.gnome.Mutter.RemoteDesktop", session_, "org.gnome.Mutter.RemoteDesktop.Session", "NotifyKeyboardKeysym");
+        message << keysym << down;
+        bus().call(message, QDBus::NoBlock);
+        return;
+    }
+    if (session_.isEmpty()) return;
+    QDBusMessage message = portalCall(kRemote, "NotifyKeyboardKeysym");
+    message << QVariant::fromValue(QDBusObjectPath(session_)) << QVariantMap() << static_cast<int>(keysym) << (down ? 1u : 0u);
+    bus().call(message, QDBus::NoBlock);
+}
+
 }

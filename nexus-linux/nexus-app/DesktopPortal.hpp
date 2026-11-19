@@ -42,6 +42,10 @@ public:
     void scroll(double dx, double dy);
     void scrollSteps(int vertical);
     void key(int evdevKey, bool down);
+    // A key by its X keysym, such as 0x31 for "1": GNOME finds the key in the current layout.
+    void keysym(quint32 keysym, bool down);
+    // On GNOME, Mutter's own remote desktop: a session starts without a dialog.
+    bool mutterAvailable() const;
 
 signals:
     void closed();
@@ -55,7 +59,6 @@ private slots:
 private:
     // On GNOME, Mutter's own screen cast and remote desktop: no dialog, and the monitor
     // is chosen by name. Elsewhere the xdg-desktop-portal.
-    bool mutterAvailable() const;
     void startMutter(bool withScreen, const QString& connector, bool virtualMonitor = false);
     void finishStart();
     void request(const QString& interface, const QString& method, const QList<QVariant>& arguments, std::function<void(uint, QVariantMap)> next);

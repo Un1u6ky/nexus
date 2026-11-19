@@ -2,6 +2,7 @@
 
 #include "AncsClient.hpp"
 #include "DesktopNotify.hpp"
+#include "DesktopPortal.hpp"
 #include "FeatureWire.hpp"
 #include "L.hpp"
 #include "Session.hpp"
@@ -9,6 +10,7 @@
 
 #include <QClipboard>
 #include <QComboBox>
+#include <QDBusConnection>
 #include <QDateTime>
 #include <QFile>
 #include <QGuiApplication>
@@ -16,6 +18,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace nexus {
@@ -34,7 +37,7 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     auto* column = scrollColumn(scroll, parent);
     detail_ = scroll;
     column->addWidget(pageTitle("Notifications"));
-    column->addWidget(noteLabel("Notifications of your phones show here and as desktop notifications: messages, calls, and the apps. A code from a text message comes with Copy. An iPhone sends them over Bluetooth, an Android phone through Nexus."));
+    column->addWidget(noteLabel("Notifications of your phones show here and as desktop notifications: messages, calls, and the apps. A code from a text message is copied at once, ready to paste, and its notification has Copy and Paste. An iPhone sends them over Bluetooth, an Android phone through Nexus."));
     popups_ = new Switch;
     bool on = true;
     QFile saved(file_);
@@ -83,6 +86,12 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     iphoneColumn->addWidget(iphoneStatus_);
     column->addWidget(iphone);
     ancs_ = new AncsClient(this);
+    typer_ = new DesktopPortal(session_->dataDir() + "/code-portal-token.txt", this);
+    typerStop_ = new QTimer(this);
+    typerStop_->setSingleShot(true);
+    connect(typerStop_, &QTimer::timeout, typer_, &DesktopPortal::stop);
+    QDBusConnection::sessionBus().connect("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", this, SLOT(actionInvoked(uint, QString)));
+    QDBusConnection::sessionBus().connect("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", this, SLOT(notificationClosed(uint, uint)));
 
     auto* header = new QHBoxLayout;
     header->addWidget(sectionTitle("On this PC"), 1);
@@ -109,6 +118,7 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
             notify::close(id);
         }
         shown_.clear();
+        codes_.clear();
         fill();
     });
     connect(session_, &Session::featureArrived, this, [this](const QString& peerId, const QString& feature, const QString& json) {
@@ -206,7 +216,7 @@ void NotificationsPage::iphonePosted(const IphoneNotification& item) {
     list_.post(row);
     // What was on the iPhone before the connection, and what it shows silently, does not pop up.
     if (fresh && !item.silent && !item.preExisting) {
-        popup(iphonePath_ + "\n" + QString::number(item.uid), row);
+        arrived(iphonePath_ + "\n" + QString::number(item.uid), row, item.call);
         if (!detail_->isVisible()) {
             emit unreadChanged(++unread_);
         }
@@ -230,15 +240,94 @@ void NotificationsPage::iphoneCleared() {
     }
 }
 
-void NotificationsPage::popup(const QString& key, const PhoneNotification& item) {
+std::optional<std::string> NotificationsPage::codeOf(const PhoneNotification& item, bool call) {
+    if (call) {
+        return std::nullopt;
+    }
+    auto code = oneTimeCode(item.body);
+    return code ? code : oneTimeCode(item.title);
+}
+
+void NotificationsPage::arrived(const QString& key, const PhoneNotification& item, bool call) {
+    const auto code = codeOf(item, call);
+    // The code is ready to paste before the notification is read.
+    if (code) {
+        QGuiApplication::clipboard()->setText(QString::fromStdString(*code));
+    }
+    popup(key, item, code);
+}
+
+void NotificationsPage::popup(const QString& key, const PhoneNotification& item, const std::optional<std::string>& code) {
     if (!popups_->isChecked()) {
         return;
     }
     const QString app = QString::fromStdString(item.app);
     const QString peer = QString::fromStdString(item.peer);
     const QString caption = app.isEmpty() ? peer : app + " · " + peer;
+    const QString title = QString::fromStdString(item.title);
     const QString body = QString::fromStdString(item.body);
-    shown_.insert(key, notify::show(QString::fromStdString(item.title), body.isEmpty() ? caption : body + "\n" + caption, shown_.value(key)));
+    const quint32 earlier = shown_.value(key);
+    if (!code) {
+        codes_.remove(earlier);
+        shown_.insert(key, notify::show(title, body.isEmpty() ? caption : body + "\n" + caption, earlier));
+        return;
+    }
+    // A message with a code shows the code as its title, the way the Mac and Windows do.
+    const QString digits = QString::fromStdString(*code);
+    const QString source = title.isEmpty() ? caption : title + " · " + caption;
+    QStringList actions;
+    // Paste types the code with GNOME's remote desktop, which starts without a dialog only there.
+    if (typer_->mutterAvailable()) {
+        actions << "paste" << L::t("Paste");
+    }
+    actions << "copy" << L::t("Copy");
+    codes_.remove(earlier);
+    const quint32 id = notify::show(L::f("Code %@", digits), body.isEmpty() ? source : body + "\n" + source, earlier, actions);
+    shown_.insert(key, id);
+    if (id != 0) {
+        codes_.insert(id, digits);
+    }
+}
+
+void NotificationsPage::actionInvoked(uint id, const QString& key) {
+    const auto found = codes_.constFind(id);
+    if (found == codes_.constEnd()) {
+        return;
+    }
+    const QString code = *found;
+    // The code always goes to the clipboard; Paste also types it.
+    QGuiApplication::clipboard()->setText(code);
+    if (key == "paste") {
+        paste(code);
+    }
+}
+
+void NotificationsPage::notificationClosed(uint id, uint) {
+    codes_.remove(id);
+}
+
+void NotificationsPage::paste(const QString& code) {
+    // Into Nexus's own window the code is only copied, like on Windows.
+    if (QGuiApplication::applicationState() == Qt::ApplicationActive || !typer_->mutterAvailable()) {
+        return;
+    }
+    typer_->start(false, [this, code](bool ok, const QString&) {
+        if (!ok) {
+            return;
+        }
+        // The notification closes first and the keyboard goes back to the window that had it.
+        QTimer::singleShot(350, this, [this, code] {
+            for (const QChar letter : code) {
+                if (letter.isDigit()) {
+                    const quint32 keysym = 0x30 + static_cast<quint32>(letter.digitValue());
+                    typer_->keysym(keysym, true);
+                    typer_->keysym(keysym, false);
+                }
+            }
+            // GNOME shows that the PC is controlled while the session is open, so it closes soon.
+            typerStop_->start(1500);
+        });
+    });
 }
 
 bool NotificationsPage::iphoneConnected() const {
@@ -277,7 +366,7 @@ void NotificationsPage::receive(const QString& peerId, const QString& json) {
     item.body = message.value("body").toString().left(4096).toStdString();
     item.time = static_cast<std::uint64_t>(message.value("time").toDouble());
     list_.post(item);
-    popup(key, item);
+    arrived(key, item, false);
     if (!detail_->isVisible()) {
         emit unreadChanged(++unread_);
     }
@@ -320,7 +409,7 @@ void NotificationsPage::fill() {
             }
         }
         const bool call = iphone != iphoneItems_.constEnd() && iphone->call;
-        const auto code = call ? std::nullopt : oneTimeCode(item.body).has_value() ? oneTimeCode(item.body) : oneTimeCode(item.title);
+        const auto code = codeOf(item, call);
         if (code) {
             const QString digits = QString::fromStdString(*code);
             auto* copy = accentButton(L::f("Copy %@", digits));
