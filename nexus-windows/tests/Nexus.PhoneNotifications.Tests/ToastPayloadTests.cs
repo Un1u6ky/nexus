@@ -41,6 +41,23 @@ public class ToastPayloadTests
     }
 
     [Fact]
+    public void AReplyBoxComesBeforeItsButton()
+    {
+        var toast = XElement.Parse(ToastPayload.Xml(
+            new Dictionary<string, string> { ["nexus"] = "notifications" },
+            ["Anna", "Hi"],
+            "Chat · Redmi",
+            [new ToastButton("Send", new Dictionary<string, string> { ["reply"] = "n1" }, "reply")],
+            false,
+            new ToastInput("reply", "Reply")));
+        var actions = Assert.Single(toast.Descendants("actions")).Elements().ToList();
+        Assert.Equal(["input", "action"], actions.Select(element => element.Name.LocalName));
+        Assert.Equal("reply", (string?)actions[0].Attribute("id"));
+        Assert.Equal("text", (string?)actions[0].Attribute("type"));
+        Assert.Equal("reply", (string?)actions[1].Attribute("hint-inputId"));
+    }
+
+    [Fact]
     public void XmlWithoutButtonsHasNoActions()
     {
         var toast = XElement.Parse(ToastPayload.Xml(new Dictionary<string, string> { ["nexus"] = "notifications" }, ["Title"], null, [], false));

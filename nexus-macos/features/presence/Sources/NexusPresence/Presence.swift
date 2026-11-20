@@ -87,6 +87,8 @@ public struct AwayRule: Equatable {
     public var goneAfter: TimeInterval = 45
     /// Never lock while someone is using the Mac.
     public var idleAtLeast: TimeInterval = 30
+    /// After a pause this long the next signal starts the average anew.
+    public var signalFresh: TimeInterval = 10
 
     public init() {}
 }
@@ -104,7 +106,9 @@ public struct AwayWatch {
 
     public mutating func heard(rssi: Int, at now: Date) {
         let value = Double(rssi)
-        signal = signal.map { $0 * 0.7 + value * 0.3 } ?? value
+        // After a pause the old average says nothing about where the phone is now, so it starts again.
+        let fresh = lastHeard.map { now.timeIntervalSince($0) <= rule.signalFresh } ?? false
+        signal = fresh ? signal.map { $0 * 0.7 + value * 0.3 } ?? value : value
         lastHeard = now
         armed = true
         if (signal ?? value) < rule.farRSSI {

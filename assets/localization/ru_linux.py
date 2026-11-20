@@ -204,7 +204,7 @@ RU_LINUX = {
     "Notifications of your phones show here and as desktop notifications: messages, calls, and the apps. A code from a text message is copied at once, ready to paste, and its notification has Copy and Paste. An iPhone sends them over Bluetooth, an Android phone through Nexus.": "Уведомления ваших телефонов показываются здесь и как уведомления рабочего стола: сообщения, звонки и приложения. Код из СМС сразу копируется — его остаётся вставить, а у его уведомления есть кнопки «Копировать» и «Вставить». iPhone присылает их по Bluetooth, телефон на Android — через Nexus.",
     "Notifications of an iPhone": "Уведомления iPhone",
     "An iPhone gives its notifications over Bluetooth. Pair the iPhone in Settings › Bluetooth of this PC, turn this on, and allow notifications on the iPhone when it asks. They come while the iPhone is near this PC, also when Nexus is closed on it, and a call comes with Answer and Decline.": "iPhone отдаёт уведомления по Bluetooth. Сопрягите iPhone в Настройках › Bluetooth этого ПК, включите здесь и разрешите уведомления на iPhone, когда он спросит. Они приходят, пока iPhone рядом с этим ПК, даже когда Nexus на нём закрыт, а у звонка есть кнопки «Ответить» и «Отклонить».",
-    "No paired iPhone. Pair it in Settings › Bluetooth of this PC, then turn this on again.": "Нет сопряжённого iPhone. Сопрягите его в Настройках › Bluetooth этого ПК и включите здесь снова.",
+    "No paired iPhone. Pair it in Settings › Bluetooth of this PC; Nexus takes it up by itself.": "Нет сопряжённого iPhone. Сопрягите его в «Настройки › Bluetooth» этого ПК — Nexus подхватит его сам.",
     "Answer": "Ответить",
     "Transferring": "Передаётся",
     "Failed": "Ошибка",

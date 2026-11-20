@@ -183,6 +183,14 @@ void ClipboardPage::copied() {
     if (data == nullptr) {
         return;
     }
+    // A one-time code from Nexus or a password from a password manager stays on this PC and out of the history.
+    std::vector<std::string> formats;
+    for (const QString& format : data->formats()) {
+        formats.push_back(format.toStdString());
+    }
+    if (privateClipboard(formats)) {
+        return;
+    }
     // Copied files are not a photo and not text: only one picture file is sent, read from the file itself.
     // Other files go through File transfer.
     QStringList files;

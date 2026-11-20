@@ -139,6 +139,8 @@ public sealed record AwayRule
     public TimeSpan GoneAfter { get; init; } = TimeSpan.FromSeconds(45);
     /// Never lock while someone is using the PC.
     public TimeSpan IdleAtLeast { get; init; } = TimeSpan.FromSeconds(30);
+    /// A signal older than this is no longer shown, and the next one starts the average anew.
+    public TimeSpan SignalFresh { get; init; } = TimeSpan.FromSeconds(10);
 }
 
 /// Follows one phone's signal and says when the PC should lock. It locks once, then waits until the phone
@@ -146,16 +148,25 @@ public sealed record AwayRule
 public sealed class AwayWatch
 {
     DateTimeOffset? farSince;
+    DateTimeOffset? signalAt;
     bool armed;
 
     public AwayRule Rule { get; init; } = new();
     public DateTimeOffset? LastHeard { get; private set; }
+    /// The averaged signal, also an old one; SignalAt says whether it is still worth showing.
     public double? Signal { get; private set; }
 
+    /// The averaged signal while it was heard within SignalFresh, else null.
+    public double? SignalAt(DateTimeOffset now) =>
+        signalAt is DateTimeOffset at && now - at <= Rule.SignalFresh ? Signal : null;
+
+    /// The phone's advertisement was heard this strong, in dBm.
     public void Heard(int rssi, DateTimeOffset now)
     {
         double value = rssi;
-        Signal = Signal is double old ? old * 0.7 + value * 0.3 : value;
+        // After a pause the old average says nothing about where the phone is now, so it starts again.
+        Signal = SignalAt(now) is double old ? old * 0.7 + value * 0.3 : value;
+        signalAt = now;
         LastHeard = now;
         armed = true;
         if (Signal < Rule.FarRssi)
@@ -166,6 +177,13 @@ public sealed class AwayWatch
         {
             farSince = null;
         }
+    }
+
+    /// The phone is connected some other way (an iPhone over ANCS or classic Bluetooth): it is near, but its signal is not known.
+    public void Connected(DateTimeOffset now)
+    {
+        LastHeard = now;
+        armed = true;
     }
 
     public bool ShouldLock(DateTimeOffset now, TimeSpan idle, bool locked)
@@ -185,6 +203,7 @@ public sealed class AwayWatch
         armed = false;
         farSince = null;
         Signal = null;
+        signalAt = null;
     }
 
     public void Reset()
@@ -192,6 +211,7 @@ public sealed class AwayWatch
         armed = false;
         farSince = null;
         Signal = null;
+        signalAt = null;
         LastHeard = null;
     }
 }

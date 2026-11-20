@@ -53,6 +53,8 @@ int main() {
     expect(nexus::imageFileName("/home/a/Photo.JPG") && !nexus::imageFileName("/home/a/notes.txt"), "image file names");
     expect(nexus::photoFile({"/home/a/Photo.JPG"}), "one picture file is a photo");
     expect(!nexus::photoFile({"/home/a/report.pdf"}) && !nexus::photoFile({"/home/a/a.png", "/home/a/b.png"}) && !nexus::photoFile({}), "other copied files are not a photo");
+    expect(nexus::privateClipboard({"text/plain", "x-kde-passwordManagerHint"}), "a one-time code or a password is private");
+    expect(!nexus::privateClipboard({"text/plain", "text/html"}), "an ordinary copy is not private");
     std::cout << checks << " checks passed\n";
     return 0;
 }

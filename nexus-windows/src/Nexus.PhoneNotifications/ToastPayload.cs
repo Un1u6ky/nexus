@@ -4,7 +4,11 @@ using System.Xml;
 namespace Nexus.PhoneNotifications;
 
 /// <summary>One button of a Windows notification: its label and the arguments it hands back when pressed.</summary>
-public sealed record ToastButton(string Label, IReadOnlyDictionary<string, string> Arguments);
+/// <paramref name="InputId"/> ties the button to the text box of the notification: pressing it sends what was typed.
+public sealed record ToastButton(string Label, IReadOnlyDictionary<string, string> Arguments, string? InputId = null);
+
+/// <summary>A text box in a Windows notification. What is typed comes back under its id.</summary>
+public sealed record ToastInput(string Id, string Placeholder);
 
 /// <summary>
 /// The XML of a classic Windows notification and the argument string its toast and buttons carry.
@@ -17,7 +21,8 @@ public static class ToastPayload
         IReadOnlyList<string> lines,
         string? attribution,
         IReadOnlyList<ToastButton> buttons,
-        bool incomingCall)
+        bool incomingCall,
+        ToastInput? input = null)
     {
         var text = new StringBuilder();
         var settings = new XmlWriterSettings { OmitXmlDeclaration = true, Indent = false };
@@ -49,15 +54,30 @@ public static class ToastPayload
 
             xml.WriteEndElement();
             xml.WriteEndElement();
-            if (buttons.Count > 0)
+            if (buttons.Count > 0 || input is not null)
             {
                 xml.WriteStartElement("actions");
+                // Windows wants the text box before the buttons.
+                if (input is not null)
+                {
+                    xml.WriteStartElement("input");
+                    xml.WriteAttributeString("id", input.Id);
+                    xml.WriteAttributeString("type", "text");
+                    xml.WriteAttributeString("placeHolderContent", input.Placeholder);
+                    xml.WriteEndElement();
+                }
+
                 foreach (var button in buttons)
                 {
                     xml.WriteStartElement("action");
                     xml.WriteAttributeString("content", button.Label);
                     xml.WriteAttributeString("arguments", Arguments(button.Arguments));
                     xml.WriteAttributeString("activationType", "foreground");
+                    if (button.InputId is { } inputId)
+                    {
+                        xml.WriteAttributeString("hint-inputId", inputId);
+                    }
+
                     xml.WriteEndElement();
                 }
 

@@ -121,7 +121,8 @@ void PresenceCenter::setAway(bool on, const QString& phoneId) {
     awayPhone_ = phoneId;
     save();
     away_.reset();
-    shownQuiet_ = -1;
+    linked_ = false;
+    shown_.clear();
     if (turned) {
         emit awayChanged(on);
     }
@@ -141,6 +142,10 @@ void PresenceCenter::heard(const QString& deviceId, int rssi) {
     }
 }
 
+std::optional<double> PresenceCenter::signal() const {
+    return away_.signal(nowSeconds());
+}
+
 std::optional<int> PresenceCenter::quiet() const {
     const auto last = away_.lastHeard();
     return last ? std::optional<int>(static_cast<int>(nowSeconds() - *last)) : std::nullopt;
@@ -152,19 +157,37 @@ void PresenceCenter::checkAway() {
     }
     // A connection counts as hearing the phone, also before its Nexus was ever heard: a locked
     // iPhone does not advertise Nexus, and the PC still has to lock once the connection drops.
-    if (connectedOtherwise && connectedOtherwise(awayPhone_)) {
-        away_.heard(static_cast<int>(std::lround(away_.signal().value_or(-60))), nowSeconds());
+    // It says nothing about the signal, so none is made up for it.
+    linked_ = connectedOtherwise && connectedOtherwise(awayPhone_);
+    if (linked_) {
+        away_.connected(nowSeconds());
     }
-    const int quietNow = quiet().value_or(-1);
-    if (quietNow != shownQuiet_) {
-        shownQuiet_ = quietNow;
+    // Settings shows the signal, the connection, or the silence; it draws again when one of them changes.
+    const auto level = signal();
+    const QString now = QString("%1|%2|%3").arg(level ? QString::number(std::lround(*level)) : QString()).arg(linked_).arg(quiet().value_or(-1));
+    if (now != shown_) {
+        shown_ = now;
         emit changed();
     }
     if (!away_.shouldLock(nowSeconds(), idleSeconds_, locked_)) {
         return;
     }
     away_.locked();
-    lockThisComputer();
+    lockNow(1);
+}
+
+void PresenceCenter::lockNow(int attempt) {
+    // GNOME does not lock while an app holds the keyboard, and an open menu of this window does.
+    const bool closed = beforeLock && beforeLock();
+    QTimer::singleShot(closed ? 500 : 0, this, [this, attempt] {
+        lockThisComputer();
+        // loginctl answers before GNOME tries, so look whether the screen really locked.
+        QTimer::singleShot(4000, this, [this, attempt] {
+            if (!locked_ && awayOn_ && attempt < 3 && idleSeconds_ >= AwayRule().idleAtLeastSeconds) {
+                lockNow(attempt + 1);
+            }
+        });
+    });
 }
 
 }

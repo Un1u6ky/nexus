@@ -270,7 +270,16 @@ RU = {
 
     # Notifications and inbox
     "Show notifications from other devices": "Показывать уведомления с других устройств",
-    "Notifications that a phone shares show here and as a banner. A code from a text message is copied at once, ready to paste. An Android phone can share the notifications of its apps. An iPhone shares none: iOS gives no app the notifications of other apps.": "Уведомления, которыми делится телефон, появляются здесь и баннером. Код из сообщения сразу копируется — его остаётся вставить. Телефон на Android может делиться уведомлениями своих приложений. iPhone не делится ничем: iOS не даёт ни одному приложению чужие уведомления.",
+    "Copy codes at once": "Сразу копировать коды",
+    "A one-time code goes to the clipboard as soon as it comes. It stays out of the clipboard history and is not sent to your other devices; after two minutes what was copied before comes back.": "Одноразовый код попадает в буфер обмена, как только приходит. Он не сохраняется в истории буфера и не уходит на другие ваши устройства; через две минуты в буфер возвращается то, что было скопировано до него.",
+    "Notifications that a phone shares show here and as a banner. A code from a text message is copied at once, ready to paste; it stays out of clipboard history and is not sent to your other devices, and after two minutes what was copied before comes back. An Android phone can share the notifications of its apps, and a message from it can be answered with Reply. An iPhone shares none: iOS gives no app the notifications of other apps.": "Уведомления, которыми делится телефон, появляются здесь и баннером. Код из сообщения сразу копируется — его остаётся вставить; он не попадает в историю буфера и не уходит на другие ваши устройства, а через две минуты в буфер возвращается то, что было скопировано до него. Телефон на Android может делиться уведомлениями своих приложений, а на сообщение с него можно ответить кнопкой «Ответить». iPhone не делится ничем: iOS не даёт ни одному приложению чужие уведомления.",
+    "Reply": "Ответить",
+    "Reply sent.": "Ответ отправлен.",
+    "This notification is gone from the phone or takes no reply.": "Этого уведомления уже нет на телефоне, или на него нельзя ответить.",
+    "This notification takes no reply.": "На это уведомление нельзя ответить.",
+    "The app no longer takes a reply to this notification.": "Приложение больше не принимает ответ на это уведомление.",
+    "This phone no longer shares its notifications.": "Этот телефон больше не делится уведомлениями.",
+    "Connected over Bluetooth, no signal heard": "Подключён по Bluetooth, сигнал не слышен",
     "Code %@": "Код %@", "Copy Code": "Скопировать код", "Copy %@": "Скопировать %@",
     "No notifications yet.": "Уведомлений пока нет.",
     "Nothing from your computers yet.": "От компьютеров пока ничего нет.",

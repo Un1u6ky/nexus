@@ -10,6 +10,7 @@
 
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QTimer;
 class QVBoxLayout;
@@ -17,6 +18,7 @@ class QVBoxLayout;
 namespace nexus {
 
 class AncsClient;
+class CodeClipboard;
 class DesktopPortal;
 class Session;
 class Switch;
@@ -37,6 +39,8 @@ public:
     void shown() override;
     // An iPhone is connected for its notifications now, so it is near this PC.
     bool iphoneConnected() const;
+    // The BlueZ path of the iPhone paired for its notifications, or empty.
+    QString iphoneDevicePath() const;
     void render() override;
 
 signals:
@@ -65,13 +69,28 @@ private:
     void applyIphone();
     void saveIphone();
     void showIphoneStatus();
+    // Reads the paired iPhones again and takes up one paired anew, without turning this off and on.
+    void lookForIphone();
+    // Sends the typed text as the answer to a shared notification.
+    void sendReply(const PhoneNotification& item, const QString& text);
+    // A line under "On this PC": a reply was sent, or the phone could not pass it on.
+    void say(const QString& text, bool brief);
 
     Session* session_;
     QWidget* detail_ = nullptr;
     Switch* popups_ = nullptr;
+    Switch* copyCodes_ = nullptr;
+    QString copyFile_;
+    CodeClipboard* codeClipboard_ = nullptr;
     QLabel* nearby_ = nullptr;
     QPushButton* clear_ = nullptr;
     QVBoxLayout* items_ = nullptr;
+    QLabel* note_ = nullptr;
+    QTimer* noteTimer_ = nullptr;
+    // The notification whose reply field is open (peer id and notification id), and what is typed in it.
+    QString replying_;
+    QString draft_;
+    QTimer* iphoneLook_ = nullptr;
     QString file_;
     NotificationList list_;
     QHash<QString, quint32> shown_;

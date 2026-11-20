@@ -30,7 +30,7 @@ int main() {
     expect(!watch.shouldLock(145, 600, true), "not when it is locked already");
     watch.locked();
     expect(!watch.shouldLock(500, 600, false), "it locks once, then waits for the phone");
-    expect(watch.lastHeard() == 100 && !watch.signal(), "the last time stays, the signal goes");
+    expect(watch.lastHeard() == 100 && !watch.signal(500), "the last time stays, the signal goes");
     watch.heard(-60, 600);
     expect(!watch.shouldLock(610, 600, false), "the phone is back");
 
@@ -46,6 +46,20 @@ int main() {
         far.heard(-55, second);
     }
     expect(!far.shouldLock(40, 600, false), "a strong signal again clears it");
+    far.reset();
+    expect(!far.lastHeard() && !far.shouldLock(1000, 600, false), "reset forgets the phone");
+
+    AwayWatch linked;
+    linked.connected(0);
+    expect(!linked.signal(0), "a connection alone has no signal to show");
+    linked.connected(40);
+    expect(!linked.shouldLock(60, 600, false), "a held connection keeps the phone near");
+    expect(linked.shouldLock(85, 600, false), "once the connection is gone, 45 seconds of silence lock the PC");
+    linked.heard(-70, 100);
+    expect(linked.signal(105) && static_cast<int>(*linked.signal(105)) == -70, "a heard signal shows");
+    expect(!linked.signal(111), "an old signal no longer shows");
+    linked.heard(-50, 200);
+    expect(static_cast<int>(*linked.signal(200)) == -50, "after a pause the average starts again");
     far.reset();
     expect(!far.lastHeard() && !far.shouldLock(1000, 600, false), "reset forgets the phone");
     std::cout << "presence tests passed\n";

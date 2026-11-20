@@ -26,6 +26,8 @@ struct AwayRule {
     std::int64_t goneAfterSeconds = 45;
     // Never lock while someone is using the PC.
     std::int64_t idleAtLeastSeconds = 30;
+    // A signal older than this is no longer shown, and the next one starts the average anew.
+    std::int64_t signalFreshSeconds = 10;
 };
 
 // Follows one phone's signal and says when the PC should lock. It locks once, then waits until the
@@ -34,17 +36,22 @@ class AwayWatch {
 public:
     explicit AwayWatch(AwayRule rule = {}) : rule_(rule) {}
 
+    // The phone's advertisement was heard this strong, in dBm.
     void heard(int rssi, std::int64_t nowSeconds);
+    // The phone is connected some other way (an iPhone over ANCS): it is near, but its signal is not known.
+    void connected(std::int64_t nowSeconds);
     bool shouldLock(std::int64_t nowSeconds, std::int64_t idleSeconds, bool locked) const;
     void locked();
     void reset();
 
-    std::optional<double> signal() const { return signal_; }
+    // The averaged signal, only while it was heard within signalFreshSeconds.
+    std::optional<double> signal(std::int64_t nowSeconds) const;
     std::optional<std::int64_t> lastHeard() const { return lastHeard_; }
 
 private:
     AwayRule rule_;
     std::optional<double> signal_;
+    std::optional<std::int64_t> signalAt_;
     std::optional<std::int64_t> lastHeard_;
     std::optional<std::int64_t> farSince_;
     bool armed_ = false;

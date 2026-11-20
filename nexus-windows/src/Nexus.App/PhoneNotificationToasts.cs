@@ -21,6 +21,9 @@ sealed class PhoneNotificationToasts : IDisposable
     public event Action<uint, AncsAction?>? Invoked;
     /// Paste or Copy was pressed on a notification that carries a one-time code: the code, and true for Paste.
     public event Action<string, bool>? CodeInvoked;
+    /// Send was pressed under a phone's notification: the device, the notification id, and the typed text.
+    public event Action<Guid, string, string>? ReplyInvoked;
+    const string ReplyInput = "reply";
 
     public void Register()
     {
@@ -69,15 +72,26 @@ sealed class PhoneNotificationToasts : IDisposable
     }
 
     /// A notification another device shared over Nexus. Clicking it opens the Notifications page.
+    /// A message an Android app can answer gets a text box and Send: the text goes back to the phone.
     public void Show(ReceivedNotification item)
     {
+        var buttons = CodeButtons(item.Code);
+        if (item.CanReply)
+        {
+            buttons.Add(new ToastButton(
+                L.T("Send"),
+                new Dictionary<string, string> { ["reply"] = item.Id, ["peer"] = item.PeerId.ToString() },
+                ReplyInput));
+        }
+
         Show(
             ToastPayload.Xml(
                 new Dictionary<string, string> { ["nexus"] = "notifications" },
                 [item.Code is { } code ? L.F("Code {0}", code) : item.Title.Length > 0 ? item.Title : item.App, item.Body],
                 item.Code is null || item.Title.Length == 0 ? item.Caption : $"{item.Title} · {item.Caption}",
-                CodeButtons(item.Code),
-                false),
+                buttons,
+                false,
+                item.CanReply ? new ToastInput(ReplyInput, L.T("Reply")) : null),
             item.Tag,
             RemoteGroup);
     }
@@ -143,6 +157,16 @@ sealed class PhoneNotificationToasts : IDisposable
     void OnInvoked(string text)
     {
         var arguments = ToastPayload.Parse(text);
+        if (arguments.TryGetValue("reply", out var replyTo) && arguments.TryGetValue("peer", out var peer) && Guid.TryParse(peer, out var peerId))
+        {
+            if (arguments.TryGetValue("input." + ReplyInput, out var typed) && typed.Trim().Length > 0)
+            {
+                ReplyInvoked?.Invoke(peerId, replyTo, typed);
+            }
+
+            return;
+        }
+
         if (arguments.TryGetValue("do", out var what) && arguments.TryGetValue("code", out var code))
         {
             CodeInvoked?.Invoke(code, what == "paste");

@@ -35,4 +35,8 @@ check(far.shouldLock(now: start.addingTimeInterval(40), idle: 60, locked: false)
 var near = AwayWatch()
 for second in 0..<40 { near.heard(rssi: second % 2 == 0 ? -60 : -70, at: start.addingTimeInterval(Double(second))) }
 check(!near.shouldLock(now: start.addingTimeInterval(40), idle: 60, locked: false), "a steady near signal keeps the Mac open")
+var restart = AwayWatch()
+restart.heard(rssi: -90, at: start)
+restart.heard(rssi: -50, at: start.addingTimeInterval(60))
+check(restart.signal == -50, "after a pause the average starts again")
 print("presence tests passed")

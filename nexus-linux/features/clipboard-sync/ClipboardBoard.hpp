@@ -44,6 +44,11 @@ private:
     bool hasImage_ = false;
 };
 
+// The format that marks private clipboard content (a one-time code from Nexus, a password from a password
+// manager), as KDE's and GNOME's clipboard managers agree on. Such content is not sent and not kept.
+inline constexpr const char* kPrivateClipboardFormat = "x-kde-passwordManagerHint";
+bool privateClipboard(const std::vector<std::string>& formats);
+
 std::uint64_t hashBytes(const std::uint8_t* data, std::size_t size);
 // Text over 200 MiB or empty is not sent, as on Windows.
 bool sendableText(const std::string& text);

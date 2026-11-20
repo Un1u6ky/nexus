@@ -42,6 +42,15 @@ class FeatureWireTest {
     }
 
     @Test
+    fun aNotificationSaysWhenItTakesAReply() {
+        assertTrue(JSONObject(NotificationWire.post("1", "Chat", "Anna", "Hi", 5, reply = true)).getBoolean("reply"))
+        assertTrue(!JSONObject(NotificationWire.post("1", "Mail", "Bob", "Hi", 5)).has("reply"))
+        assertEquals("n1" to "On my way", NotificationWire.reply("""{"feature":"notifications","kind":"reply","id":"n1","text":"On my way"}"""))
+        assertNull(NotificationWire.reply("""{"feature":"notifications","kind":"reply","id":"n1","text":"  "}"""))
+        assertNull(NotificationWire.reply("""{"feature":"notifications","kind":"dismiss","id":"n1"}"""))
+    }
+
+    @Test
     fun callNumbersAreCleaned() {
         assertEquals("+1 (555) 123-4567", Calls.clean("tel:+1 (555) 123-4567"))
         assertEquals("+15551234", Calls.clean("tel:%2B15551234?call"))

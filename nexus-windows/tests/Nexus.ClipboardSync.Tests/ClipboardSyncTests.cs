@@ -7,6 +7,31 @@ namespace Nexus.ClipboardSync.Tests;
 public class ClipboardSyncTests
 {
     [Fact]
+    public void AnArrivedCodeStaysPrivateAndGivesTheClipboardBack()
+    {
+        ClipboardBoard.Write("copied before");
+        Assert.False(ClipboardBoard.HoldsHidden());
+        using var codes = new CodeClipboard(TimeSpan.FromMilliseconds(300));
+        codes.Copy("482913", putBackLater: true);
+        Assert.Equal("482913", ClipboardBoard.Read());
+        Assert.True(ClipboardBoard.HoldsHidden());
+        Thread.Sleep(900);
+        Assert.Equal("copied before", ClipboardBoard.Read());
+
+        // Something copied in the meantime is left alone.
+        codes.Copy("111222", putBackLater: true);
+        ClipboardBoard.Write("copied after");
+        Thread.Sleep(900);
+        Assert.Equal("copied after", ClipboardBoard.Read());
+
+        // A code copied by hand stays.
+        codes.Copy("333444", putBackLater: false);
+        Thread.Sleep(900);
+        Assert.Equal("333444", ClipboardBoard.Read());
+        ClipboardBoard.Clear();
+    }
+
+    [Fact]
     public void TextAndAPhotoArriveOnTheOtherComputer()
     {
         var root = Path.Combine(Path.GetTempPath(), "nexus-clipboard-" + Guid.NewGuid().ToString("N"));

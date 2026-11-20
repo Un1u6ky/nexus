@@ -38,7 +38,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Телефон как пульт: медиаклавиши, громкость, блокировка, сон | управляется | управляется | пульт | пульт | управляется |
 | Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт | смотрит |
 | Звонок и SMS через телефон (касание на телефоне) | просит | просит | показывает | показывает | просит |
-| Уведомления телефона на компьютере | принимает | принимает; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | отдаёт | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
+| Уведомления телефона на компьютере | принимает, на Android можно ответить | принимает, на Android можно ответить; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | отдаёт, принимает ответ | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
 | Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет | отдаёт |
 | Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт | играет |
 | «Не беспокоить» одинаково на компьютере и телефоне | — | — | — | да | да |
@@ -128,7 +128,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | A phone as a remote: media keys, volume, lock, sleep | controlled | controlled | remote | remote | controlled |
 | The phone's photos, contacts, and calendar on a computer | views | views | shares | shares | views |
 | A call or SMS through the phone (a tap on the phone) | asks | asks | shows | shows | asks |
-| A phone's notifications on a computer | receives | receives; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | sends | receives; iPhone over Bluetooth (ANCS), Android through Nexus |
+| A phone's notifications on a computer | receives, can answer Android | receives, can answer Android; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | sends, takes an answer | receives; iPhone over Bluetooth (ANCS), Android through Nexus |
 | A computer's sound on the phone | sends | sends | plays | plays | sends |
 | The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends | plays |
 | Do not disturb kept the same on a computer and a phone | — | — | — | yes | yes |

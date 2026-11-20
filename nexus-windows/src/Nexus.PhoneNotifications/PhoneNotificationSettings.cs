@@ -14,6 +14,9 @@ public sealed class PhoneNotificationSettings
 
     public bool ShowToasts { get; set; } = true;
 
+    /// A one-time code goes to the clipboard as soon as its notification comes.
+    public bool CopyCodes { get; set; } = true;
+
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "phone-notifications.json");
 

@@ -12,6 +12,8 @@
 #include <QDateTime>
 #include <QTimer>
 
+#include <algorithm>
+
 namespace nexus {
 namespace {
 
@@ -152,13 +154,7 @@ void BluetoothNearby::scan(int seconds) {
     }
     scanUntil_ = std::max(scanUntil_, now() + seconds * 1000);
     if (!scanning_) {
-        auto filter = call(adapter_, "org.bluez.Adapter1", "SetDiscoveryFilter");
-        QVariantMap options;
-        options.insert("UUIDs", QStringList{kNearbyService});
-        options.insert("Transport", "le");
-        options.insert("DuplicateData", true);
-        filter << options;
-        bus().call(filter, QDBus::NoBlock);
+        applyFilter();
         bus().call(call(adapter_, "org.bluez.Adapter1", "StartDiscovery"), QDBus::NoBlock);
         scanning_ = true;
     }
@@ -169,8 +165,26 @@ void BluetoothNearby::scan(int seconds) {
     });
 }
 
+void BluetoothNearby::applyFilter() {
+    auto filter = call(adapter_, "org.bluez.Adapter1", "SetDiscoveryFilter");
+    QVariantMap options;
+    // While Lock when away follows a phone, every advertisement counts: a paired iPhone keeps
+    // advertising without the Nexus service while Nexus on it is in the background.
+    if (!watch_) {
+        options.insert("UUIDs", QStringList{kNearbyService});
+    }
+    options.insert("Transport", "le");
+    options.insert("DuplicateData", true);
+    filter << options;
+    bus().call(filter, QDBus::NoBlock);
+}
+
 void BluetoothNearby::setWatch(bool on) {
+    const bool turned = on != watch_;
     watch_ = on;
+    if (turned && !adapter_.isEmpty()) {
+        applyFilter();
+    }
     if (on) {
         scan(kScanEveryMs / 1000 + 5);
     }
@@ -200,31 +214,62 @@ void BluetoothNearby::propertiesChanged(const QDBusMessage& message) {
         return;
     }
     const auto changed = qdbus_cast<QVariantMap>(message.arguments().at(1).value<QDBusArgument>());
-    if (changed.contains("ManufacturerData") || changed.contains("UUIDs") || changed.contains("RSSI")) {
-        // Read the whole device so the service list and data come together.
-        auto get = QDBusMessage::createMethodCall("org.bluez", message.path(), "org.freedesktop.DBus.Properties", "GetAll");
-        get << QString("org.bluez.Device1");
-        const QString path = message.path();
-        auto* watcher = new QDBusPendingCallWatcher(bus().asyncCall(get), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, path](QDBusPendingCallWatcher* self) {
-            self->deleteLater();
-            const QDBusMessage reply = self->reply();
-            if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-                seen(path, qdbus_cast<QVariantMap>(reply.arguments().first().value<QDBusArgument>()));
-            }
-        });
+    const QString path = message.path();
+    const bool withSignal = changed.contains("RSSI");
+    if (withSignal) {
+        signalFor(path, changed.value("RSSI").toInt());
+    }
+    if (!withSignal && !changed.contains("ManufacturerData") && !changed.contains("UUIDs")) {
+        return;
+    }
+    // With the service filter BlueZ reports only Nexus devices. Without it (Lock when away) every
+    // phone and watch nearby sends these, so only a Nexus device is read again.
+    if (watch_) {
+        bool ours = std::any_of(pathOf_.begin(), pathOf_.end(), [&path](const auto& known) { return known.second == path; });
+        if (!ours && changed.contains("UUIDs")) {
+            ours = changed.value("UUIDs").toStringList().contains(kNearbyService, Qt::CaseInsensitive);
+        }
+        if (!ours && changed.contains("ManufacturerData")) {
+            ours = qdbus_cast<ManufacturerMap>(changed.value("ManufacturerData").value<QDBusArgument>()).contains(kNearbyCompany);
+        }
+        if (!ours) {
+            return;
+        }
+    }
+    // Read the whole device so the service list and data come together.
+    auto get = QDBusMessage::createMethodCall("org.bluez", path, "org.freedesktop.DBus.Properties", "GetAll");
+    get << QString("org.bluez.Device1");
+    auto* watcher = new QDBusPendingCallWatcher(bus().asyncCall(get), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, path, withSignal](QDBusPendingCallWatcher* self) {
+        self->deleteLater();
+        const QDBusMessage reply = self->reply();
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            seen(path, qdbus_cast<QVariantMap>(reply.arguments().first().value<QDBusArgument>()), !withSignal);
+        }
+    });
+}
+
+void BluetoothNearby::signalFor(const QString& path, int rssi) {
+    if (!onSignal || rssi >= 0 || rssi <= -127) {
+        return;
+    }
+    for (const auto& [id, known] : pathOf_) {
+        if (known == path) {
+            onSignal(id, rssi);
+            return;
+        }
+    }
+    if (signalOwner) {
+        if (const QString owner = signalOwner(path); !owner.isEmpty()) {
+            onSignal(owner, rssi);
+        }
     }
 }
 
-void BluetoothNearby::seen(const QString& path, const QVariantMap& device) {
+void BluetoothNearby::seen(const QString& path, const QVariantMap& device, bool withSignal) {
     // BlueZ keeps the signal of a device only while it is heard in a scan.
-    if (onSignal && device.contains("RSSI")) {
-        for (const auto& [id, known] : pathOf_) {
-            if (known == path) {
-                onSignal(id, device.value("RSSI").toInt());
-                break;
-            }
-        }
+    if (withSignal && device.contains("RSSI")) {
+        signalFor(path, device.value("RSSI").toInt());
     }
     if (device.contains("ManufacturerData")) {
         const auto data = qdbus_cast<ManufacturerMap>(device.value("ManufacturerData").value<QDBusArgument>());

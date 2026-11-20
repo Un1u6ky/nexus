@@ -157,11 +157,26 @@ std::size_t codeAt(const std::u32string& text, std::size_t at) {
 
 }
 
-void NotificationList::post(PhoneNotification item) {
-    items_.erase(std::remove_if(items_.begin(), items_.end(), [&](const PhoneNotification& old) { return old.id == item.id && old.peer == item.peer; }), items_.end());
+bool NotificationList::post(PhoneNotification item) {
+    const bool iphone = item.id.compare(0, 5, "ancs-") == 0;
+    const auto before = items_.size();
+    items_.erase(std::remove_if(items_.begin(), items_.end(), [&](const PhoneNotification& old) {
+        return old.id == item.id && old.peer == item.peer && (iphone || (old.title == item.title && old.body == item.body));
+    }), items_.end());
+    const bool fresh = items_.size() == before;
+    forgetReply(item.id, item.peer);
     items_.insert(items_.begin(), std::move(item));
     if (items_.size() > kLimit) {
         items_.resize(kLimit);
+    }
+    return fresh;
+}
+
+void NotificationList::forgetReply(const std::string& id, const std::string& peer) {
+    for (auto& item : items_) {
+        if (item.id == id && item.peer == peer) {
+            item.reply = false;
+        }
     }
 }
 

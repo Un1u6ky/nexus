@@ -19,14 +19,14 @@
 - **Микрофон телефона** в других программах как источник Nexus Microphone, со шкалой уровня.
 - **Найти устройство.** Linux пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
 - **Device info.** Модель, система и батарея этого компьютера и доверенных устройств рядом, карточками со значком платформы и батареей.
-- **Блокировка при уходе.** Компьютер блокируется, когда выбранный телефон уходит, как динамическая блокировка Windows.
+- **Блокировка при уходе.** Компьютер блокируется, когда выбранный телефон уходит, как динамическая блокировка Windows. Перед блокировкой Nexus закрывает свои открытые меню (иначе GNOME пишет «Не удалось заблокировать») и проверяет, что экран заблокирован. iPhone, сопряжённый для уведомлений, слышен по Bluetooth и при свёрнутом Nexus.
 - **Пульт (Remote control).** Доверенный iPhone или телефон на Android блокирует этот компьютер, усыпляет его или экран, меняет громкость и нажимает пуск, следующий и предыдущий трек. Выключается одним переключателем.
 - **Продолжение (Activity handoff).** Ссылка или текст на другое устройство и с него: ссылка открывается в браузере, текст ложится в буфер. Последние пять записей остаются в списке.
 - **Виртуальный монитор.** Этот компьютер получает ещё один монитор, который другой компьютер показывает на весь экран, 60 или 120 Гц, или сам становится монитором другого компьютера. Свой монитор добавляется только в GNOME на Wayland.
 - **Звук на телефоне.** Звук этого компьютера играет на телефоне, а звук телефона — здесь. Один поток в одну сторону.
 - **Фото, контакты и календарь телефона.** Сетка фото с загрузкой оригиналов в папку для файлов, контакты с поиском (остаются на диске, когда телефона нет рядом), календарь на две недели.
 - **Звонки и сообщения.** Linux просит телефон набрать номер или открыть готовое сообщение; коснуться «Позвонить» или «Отправить» нужно на телефоне. Ссылки `tel:` и `sms:` можно открывать в Nexus.
-- **Уведомления.** Уведомления iPhone (по Bluetooth, ANCS) и телефона на Android показываются на странице и как уведомления рабочего стола; одноразовый код (по тому же правилу, что на Mac и Windows) сразу копируется и стоит в заголовке уведомления с кнопками «Копировать» и, в GNOME, «Вставить», которая печатает код в окно с курсором ввода; у звонка с iPhone — «Ответить» и «Отклонить».
+- **Уведомления.** Уведомления iPhone (по Bluetooth, ANCS) и телефона на Android показываются на странице и как уведомления рабочего стола; одноразовый код (по тому же правилу, что на Mac и Windows) сразу копируется и стоит в заголовке уведомления с кнопками «Копировать» и, в GNOME, «Вставить», которая печатает код в окно с курсором ввода; у звонка с iPhone — «Ответить» и «Отклонить». Код не попадает в историю буфера и не уходит на другие устройства через синхронизацию буфера, а через две минуты в буфер возвращается то, что было до него; выключается переключателем «Сразу копировать коды». На сообщение с телефона на Android, у которого приложение даёт ответ текстом, можно ответить в карточке на странице: «Ответить», поле ввода и «Отправить». Беззвучные уведомления iPhone (включён режим фокусирования) тоже всплывают.
 - **Не беспокоить (Quiet mode).** Режим «Не беспокоить» одинаков на этом компьютере и на телефоне с Android: включили на одном — включился на другом.
 - **Поделиться через Nexus.** Правый щелчок по файлу в «Файлах» отправляет его на выбранное устройство.
 - **Трей.** Значок Nexus в области уведомлений: открыть окно, отправить файлы, выйти. Закрытое окно прячется в трей, Nexus продолжает работать. Запущенный при входе Nexus сразу остаётся в трее.
@@ -87,7 +87,7 @@ ctest --test-dir build
 - «Поделиться через Nexus» появляется в меню «Файлов» сразу, если стоит пакет `python3-nautilus` (его ставит `Scripts/install-deps.sh`); «Файлы» нужно перезапустить: `nautilus -q`. Без пакета пункт лежит в подменю «Сценарии».
 - Значок в трее на Ubuntu показывает расширение AppIndicator, оно включено из коробки. В чистом GNOME его нужно поставить.
 - Для «Не беспокоить» на телефоне с Android включите Nexus › Настройки › Quiet mode и дайте доступ к режиму «Не беспокоить».
-- Для уведомлений iPhone сопрягите iPhone в Настройках › Bluetooth системы, включите «Уведомления iPhone» на странице Notifications и разрешите уведомления на iPhone, когда он спросит. Если не спросил: на iPhone Настройки › Bluetooth › ⓘ у этого ПК › «Показывать системные уведомления».
+- Для уведомлений iPhone сопрягите iPhone в Настройках › Bluetooth системы, включите «Уведомления iPhone» на странице Notifications и разрешите уведомления на iPhone, когда он спросит. Заново сопряжённый iPhone Nexus подхватывает сам примерно за 15 секунд. Если не спросил: на iPhone Настройки › Bluetooth › ⓘ у этого ПК › «Показывать системные уведомления».
 - Чтобы окно пароля при сопряжении было по-русски, ещё раз запустите `sudo Scripts/install-deps.sh`: он ставит действие polkit с русским текстом.
 
 ### Полезно знать
@@ -121,14 +121,14 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the
 - **Phone microphone** in other apps as the Nexus Microphone source, with a level meter.
 - **Find device.** Linux beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network.
 - **Device info.** Model, system, and battery of this computer and of trusted devices nearby, as cards with the platform mark and a battery picture.
-- **Lock when away.** The computer locks when the chosen phone goes away, like Windows Dynamic Lock.
+- **Lock when away.** The computer locks when the chosen phone goes away, like Windows Dynamic Lock. Before locking Nexus closes its open menus (otherwise GNOME says it was unable to lock) and checks that the screen locked. An iPhone paired for notifications is heard over Bluetooth also while Nexus on it is in the background.
 - **Remote control.** A trusted iPhone or Android phone locks this computer, puts it or its display to sleep, sets the volume, and presses play, next, and previous. One switch turns it off.
 - **Activity handoff.** A link or text to another device and from it: a link opens in the browser, text lands on the clipboard. The last five entries stay in the list.
 - **Virtual display.** This computer gets one more monitor that another computer shows full screen at 60 or 120 Hz, or becomes the monitor of another computer. Its own monitor is added only in GNOME on Wayland.
 - **Sound on phone.** This computer's sound plays on the phone, and the phone's sound plays here. One stream, one direction at a time.
 - **The phone's photos, contacts, and calendar.** A photo grid that downloads originals into the save folder, contacts with search (kept on disk for when the phone is away), and a two-week calendar.
 - **Calls and messages.** Linux asks the phone to dial a number or open a ready message; Call or Send is tapped on the phone. `tel:` and `sms:` links can open in Nexus.
-- **Notifications.** An iPhone's notifications (over Bluetooth, ANCS) and an Android phone's show on the page and as desktop notifications; a one-time code (found by the same rule as on the Mac and Windows) is copied at once and is the notification's title, with Copy and, on GNOME, Paste, which types the code into the window that has the keyboard; an iPhone call has Answer and Decline.
+- **Notifications.** An iPhone's notifications (over Bluetooth, ANCS) and an Android phone's show on the page and as desktop notifications; a one-time code (found by the same rule as on the Mac and Windows) is copied at once and is the notification's title, with Copy and, on GNOME, Paste, which types the code into the window that has the keyboard; an iPhone call has Answer and Decline. The code stays out of clipboard history and clipboard sync, and after two minutes what was copied before comes back; Copy codes at once turns this off. A message from an Android phone whose app takes a typed answer can be answered on its card on the page: Reply, a text box, and Send. An iPhone's silent notifications (a Focus is on) pop up too.
 - **Quiet mode.** Do not disturb is the same on this computer and on an Android phone: turned on on one, it turns on on the other.
 - **Share with Nexus.** A right click on a file in Files sends it to the device you pick.
 - **Tray.** A Nexus icon in the notification area: open the window, send files, exit. A closed window hides to the tray and Nexus keeps running. Started at sign-in, Nexus stays in the tray.
@@ -189,7 +189,7 @@ Each feature has its own test in `features/<name>/Tests`. They need neither a sc
 - Share with Nexus shows in the Files menu itself when the `python3-nautilus` package is installed (`Scripts/install-deps.sh` installs it); restart Files with `nautilus -q`. Without the package the entry is under Scripts.
 - The tray icon on Ubuntu is shown by the AppIndicator extension, which is on out of the box. Plain GNOME needs it installed.
 - For Quiet mode, on the Android phone turn on Nexus › Settings › Quiet mode and allow Do Not Disturb access.
-- For iPhone notifications, pair the iPhone in the system's Settings › Bluetooth, turn on Notifications of an iPhone on the Notifications page, and allow notifications on the iPhone when it asks. If it does not ask: on the iPhone, Settings › Bluetooth › ⓘ next to this PC › Share System Notifications.
+- For iPhone notifications, pair the iPhone in the system's Settings › Bluetooth, turn on Notifications of an iPhone on the Notifications page, and allow notifications on the iPhone when it asks. Nexus takes up an iPhone paired anew by itself within about 15 seconds. If it does not ask: on the iPhone, Settings › Bluetooth › ⓘ next to this PC › Share System Notifications.
 - For the pairing password dialog in Russian, run `sudo Scripts/install-deps.sh` once more: it installs the polkit action with Russian text.
 
 ### Good to know

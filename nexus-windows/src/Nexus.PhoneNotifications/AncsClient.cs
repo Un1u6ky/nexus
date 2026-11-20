@@ -46,12 +46,31 @@ public sealed class AncsClient : IDisposable
 
     public event Action? Changed;
 
+    /// Windows has no Bluetooth LE pairing under the chosen id. Raised on each try, about every 15 seconds.
+    public event Action? NotPaired;
+
     public string Status
     {
         get { lock (gate) return status; }
     }
 
     public bool Connected { get; private set; }
+
+    /// The chosen iPhone's Bluetooth address as Windows knows it from the pairing, or null.
+    public ulong? Address
+    {
+        get
+        {
+            try
+            {
+                return device?.BluetoothAddress;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
 
     public string? DeviceId { get; private set; }
 
@@ -133,25 +152,43 @@ public sealed class AncsClient : IDisposable
 
     async Task RunAsync(string deviceId, CancellationToken cancel)
     {
-        try
+        // Windows can miss the paired device for a while (the radio starting, the pairing made again), so
+        // a miss is tried again instead of ending the run.
+        while (true)
         {
-            device = await BluetoothLEDevice.FromIdAsync(deviceId).AsTask(cancel).ConfigureAwait(false);
-        }
-        catch (Exception) when (!cancel.IsCancellationRequested)
-        {
-        }
+            try
+            {
+                device = await BluetoothLEDevice.FromIdAsync(deviceId).AsTask(cancel).ConfigureAwait(false);
+            }
+            catch (Exception) when (!cancel.IsCancellationRequested)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+            }
 
-        if (cancel.IsCancellationRequested)
-        {
-            device?.Dispose();
-            device = null;
-            return;
-        }
+            if (cancel.IsCancellationRequested)
+            {
+                device?.Dispose();
+                device = null;
+                return;
+            }
 
-        if (device is null)
-        {
+            if (device is not null)
+            {
+                break;
+            }
+
             SetStatus("This iPhone is not paired with this PC. Pair it again.");
-            return;
+            NotPaired?.Invoke();
+            try
+            {
+                await Task.Delay(RetryDelay, cancel).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
 
         device.ConnectionStatusChanged += ConnectionChanged;

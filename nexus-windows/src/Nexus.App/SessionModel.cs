@@ -217,17 +217,24 @@ public sealed class SessionModel : IDisposable
     /// Whether an incoming transfer is one this PC asked for, so it is taken without a prompt.
     public Func<Guid, bool>? TakesTransfer { get; set; }
 
+    /// Kept here too, so a choice made before the radio started is not lost.
+    bool watchSignal;
+
     public bool WatchSignal
     {
-        get => radio?.WatchSignal ?? false;
+        get => watchSignal;
         set
         {
+            watchSignal = value;
             if (radio is not null)
             {
                 radio.WatchSignal = value;
             }
         }
     }
+
+    /// The trusted device behind a Bluetooth address that is not a Nexus advertisement, for Lock when away.
+    public Func<ulong, Guid?>? SignalOwner { get; set; }
 
     /// Sends one feature message. A failure goes to the log, not to the window: the pages say what is missing.
     public void SendFeature(Guid peer, string json)
@@ -322,6 +329,8 @@ public sealed class SessionModel : IDisposable
             radio.OnDiagnostic = Note;
             radio.OnFind = ReceiveFind;
             radio.OnSignal = (id, rssi) => Signal?.Invoke(id, rssi);
+            radio.SignalOwner = address => SignalOwner?.Invoke(address);
+            radio.WatchSignal = watchSignal;
             radio.Start(identity.Id, identity.Name);
             Refresh();
             _ = PollAsync();

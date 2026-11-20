@@ -73,12 +73,24 @@ struct NotificationPost {
     body: String,
     #[allow(dead_code)]
     time: u64,
+    /// The phone can answer this notification with text (an Android reply action).
+    #[serde(default)]
+    #[allow(dead_code)]
+    reply: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NotificationDismiss {
     id: String,
+}
+
+/// A computer answers a phone's notification: the phone fills the app's own reply field with the text.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotificationReply {
+    id: String,
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -289,6 +301,10 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
             let body: NotificationDismiss = parse(bytes)?;
             ensure(id(&body.id))?;
         }
+        ("notifications", "reply") => {
+            let body: NotificationReply = parse(bytes)?;
+            ensure(id(&body.id) && !body.text.trim().is_empty() && short(&body.text, 4096))?;
+        }
         ("calls", "dial") => {
             let body: CallDial = parse(bytes)?;
             ensure(number_allowed(&body.number) && body.name.as_deref().is_none_or(|n| short(n, 128)))?;
@@ -394,6 +410,8 @@ mod tests {
             r#"{"feature":"handoff","kind":"open","text":"hello"}"#,
             r#"{"feature":"notifications","kind":"post","id":"n1","app":"Nexus","title":"Build","body":"done","time":1}"#,
             r#"{"feature":"notifications","kind":"dismiss","id":"n1"}"#,
+            r#"{"feature":"notifications","kind":"post","id":"n2","app":"Chat","title":"Anna","body":"Hi","time":1,"reply":true}"#,
+            r#"{"feature":"notifications","kind":"reply","id":"n2","text":"On my way"}"#,
             r#"{"feature":"calls","kind":"dial","number":"+31 (20) 555-0100","name":"Anna"}"#,
             r#"{"feature":"messages","kind":"compose","recipients":["+31205550100"],"body":"On my way"}"#,
             r#"{"feature":"device-control","kind":"command","action":"set-volume","value":0.5}"#,
@@ -426,6 +444,8 @@ mod tests {
             r#"{"feature":"handoff","kind":"open","url":"javascript:alert(1)"}"#,
             r#"{"feature":"handoff","kind":"open"}"#,
             r#"{"feature":"calls","kind":"dial","number":"abc"}"#,
+            r#"{"feature":"notifications","kind":"reply","id":"n2","text":"  "}"#,
+            r#"{"feature":"notifications","kind":"reply","text":"hi"}"#,
             r#"{"feature":"device-control","kind":"command","action":"shutdown"}"#,
             r#"{"feature":"device-control","kind":"command","action":"set-volume","value":3}"#,
             r#"{"feature":"photos","kind":"list","requestId":"r","limit":5000}"#,

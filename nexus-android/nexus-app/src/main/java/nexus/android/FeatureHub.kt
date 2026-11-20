@@ -46,6 +46,7 @@ import nexus.android.notifications.InboxKind
 import nexus.android.notifications.InboxRules
 import nexus.android.notifications.NotificationBacklog
 import nexus.android.notifications.NotificationRelay
+import nexus.android.notifications.NotificationReplies
 import nexus.android.notifications.NotificationRules
 import nexus.android.notifications.PhoneNotification
 import nexus.android.photos.PhotoSharing
@@ -362,7 +363,7 @@ class FeatureHub(
             heldNotifications.add(item)
             return
         }
-        val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time)
+        val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time, item.reply)
         peers.forEach { deliver(json, it.id) }
     }
 
@@ -371,7 +372,7 @@ class FeatureHub(
         val peers = notificationPeers()
         if (peers.isEmpty()) return
         heldNotifications.take(FeatureWire.now()).forEach { item ->
-            val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time)
+            val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time, item.reply)
             peers.forEach { deliver(json, it.id) }
         }
     }
@@ -381,6 +382,13 @@ class FeatureHub(
         heldNotifications.remove(id)
         val json = NotificationWire.dismiss(id)
         notificationPeers().forEach { deliver(json, it.id) }
+    }
+
+    /** A computer answered a shared notification: the text goes to the app as if typed in its reply field. */
+    private fun notificationReply(json: String, from: UUID) {
+        val (id, text) = NotificationWire.reply(json) ?: return
+        val problem = if (shareNotifications) NotificationReplies.send(app, id, text) else "This phone no longer shares its notifications."
+        if (problem != null) deliver(FeatureWire.error(FeatureName.NOTIFICATIONS, null, problem), from)
     }
 
     // Sound from a computer
@@ -557,7 +565,8 @@ class FeatureHub(
             FeatureName.CONTACTS -> if (kind == "list") contacts.handle(json, from, shareContacts)
             FeatureName.CALENDAR -> if (kind == "list") calendar.handle(json, from, shareCalendar)
             FeatureName.QUIET_MODE -> quietReceived(json, kind, from)
-            // Android sends its notifications; it does not show a computer's.
+            // Android sends its notifications; it does not show a computer's. A computer may answer one.
+            FeatureName.NOTIFICATIONS -> if (kind == "reply") notificationReply(json, from)
             else -> Unit
         }
     }

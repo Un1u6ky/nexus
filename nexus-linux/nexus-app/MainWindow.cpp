@@ -169,6 +169,38 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         const std::string platform = device != nullptr ? device->platform : record != nullptr ? record->platform : std::string();
         return platform == "ios" && notifications->iphoneConnected();
     };
+    // An iPhone paired for its notifications is heard under its own BlueZ path whatever address it
+    // advertises from, also while Nexus on it is in the background.
+    find->signalOwner = [this, notifications](const QString& path) {
+        const QString phone = presence_->awayPhone();
+        if (phone.isEmpty() || path.isEmpty() || path != notifications->iphoneDevicePath()) {
+            return QString();
+        }
+        const Device* device = session_->device(phone);
+        const TrustedRecord* record = session_->trustedRecord(phone);
+        const std::string platform = device != nullptr ? device->platform : record != nullptr ? record->platform : std::string();
+        return platform == "ios" ? phone : QString();
+    };
+    presence_->beforeLock = [] {
+        bool closed = false;
+        for (int guard = 0; guard < 10; ++guard) {
+            QWidget* popup = QApplication::activePopupWidget();
+            if (popup == nullptr) {
+                break;
+            }
+            popup->close();
+            closed = true;
+        }
+        if (QWidget* grabber = QWidget::mouseGrabber()) {
+            grabber->releaseMouse();
+            closed = true;
+        }
+        if (QWidget* grabber = QWidget::keyboardGrabber()) {
+            grabber->releaseKeyboard();
+            closed = true;
+        }
+        return closed;
+    };
     connect(presence_, &PresenceCenter::changed, this, &MainWindow::renderAway);
     connect(this, &MainWindow::stopFindRequested, find, &FindPage::stopHere);
     connect(contacts, &ContactsPage::callRequested, this, [this](const QString& number, const QString& name) {
@@ -293,7 +325,10 @@ void MainWindow::renderAway() {
     } else if (presence_->awayOn()) {
         const auto signal = presence_->signal();
         const auto quiet = presence_->quiet();
-        text = signal ? L::f("Signal: %@ dBm", static_cast<int>(std::lround(*signal))) : quiet ? L::f("Not heard for %lld s", *quiet) : L::t("Not heard yet");
+        text = signal ? L::f("Signal: %@ dBm", static_cast<int>(std::lround(*signal)))
+            : presence_->linked() ? L::t("Connected over Bluetooth, no signal heard")
+            : quiet ? L::f("Not heard for %lld s", *quiet)
+            : L::t("Not heard yet");
     }
     awaySignal_->setText(text);
     awaySignal_->setVisible(!text.isEmpty());

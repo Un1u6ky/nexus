@@ -214,6 +214,7 @@ void FindPage::startRadio() {
             onSignal(id, rssi);
         }
     };
+    radio_->signalOwner = [this](const QString& path) { return signalOwner ? signalOwner(path) : QString(); };
     radio_->start([this] { return presence(); });
     radio_->setWatch(watch_);
 }

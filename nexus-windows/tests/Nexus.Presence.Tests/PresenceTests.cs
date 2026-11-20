@@ -57,5 +57,22 @@ public class PresenceTests
     }
 
     [Fact]
+    public void ConnectionKeepsThePhoneNearWithoutMakingUpASignal()
+    {
+        var start = DateTimeOffset.FromUnixTimeSeconds(1_000);
+        var watch = new AwayWatch();
+        watch.Connected(start);
+        Assert.Null(watch.SignalAt(start));
+        watch.Connected(start.AddSeconds(40));
+        Assert.False(watch.ShouldLock(start.AddSeconds(60), TimeSpan.FromSeconds(60), false));
+        Assert.True(watch.ShouldLock(start.AddSeconds(85), TimeSpan.FromSeconds(60), false));
+        watch.Heard(-70, start.AddSeconds(100));
+        Assert.Equal(-70, watch.SignalAt(start.AddSeconds(105)));
+        Assert.Null(watch.SignalAt(start.AddSeconds(111)));
+        watch.Heard(-50, start.AddSeconds(200));
+        Assert.Equal(-50, watch.SignalAt(start.AddSeconds(200)));
+    }
+
+    [Fact]
     public void IdleIsReadFromWindows() => Assert.True(PresenceMonitor.Idle >= TimeSpan.Zero);
 }

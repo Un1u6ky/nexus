@@ -110,6 +110,8 @@ public sealed class FeatureHub : IDisposable
     /// A notification arrived (to show as a toast) or went away.
     public event Action<ReceivedNotification>? NotificationPosted;
     public event Action<ReceivedNotification>? NotificationRemoved;
+    /// A line about a reply to a phone's notification, in English: sent, or why the phone could not pass it on.
+    public event Action<string>? NotificationNoted;
     /// Anything a page shows changed.
     public event Action? Changed;
 
@@ -154,6 +156,18 @@ public sealed class FeatureHub : IDisposable
     string NameOf(Guid id) => session.Devices.FirstOrDefault(device => device.DeviceId == id)?.DeviceName ?? "Device";
 
     public void Send<T>(T message, Guid id) => session.SendFeature(id, FeatureWire.Encode(message));
+
+    /// Answers a phone's notification with text: the phone hands it to the app's own reply field.
+    public void Reply(Guid peer, string id, string text)
+    {
+        if (peer == Guid.Empty || text.Trim().Length == 0)
+        {
+            return;
+        }
+
+        Send(NotificationReply.Make(id, text), peer);
+        NotificationNoted?.Invoke("Reply sent.");
+    }
 
     /// Tells a device that just appeared how this PC is doing.
     void Greet(Guid id)
@@ -277,7 +291,14 @@ public sealed class FeatureHub : IDisposable
                 Handoff.Receive(json, sender);
                 break;
             case FeatureName.Notifications:
-                var (posted, removed) = Notifications.Receive(json, sender);
+                var (posted, removed) = Notifications.Receive(json, sender, id);
+                if (Notifications.Note is { } note)
+                {
+                    // The phone could not pass a reply on.
+                    Notifications.Note = null;
+                    NotificationNoted?.Invoke(note);
+                }
+
                 if (posted is not null)
                 {
                     NotificationPosted?.Invoke(posted);
@@ -429,8 +450,11 @@ public sealed class FeatureHub : IDisposable
 
     // Lock when the phone goes away
 
-    public double? AwaySignal => away.Signal;
+    public double? AwaySignal => away.SignalAt(DateTimeOffset.Now);
     public int? AwayQuiet { get; private set; }
+    /// The phone is connected some other way now, so it counts as near without a signal.
+    public bool AwayLinked { get; private set; }
+    string shownAway = "";
 
     public void SetAway(bool enabled, Guid? phone)
     {
@@ -439,6 +463,8 @@ public sealed class FeatureHub : IDisposable
         Away.Save(dataDirectory);
         away.Reset();
         AwayQuiet = null;
+        AwayLinked = false;
+        shownAway = "";
         session.WatchSignal = enabled;
         Changed?.Invoke();
     }
@@ -464,16 +490,21 @@ public sealed class FeatureHub : IDisposable
         }
 
         // A connection counts as hearing the phone, also before its Nexus was ever heard: a locked iPhone
-        // does not advertise Nexus, and the PC still has to lock once the connection drops.
-        if (ConnectedOtherwise?.Invoke(phone) == true)
+        // does not advertise Nexus, and the PC still has to lock once the connection drops. It says nothing
+        // about the signal, so none is made up for it.
+        var now = DateTimeOffset.Now;
+        AwayLinked = ConnectedOtherwise?.Invoke(phone) == true;
+        if (AwayLinked)
         {
-            away.Heard((int)Math.Round(away.Signal ?? -60), DateTimeOffset.Now);
+            away.Connected(now);
         }
 
-        var quiet = away.LastHeard is DateTimeOffset heard ? (int)(DateTimeOffset.Now - heard).TotalSeconds : (int?)null;
-        if (quiet != AwayQuiet)
+        AwayQuiet = away.LastHeard is DateTimeOffset heard ? (int)(now - heard).TotalSeconds : null;
+        // Settings shows the signal, the connection, or the silence; it draws again when one of them changes.
+        var shown = $"{(away.SignalAt(now) is double level ? Math.Round(level).ToString() : "")}|{AwayLinked}|{AwayQuiet}";
+        if (shown != shownAway)
         {
-            AwayQuiet = quiet;
+            shownAway = shown;
             Changed?.Invoke();
         }
 

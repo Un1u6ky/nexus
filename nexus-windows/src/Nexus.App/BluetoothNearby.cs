@@ -41,6 +41,9 @@ sealed class BluetoothNearby : IDisposable
     public Action<byte[]>? OnFind { get; set; }
     /// A Nexus device's advertisement and its signal in dBm, for Lock when away.
     public Action<Guid, int>? OnSignal { get; set; }
+    /// The trusted device behind an address that is not a Nexus advertisement: an iPhone paired for its
+    /// notifications keeps advertising from its own address while Nexus on it is in the background.
+    public Func<ulong, Guid?>? SignalOwner { get; set; }
     /// Scans without the once-a-minute pause while Lock when away follows a phone's signal.
     public bool WatchSignal { get; set; }
     Guid? noted;
@@ -735,6 +738,7 @@ sealed class BluetoothNearby : IDisposable
             }
         }
 
+        owner ??= SignalOwner?.Invoke(args.BluetoothAddress);
         if (owner is Guid id)
         {
             OnSignal.Invoke(id, args.RawSignalStrengthInDBm);

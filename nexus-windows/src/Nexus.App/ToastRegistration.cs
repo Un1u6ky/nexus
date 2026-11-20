@@ -146,12 +146,37 @@ sealed class ToastRegistration : IDisposable
         {
             try
             {
-                invoked(invokedArgs ?? "");
+                invoked(WithInput(invokedArgs ?? "", data, count));
             }
             catch (Exception)
             {
             }
         }
+    }
+
+    /// What was typed into the notification's text boxes (NOTIFICATION_USER_INPUT_DATA, a key and a value
+    /// per box) joins the arguments as "input.&lt;id&gt;=text", so the handler gets it in the same line.
+    static string WithInput(string arguments, IntPtr data, uint count)
+    {
+        if (data == IntPtr.Zero || count == 0)
+        {
+            return arguments;
+        }
+
+        var values = new Dictionary<string, string>();
+        for (var index = 0; index < count; index++)
+        {
+            var entry = data + index * 2 * IntPtr.Size;
+            var key = Marshal.PtrToStringUni(Marshal.ReadIntPtr(entry));
+            var value = Marshal.PtrToStringUni(Marshal.ReadIntPtr(entry + IntPtr.Size));
+            if (!string.IsNullOrEmpty(key))
+            {
+                values["input." + key] = value ?? "";
+            }
+        }
+
+        var extra = Nexus.PhoneNotifications.ToastPayload.Arguments(values);
+        return extra.Length == 0 ? arguments : arguments.Length == 0 ? extra : arguments + "&" + extra;
     }
 
     [ComVisible(true)]

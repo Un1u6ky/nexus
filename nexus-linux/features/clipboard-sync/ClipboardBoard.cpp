@@ -138,4 +138,13 @@ bool photoFile(const std::vector<std::string>& paths) {
     return paths.size() == 1 && imageFileName(paths.front());
 }
 
+bool privateClipboard(const std::vector<std::string>& formats) {
+    for (const auto& format : formats) {
+        if (format == kPrivateClipboardFormat) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }

@@ -163,6 +163,7 @@ add_executable(Nexus
     features/calls/CallsPage.cpp
     features/notifications/AncsClient.cpp
     features/notifications/NotificationsPage.cpp
+    features/notifications/CodeClipboard.cpp
     features/quiet-mode/QuietPage.cpp
     features/presence/PresenceCenter.cpp
 )

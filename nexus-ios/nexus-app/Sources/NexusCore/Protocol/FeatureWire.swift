@@ -96,13 +96,16 @@ public struct NotificationPost: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var body: String
     public var time: UInt64
+    /// The phone can answer this notification with text (an Android app's reply action).
+    public var reply: Bool?
 
-    public init(id: String = FeatureWire.requestId(), app: String, title: String, body: String, time: UInt64 = FeatureWire.now()) {
+    public init(id: String = FeatureWire.requestId(), app: String, title: String, body: String, time: UInt64 = FeatureWire.now(), reply: Bool? = nil) {
         self.id = id
         self.app = String(app.prefix(128))
         self.title = String(title.prefix(256))
         self.body = String(body.prefix(4096))
         self.time = time
+        self.reply = reply
     }
 }
 
@@ -112,6 +115,21 @@ public struct NotificationDismiss: Codable, Equatable, Sendable {
     public var id: String
 
     public init(id: String) { self.id = id }
+}
+
+/// A computer answers a phone's notification: the phone hands the text to the app's own reply field.
+public struct NotificationReply: Codable, Equatable, Sendable {
+    public var feature = FeatureName.notifications
+    public var kind = "reply"
+    public var id: String
+    public var text: String
+
+    public init(id: String, text: String) {
+        self.id = id
+        var cut = text
+        while cut.utf8.count > 4096 { cut.removeLast() }
+        self.text = cut
+    }
 }
 
 // MARK: Calls and messages

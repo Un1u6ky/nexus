@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Nexus.ClipboardSync;
 using Nexus.Localization;
 using Nexus.PhoneNotifications;
 using Nexus.Protocol;
@@ -14,6 +15,7 @@ public sealed partial class MainWindow
     private readonly ClassicIphoneLink classicIphone = new();
     private readonly PhoneNotificationList phoneNotifications = new();
     private readonly PhoneNotificationToasts phoneToasts = new();
+    private readonly CodeClipboard codeClipboard = new();
     private PhoneNotificationSettings phoneSettings = new();
     private List<IphoneCandidate> iphones = new();
     private bool syncingIphones;
@@ -27,6 +29,7 @@ public sealed partial class MainWindow
         phoneSettings = PhoneNotificationSettings.Load();
         PhoneNotificationsEnabled.IsOn = phoneSettings.Enabled;
         PhoneToastsEnabled.IsOn = phoneSettings.ShowToasts;
+        PhoneCopyCodes.IsOn = phoneSettings.CopyCodes;
         if (phoneSettings.DeviceId is { } saved)
         {
             iphones = new List<IphoneCandidate> { new(saved, phoneSettings.DeviceName ?? "iPhone", true) };
@@ -35,11 +38,15 @@ public sealed partial class MainWindow
         FillIphones();
         phoneToasts.Invoked += (uid, action) => DispatcherQueue.TryEnqueue(() => PhoneToastInvoked(uid, action));
         phoneToasts.CodeInvoked += (code, paste) => DispatcherQueue.TryEnqueue(() => UseCode(code, paste));
+        phoneToasts.ReplyInvoked += (peer, id, text) => DispatcherQueue.TryEnqueue(() => hub.Reply(peer, id, text));
         phoneToasts.Register();
         ancs.Posted += item => DispatcherQueue.TryEnqueue(() => PhonePosted(item));
         ancs.Removed += uid => DispatcherQueue.TryEnqueue(() => PhoneRemoved(uid));
         ancs.Cleared += () => DispatcherQueue.TryEnqueue(PhoneCleared);
         ancs.Changed += () => DispatcherQueue.TryEnqueue(RenderPhoneNotifications);
+        // The chosen pairing is missing: the paired list is read again, so an iPhone paired anew is taken up
+        // without a restart.
+        ancs.NotPaired += () => DispatcherQueue.TryEnqueue(() => _ = FindIphonesAsync(TimeSpan.Zero));
         if (phoneSettings.Enabled && phoneSettings.DeviceId is { } id)
         {
             ancs.Start(id);
@@ -54,6 +61,27 @@ public sealed partial class MainWindow
         classicIphone.Dispose();
         ancs.Dispose();
         phoneToasts.Dispose();
+        codeClipboard.Dispose();
+    }
+
+    private void PhoneCopyCodesToggled(object sender, RoutedEventArgs e)
+    {
+        if (!windowReady)
+        {
+            return;
+        }
+
+        phoneSettings.CopyCodes = PhoneCopyCodes.IsOn;
+        phoneSettings.Save();
+    }
+
+    /// A new notification with a one-time code: the code goes to the clipboard at once, unless that is off.
+    private void CodeArrived(string code)
+    {
+        if (phoneSettings.CopyCodes)
+        {
+            UseCode(code, false, true);
+        }
     }
 
     private void RenderPhoneNotifications()
@@ -151,6 +179,42 @@ public sealed partial class MainWindow
         return new Border { Style = (Style)Application.Current.Resources["SettingsCard"], Child = panel };
     }
 
+    /// A text box and Send under a message the phone's app can answer. The text goes back to the phone.
+    private Grid ReplyRow(ReceivedNotification item)
+    {
+        var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 4, 0, 0) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var box = new TextBox { PlaceholderText = L.T("Reply"), AcceptsReturn = false };
+        var send = new Button { Content = L.T("Send"), IsEnabled = false };
+        Grid.SetColumn(send, 1);
+        void Send()
+        {
+            var text = box.Text.Trim();
+            if (text.Length == 0)
+            {
+                return;
+            }
+
+            hub.Reply(item.PeerId, item.Id, text);
+            box.Text = "";
+        }
+
+        box.TextChanged += (_, _) => send.IsEnabled = box.Text.Trim().Length > 0;
+        box.KeyDown += (_, args) =>
+        {
+            if (args.Key == Windows.System.VirtualKey.Enter)
+            {
+                args.Handled = true;
+                Send();
+            }
+        };
+        send.Click += (_, _) => Send();
+        row.Children.Add(box);
+        row.Children.Add(send);
+        return row;
+    }
+
     private Border SharedCard(ReceivedNotification item)
     {
         var panel = new StackPanel { Spacing = 4 };
@@ -178,19 +242,23 @@ public sealed partial class MainWindow
             panel.Children.Add(CodeButton(code));
         }
 
+        if (item.CanReply)
+        {
+            panel.Children.Add(ReplyRow(item));
+        }
+
         return new Border { Style = (Style)Application.Current.Resources["SettingsCard"], Child = panel };
     }
 
     /// Paste or Copy on a notification with a one-time code. The code always goes to the clipboard; Paste
-    /// also types it into the field that has the keyboard, once the notification has let go of it.
-    private async void UseCode(string code, bool paste)
+    /// also types it into the field that has the keyboard, once the notification has let go of it. The code
+    /// stays out of the clipboard history and clipboard sync; one copied on its own arrival
+    /// (<paramref name="arrived"/>) gives the clipboard back after two minutes.
+    private async void UseCode(string code, bool paste, bool arrived = false)
     {
         try
         {
-            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText(code);
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            codeClipboard.Copy(code, arrived);
         }
         catch (Exception)
         {
@@ -253,6 +321,12 @@ public sealed partial class MainWindow
     private void PhonePosted(PhoneNotification item)
     {
         var fresh = phoneNotifications.Put(item);
+        // The code is ready to paste before the notification is read, as on the Mac.
+        if (fresh && item.Code is { } code)
+        {
+            CodeArrived(code);
+        }
+
         if (fresh && phoneSettings.ShowToasts)
         {
             phoneToasts.Show(item);
@@ -366,18 +440,31 @@ public sealed partial class MainWindow
         searchingIphones = scan > TimeSpan.Zero;
         if (searchingIphones)
         {
-            phoneNote = "Searching… Open Settings › Bluetooth or Nexus on the iPhone.";
+            phoneNote = "Searching… Open Nexus on the iPhone and keep it on screen.";
         }
 
         RenderPhoneNotifications();
-        var found = await IphoneFinder.FindAsync(scan);
+        // A trusted Android phone or computer advertises the same Nexus service and may be paired with
+        // Windows too; it is not an iPhone to read notifications from.
+        var others = model.Trusted
+            .Where(record => record.Platform != DevicePlatform.Ios)
+            .Select(record => record.DeviceName)
+            .ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+        var found = await IphoneFinder.FindAsync(scan, others.Contains);
         searchingIphones = false;
         var list = found.ToList();
-        if (phoneSettings.DeviceId is { } saved && list.All(item => item.Id != saved))
+        if (scan == TimeSpan.Zero)
+        {
+            // A reading of the paired list keeps the iPhones the last Search found, so one can still be paired.
+            list = IphoneFinder.Order(list.Concat(iphones.Where(item => !item.Paired && item.Id != phoneSettings.DeviceId))).ToList();
+        }
+
+        if (phoneSettings.DeviceId is { } saved && list.All(item => item.Id != saved || !item.Paired))
         {
             // Windows no longer has the pairing (it was removed, or the iPhone was paired again under a new
-            // address). Another paired iPhone takes its place; otherwise the old one shows as not paired, so
-            // Pair comes back instead of a silent "not paired" status.
+            // address). Another paired iPhone takes its place. Otherwise the old one is not offered: its
+            // address was the iPhone's private one of that time, so pairing it again cannot work. Search
+            // finds the iPhone under its address of now.
             var other = list.Where(item => item.Paired && item.LooksLikeIphone).ToList();
             if (other.Count == 1)
             {
@@ -386,13 +473,9 @@ public sealed partial class MainWindow
                 phoneSettings.Save();
                 RestartAncs();
             }
-            else
+            else if (scan == TimeSpan.Zero && !list.Any(item => !item.Paired))
             {
-                list.Insert(0, new IphoneCandidate(saved, phoneSettings.DeviceName ?? "iPhone", false));
-                if (scan == TimeSpan.Zero)
-                {
-                    phoneNote = "The pairing with this iPhone is gone. Press Search, open Settings › Bluetooth on the iPhone, then pick it and press Pair.";
-                }
+                phoneNote = "The pairing with this iPhone is gone. Open Nexus on the iPhone, press Search, then pick it and press Pair.";
             }
         }
 
@@ -403,7 +486,7 @@ public sealed partial class MainWindow
                 ? "Pick the iPhone and press Pair."
                 : list.Any(item => item.LooksLikeIphone)
                     ? ""
-                    : "No iPhone found. Open Settings › Bluetooth on the iPhone and search again, or pair it in Windows Bluetooth settings.";
+                    : "No iPhone found. Open Nexus on the iPhone, keep it on screen, and search again.";
         }
 
         FillIphones();

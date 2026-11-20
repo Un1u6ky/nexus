@@ -41,7 +41,9 @@ public static class IphoneFinder
         .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
         .ToList();
 
-    public static async Task<IReadOnlyList<IphoneCandidate>> FindAsync(TimeSpan scan, CancellationToken cancel = default)
+    /// <paramref name="notIphone"/> says whether a name belongs to a known device that is not an iPhone
+    /// (a trusted Android phone or computer), so it is left out of the list.
+    public static async Task<IReadOnlyList<IphoneCandidate>> FindAsync(TimeSpan scan, Func<string, bool>? notIphone = null, CancellationToken cancel = default)
     {
         var found = new List<IphoneCandidate>();
         try
@@ -58,17 +60,39 @@ public static class IphoneFinder
             found.AddRange(await ScanAsync(scan, cancel));
         }
 
-        return Order(found);
+        return Order(Keep(found, notIphone));
     }
+
+    /// Leaves out a known device that is not an iPhone, unless its name says iPhone.
+    public static IEnumerable<IphoneCandidate> Keep(IEnumerable<IphoneCandidate> items, Func<string, bool>? notIphone) =>
+        notIphone is null ? items : items.Where(item => item.LooksLikeIphone || !notIphone(item.Name));
 
     static async Task<List<IphoneCandidate>> ScanAsync(TimeSpan scan, CancellationToken cancel)
     {
         var heard = new Dictionary<ulong, (BluetoothAddressType Type, string Name)>();
+        // Android, Mac, Windows, and Linux advertise the same Nexus service; Nexus data that names
+        // another platform keeps that address out, also when its service came in a separate event.
+        var others = new HashSet<ulong>();
+        // Addresses whose Nexus data names an iPhone. A Mac advertises the Nexus service without that data
+        // (macOS drops it), so a device that only carries the service must also be named like an iPhone.
+        var iphones = new HashSet<ulong>();
         var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
         watcher.Received += (_, args) =>
         {
             var name = args.Advertisement.LocalName ?? "";
-            var nexus = args.Advertisement.ServiceUuids.Contains(NexusRadio) || IsNexusIphone(args.Advertisement);
+            if (NexusPlatform(args.Advertisement) is byte platform && platform != NexusIos)
+            {
+                lock (heard)
+                {
+                    others.Add(args.BluetoothAddress);
+                    heard.Remove(args.BluetoothAddress);
+                }
+
+                return;
+            }
+
+            var ios = IsNexusIphone(args.Advertisement);
+            var nexus = args.Advertisement.ServiceUuids.Contains(NexusRadio) || ios;
             if (!nexus && !LooksLikeIphone(name))
             {
                 return;
@@ -76,6 +100,16 @@ public static class IphoneFinder
 
             lock (heard)
             {
+                if (others.Contains(args.BluetoothAddress))
+                {
+                    return;
+                }
+
+                if (ios)
+                {
+                    iphones.Add(args.BluetoothAddress);
+                }
+
                 if (!heard.TryGetValue(args.BluetoothAddress, out var known) || string.IsNullOrEmpty(known.Name))
                 {
                     heard[args.BluetoothAddress] = (args.BluetoothAddressType, name);
@@ -97,9 +131,11 @@ public static class IphoneFinder
         }
 
         List<KeyValuePair<ulong, (BluetoothAddressType Type, string Name)>> snapshot;
+        HashSet<ulong> marked;
         lock (heard)
         {
             snapshot = heard.ToList();
+            marked = new HashSet<ulong>(iphones);
         }
 
         var result = new List<IphoneCandidate>();
@@ -114,6 +150,11 @@ public static class IphoneFinder
                 }
 
                 var label = !string.IsNullOrWhiteSpace(device.Name) ? device.Name : string.IsNullOrWhiteSpace(name) ? "iPhone" : name;
+                if (!Offered(marked.Contains(address), device.Name, name))
+                {
+                    continue;
+                }
+
                 result.Add(new IphoneCandidate(device.DeviceId, label, false));
             }
             catch (Exception) when (!cancel.IsCancellationRequested)
@@ -124,7 +165,15 @@ public static class IphoneFinder
         return result;
     }
 
-    static bool IsNexusIphone(BluetoothLEAdvertisement advertisement)
+    /// Whether a device heard nearby is offered: Nexus data that names an iPhone, or a name that says iPhone or iPad.
+    /// A Mac, which advertises the Nexus service under the name "Mac", is not.
+    public static bool Offered(bool markedIphone, string? deviceName, string? advertisedName) =>
+        markedIphone || LooksLikeIphone(deviceName) || LooksLikeIphone(advertisedName);
+
+    static bool IsNexusIphone(BluetoothLEAdvertisement advertisement) => NexusPlatform(advertisement) == NexusIos;
+
+    /// The platform byte of Nexus data in the advertisement, or null when there is none.
+    static byte? NexusPlatform(BluetoothLEAdvertisement advertisement)
     {
         foreach (var item in advertisement.ManufacturerData)
         {
@@ -136,13 +185,13 @@ public static class IphoneFinder
             using var reader = DataReader.FromBuffer(item.Data);
             var version = reader.ReadByte();
             var platform = reader.ReadByte();
-            if (version == 2 && platform == NexusIos)
+            if (version == 2)
             {
-                return true;
+                return platform;
             }
         }
 
-        return false;
+        return null;
     }
 
     /// Bonds with the iPhone. The iPhone shows a pairing request, then asks to allow notifications for this PC.
@@ -180,7 +229,7 @@ public static class IphoneFinder
                     DevicePairingResultStatus.RejectedByHandler or DevicePairingResultStatus.AuthenticationFailure => "The iPhone did not confirm pairing.",
                     DevicePairingResultStatus.AuthenticationTimeout or DevicePairingResultStatus.ConnectionRejected => "The iPhone did not answer. Unlock it and keep it near this PC.",
                     // The status name (Failed, NoSupportedProfiles…) means nothing to a person, so it stays out of the text.
-                    _ => "Pairing failed. Pair the iPhone in Windows Settings › Bluetooth & devices.",
+                    _ => "Pairing failed. Keep Nexus open on the iPhone, press Search, and try again.",
                 };
             }
             finally

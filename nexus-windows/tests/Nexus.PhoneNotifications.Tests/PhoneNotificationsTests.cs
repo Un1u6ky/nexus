@@ -1,5 +1,6 @@
 using System.Text;
 using Nexus.PhoneNotifications;
+using Nexus.Protocol;
 using Xunit;
 
 namespace Nexus.PhoneNotifications.Tests;
@@ -210,15 +211,31 @@ public class PhoneNotificationListTests
         AncsCategory.Social, silent, preExisting, null, "Clear");
 
     [Fact]
-    public void OnlyANewLoudNotificationAsksForAToast()
+    public void ANewNotificationAsksForAToastAlsoWhenSilent()
     {
         var list = new PhoneNotificationList();
         Assert.True(list.Put(Item(1, 0)));
         Assert.False(list.Put(Item(1, 0, title: "Edited")));
         Assert.Equal("Edited", list.Items.Single().Title);
-        Assert.False(list.Put(Item(2, 1, silent: true)));
+        Assert.True(list.Put(Item(2, 1, silent: true)));
         Assert.False(list.Put(Item(3, 2, preExisting: true)));
         Assert.Equal(3, list.Items.Count);
+    }
+
+    [Fact]
+    public void ASharedNotificationSaysWhetherItTakesAReply()
+    {
+        var list = new RemoteNotificationList();
+        var phone = Guid.NewGuid();
+        var (posted, _) = list.Receive("{\"feature\":\"notifications\",\"kind\":\"post\",\"id\":\"n1\",\"app\":\"Chat\",\"title\":\"Anna\",\"body\":\"Hi\",\"time\":1,\"reply\":true}", "Redmi", phone);
+        Assert.True(posted!.CanReply);
+        Assert.Equal(phone, posted.PeerId);
+        var (plain, _) = list.Receive("{\"feature\":\"notifications\",\"kind\":\"post\",\"id\":\"n2\",\"app\":\"Mail\",\"title\":\"Bob\",\"body\":\"Hi\",\"time\":1}", "Redmi", phone);
+        Assert.False(plain!.CanReply);
+        list.Receive("{\"feature\":\"notifications\",\"kind\":\"error\",\"reason\":\"This notification takes no reply.\"}", "Redmi", phone);
+        Assert.Equal("This notification takes no reply.", list.Note);
+        var reply = NotificationReply.Make("n1", new string('я', 3000));
+        Assert.True(Encoding.UTF8.GetByteCount(reply.Text) <= 4096);
     }
 
     [Fact]
@@ -325,5 +342,25 @@ public class IphoneFinderTests
         Assert.True(IphoneFinder.LooksLikeIphone("IPAD"));
         Assert.False(IphoneFinder.LooksLikeIphone("Galaxy S24"));
         Assert.False(IphoneFinder.LooksLikeIphone(null));
+        var kept = IphoneFinder.Keep(
+            new[]
+            {
+                new IphoneCandidate("a", "Redmi Note 9 Pro", true),
+                new IphoneCandidate("b", "My phone", true),
+                new IphoneCandidate("c", "iPhone", true),
+            },
+            name => name == "Redmi Note 9 Pro" || name == "iPhone").Select(item => item.Id).ToList();
+        Assert.Equal(new[] { "b", "c" }, kept);
+    }
+
+    [Fact]
+    public void AMacNearbyIsNotOffered()
+    {
+        // A Mac advertises the Nexus service without the platform data, under the name "Mac".
+        Assert.False(IphoneFinder.Offered(false, "Mac", ""));
+        Assert.False(IphoneFinder.Offered(false, "", "MacBook Pro"));
+        Assert.True(IphoneFinder.Offered(false, "iPhone", ""));
+        Assert.True(IphoneFinder.Offered(false, "", "Anna's iPad"));
+        Assert.True(IphoneFinder.Offered(true, "Phone", ""));
     }
 }

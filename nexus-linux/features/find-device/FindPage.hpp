@@ -35,6 +35,8 @@ public:
     bool playing() const;
     // Lock when away: how strong a known Nexus device's Bluetooth advertisement was, in dBm.
     std::function<void(const QString& deviceId, int rssi)> onSignal;
+    // The trusted device behind a BlueZ device path that is not a Nexus advertisement, or empty.
+    std::function<QString(const QString& path)> signalOwner;
     // Listens without the once-a-minute pause while a phone's signal is followed.
     void setWatch(bool on);
 

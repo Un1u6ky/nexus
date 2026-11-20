@@ -94,8 +94,9 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | feature | kind | Поля |
 | --- | --- | --- |
 | `handoff` | `open` | `url` (`http`, `https`, `mailto`, `tel`, `sms`, до 8 КиБ) или `text` (до 60 000 байт) |
-| `notifications` | `post` | `id`, `app`, `title`, `body`, `time` (unix) |
+| `notifications` | `post` | `id`, `app`, `title`, `body`, `time` (unix), `reply` (необязательно, true: на уведомление можно ответить текстом) |
 | `notifications` | `dismiss` | `id` |
+| `notifications` | `reply` | `id`, `text` (1–4096 байт; ответ компьютера на уведомление телефона) |
 | `calls` | `dial` | `number` (цифры и `+-().*#,;`, пробелы), `name?` |
 | `messages` | `compose` | `recipients` (до 20), `body` (до 4096) |
 | `device-control` | `command` | `action`: `lock`, `sleep`, `display-sleep`, `volume-up`, `volume-down`, `mute`, `set-volume` с `value` от 0 до 1 |
@@ -314,8 +315,9 @@ One media session per process. A new `MEDIA_OPEN` replaces the old one and does 
 | feature | kind | Fields |
 | --- | --- | --- |
 | `handoff` | `open` | `url` (`http`, `https`, `mailto`, `tel`, `sms`, up to 8 KiB) or `text` (up to 60,000 bytes) |
-| `notifications` | `post` | `id`, `app`, `title`, `body`, `time` (unix) |
+| `notifications` | `post` | `id`, `app`, `title`, `body`, `time` (unix), `reply` (optional, true: the notification takes a typed answer) |
 | `notifications` | `dismiss` | `id` |
+| `notifications` | `reply` | `id`, `text` (1–4096 bytes); a computer's answer to a phone's notification |
 | `calls` | `dial` | `number` (digits and `+-().*#,;`, spaces), `name?` |
 | `messages` | `compose` | `recipients` (up to 20), `body` (up to 4096) |
 | `device-control` | `command` | `action`: `lock`, `sleep`, `display-sleep`, `volume-up`, `volume-down`, `mute`, `set-volume` with `value` from 0 to 1 |

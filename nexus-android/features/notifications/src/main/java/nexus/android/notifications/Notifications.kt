@@ -1,17 +1,20 @@
 package nexus.android.notifications
 
 import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
 import java.security.MessageDigest
 
-/** One phone notification, ready to go to the computers. */
-data class PhoneNotification(val id: String, val app: String, val title: String, val body: String, val time: Long)
+/** One phone notification, ready to go to the computers. `reply` says the app takes a typed answer. */
+data class PhoneNotification(val id: String, val app: String, val title: String, val body: String, val time: Long, val reply: Boolean = false)
 
 /** Which notifications go to a computer. Pure rules, so they can be tested. */
 object NotificationRules {
@@ -47,6 +50,54 @@ object NotificationRules {
         val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
         return digest.take(16).joinToString("") { "%02x".format(it) }
     }
+}
+
+/**
+ * The reply actions of the notifications shared now, by their Nexus id: a computer answers one with text,
+ * and the phone hands the text to the app the way its own reply field does (RemoteInput).
+ */
+object NotificationReplies {
+    private const val LIMIT = 100
+    private val actions = LinkedHashMap<String, Notification.Action>()
+
+    @Synchronized
+    fun remember(id: String, action: Notification.Action?) {
+        actions.remove(id)
+        if (action == null) return
+        actions[id] = action
+        while (actions.size > LIMIT) actions.remove(actions.keys.first())
+    }
+
+    @Synchronized
+    fun forget(id: String) {
+        actions.remove(id)
+    }
+
+    @Synchronized
+    fun has(id: String): Boolean = actions.containsKey(id)
+
+    /** Sends the text to the app. Returns why it could not, in English, or null. */
+    fun send(context: Context, id: String, text: String): String? {
+        val action = synchronized(this) { actions[id] } ?: return "This notification is gone from the phone or takes no reply."
+        val inputs = action.remoteInputs ?: return "This notification takes no reply."
+        val results = Bundle()
+        inputs.forEach { results.putCharSequence(it.resultKey, text) }
+        val intent = Intent()
+        RemoteInput.addResultsToIntent(inputs, intent, results)
+        return try {
+            action.actionIntent.send(context, 0, intent)
+            null
+        } catch (_: PendingIntent.CanceledException) {
+            forget(id)
+            "The app no longer takes a reply to this notification."
+        }
+    }
+
+    /** The action an app offers for a typed answer: one with a free-text input. */
+    fun replyAction(notification: Notification): Notification.Action? =
+        notification.actions?.firstOrNull { action ->
+            action.actionIntent != null && action.remoteInputs?.any { it.allowFreeFormInput } == true
+        }
 }
 
 /**
@@ -125,11 +176,17 @@ class NexusNotificationListener : NotificationListenerService() {
         val summary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
         val call = NotificationRules.incomingCall(sbn.notification.category, extras.getInt("android.callType", 0), sbn.notification.fullScreenIntent != null)
         if (!NotificationRules.shares(packageName, sbn.packageName, ongoing, summary, title, body, call)) return
-        NotificationRelay.post(PhoneNotification(NotificationRules.id(sbn.key), appName(sbn.packageName), title, body, sbn.postTime / 1000))
+        val id = NotificationRules.id(sbn.key)
+        // A ringing call is answered on the phone, not with text.
+        val reply = if (call) null else NotificationReplies.replyAction(sbn.notification)
+        NotificationReplies.remember(id, reply)
+        NotificationRelay.post(PhoneNotification(id, appName(sbn.packageName), title, body, sbn.postTime / 1000, reply != null))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        NotificationRelay.onRemoved?.invoke(NotificationRules.id(sbn.key))
+        val id = NotificationRules.id(sbn.key)
+        NotificationReplies.forget(id)
+        NotificationRelay.onRemoved?.invoke(id)
     }
 
     @Suppress("DEPRECATION")

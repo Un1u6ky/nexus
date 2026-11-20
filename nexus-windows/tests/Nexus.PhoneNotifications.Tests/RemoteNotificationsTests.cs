@@ -9,14 +9,15 @@ public class RemoteNotificationsTests
     static string Post(string id, string title) => FeatureWire.Encode(NotificationPost.Make(id, "Mail", title, "Body", 1_700_000_000));
 
     [Fact]
-    public void PostIsListedAndARepeatReplacesIt()
+    public void EachMessageOfAChatStaysAndARepeatOnlyUpdates()
     {
         var list = new RemoteNotificationList();
         Assert.NotNull(list.Receive(Post("1", "First"), "Pixel").Posted);
-        list.Receive(Post("1", "Again"), "Pixel");
-        Assert.Single(list.Items);
-        Assert.Equal("Again", list.Items[0].Title);
+        Assert.NotNull(list.Receive(Post("1", "Again"), "Pixel").Posted);
+        Assert.Equal(new[] { "Again", "First" }, list.Items.Select(item => item.Title));
         Assert.Equal("Mail · Pixel", list.Items[0].Caption);
+        Assert.Null(list.Receive(Post("1", "Again"), "Pixel").Posted);
+        Assert.Equal(2, list.Items.Count);
     }
 
     [Theory]
@@ -43,13 +44,13 @@ public class RemoteNotificationsTests
     public void TitleIsCut() => Assert.Equal(256, NotificationPost.Make("1", "", new string('a', 400), "", 0).Title.Length);
 
     [Fact]
-    public void DismissRemovesIt()
+    public void DismissTakesTheToastAndKeepsTheEntry()
     {
         var list = new RemoteNotificationList();
         list.Receive(Post("1", "First"), "Pixel");
         var (_, removed) = list.Receive(FeatureWire.Encode(new NotificationDismiss { Id = "1" }), "Pixel");
         Assert.NotNull(removed);
-        Assert.Empty(list.Items);
+        Assert.Single(list.Items);
     }
 
     [Fact]

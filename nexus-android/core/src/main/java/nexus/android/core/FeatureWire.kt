@@ -127,16 +127,28 @@ object Handoff {
 // Notifications
 
 object NotificationWire {
-    fun post(id: String, app: String, title: String, body: String, time: Long = FeatureWire.now()): String =
+    /** `reply` says the computer may answer this notification with text. */
+    fun post(id: String, app: String, title: String, body: String, time: Long = FeatureWire.now(), reply: Boolean = false): String =
         FeatureWire.body(FeatureName.NOTIFICATIONS, "post")
             .put("id", FeatureWire.id(id))
             .put("app", FeatureWire.cut(app, 128))
             .put("title", FeatureWire.cut(title.ifBlank { app.ifBlank { "Notification" } }, 256))
             .put("body", FeatureWire.cut(body, 4096))
             .put("time", time)
+            .apply { if (reply) put("reply", true) }
             .toString()
 
     fun dismiss(id: String): String = FeatureWire.body(FeatureName.NOTIFICATIONS, "dismiss").put("id", FeatureWire.id(id)).toString()
+
+    /** A computer's answer to a notification: its id and the text. Null when it is not one. */
+    fun reply(json: String): Pair<String, String>? {
+        val body = FeatureWire.parse(json) ?: return null
+        if (body.optString("feature") != FeatureName.NOTIFICATIONS || body.optString("kind") != "reply") return null
+        val id = body.optString("id")
+        val text = body.optString("text")
+        if (id.isEmpty() || text.isBlank()) return null
+        return id to text
+    }
 }
 
 // Calls and messages

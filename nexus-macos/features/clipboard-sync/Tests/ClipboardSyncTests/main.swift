@@ -13,6 +13,7 @@ final class FakeClipboard: ClipboardSurface {
     var text: String?
     var image: Data?
     var holdsFiles = false
+    var holdsPrivate = false
 
     func readText() -> String? { text }
 
@@ -118,6 +119,12 @@ board.changeCount += 1
 sync.poll()
 check(fromFile.isEmpty, "a copied file is sent neither as a photo nor as its name")
 board.holdsFiles = false
+board.text = "482913"
+board.holdsPrivate = true
+board.changeCount += 1
+sync.poll()
+check(fromFile.isEmpty, "a private copy, such as a one-time code, is not sent")
+board.holdsPrivate = false
 check(ClipboardCopy.photoFile(["/tmp/a.PNG"]) == "/tmp/a.PNG", "one picture file is a photo")
 check(ClipboardCopy.photoFile(["/tmp/report.pdf"]) == nil, "another file is not a photo")
 check(ClipboardCopy.photoFile(["/tmp/a.png", "/tmp/b.png"]) == nil, "several files are not one photo")

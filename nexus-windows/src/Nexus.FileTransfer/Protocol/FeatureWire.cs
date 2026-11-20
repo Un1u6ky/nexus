@@ -135,6 +135,8 @@ public sealed class NotificationPost
     public string Title { get; set; } = "";
     public string Body { get; set; } = "";
     public ulong Time { get; set; }
+    /// The phone can answer this notification with text (an Android app's reply action).
+    public bool? Reply { get; set; }
 
     public static NotificationPost Make(string id, string app, string title, string body, ulong time) => new()
     {
@@ -151,6 +153,41 @@ public sealed class NotificationDismiss
     public string Feature { get; set; } = FeatureName.Notifications;
     public string Kind { get; set; } = "dismiss";
     public string Id { get; set; } = "";
+}
+
+/// A computer answers a phone's notification: the phone hands the text to the app's own reply field.
+public sealed class NotificationReply
+{
+    public string Feature { get; set; } = FeatureName.Notifications;
+    public string Kind { get; set; } = "reply";
+    public string Id { get; set; } = "";
+    public string Text { get; set; } = "";
+
+    public static NotificationReply Make(string id, string text) => new() { Id = id, Text = Bytes(text.Trim(), 4096) };
+
+    /// The core counts the limit in UTF-8 bytes; the text is cut at a whole character, so Russian fits too.
+    public static string Bytes(string text, int max)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(text) <= max)
+        {
+            return text;
+        }
+
+        var used = 0;
+        var end = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            used += rune.Utf8SequenceLength;
+            if (used > max)
+            {
+                break;
+            }
+
+            end += rune.Utf16SequenceLength;
+        }
+
+        return text[..end];
+    }
 }
 
 // Calls and messages

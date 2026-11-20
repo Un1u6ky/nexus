@@ -68,6 +68,7 @@ final class FeatureHub: ObservableObject {
         awayPhone = UserDefaults.standard.string(forKey: "Nexus.awayPhone").flatMap(UUID.init(uuidString:))
         let send: (String, UUID) -> Void = { [weak self] json, id in self?.deliver?(json, id) }
         photos.send = send
+        notifications.send = send
         contacts.send = send
         calendar.send = send
         photos.expectFiles = { [weak self] id, count in
@@ -102,6 +103,7 @@ final class FeatureHub: ObservableObject {
         if quiet != awayQuiet { awayQuiet = quiet }
         guard away.shouldLock(now: Date(), idle: PresenceMonitor.idleSeconds, locked: presenceMonitor.isLocked) else { return false }
         away.locked()
+        awaySignal = away.signal
         return MacControl.lock() == nil
     }
 
@@ -181,7 +183,7 @@ final class FeatureHub: ObservableObject {
         case FeatureName.handoff:
             handoff.receive(json, from: sender)
         case FeatureName.notifications:
-            notifications.receive(json, from: sender)
+            notifications.receive(json, from: sender, id: id)
         case FeatureName.calls:
             // A Mac places a call through its own iPhone with FaceTime, which asks first.
             if let dial = FeatureWire.decode(CallDial.self, json), let url = URL(string: "tel:" + dial.number.filter { !$0.isWhitespace }) {

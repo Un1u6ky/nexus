@@ -1,6 +1,7 @@
 #include "NotificationsPage.hpp"
 
 #include "AncsClient.hpp"
+#include "CodeClipboard.hpp"
 #include "DesktopNotify.hpp"
 #include "DesktopPortal.hpp"
 #include "FeatureWire.hpp"
@@ -16,6 +17,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QTimer>
@@ -46,6 +48,16 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     }
     popups_->setChecked(on);
     column->addWidget(settingRow("Show as desktop notifications", "A new notification from the phone also pops up on this PC.", popups_));
+    copyFile_ = session_->dataDir() + "/copy-codes.txt";
+    copyCodes_ = new Switch;
+    bool copyOn = true;
+    QFile copySaved(copyFile_);
+    if (copySaved.open(QIODevice::ReadOnly)) {
+        copyOn = QString::fromUtf8(copySaved.readAll()).trimmed() != "off";
+    }
+    copyCodes_->setChecked(copyOn);
+    column->addWidget(settingRow("Copy codes at once", "A one-time code goes to the clipboard as soon as it comes. It stays out of the clipboard history and is not sent to your other devices; after two minutes what was copied before comes back.", copyCodes_));
+    codeClipboard_ = new CodeClipboard(this);
 
     QFrame* how = nullptr;
     auto* howColumn = cardColumn(how);
@@ -98,6 +110,12 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     clear_ = button("Clear");
     header->addWidget(clear_, 0, Qt::AlignBottom);
     column->addLayout(header);
+    note_ = noteLabel("");
+    note_->setVisible(false);
+    column->addWidget(note_);
+    noteTimer_ = new QTimer(this);
+    noteTimer_->setSingleShot(true);
+    connect(noteTimer_, &QTimer::timeout, this, [this] { note_->setVisible(false); });
     auto* host = new QWidget;
     items_ = new QVBoxLayout(host);
     items_->setContentsMargins(0, 0, 0, 0);
@@ -105,6 +123,12 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     column->addWidget(host);
     column->addStretch();
 
+    connect(copyCodes_, &Switch::toggled, this, [this](bool value) {
+        QFile file(copyFile_);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(value ? "on" : "off");
+        }
+    });
     connect(popups_, &Switch::toggled, this, [this](bool value) {
         QFile file(file_);
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -119,6 +143,8 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
         }
         shown_.clear();
         codes_.clear();
+        replying_.clear();
+        draft_.clear();
         fill();
     });
     connect(session_, &Session::featureArrived, this, [this](const QString& peerId, const QString& feature, const QString& json) {
@@ -139,6 +165,11 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
         listIphones();
         applyIphone();
     });
+    // A paired iPhone can be gone or paired anew under another address while Nexus runs.
+    iphoneLook_ = new QTimer(this);
+    iphoneLook_->setInterval(15000);
+    connect(iphoneLook_, &QTimer::timeout, this, &NotificationsPage::lookForIphone);
+    iphoneLook_->start();
     connect(iphones_, &QComboBox::activated, this, [this](int index) {
         iphonePath_ = iphones_->itemData(index).toString();
         iphoneName_ = iphones_->itemText(index);
@@ -193,7 +224,7 @@ void NotificationsPage::showIphoneStatus() {
     if (!iphoneOn_->isChecked()) {
         text = L::t("Off. Turn it on to see the iPhone's notifications here.");
     } else if (iphonePath_.isEmpty()) {
-        text = L::t("No paired iPhone. Pair it in Settings › Bluetooth of this PC, then turn this on again.");
+        text = L::t("No paired iPhone. Pair it in Settings › Bluetooth of this PC; Nexus takes it up by itself.");
     } else {
         text = ancs_->statusValue().isEmpty() ? L::t(ancs_->status()) : L::f(ancs_->status(), ancs_->statusValue());
     }
@@ -214,8 +245,9 @@ void NotificationsPage::iphonePosted(const IphoneNotification& item) {
     row.body = item.body();
     row.time = item.time;
     list_.post(row);
-    // What was on the iPhone before the connection, and what it shows silently, does not pop up.
-    if (fresh && !item.silent && !item.preExisting) {
+    // What was on the iPhone before the connection does not pop up. What it delivers silently (a Focus
+    // is on) does: otherwise it was seen only inside Nexus.
+    if (fresh && !item.preExisting) {
         arrived(iphonePath_ + "\n" + QString::number(item.uid), row, item.call);
         if (!detail_->isVisible()) {
             emit unreadChanged(++unread_);
@@ -251,8 +283,8 @@ std::optional<std::string> NotificationsPage::codeOf(const PhoneNotification& it
 void NotificationsPage::arrived(const QString& key, const PhoneNotification& item, bool call) {
     const auto code = codeOf(item, call);
     // The code is ready to paste before the notification is read.
-    if (code) {
-        QGuiApplication::clipboard()->setText(QString::fromStdString(*code));
+    if (code && copyCodes_->isChecked()) {
+        codeClipboard_->copy(QString::fromStdString(*code), true);
     }
     popup(key, item, code);
 }
@@ -296,7 +328,7 @@ void NotificationsPage::actionInvoked(uint id, const QString& key) {
     }
     const QString code = *found;
     // The code always goes to the clipboard; Paste also types it.
-    QGuiApplication::clipboard()->setText(code);
+    codeClipboard_->copy(code, false);
     if (key == "paste") {
         paste(code);
     }
@@ -334,6 +366,10 @@ bool NotificationsPage::iphoneConnected() const {
     return ancs_->connected();
 }
 
+QString NotificationsPage::iphoneDevicePath() const {
+    return ancs_->path();
+}
+
 void NotificationsPage::shown() {
     if (unread_ != 0) {
         unread_ = 0;
@@ -342,17 +378,69 @@ void NotificationsPage::shown() {
     render();
 }
 
+void NotificationsPage::lookForIphone() {
+    if (!iphoneOn_->isChecked() || ancs_->connected()) {
+        return;
+    }
+    const QString old = iphonePath_;
+    listIphones();
+    if (iphonePath_ != old) {
+        iphoneNote_.clear();
+        applyIphone();
+    }
+}
+
+void NotificationsPage::say(const QString& text, bool brief) {
+    note_->setText(text);
+    note_->setVisible(!text.isEmpty());
+    noteTimer_->stop();
+    if (brief) {
+        // The line only confirms the send, so it goes away by itself.
+        noteTimer_->start(3000);
+    }
+}
+
+void NotificationsPage::sendReply(const PhoneNotification& item, const QString& text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty() || item.peerId.empty()) {
+        return;
+    }
+    QJsonObject message = wire::body("notifications", "reply");
+    message.insert("id", QString::fromStdString(item.id));
+    message.insert("text", wire::cut(trimmed, 4096));
+    if (!session_->sendFeature(QString::fromStdString(item.peerId), wire::encode(message))) {
+        say(L::f("%@ did not take it. Open Nexus there and try again.", QString::fromStdString(item.peer)), false);
+        return;
+    }
+    replying_.clear();
+    draft_.clear();
+    say(L::t("Reply sent."), true);
+    fill();
+}
+
 void NotificationsPage::receive(const QString& peerId, const QString& json) {
     const QJsonObject message = wire::parse(json);
     const QString kind = message.value("kind").toString();
+    if (kind == "error") {
+        // The phone could not pass a reply on; its reason is English and is shown translated.
+        const QString reason = message.value("reason").toString();
+        if (!reason.isEmpty()) {
+            say(L::t(reason), false);
+        }
+        return;
+    }
     const Device* device = session_->device(peerId);
     const std::string peer = device != nullptr ? device->name : std::string("Phone");
     const QString key = peerId + "\n" + message.value("id").toString();
     if (kind == "dismiss") {
-        if (list_.dismiss(message.value("id").toString().toStdString(), peer)) {
-            notify::close(shown_.take(key));
-            fill();
+        // Read or cleared on the phone: its desktop notification goes, the list keeps it until Clear.
+        list_.forgetReply(message.value("id").toString().toStdString(), peer);
+        notify::close(shown_.take(key));
+        if (replying_ == key) {
+            replying_.clear();
+            draft_.clear();
         }
+        fill();
         return;
     }
     if (kind != "post") {
@@ -365,10 +453,14 @@ void NotificationsPage::receive(const QString& peerId, const QString& json) {
     item.title = message.value("title").toString().left(256).toStdString();
     item.body = message.value("body").toString().left(4096).toStdString();
     item.time = static_cast<std::uint64_t>(message.value("time").toDouble());
-    list_.post(item);
-    arrived(key, item, false);
-    if (!detail_->isVisible()) {
-        emit unreadChanged(++unread_);
+    item.peerId = peerId.toStdString();
+    item.reply = message.value("reply").toBool();
+    // The same message posted again only updates its entry, without a second desktop notification.
+    if (list_.post(item)) {
+        arrived(key, item, false);
+        if (!detail_->isVisible()) {
+            emit unreadChanged(++unread_);
+        }
     }
     fill();
 }
@@ -413,10 +505,50 @@ void NotificationsPage::fill() {
         if (code) {
             const QString digits = QString::fromStdString(*code);
             auto* copy = accentButton(L::f("Copy %@", digits));
-            connect(copy, &QPushButton::clicked, this, [digits] { QGuiApplication::clipboard()->setText(digits); });
+            connect(copy, &QPushButton::clicked, this, [this, digits] { codeClipboard_->copy(digits, false); });
             actions.push_back(copy);
         }
+        // A message whose Android app takes a typed answer: the text goes back to the phone.
+        const QString key = QString::fromStdString(item.peerId + "\n" + item.id);
+        const bool canReply = item.reply && !item.peerId.empty();
+        if (canReply && replying_ != key) {
+            auto* reply = button("Reply");
+            connect(reply, &QPushButton::clicked, this, [this, key] {
+                replying_ = key;
+                draft_.clear();
+                fill();
+            });
+            actions.push_back(reply);
+        }
         items_->addWidget(card(QString::fromStdString(item.title), caption, actions));
+        if (canReply && replying_ == key) {
+            auto* row = new QWidget;
+            auto* line = new QHBoxLayout(row);
+            line->setContentsMargins(0, 0, 0, 0);
+            auto* field = new QLineEdit(row);
+            field->setPlaceholderText(L::t("Message"));
+            field->setText(draft_);
+            auto* send = accentButton("Send", row);
+            send->setEnabled(!draft_.trimmed().isEmpty());
+            auto* cancel = button("Cancel", row);
+            line->addWidget(field, 1);
+            line->addWidget(send);
+            line->addWidget(cancel);
+            items_->addWidget(row);
+            const PhoneNotification target = item;
+            connect(field, &QLineEdit::textChanged, this, [this, send](const QString& text) {
+                draft_ = text;
+                send->setEnabled(!text.trimmed().isEmpty());
+            });
+            connect(field, &QLineEdit::returnPressed, this, [this, target, field] { sendReply(target, field->text()); });
+            connect(send, &QPushButton::clicked, this, [this, target, field] { sendReply(target, field->text()); });
+            connect(cancel, &QPushButton::clicked, this, [this] {
+                replying_.clear();
+                draft_.clear();
+                fill();
+            });
+            field->setFocus();
+        }
     }
 }
 

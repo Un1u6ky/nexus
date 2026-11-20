@@ -37,11 +37,17 @@ public:
     std::vector<Phone> phones() const;
     // The chosen phone's Bluetooth advertisement was heard this strong, in dBm.
     void heard(const QString& deviceId, int rssi);
-    std::optional<double> signal() const { return away_.signal(); }
+    // The phone's signal while it was heard in the last seconds.
+    std::optional<double> signal() const;
+    // The phone is connected some other way now, so it counts as near without a signal.
+    bool linked() const { return linked_; }
     // Seconds since the phone was last heard.
     std::optional<int> quiet() const;
     // While the phone is connected some other way (an iPhone over ANCS), it is near even when its Nexus does not advertise.
     std::function<bool(const QString& phoneId)> connectedOtherwise;
+    // Closes what holds the keyboard or the pointer in this app (an open menu), which GNOME refuses to
+    // lock past. Returns true when something was closed.
+    std::function<bool()> beforeLock;
 
 signals:
     void changed();
@@ -53,6 +59,7 @@ private:
     void evaluate();
     void send(const QString& peerId);
     void checkAway();
+    void lockNow(int attempt);
     void save();
 
     Session* session_;
@@ -65,7 +72,8 @@ private:
     bool awayOn_ = false;
     QString awayPhone_;
     AwayWatch away_;
-    int shownQuiet_ = -1;
+    bool linked_ = false;
+    QString shown_;
 };
 
 }

@@ -138,6 +138,11 @@ public sealed class ClipboardBoard : IDisposable
             }
 
             sequence = next;
+            if (HoldsHidden())
+            {
+                return;
+            }
+
             image = ReadImage();
             if (image is { Length: > 0 })
             {
@@ -191,7 +196,7 @@ public sealed class ClipboardBoard : IDisposable
         }
     }
 
-    static string? Read()
+    internal static string? Read()
     {
         if (!OpenClipboard(IntPtr.Zero))
         {
@@ -227,7 +232,7 @@ public sealed class ClipboardBoard : IDisposable
         }
     }
 
-    static void Write(string text)
+    internal static void Write(string text, bool hidden = false)
     {
         var bytes = Encoding.Unicode.GetBytes(text + "\0");
         for (var attempt = 0; attempt < 5; attempt++)
@@ -259,6 +264,11 @@ public sealed class ClipboardBoard : IDisposable
                     }
 
                     memory = IntPtr.Zero;
+                    if (hidden)
+                    {
+                        MarkHidden();
+                    }
+
                     return;
                 }
                 finally
@@ -276,7 +286,7 @@ public sealed class ClipboardBoard : IDisposable
         }
     }
 
-    static byte[]? ReadImage()
+    internal static byte[]? ReadImage()
     {
         if (!OpenClipboard(IntPtr.Zero))
         {
@@ -383,7 +393,7 @@ public sealed class ClipboardBoard : IDisposable
         }
     }
 
-    static void WriteImage(byte[] png)
+    internal static void WriteImage(byte[] png, bool hidden = false)
     {
         for (var attempt = 0; attempt < 5; attempt++)
         {
@@ -418,6 +428,11 @@ public sealed class ClipboardBoard : IDisposable
                 }
 
                 memory = IntPtr.Zero;
+                if (hidden)
+                {
+                    MarkHidden();
+                }
+
                 return;
             }
             finally
@@ -433,6 +448,59 @@ public sealed class ClipboardBoard : IDisposable
     }
 
     static readonly uint PngFormat = RegisterClipboardFormat("PNG");
+
+    // What Windows, clipboard managers, and password managers agree on: content with the first format is
+    // not taken by clipboard monitors, and the other two keep it out of Win+V history and the cloud clipboard.
+    static readonly uint ExcludeFormat = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+    static readonly uint HistoryFormat = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+    static readonly uint CloudFormat = RegisterClipboardFormat("CanUploadToCloudClipboard");
+
+    /// Marks what was just put on the open clipboard as private. Call it while the clipboard is open.
+    static void MarkHidden()
+    {
+        foreach (var format in new[] { ExcludeFormat, HistoryFormat, CloudFormat })
+        {
+            var memory = GlobalAlloc(GmemMoveable, (UIntPtr)4);
+            if (memory == IntPtr.Zero)
+            {
+                continue;
+            }
+
+            var pointer = GlobalLock(memory);
+            if (pointer != IntPtr.Zero)
+            {
+                Marshal.WriteInt32(pointer, 0);
+                GlobalUnlock(memory);
+            }
+
+            if (SetClipboardData(format, memory) == IntPtr.Zero)
+            {
+                GlobalFree(memory);
+            }
+        }
+    }
+
+    /// True while the clipboard holds private content: a one-time code Nexus put there, or a password
+    /// from a password manager. It is not sent to other devices and not kept in the history.
+    internal static bool HoldsHidden() => IsClipboardFormatAvailable(ExcludeFormat);
+
+    /// Empties the clipboard.
+    internal static void Clear()
+    {
+        if (OpenClipboard(IntPtr.Zero))
+        {
+            try
+            {
+                EmptyClipboard();
+            }
+            finally
+            {
+                CloseClipboard();
+            }
+        }
+    }
+
+    internal static uint Sequence() => GetClipboardSequenceNumber();
 
     static byte[]? DibToPng(byte[] dib)
     {
@@ -574,6 +642,9 @@ public sealed class ClipboardBoard : IDisposable
 
     [DllImport("user32.dll")]
     static extern uint GetClipboardSequenceNumber();
+
+    [DllImport("user32.dll")]
+    static extern bool IsClipboardFormatAvailable(uint format);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern uint RegisterClipboardFormat(string name);

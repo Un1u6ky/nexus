@@ -21,13 +21,25 @@ int main() {
     list.post({"n1", "Pixel", "Messages", "Anna", "Hi", 1});
     list.post({"n2", "Pixel", "Mail", "Report", "Ready", 2});
     expect(list.items().size() == 2 && list.items().front().id == "n2", "the newest is first");
-    list.post({"n1", "Pixel", "Messages", "Anna", "Hi again", 3});
-    expect(list.items().size() == 2 && list.items().front().body == "Hi again", "the same id from the same phone is replaced");
+    expect(list.post({"n1", "Pixel", "Messages", "Anna", "Hi again", 3}), "a new message of a chat is new");
+    expect(list.items().size() == 3 && list.items().front().body == "Hi again", "each message of a chat stays in the list");
+    expect(!list.post({"n1", "Pixel", "Messages", "Anna", "Hi again", 3}) && list.items().size() == 3, "the same message again only updates its entry");
     list.post({"n1", "Galaxy", "Messages", "Bob", "Yo", 4});
-    expect(list.items().size() == 3, "the same id from another phone is another notification");
+    expect(list.items().size() == 4, "the same id from another phone is another notification");
     expect(!list.dismiss("n9", "Pixel"), "an unknown id takes nothing away");
     const auto gone = list.dismiss("n1", "Pixel");
-    expect(gone && gone->body == "Hi again" && list.items().size() == 2, "a dismiss takes the one from that phone");
+    expect(gone && gone->body == "Hi again" && list.items().size() == 3, "a dismiss takes the one from that phone");
+    list.clear();
+    list.post({"ancs-3", "iPhone", "Mail", "Report", "One", 1});
+    list.post({"ancs-3", "iPhone", "Mail", "Report", "Two", 2});
+    expect(list.items().size() == 1 && list.items().front().body == "Two", "an iPhone's notification is one per id, as on the iPhone");
+    list.clear();
+    list.post({"c1", "Pixel", "Telegram", "Anna", "Hi", 1, "peer-1", true});
+    list.post({"c1", "Pixel", "Telegram", "Anna", "And?", 2, "peer-1", true});
+    expect(list.items().front().reply && !list.items().back().reply, "only the newest message of a chat can be answered");
+    list.forgetReply("c1", "Pixel");
+    expect(list.items().size() == 2 && !list.items().front().reply, "a message read on the phone stays and can no longer be answered");
+    list.clear();
     for (int index = 0; index < 150; ++index) {
         list.post({"x" + std::to_string(index), "Pixel", "", "t", "", 0});
     }
@@ -37,6 +49,11 @@ int main() {
     expect(!list.dropPrefix("ancs-"), "nothing more of the iPhone's is left");
     list.clear();
     expect(list.items().empty(), "clear empties it");
+    // A message that takes a typed answer keeps the phone it came from, so the answer goes back there.
+    list.post({"m1", "Pixel", "Telegram", "Anna", "Hi", 6, "peer-1", true});
+    list.post({"m1", "Pixel", "Telegram", "Anna", "Hi?", 7, "peer-1", false});
+    expect(list.items().size() == 2 && !list.items().front().reply && list.items().front().peerId == "peer-1", "a newer post of the message says whether it still takes a reply");
+    list.clear();
 
     // The same messages as the Mac and Windows tests.
     expect(oneTimeCode("Your verification code is 482913. Do not share it.") == "482913", "the code after the word is found");

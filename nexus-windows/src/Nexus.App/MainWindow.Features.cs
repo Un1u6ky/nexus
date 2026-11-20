@@ -41,6 +41,11 @@ public sealed partial class MainWindow
         hub.Streaming.Changed += RenderFeaturesSoon;
         hub.NotificationPosted += item =>
         {
+            if (item.Code is { } code)
+            {
+                CodeArrived(code);
+            }
+
             if (phoneSettings.ShowToasts)
             {
                 phoneToasts.Show(item);
@@ -48,6 +53,24 @@ public sealed partial class MainWindow
 
             phoneVersion++;
             RenderPhoneNotifications();
+        };
+        hub.NotificationNoted += note =>
+        {
+            phoneNote = L.T(note);
+            RenderPhoneNotifications();
+            if (note == "Reply sent.")
+            {
+                // The line only confirms the send, so it goes away by itself.
+                var shown = phoneNote;
+                _ = Task.Delay(3000).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (phoneNote == shown)
+                    {
+                        phoneNote = "";
+                        RenderPhoneNotifications();
+                    }
+                }));
+            }
         };
         hub.NotificationRemoved += item =>
         {
@@ -58,6 +81,14 @@ public sealed partial class MainWindow
         // An iPhone connected for its notifications, or over classic Bluetooth as Dynamic Lock uses it, is near
         // even when Nexus on it does not advertise.
         hub.ConnectedOtherwise = id => (ancs.Connected || classicIphone.Connected) && model.Trusted.Any(record => record.DeviceId == id && record.Platform == DevicePlatform.Ios);
+        // The iPhone paired for its notifications is heard from its paired address, also while Nexus on it
+        // is in the background and does not advertise the Nexus service.
+        model.SignalOwner = address =>
+            hub.Away.Phone is Guid phone
+            && ancs.Address == address
+            && model.Trusted.Any(record => record.DeviceId == phone && record.Platform == DevicePlatform.Ios)
+                ? phone
+                : null;
         if (tray is not null)
         {
             tray.BrowserTargets = () => hub.Peers(FeatureName.Handoff).Select(peer => (peer.Id, peer.Name)).ToList();
@@ -1270,6 +1301,7 @@ public sealed partial class MainWindow
         awaySignal.Visibility = hub.Away.Enabled ? Visibility.Visible : Visibility.Collapsed;
         awaySignal.Text = hub.AwaySignal is double signal
             ? L.F("Signal: {0} dBm", Math.Round(signal))
+            : hub.AwayLinked ? L.T("Connected over Bluetooth, no signal heard")
             : hub.AwayQuiet is int quiet ? L.F("Not heard for {0} s", quiet) : L.T("Not heard yet");
         UiText.Translate(SettingsExtra);
     }

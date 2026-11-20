@@ -14,10 +14,14 @@ public protocol ClipboardSurface: AnyObject {
     func writeImage(_ data: Data)
     /// True while the pasteboard holds copied files. They are not sent as a photo or as text.
     var holdsFiles: Bool { get }
+    /// True while the pasteboard holds private content: a one-time code from Nexus, or a password from a
+    /// password manager. It is not sent to other devices and not kept in the history.
+    var holdsPrivate: Bool { get }
 }
 
 public extension ClipboardSurface {
     var holdsFiles: Bool { false }
+    var holdsPrivate: Bool { false }
 }
 
 public final class SystemClipboard: ClipboardSurface {
@@ -41,6 +45,16 @@ public final class SystemClipboard: ClipboardSurface {
     }
 
     public var holdsFiles: Bool { !files.isEmpty }
+
+    /// The markers of nspasteboard.org that clipboard managers and password managers follow.
+    public static let privateTypes: Set<NSPasteboard.PasteboardType> = [
+        NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"),
+        NSPasteboard.PasteboardType("org.nspasteboard.TransientType"),
+    ]
+
+    public var holdsPrivate: Bool {
+        !(NSPasteboard.general.types ?? []).filter(Self.privateTypes.contains).isEmpty
+    }
 
     public func readImage() -> Data? {
         let board = NSPasteboard.general
@@ -168,6 +182,7 @@ public final class ClipboardBoard {
         guard count != changeCount else { return }
         changeCount = count
         guard watch.watching else { return }
+        if surface.holdsPrivate { return }
         if let image = surface.readImage(), !image.isEmpty {
             onLocalCopy?(.image(image))
             return

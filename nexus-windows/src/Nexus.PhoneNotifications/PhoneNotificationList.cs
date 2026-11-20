@@ -81,7 +81,8 @@ public sealed class PhoneNotificationList
 
     public IReadOnlyList<PhoneNotification> Items => items;
 
-    /// Adds or replaces by uid. Returns true when it should show a toast: new, not silent, and not left over from before the connection.
+    /// Adds or replaces by uid. Returns true when it should show a toast: new and not left over from before the connection.
+    /// A notification the iPhone delivers silently (a Focus is on) pops up too: otherwise it was seen only inside Nexus.
     public bool Put(PhoneNotification notification)
     {
         var index = items.FindIndex(item => item.Uid == notification.Uid);
@@ -98,7 +99,7 @@ public sealed class PhoneNotificationList
             items.RemoveRange(Limit, items.Count - Limit);
         }
 
-        return fresh && !notification.Silent && !notification.PreExisting;
+        return fresh && !notification.PreExisting;
     }
 
     public PhoneNotification? Find(uint uid) => items.FirstOrDefault(item => item.Uid == uid);

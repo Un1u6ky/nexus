@@ -38,6 +38,8 @@ public:
     void start(const QString& path, const QString& name);
     void stop();
     bool running() const { return !path_.isEmpty(); }
+    // The BlueZ path of the chosen iPhone, or empty.
+    QString path() const { return path_; }
     bool connected() const { return connected_; }
     // English, shown through L: status() has a %@ hole when statusValue() is not empty.
     QString status() const { return status_; }

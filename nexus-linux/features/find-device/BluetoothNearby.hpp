@@ -36,6 +36,9 @@ public:
     std::function<void(const std::vector<std::uint8_t>&)> onFind;
     // A known Nexus device's advertisement and its signal in dBm, for Lock when away.
     std::function<void(const QString& deviceId, int rssi)> onSignal;
+    // The trusted device id behind a BlueZ device that is not a Nexus advertisement, or empty: an
+    // iPhone paired for its notifications is heard under its own path, whatever address it uses.
+    std::function<QString(const QString& path)> signalOwner;
     // Scans without the once-a-minute pause while Lock when away follows a phone's signal.
     void setWatch(bool on);
 
@@ -52,7 +55,9 @@ private:
     void advertise();
     void scan(int seconds);
     void stopScan();
-    void seen(const QString& path, const QVariantMap& device);
+    void applyFilter();
+    void signalFor(const QString& path, int rssi);
+    void seen(const QString& path, const QVariantMap& device, bool withSignal = true);
     void readInfo(const QString& path);
     void writeFind(const QString& path, const std::vector<std::uint8_t>& packet);
     void withCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(QString)> done, int attempts = 20);
