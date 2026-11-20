@@ -558,7 +558,8 @@ void DesktopHost::hello(const DesktopPacket& packet, sockaddr_in from) {
     next.id = id;
     next.session = QRandomGenerator::global()->bounded(1u, 0x7fffffffu);
     pending_ = next;
-    pendingName_ = record != nullptr ? QString::fromStdString(record->name) : QString("A computer");
+    const TrustedRecord* record = session_->trustedRecord(id);
+    pendingName_ = record != nullptr ?QString::fromStdString(record->name) : QString("A computer");
     if (display_) {
         if (!adding_) {
             // The viewer's screen in pixels, even and at most 3840×2160. Accept goes out once the monitor is there.
