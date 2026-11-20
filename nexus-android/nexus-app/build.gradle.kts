@@ -13,6 +13,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        // A Google Play build sets this to false: Play takes tips only through Play Billing.
+        buildConfigField("boolean", "SHOW_DONATE", "true")
     }
 
     buildTypes {
@@ -28,6 +30,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

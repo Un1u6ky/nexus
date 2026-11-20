@@ -30,6 +30,7 @@
 - **Sound on phone.** Звук Mac играет на iPhone или телефоне на Android, в том числе в наушниках и с выключенным экраном. В обратную сторону звук телефона (с вкладки Media на телефоне: трансляция на iPhone, захват звука на Android) играет на Mac. Переключатель «Mute this Mac while the phone plays» работает и на идущем потоке: звук глушится и возвращается сразу.
 - **Присутствие.** Mac сообщает, активен ли он, простаивает или заблокирован; у подтверждённых устройств видно их состояние.
 - **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
+- **Поддержать Nexus.** Settings › About: кнопки Boosty и Tribute открывают страницы донатов в браузере.
 
 ### Что нужно
 
@@ -129,6 +130,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Sound on phone.** The Mac's sound plays on an iPhone or an Android phone, including headphones and with the screen off. The other way, the phone's sound (from the phone's Media tab: a broadcast on the iPhone, audio capture on Android) plays on the Mac. The "Mute this Mac while the phone plays" switch also works on a running stream: the sound is muted and comes back at once.
 - **Presence.** The Mac says whether it is active, idle, or locked; confirmed devices show theirs.
 - **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
+- **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
 
 ### Requirements
 

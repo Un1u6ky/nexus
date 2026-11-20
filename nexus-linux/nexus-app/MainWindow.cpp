@@ -518,6 +518,38 @@ QWidget* MainWindow::buildSettings() {
         }
     });
 
+    // Settings › About: the two donation pages in the browser. When nothing opens, the link is shown to copy by hand.
+    column->addWidget(sectionTitle("About"));
+    static const QString boostyUrl = QStringLiteral("https://boosty.to/un1u6ky/donate");
+    static const QString tributeUrl = QStringLiteral("https://web.tribute.tg/d/UwQ");
+    QFrame* about = nullptr;
+    auto* aboutColumn = cardColumn(about);
+    aboutColumn->addWidget(noteLabel("Nexus is free. If it helps you, you can support its development.", about));
+    auto* donateRow = new QHBoxLayout;
+    donateRow->addWidget(label("Support Nexus", about), 1);
+    auto* boosty = accentButton("", about);
+    boosty->setText(QStringLiteral("Boosty"));
+    auto* tribute = button("", about);
+    tribute->setText(QStringLiteral("Tribute"));
+    donateRow->addWidget(boosty);
+    donateRow->addWidget(tribute);
+    aboutColumn->addLayout(donateRow);
+    auto* donateNote = noteLabel("", about);
+    donateNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    donateNote->hide();
+    aboutColumn->addWidget(donateNote);
+    column->addWidget(about);
+    auto openDonate = [donateNote](const QString& url) {
+        if (QDesktopServices::openUrl(QUrl(url))) {
+            donateNote->hide();
+            return;
+        }
+        donateNote->setText(L::f("Couldn't open the page. The link is %@", url));
+        donateNote->show();
+    };
+    connect(boosty, &QPushButton::clicked, this, [openDonate] { openDonate(boostyUrl); });
+    connect(tribute, &QPushButton::clicked, this, [openDonate] { openDonate(tributeUrl); });
+
     column->addStretch();
     auto* version = noteLabel("", nullptr);
     version->setText(L::f("Version %@", QApplication::applicationVersion()));

@@ -302,6 +302,23 @@
                                     <TextBlock x:Name="FeedbackNote" Visibility="Collapsed" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                                 </StackPanel>
                             </Border>
+                            <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,12,0,0" />
+                            <Border Style="{StaticResource SettingsCard}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Nexus is free. If it helps you, you can support its development." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Support Nexus" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        <Button x:Name="BoostyButton" Grid.Column="1" Click="OpenBoosty" Style="{StaticResource AccentButtonStyle}" />
+                                        <Button x:Name="TributeButton" Grid.Column="2" Click="OpenTribute" />
+                                    </Grid>
+                                    <TextBlock x:Name="DonateNote" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </StackPanel>
+                            </Border>
                             <TextBlock x:Name="AppVersionText" HorizontalAlignment="Center" Margin="0,16,0,8" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
                         </StackPanel>
                     </ScrollViewer>

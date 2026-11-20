@@ -29,6 +29,7 @@
 - **Присутствие и блокировка.** ПК сообщает доверенным устройствам, занят он, простаивает или заблокирован, и показывает их состояние на Confirm devices. Settings › Lock when away блокирует ПК, когда выбранный телефон уходит, как динамическая блокировка.
 - **Русский язык.** Settings › Language: System, English или Русский, после перезапуска Nexus.
 - **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
+- **Поддержать Nexus.** Settings › About: кнопки Boosty и Tribute открывают страницы донатов в браузере.
 
 ### Что нужно
 
@@ -139,6 +140,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Presence and lock.** The PC tells trusted devices whether it is in use, idle, or locked, and shows theirs on Confirm devices. Settings › Lock when away locks the PC when the chosen phone goes away, like Dynamic Lock.
 - **Russian.** Settings › Language: System, English, or Русский, after Nexus restarts.
 - **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
+- **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
 
 ### Requirements
 

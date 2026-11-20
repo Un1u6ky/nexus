@@ -25,6 +25,7 @@
 - **Присутствие.** iPhone сообщает компьютерам, на экране ли Nexus, в фоне или телефон заблокирован; у подтверждённых устройств видно их состояние.
 - **Чего нет, потому что iOS не даёт:** чтение чужих уведомлений, SMS и iMessage, звонок и отправка без касания, снятие звука iPhone без системной трансляции и защищённого звука (Apple Music, Netflix), работа в фоне после того, как iOS приостановила Nexus.
 - **Обратная связь.** Settings › Feedback (отдельная страница в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
+- **Поддержать Nexus.** Settings › About (отдельная страница рядом с Feedback): кнопки Boosty и Tribute открывают страницы донатов в браузере. Сборка для App Store прячет страницу флагом `NEXUS_STORE_BUILD`: App Store принимает чаевые только через In-App Purchase.
 
 ### Что нужно
 
@@ -97,6 +98,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **Presence.** The iPhone tells computers whether Nexus is on screen, in the background, or the phone is locked; confirmed devices show theirs.
 - **Not there, because iOS does not allow it:** reading other apps' notifications, SMS, and iMessage; calling or sending without a tap; capturing the iPhone's sound without the system broadcast, or protected sound (Apple Music, Netflix); working in the background once iOS suspended Nexus.
 - **Feedback.** Settings › Feedback (its own page in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
+- **Support Nexus.** Settings › About (its own page next to Feedback): Boosty and Tribute open the donation pages in the browser. An App Store build hides the page with the `NEXUS_STORE_BUILD` flag: the App Store takes tips only through In-App Purchase.
 
 ### Requirements
 

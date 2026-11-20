@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Notifications
@@ -545,6 +546,10 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
             BackgroundSettings(model)
             SectionTitle(L.t("Feedback"))
             FeedbackSettings()
+            if (BuildConfig.SHOW_DONATE) {
+                SectionTitle(L.t("About"))
+                AboutSettings()
+            }
             val version = remember {
                 runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
             }
@@ -557,6 +562,26 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
             )
         }
     }
+}
+
+private const val BOOSTY_URL = "https://boosty.to/un1u6ky/donate"
+private const val TRIBUTE_URL = "https://web.tribute.tg/d/UwQ"
+
+/** Settings › About: the two donation pages in the browser. When nothing opens, the link is shown to copy by hand. */
+@Composable
+private fun AboutSettings() {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf<String?>(null) }
+    val open = { url: String ->
+        failed = if (runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.isSuccess) null else url
+    }
+    Group(2) { index ->
+        when (index) {
+            0 -> ItemRow(title = "Boosty", detail = L.t("Support Nexus"), icon = Icons.Filled.Favorite, onClick = { open(BOOSTY_URL) })
+            else -> ItemRow(title = "Tribute", detail = L.t("Support Nexus"), icon = Icons.Filled.Favorite, onClick = { open(TRIBUTE_URL) })
+        }
+    }
+    Note(failed?.let { L.f("Couldn't open the page. The link is %@", it) } ?: L.t("Nexus is free. If it helps you, you can support its development."))
 }
 
 private const val FEEDBACK_ADDRESS = "nexus_app_feedback@proton.me"

@@ -108,6 +108,8 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         FeedbackAddress.Text = FeedbackMail;
+        BoostyButton.Content = BoostyName;
+        TributeButton.Content = TributeName;
         AppVersionText.Text = L.F("Version {0}", AppVersion);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -984,6 +986,26 @@ public sealed partial class MainWindow : Window
             FeedbackNote.Text = L.T("No mail app opened. The address is copied, paste it into your mail.");
             FeedbackNote.Visibility = Visibility.Visible;
         }
+    }
+
+    // Service names, the same in every language.
+    private const string BoostyName = "Boosty";
+    private const string TributeName = "Tribute";
+    private const string BoostyUrl = "https://boosty.to/un1u6ky/donate";
+    private const string TributeUrl = "https://web.tribute.tg/d/UwQ";
+
+    private void OpenBoosty(object sender, RoutedEventArgs e) => OpenDonatePage(BoostyUrl);
+
+    private void OpenTribute(object sender, RoutedEventArgs e) => OpenDonatePage(TributeUrl);
+
+    /// Settings › About: a donation page in the default browser. When nothing opens, the link is shown to copy by hand.
+    private async void OpenDonatePage(string url)
+    {
+        bool opened;
+        try { opened = await Windows.System.Launcher.LaunchUriAsync(new Uri(url)); }
+        catch { opened = false; }
+        DonateNote.Text = opened ? "" : L.F("Couldn't open the page. The link is {0}", url);
+        DonateNote.Visibility = opened ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void CopyFeedbackAddress(object sender, RoutedEventArgs e)

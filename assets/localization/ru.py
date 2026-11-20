@@ -451,4 +451,10 @@ RU = {
     "Write an email opens your mail app.": "«Написать письмо» открывает почтовое приложение.",
     "No mail app opened. The address is copied, paste it into your mail.": "Почтовое приложение не открылось. Адрес скопирован, вставьте его в письмо.",
     "Version %@": "Версия %@",
+
+    # Settings › About
+    "About": "О программе",
+    "Support Nexus": "Поддержать Nexus",
+    "Nexus is free. If it helps you, you can support its development.": "Nexus бесплатен. Если он вам помогает, можно поддержать его разработку.",
+    "Couldn't open the page. The link is %@": "Не удалось открыть страницу. Ссылка: %@",
 }

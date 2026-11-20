@@ -44,6 +44,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | «Не беспокоить» одинаково на компьютере и телефоне | — | — | — | да | да |
 | Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | да |
 | Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | да | да | да | да | да |
+| Поддержать Nexus: Boosty и Tribute в Settings › About | да | да | да | да | да |
 
 «Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. Новые строки внизу таблицы сделаны для Mac, Windows, iPhone, Android и Linux; протокол у них общий. Приложения Mac, Windows, iPhone, Android и Linux есть и на русском: язык выбирается в настройках. Android отдаёт свои уведомления на компьютер через доступ к уведомлениям, а свой звук — только из приложений, которые это разрешают. iOS не даёт ни одному приложению звонить и отправлять SMS без касания, читать SMS, iMessage и чужие уведомления, поэтому этих частей нет. Исключение — Windows и Linux: они берут все уведомления iPhone прямо у системы по Bluetooth через ANCS, открытый протокол Apple для аксессуаров, как Phone Link; Nexus на iPhone для этого не нужен. Звук iPhone уходит только через системную трансляцию, без защищённого звука вроде Apple Music. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux камера и микрофон телефона видны другим программам как Nexus Camera и Nexus Microphone без драйверов от Nexus: камера через модуль v4l2loopback, микрофон через PipeWire. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
@@ -99,6 +100,10 @@ cargo build -p nexus-cli --release
 
 Замысел, архитектура, протоколы, разделение кода по платформам и все решения о том, что входит в проект, принадлежат автору. При написании кода использовались ИИ-помощники (Claude, Cursor). Автор ставил задачи, выбирал и проверял решения, правил код и тестировал его на реальных устройствах.
 
+### Поддержать проект
+
+Nexus бесплатен. Если он вам помогает, можно поддержать разработку: [Boosty](https://boosty.to/un1u6ky/donate) или [Tribute](https://web.tribute.tg/d/UwQ). Те же кнопки есть в каждом приложении, в Settings › About.
+
 ### Лицензия
 
 Nexus распространяется по лицензии GNU General Public License версии 3 или, по вашему выбору, любой более поздней версии (GPL-3.0-or-later). Полный текст — в файле [LICENSE](LICENSE).
@@ -134,6 +139,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Do not disturb kept the same on a computer and a phone | — | — | — | yes | yes |
 | Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | yes |
 | Feedback: a mail to nexus_app_feedback@proton.me from Settings | yes | yes | yes | yes | yes |
+| Support Nexus: Boosty and Tribute in Settings › About | yes | yes | yes | yes | yes |
 
 "Sends" means the phone captures the camera or microphone and sends it to a computer. The new rows at the bottom are built for Mac, Windows, iPhone, Android, and Linux; they share one protocol. The Mac, Windows, iPhone, Android, and Linux apps also come in Russian: the language is picked in their settings. Android sends its notifications to a computer through notification access, and its own sound only from apps that allow it. iOS lets no app place a call or send an SMS without a tap, or read SMS, iMessage, or other apps' notifications, so those parts do not exist. Windows and Linux are the exception: they take all of an iPhone's notifications straight from the system over Bluetooth through ANCS, Apple's open protocol for accessories, as Phone Link does; Nexus on the iPhone is not needed for that. The iPhone's sound leaves only through the system broadcast, without protected sound such as Apple Music. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. On Linux the phone camera and microphone show in other apps as the Nexus Camera and the Nexus Microphone with no driver of Nexus's own: the camera through the v4l2loopback module, the microphone through PipeWire. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
@@ -188,6 +194,10 @@ Send a file to `host:port`:
 ### How Nexus is made
 
 The idea, the architecture, the protocols, the split between platforms, and every decision about what goes into the project are the author's. AI assistants (Claude, Cursor) were used to write code. The author set the tasks, chose and reviewed the solutions, edited the code, and tested it on real devices.
+
+### Support the project
+
+Nexus is free. If it helps you, you can support its development on [Boosty](https://boosty.to/un1u6ky/donate) or [Tribute](https://web.tribute.tg/d/UwQ). Every app has the same buttons in Settings › About.
 
 ### License
 

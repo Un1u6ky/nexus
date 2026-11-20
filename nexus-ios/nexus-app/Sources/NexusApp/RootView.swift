@@ -658,6 +658,17 @@ private struct SettingsView: View {
                             TileIcon(symbol: "envelope.fill", color: .blue)
                         }
                     }
+                    #if !NEXUS_STORE_BUILD
+                    NavigationLink {
+                        AboutView()
+                    } label: {
+                        Label {
+                            Text("About")
+                        } icon: {
+                            TileIcon(symbol: "heart.fill", color: .pink)
+                        }
+                    }
+                    #endif
                 } footer: {
                     Text("Version \(Self.version)")
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -722,6 +733,40 @@ private struct FeedbackView: View {
         }
         .navigationTitle("Feedback")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings › About: the two donation pages, opened in the browser. An App Store build sets NEXUS_STORE_BUILD and hides it,
+/// because the App Store takes tips only through In-App Purchase.
+private struct AboutView: View {
+    static let boostyURL = URL(string: "https://boosty.to/un1u6ky/donate")!
+    static let tributeURL = URL(string: "https://web.tribute.tg/d/UwQ")!
+    @Environment(\.openURL) private var openURL
+    @State private var failed: URL?
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Nexus is free. If it helps you, you can support its development.")
+            }
+            Section {
+                Button { open(Self.boostyURL) } label: { Text(verbatim: "Boosty") }
+                Button { open(Self.tributeURL) } label: { Text(verbatim: "Tribute") }
+            } header: {
+                Text("Support Nexus")
+            } footer: {
+                if let failed {
+                    Text("Couldn't open the page. The link is \(failed.absoluteString)")
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .navigationTitle("About")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func open(_ url: URL) {
+        openURL(url) { accepted in failed = accepted ? nil : url }
     }
 }
 

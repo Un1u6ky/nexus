@@ -71,12 +71,7 @@ struct SettingsView: View {
 
             FeedbackSection()
 
-            Section {
-            } footer: {
-                Text("Version \(Self.version)")
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            }
+            AboutSection(version: Self.version)
         }
         .formStyle(.grouped)
         .frame(maxWidth: 640)
@@ -210,6 +205,46 @@ private struct LanguageSection: View {
         relaunch.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
         try? relaunch.run()
         NSApp.terminate(nil)
+    }
+}
+
+/// Settings › About: the version and the two donation pages, opened in the browser. Nothing goes over the network from Nexus itself.
+private struct AboutSection: View {
+    static let boostyURL = URL(string: "https://boosty.to/un1u6ky/donate")!
+    static let tributeURL = URL(string: "https://web.tribute.tg/d/UwQ")!
+    let version: String
+    @State private var failed: URL?
+
+    var body: some View {
+        Section {
+            LabeledContent("Support Nexus") {
+                HStack {
+                    Button { open(Self.boostyURL) } label: { Text(verbatim: "Boosty") }
+                        .buttonStyle(.borderedProminent)
+                    Button { open(Self.tributeURL) } label: { Text(verbatim: "Tribute") }
+                }
+            }
+            if let failed {
+                Text("Couldn't open the page. The link is \(failed.absoluteString)")
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("About")
+        } footer: {
+            VStack(spacing: 12) {
+                Text("Nexus is free. If it helps you, you can support its development.")
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Version \(version)")
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+    }
+
+    private func open(_ url: URL) {
+        failed = NSWorkspace.shared.open(url) ? nil : url
     }
 }
 
