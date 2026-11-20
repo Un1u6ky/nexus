@@ -84,6 +84,8 @@ struct Observation {
     seen: Instant,
     hosts: Vec<String>,
     port: u16,
+    /// The addresses the report named, kept even when they are not a route.
+    announced_hosts: Vec<String>,
 }
 
 #[derive(Default)]
@@ -515,6 +517,7 @@ impl NexusNode {
             seen: Instant::now(),
             hosts: reported.clone(),
             port: if source == SightSource::Lan || !reported.is_empty() { port } else { 0 },
+            announced_hosts: hosts.split(',').map(str::trim).filter(|host| !host.is_empty()).map(str::to_string).collect(),
         };
         let mut nearby = self.inner.nearby.lock().expect("nearby");
         let record = nearby.entry(id).or_default();
@@ -1326,6 +1329,33 @@ impl NexusNode {
                 lan,
             });
         }
+        // A device that is not trusted cannot be read back from its rotating id, and a Bluetooth report can
+        // carry another id, or an old one with the port of an earlier run. The same name and system are one
+        // device unless the addresses tell them apart.
+        let mut heard: HashMap<Uuid, HashSet<String>> = HashMap::new();
+        for peer in found.iter().filter(|peer| peer.lan) {
+            heard
+                .entry(peer.device_id)
+                .or_default()
+                .extend(peer.endpoints.iter().chain(std::iter::once(&peer.host)).filter(|host| !host.is_empty()).cloned());
+        }
+        let reported: Vec<(Uuid, Vec<String>)> = self
+            .inner
+            .nearby
+            .lock()
+            .expect("nearby")
+            .iter()
+            .flat_map(|(id, record)| {
+                [record.lan.as_ref(), record.bluetooth.as_ref()].into_iter().flatten().map(move |obs| (*id, obs.announced_hosts.clone()))
+            })
+            .collect();
+        for (id, hosts) in reported {
+            heard.entry(self.inner.resolve_presence(id)).or_default().extend(hosts);
+        }
+        {
+            let trust = self.inner.trust.lock().expect("trust");
+            merge_unknown_twins(&mut found, &heard, |id| trust.stored(id) == TrustDecision::Unknown);
+        }
         for peer in &mut found {
             if !peer.lan {
                 peer.host.clear();
@@ -1429,6 +1459,55 @@ fn parse_socket(host: &str, port: u16) -> Result<SocketAddr, NexusError> {
         .ok_or_else(|| NexusError::InvalidArgument(format!("bad address {host}")))
 }
 
+/// Folds the entries of one device that is not trusted, seen under several rotating ids, into one.
+/// Two unknown entries are one device when name and system match and they share an address, or one of
+/// them names none: a short Bluetooth advertisement carries no address. An unknown entry is a known
+/// device's own when name and system match and they share an address: right after pairing the other
+/// side's presence key has not come yet, so its announcement is not recognized for a moment. The port is
+/// not compared: a Bluetooth report can still carry the port of an earlier run. A known entry keeps its
+/// id; between unknown ones the entry seen on the network does. The others add their sightings.
+fn merge_unknown_twins(found: &mut Vec<PeerInfo>, heard: &HashMap<Uuid, HashSet<String>>, unknown: impl Fn(Uuid) -> bool) {
+    let nothing = HashSet::new();
+    let twins = |a: &PeerInfo, b: &PeerInfo| -> bool {
+        let (first, second) = (unknown(a.device_id), unknown(b.device_id));
+        if a.name.is_empty() || a.name != b.name || a.platform != b.platform || !(first || second) {
+            return false;
+        }
+        let (one, two) = (heard.get(&a.device_id).unwrap_or(&nothing), heard.get(&b.device_id).unwrap_or(&nothing));
+        let shared = !one.is_disjoint(two);
+        if first && second {
+            one.is_empty() || two.is_empty() || shared
+        } else {
+            shared
+        }
+    };
+    let mut kept: Vec<PeerInfo> = Vec::with_capacity(found.len());
+    for mut peer in found.drain(..) {
+        let Some(keeper) = kept.iter_mut().find(|have| twins(have, &peer)) else {
+            kept.push(peer);
+            continue;
+        };
+        let (keeper_known, peer_known) = (!unknown(keeper.device_id), !unknown(peer.device_id));
+        if (peer_known && !keeper_known) || (peer_known == keeper_known && peer.lan && !keeper.lan) {
+            std::mem::swap(keeper, &mut peer);
+        }
+        keeper.bluetooth |= peer.bluetooth;
+        if peer.lan && !keeper.lan {
+            keeper.lan = true;
+            keeper.host = peer.host;
+            keeper.port = peer.port;
+            keeper.endpoints = peer.endpoints;
+        }
+        if keeper.capabilities.is_empty() {
+            keeper.capabilities = peer.capabilities;
+        }
+        if keeper.fingerprint.is_empty() {
+            keeper.fingerprint = peer.fingerprint;
+        }
+    }
+    *found = kept;
+}
+
 fn observed_peer(id: Uuid, record: &NearbyRecord, now: Instant) -> Option<(Uuid, String, String, String, Vec<String>, u16, bool, bool)> {
     let fresh = |obs: &Observation| now.duration_since(obs.seen) < Duration::from_secs(4);
     let lan = record.lan.as_ref().filter(|obs| fresh(obs));
@@ -1475,6 +1554,86 @@ fn material_of(identity: &Identity) -> TlsMaterial {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn twin(id: Uuid, name: &str, lan: bool, bluetooth: bool) -> PeerInfo {
+        PeerInfo {
+            device_id: id,
+            name: name.into(),
+            platform: "linux".into(),
+            fingerprint: String::new(),
+            capabilities: Vec::new(),
+            common: Vec::new(),
+            host: if lan { "192.168.2.36".into() } else { String::new() },
+            port: if lan { 38561 } else { 0 },
+            endpoints: Vec::new(),
+            bluetooth,
+            lan,
+        }
+    }
+
+    #[test]
+    fn an_unknown_device_under_two_rotating_ids_is_listed_once() {
+        let (radio, network, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut found = vec![twin(radio, "test", false, true), twin(network, "test", true, false), twin(other, "test", false, true)];
+        // The Bluetooth report names both of the computer's addresses; another computer named test is elsewhere.
+        let heard = HashMap::from([
+            (radio, HashSet::from(["192.168.2.36".to_string(), "192.168.1.174".to_string()])),
+            (network, HashSet::from(["192.168.1.174".to_string()])),
+            (other, HashSet::from(["192.168.2.50".to_string()])),
+        ]);
+        merge_unknown_twins(&mut found, &heard, |_| true);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].device_id, network);
+        assert!(found[0].lan && found[0].bluetooth);
+        assert_eq!(found[0].host, "192.168.2.36");
+        assert_eq!(found[1].device_id, other);
+    }
+
+    #[test]
+    fn a_short_bluetooth_advertisement_without_port_joins_the_network_entry() {
+        let (radio, network) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut found = vec![twin(network, "test", true, false), twin(radio, "test", false, true)];
+        let heard = HashMap::from([(network, HashSet::from(["192.168.2.36".to_string()]))]);
+        merge_unknown_twins(&mut found, &heard, |_| true);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].device_id, network);
+        assert!(found[0].lan && found[0].bluetooth);
+    }
+
+    #[test]
+    fn two_unknown_devices_with_one_name_on_other_addresses_stay_apart() {
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut found = vec![twin(first, "test", true, false), twin(second, "test", true, false)];
+        let heard = HashMap::from([
+            (first, HashSet::from(["192.168.2.36".to_string()])),
+            (second, HashSet::from(["192.168.2.50".to_string()])),
+        ]);
+        merge_unknown_twins(&mut found, &heard, |_| true);
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn a_just_paired_device_announced_under_an_unknown_id_joins_its_trusted_entry() {
+        let (unknown_id, trusted_id, stranger) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut found = vec![twin(unknown_id, "test", true, false), twin(trusted_id, "test", true, false), twin(stranger, "test", false, true)];
+        let heard = HashMap::from([
+            (unknown_id, HashSet::from(["192.168.2.36".to_string()])),
+            (trusted_id, HashSet::from(["192.168.2.36".to_string()])),
+        ]);
+        merge_unknown_twins(&mut found, &heard, |id| id != trusted_id);
+        // The trusted entry keeps its id. A same-named device without an address is not hidden behind it.
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].device_id, trusted_id);
+        assert_eq!(found[1].device_id, stranger);
+    }
+
+    #[test]
+    fn trusted_devices_with_the_same_name_are_not_folded() {
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut found = vec![twin(first, "test", true, false), twin(second, "test", false, true)];
+        merge_unknown_twins(&mut found, &HashMap::new(), |id| id != second);
+        assert_eq!(found.len(), 2);
+    }
     use crate::events::NexusEvent;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc;

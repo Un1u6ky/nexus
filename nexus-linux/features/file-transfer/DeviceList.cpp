@@ -4,6 +4,18 @@
 
 namespace nexus {
 
+namespace {
+
+// The core lists one device once, but which of its ids it keeps can change from one second to the next:
+// a rotating id it cannot read back, or the id of a session that comes and goes. Same name, system,
+// and address is the same device.
+bool sameDevice(const Device& held, const Device& live) {
+    return live.online && live.id != held.id && live.name == held.name && live.platform == held.platform
+        && (held.host.empty() || held.host == live.host);
+}
+
+}
+
 std::vector<Device> keepDevices(const std::vector<Device>& found, std::map<std::string, HeldDevice>& held, std::int64_t nowMs) {
     std::map<std::string, Device> byId;
     for (const auto& device : found) {
@@ -21,6 +33,12 @@ std::vector<Device> keepDevices(const std::vector<Device>& found, std::map<std::
             continue;
         }
         if (present && current->second.trust != entry.device.trust) {
+            drop.push_back(id);
+            continue;
+        }
+        const Device& was = entry.device;
+        const bool listedAgain = std::any_of(found.begin(), found.end(), [&was](const Device& live) { return sameDevice(was, live); });
+        if (!present && listedAgain) {
             drop.push_back(id);
             continue;
         }

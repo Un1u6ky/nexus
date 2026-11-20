@@ -51,6 +51,24 @@ void aShortGapKeepsTheComputer() {
     expect(later.empty(), "the computer leaves after the hold");
 }
 
+
+void aDeviceListedUnderAnotherIdIsNotHeldTwice() {
+    std::map<std::string, nexus::HeldDevice> held;
+    const auto now = std::int64_t{0};
+    auto session = sample("real-id", "192.168.1.140");
+    session.trust = 0;
+    auto announced = sample("rotating-id", "192.168.1.140");
+    announced.trust = 0;
+    nexus::keepDevices({session}, held, now);
+    const auto next = nexus::keepDevices({announced}, held, now + 1000);
+    expect(next.size() == 1 && next[0].id == "rotating-id", "the same computer under its other id is listed once");
+    auto elsewhere = sample("other-mac", "192.168.1.150");
+    elsewhere.trust = 0;
+    nexus::keepDevices({elsewhere}, held, now + 2000);
+    const auto both = nexus::keepDevices({announced}, held, now + 3000);
+    expect(both.size() == 2, "a computer with the same name at another address is still held");
+}
+
 }
 
 void sizesReadTheSameAsTheOtherApps() {
@@ -64,6 +82,7 @@ int main() {
     sizesReadTheSameAsTheOtherApps();
     theSelectedComputerGetsOneAddress();
     aShortGapKeepsTheComputer();
+    aDeviceListedUnderAnotherIdIsNotHeldTwice();
     std::cout << checks << " checks passed\n";
     return 0;
 }
