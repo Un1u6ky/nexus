@@ -624,6 +624,7 @@
  "The iPhone refused the subscription (%@).": "iPhone отклонил подписку (%@).",
  "The iPhone's notification service is incomplete.": "Служба уведомлений iPhone неполная.",
  "The link is on the clipboard.": "Ссылка в буфере обмена.",
+ "The login keyring is locked. Type its password when GNOME asks, and Nexus starts.": "Связка ключей «login» заблокирована. Введите её пароль, когда GNOME попросит, и Nexus запустится.",
  "The microphone could not start.": "Микрофон не запустился.",
  "The microphone took too long to start.": "Микрофон слишком долго запускался.",
  "The name could not be saved.": "Имя не сохранилось.",

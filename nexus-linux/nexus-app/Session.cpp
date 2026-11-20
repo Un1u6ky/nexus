@@ -1,4 +1,5 @@
 #include "Session.hpp"
+#include "KeyStore.hpp"
 
 #include "Uuid.hpp"
 
@@ -167,7 +168,29 @@ void Session::start() {
         name = "Linux";
     }
     deviceName_ = name;
-    core_ = std::make_unique<Core>(dataDir_.toStdString(), name.toStdString(), saveDir_.toStdString());
+    if (keyringLocked(dataDir_.toUtf8().constData())) {
+        // After an automatic sign-in the login keyring stays locked and the device key is in it.
+        // GNOME asks for the password once; the core starts as soon as the keyring is open.
+        status_ = "The login keyring is locked. Type its password when GNOME asks, and Nexus starts.";
+        emit changed();
+        std::thread([] { unlockKeyring(); }).detach();
+        auto* wait = new QTimer(this);
+        connect(wait, &QTimer::timeout, this, [this, wait] {
+            if (!keyringLocked(dataDir_.toUtf8().constData())) {
+                wait->stop();
+                wait->deleteLater();
+                status_.clear();
+                open();
+            }
+        });
+        wait->start(2000);
+        return;
+    }
+    open();
+}
+
+void Session::open() {
+    core_ = std::make_unique<Core>(dataDir_.toStdString(), deviceName_.toStdString(), saveDir_.toStdString());
     if (!core_->ok()) {
         status_ = QString::fromStdString(core_->error());
         core_.reset();

@@ -225,4 +225,5 @@ RU_LINUX = {
     "On the Android phone, open Nexus › Settings and turn on Quiet mode. Android asks once for Do Not Disturb access.": "На телефоне с Android откройте Nexus › Настройки и включите «Не беспокоить». Android один раз спросит доступ к режиму «Не беспокоить».",
     "No trusted phone with Quiet mode is nearby.": "Рядом нет доверенного телефона с режимом «Не беспокоить».",
     "This desktop does not tell Nexus about Do not disturb. Quiet mode works on GNOME.": "Этот рабочий стол не сообщает Nexus о режиме «Не беспокоить». Функция работает в GNOME.",
+    "The login keyring is locked. Type its password when GNOME asks, and Nexus starts.": "Связка ключей «login» заблокирована. Введите её пароль, когда GNOME попросит, и Nexus запустится.",
 }

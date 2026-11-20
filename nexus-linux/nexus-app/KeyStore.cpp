@@ -1,7 +1,10 @@
 #include "KeyStore.hpp"
 
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <libsecret/secret.h>
 
@@ -73,6 +76,52 @@ int openKey(void*, const char* account, const uint8_t* bytes, size_t len, void* 
     return status;
 }
 
+// The default collection, which holds the device key. Null without a Secret Service.
+SecretCollection* defaultCollection(SecretService** service) {
+    *service = secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, nullptr);
+    if (*service == nullptr) {
+        return nullptr;
+    }
+    SecretCollection* collection = secret_collection_for_alias_sync(*service, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, nullptr, nullptr);
+    if (collection == nullptr) {
+        g_object_unref(*service);
+        *service = nullptr;
+    }
+    return collection;
+}
+
+}
+
+bool keyringLocked(const char* dataDir) {
+    std::ifstream file(std::string(dataDir) + "/identity.json");
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (text.find("\"privateKeyStore\": \"secret-service\"") == std::string::npos && text.find("\"privateKeyStore\":\"secret-service\"") == std::string::npos) {
+        return false;
+    }
+    SecretService* service = nullptr;
+    SecretCollection* collection = defaultCollection(&service);
+    if (collection == nullptr) {
+        return false;
+    }
+    const bool locked = secret_collection_get_locked(collection);
+    g_object_unref(collection);
+    g_object_unref(service);
+    return locked;
+}
+
+bool unlockKeyring() {
+    SecretService* service = nullptr;
+    SecretCollection* collection = defaultCollection(&service);
+    if (collection == nullptr) {
+        return false;
+    }
+    GList* objects = g_list_append(nullptr, collection);
+    secret_service_unlock_sync(service, objects, nullptr, nullptr, nullptr);
+    g_list_free(objects);
+    const bool open = !secret_collection_get_locked(collection);
+    g_object_unref(collection);
+    g_object_unref(service);
+    return open;
 }
 
 void installKeyStore() {

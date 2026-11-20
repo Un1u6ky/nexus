@@ -124,6 +124,9 @@ signals:
     void deviceAppeared(QString peerId);
 
 private:
+    // Creates and starts the core once the device key can be read.
+    void open();
+
     void note(const QString& line);
     void rememberTransfer(const std::string& id, const std::string& name, const std::string& status);
     std::vector<Device> withOffline(const std::vector<Device>& live) const;
