@@ -20,7 +20,6 @@ ConfirmDevicesPage::ConfirmDevicesPage(Session* session, PresenceCenter* presenc
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* host = new QWidget(scroll);
-    host->setMaximumWidth(640);
     auto* column = new QVBoxLayout(host);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(12);
@@ -38,8 +37,7 @@ ConfirmDevicesPage::ConfirmDevicesPage(Session* session, PresenceCenter* presenc
     auto* holder = new QWidget(scroll);
     auto* align = new QHBoxLayout(holder);
     align->setContentsMargins(0, 0, 0, 0);
-    align->addWidget(host);
-    align->addStretch();
+    align->addWidget(host, 1);
     scroll->setWidget(holder);
     detail_ = scroll;
 }

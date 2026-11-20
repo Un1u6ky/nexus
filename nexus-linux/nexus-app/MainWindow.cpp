@@ -374,7 +374,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 QWidget* MainWindow::buildSettings() {
     QScrollArea* scroll = nullptr;
-    auto* column = scrollColumn(scroll, this, 640);
+    auto* column = scrollColumn(scroll, this);
     column->addWidget(pageTitle("Settings"));
 
     column->addWidget(sectionTitle("Startup"));

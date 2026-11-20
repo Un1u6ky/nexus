@@ -44,7 +44,8 @@ QVBoxLayout* cardColumn(QFrame*& frame, QWidget* parent = nullptr);
 // The centered title and hint a page shows when it has nothing to list.
 QWidget* emptyState(const QString& title, const QString& hint, QWidget* parent = nullptr, QLabel** titleOut = nullptr, QLabel** hintOut = nullptr);
 // A page that scrolls: the answer is the column to fill, `scroll` the widget to show.
-QVBoxLayout* scrollColumn(QScrollArea*& scroll, QWidget* parent = nullptr, int maxWidth = 720);
+// The column fills the width of the window; maxWidth narrows it only when a page asks.
+QVBoxLayout* scrollColumn(QScrollArea*& scroll, QWidget* parent = nullptr, int maxWidth = QWIDGETSIZE_MAX);
 void clearLayout(QLayout* layout);
 
 // An on/off switch, as on the phone and Windows apps.
