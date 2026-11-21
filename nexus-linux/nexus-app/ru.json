@@ -93,6 +93,7 @@
  "An iPhone gives its notifications over Bluetooth. Pair the iPhone in Settings › Bluetooth of this PC, turn this on, and allow notifications on the iPhone when it asks. They come while the iPhone is near this PC, also when Nexus is closed on it, and a call comes with Answer and Decline.": "iPhone отдаёт уведомления по Bluetooth. Сопрягите iPhone в Настройках › Bluetooth этого ПК, включите здесь и разрешите уведомления на iPhone, когда он спросит. Они приходят, пока iPhone рядом с этим ПК, даже когда Nexus на нём закрыт, а у звонка есть кнопки «Ответить» и «Отклонить».",
  "An iPhone is the remote. It is not controlled from a computer.": "iPhone — пульт, компьютер им не управляет.",
  "Another computer's screen becomes a display of this Mac, sized to that screen. It stops screen sharing while it waits.": "Экран другого компьютера становится монитором этого Mac того же размера. Пока он ждёт, показ экрана выключен.",
+ "Another device answered at this address.": "По этому адресу ответило другое устройство.",
  "Another program uses port 47621.": "Порт 47621 занят другой программой.",
  "Another program uses port 47623.": "Порт 47623 занят другой программой.",
  "Answer": "Ответить",

@@ -10,7 +10,7 @@
 
 ### Что умеет
 
-- **Устройства.** Вкладка Devices: подтвердить устройство, а свайпом влево убрать или заблокировать его. Оттуда же открывается Device info. Новое сопряжение подтверждается Face ID, Touch ID или паролем iPhone. Оба устройства показывают один и тот же шестизначный код сопряжения; разрешайте, только если коды совпали.
+- **Устройства.** Вкладка Devices: подтвердить устройство, а свайпом влево убрать или заблокировать его. Оттуда же открывается Device info. Новое сопряжение подтверждается Face ID, Touch ID или паролем iPhone. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
 - **Файлы** в обе стороны. Полученные файлы лежат в папке Nexus, её видно в «Файлах»: «На iPhone → Nexus». Кнопка Show in Files у полученного файла открывает «Файлы» прямо на нём. Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить.
 - **Буфер обмена** с компьютерами и Android: текст и фото. С iPhone буфер уходит кнопкой Paste: в фоне iOS останавливает приложение, и само оно копирование не видит.
 - **Камера и микрофон для компьютера.** iPhone снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Компьютер включает их, пока Nexus на экране, и экран при этом не гаснет. Микрофон продолжает работать и когда Nexus свёрнут или iPhone заблокирован. Камеру у свёрнутого приложения iOS отключает: через 20 секунд вне экрана она останавливается.
@@ -83,7 +83,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 
 ### What it does
 
-- **Devices.** The Devices tab trusts a device, and a swipe to the left removes or blocks it. Device info opens from there too. A new pairing is confirmed with Face ID, Touch ID, or the iPhone passcode. Both devices show the same six-digit pairing code; allow only if the codes match.
+- **Devices.** The Devices tab trusts a device, and a swipe to the left removes or blocks it. Device info opens from there too. A new pairing is confirmed with Face ID, Touch ID, or the iPhone passcode. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
 - **Files** both ways. Received files go to the Nexus folder, which the Files app lists under On My iPhone › Nexus. Show in Files on a received file opens Files right on it. From the system Share sheet, Nexus takes a file and asks which computer should get it.
 - **Clipboard** with computers and Android: text and photos. From the iPhone the clipboard leaves with the Paste button: iOS stops the app in the background, so it cannot see copies on its own.
 - **Camera and microphone for a computer.** The iPhone captures its camera and microphone and sends them to a trusted Mac or PC. A computer turns them on while Nexus is on screen, and the screen stays awake meanwhile. The microphone keeps going when Nexus leaves the screen or the iPhone is locked. iOS turns the camera off for an app that is off screen: after 20 seconds away it stops.

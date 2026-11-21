@@ -78,6 +78,7 @@
  "Android did not start the sound.": "Android не запустил звук.",
  "Android does not read the clipboard in the background. Tap Paste, or Send clipboard in the Nexus notification, to send what you copied to %@.": "Android не читает буфер в фоне. Нажмите «Вставить» или «Отправить буфер» в уведомлении Nexus, чтобы отправить скопированное на %@.",
  "Another computer's screen becomes a display of this Mac, sized to that screen. It stops screen sharing while it waits.": "Экран другого компьютера становится монитором этого Mac того же размера. Пока он ждёт, показ экрана выключен.",
+ "Another device answered at this address.": "По этому адресу ответило другое устройство.",
  "Apps that use Nexus Camera still get the picture.": "Приложения с Nexus Camera картинку всё равно получают.",
  "Asked for %lld item(s). They arrive in the save folder.": "Запрошено: %lld. Они придут в папку для файлов.",
  "Asking %@ to share the screen…": "Прошу %@ показать экран…",

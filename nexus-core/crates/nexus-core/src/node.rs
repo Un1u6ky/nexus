@@ -458,10 +458,15 @@ impl NexusNode {
     }
 
     pub fn connect(&self, host: &str, port: u16) -> Result<Uuid, NexusError> {
+        self.connect_expecting(host, port, None)
+    }
+
+    /// Connects to `host:port`. With `expect`, a known device must be the one that answers (see `session::OTHER_DEVICE`).
+    fn connect_expecting(&self, host: &str, port: u16, expect: Option<Uuid>) -> Result<Uuid, NexusError> {
         let inner = Arc::clone(&self.inner);
         let host = host.to_string();
         self.runtime.block_on(async move {
-            let (id, _) = open_command_link(&inner, &host, port).await?;
+            let (id, _) = open_command_link(&inner, &host, port, expect).await?;
             Ok(id)
         })
     }
@@ -482,7 +487,8 @@ impl NexusNode {
         let mut failure = None;
         if port != 0 {
             for host in endpoints.iter().filter(|host| !host.is_empty()) {
-                match self.connect(host, port) {
+                // Any address in the list can be answered by another device: only `id` itself counts.
+                match self.connect_expecting(host, port, Some(id)) {
                     Ok(connected) => return Ok(connected),
                     Err(err) => failure = Some(err),
                 }
@@ -546,24 +552,39 @@ impl NexusNode {
     }
 
     fn send_paths(&self, peer: Uuid, paths: Vec<PathBuf>, drag: Option<Uuid>) -> Result<String, NexusError> {
-        if let Some((host, port)) = self.lan_endpoint(peer) {
-            return self.send_direct(&host, port, paths, drag);
+        let Some((hosts, port)) = self.lan_endpoints(peer) else {
+            return self.send_on_link(peer, paths, drag);
+        };
+        // The files go only to `peer`. An address that does not answer, or where another device answers,
+        // is skipped before anything is sent, and the next address is tried.
+        let mut failure = None;
+        for host in &hosts {
+            match self.send_direct(host, port, paths.clone(), drag, peer) {
+                Ok(seal) => return Ok(seal),
+                Err((true, err)) => failure = Some(err),
+                Err((false, err)) => return Err(err),
+            }
         }
-        self.send_on_link(peer, paths, drag)
+        if self.inner.links.lock().expect("links").contains_key(&peer) {
+            return self.send_on_link(peer, paths, drag);
+        }
+        Err(failure.unwrap_or_else(|| NexusError::InvalidArgument("That device is not on this network.".into())))
     }
 
-    /// The address the device list publishes. A remembered session host is not an address.
-    fn lan_endpoint(&self, peer: Uuid) -> Option<(String, u16)> {
+    /// The addresses the device list publishes, best first. A remembered session host is not an address.
+    fn lan_endpoints(&self, peer: Uuid) -> Option<(Vec<String>, u16)> {
         if let Some(item) = self.discover().ok().and_then(|list| list.into_iter().find(|item| item.device_id == peer)) {
             if item.lan && !item.host.is_empty() && item.port != 0 {
-                return Some((item.host, item.port));
+                let mut hosts = vec![item.host.clone()];
+                hosts.extend(item.endpoints.into_iter().filter(|host| !host.is_empty() && *host != item.host));
+                return Some((hosts, item.port));
             }
         }
         // The list only keeps a device for a few seconds. A file dropped on a
         // row that was just online still has an address to try.
         let (endpoints, port) = self.remembered_lan(peer)?;
-        let host = endpoints.into_iter().find(|host| !host.is_empty())?;
-        (port != 0).then_some((host, port))
+        let hosts: Vec<String> = endpoints.into_iter().filter(|host| !host.is_empty()).collect();
+        (port != 0 && !hosts.is_empty()).then_some((hosts, port))
     }
 
     /// Last LAN address from the past half minute. The on-screen list is stricter.
@@ -578,15 +599,18 @@ impl NexusNode {
         Some((endpoints, obs.port))
     }
 
-    fn send_direct(&self, host: &str, port: u16, paths: Vec<PathBuf>, drag: Option<Uuid>) -> Result<String, NexusError> {
-        let addr = parse_socket(host, port)?;
+    /// Sends to `peer` at one address. `Err((true, _))` means nothing was sent and the next address may be tried.
+    fn send_direct(&self, host: &str, port: u16, paths: Vec<PathBuf>, drag: Option<Uuid>, peer: Uuid) -> Result<String, (bool, NexusError)> {
+        let addr = parse_socket(host, port).map_err(|err| (true, err))?;
         let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
         let host = host.to_string();
         self.runtime.block_on(async move {
             let transport = TlsTransport::new(material);
-            let (link, fp) = transport.connect(addr).await.map_err(|e| NexusError::Io(e.to_string()))?;
-            session::transfer_session(link, fp, inner.shared(), host, port, paths, drag).await
+            let (link, fp) = transport.connect(addr).await.map_err(|e| (true, NexusError::Io(e.to_string())))?;
+            session::transfer_session(link, fp, inner.shared(), host, port, paths, drag, Some(peer))
+                .await
+                .map_err(|err| (session::is_other_device(&err), err))
         })
     }
 
@@ -703,7 +727,7 @@ impl NexusNode {
                         return;
                     }
                 }
-                let opened = open_command_link(&inner, &host, port).await;
+                let opened = open_command_link(&inner, &host, port, Some(peer)).await;
                 inner.status_connect.lock().expect("status").remove(&peer);
                 match opened {
                     Ok((_, tx)) => tx,
@@ -750,11 +774,13 @@ impl NexusNode {
         if (info.host.is_empty() || info.port == 0) && self.inner.links.lock().expect("links").get(&peer).is_none() {
             return Err(NexusError::InvalidArgument("peer is not connected".into()));
         }
+        let mut hosts = vec![info.host.clone()];
+        hosts.extend(info.endpoints.iter().filter(|host| **host != info.host).cloned());
         let inner = Arc::clone(&self.inner);
         let json = json.as_bytes().to_vec();
         self.runtime.spawn(async move {
             for attempt in 0..2 {
-                let Some(tx) = feature_link(&inner, peer, &info.host, info.port).await else {
+                let Some(tx) = feature_link(&inner, peer, &hosts, info.port).await else {
                     return;
                 };
                 let (ack_tx, ack_rx) = oneshot::channel();
@@ -1406,7 +1432,7 @@ fn ranked_endpoints(hosts: &[String]) -> Vec<String> {
 }
 
 /// The command channel to `peer`: the live session, or a new one. A second caller waits for the first connect.
-async fn feature_link(inner: &Arc<Inner>, peer: Uuid, host: &str, port: u16) -> Option<mpsc::UnboundedSender<Command>> {
+async fn feature_link(inner: &Arc<Inner>, peer: Uuid, hosts: &[String], port: u16) -> Option<mpsc::UnboundedSender<Command>> {
     for _ in 0..100 {
         if let Some(tx) = inner.links.lock().expect("links").get(&peer).cloned() {
             if !tx.is_closed() {
@@ -1415,9 +1441,18 @@ async fn feature_link(inner: &Arc<Inner>, peer: Uuid, host: &str, port: u16) -> 
         }
         let first = inner.status_connect.lock().expect("status").insert(peer);
         if first {
-            let opened = if host.is_empty() || port == 0 { Err(NexusError::InvalidArgument("no address".into())) } else { open_command_link(inner, host, port).await };
+            // Each address is tried in turn; one where another device answers gets nothing.
+            let mut opened = None;
+            if port != 0 {
+                for host in hosts.iter().filter(|host| !host.is_empty()) {
+                    if let Ok((_, tx)) = open_command_link(inner, host, port, Some(peer)).await {
+                        opened = Some(tx);
+                        break;
+                    }
+                }
+            }
             inner.status_connect.lock().expect("status").remove(&peer);
-            return opened.ok().map(|(_, tx)| tx);
+            return opened;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -1428,6 +1463,7 @@ async fn open_command_link(
     inner: &Arc<Inner>,
     host: &str,
     port: u16,
+    expect: Option<Uuid>,
 ) -> Result<(Uuid, mpsc::UnboundedSender<Command>), NexusError> {
     let addr = parse_socket(host, port)?;
     let transport = TlsTransport::new(material_of(&inner.identity));
@@ -1435,7 +1471,7 @@ async fn open_command_link(
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (ready_tx, ready_rx) = oneshot::channel();
     let shared = inner.shared();
-    tokio::spawn(session::client_session(link, fp, shared, cmd_rx, host.to_string(), port, ready_tx));
+    tokio::spawn(session::client_session(link, fp, shared, cmd_rx, host.to_string(), port, expect, ready_tx));
     let id = ready_rx.await.map_err(|_| NexusError::Io("session ended".into()))??;
     inner.links.lock().expect("links").insert(id, cmd_tx.clone());
     Ok((id, cmd_tx))
@@ -2058,6 +2094,177 @@ mod tests {
 
     fn client_id_of(node: &NexusNode) -> Uuid {
         node.identity().device_id
+    }
+
+    fn forget_node(node: &NexusNode) {
+        crate::secret::discard(&node.identity().device_id.to_string());
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    /// A node that claims `device_id` with a key of its own, as an attacker at a trusted device's address would.
+    fn forged_node(name: &str, device_id: Uuid) -> NexusNode {
+        use base64::Engine;
+        use p256::pkcs8::DecodePrivateKey;
+        let dir = std::env::temp_dir().join(format!("nexus-node-{}-{}", name, Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let pkcs8 = pair.serialize_der();
+        let signing = p256::ecdsa::SigningKey::from_pkcs8_der(&pkcs8).unwrap();
+        let public = signing.verifying_key().to_encoded_point(false);
+        let mut params = rcgen::CertificateParams::new(vec!["nexus".into()]).unwrap();
+        params.distinguished_name.push(rcgen::DnType::CommonName, name);
+        let cert = params.self_signed(&pair).unwrap();
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let file = serde_json::json!({
+            "deviceId": device_id, "deviceName": name, "platform": "macos", "platformVersion": "0", "protocolVersion": 1,
+            "publicKey": b64(public.as_bytes()), "certificateDer": b64(cert.der()), "privateKeyPkcs8": b64(&pkcs8),
+        });
+        std::fs::write(dir.join("identity.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+        let mut config = NodeConfig::new(&dir, name);
+        config.auto_accept_pairing = true;
+        config.auto_accept_files = true;
+        config.save_dir = dir.join("in");
+        NexusNode::open(config).unwrap()
+    }
+
+    #[test]
+    fn the_asking_device_does_not_trust_a_device_that_says_yes_on_its_own() {
+        // The other side accepts everyone and shows no code, as an attacker at an address would.
+        let stranger = temp_node("yes-to-all", true);
+        let port = stranger.start().unwrap();
+        let asker = temp_node("careful", false);
+        assert!(matches!(asker.connect("127.0.0.1", port), Err(NexusError::Rejected)));
+        assert!(!asker.trusted().iter().any(|record| record.device_id == stranger.identity().device_id));
+        // The other side is asked to forget its one-sided trust, so the next attempt asks both people again.
+        let start = Instant::now();
+        while stranger.trusted().iter().any(|record| record.device_id == asker.identity().device_id) && start.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!stranger.trusted().iter().any(|record| record.device_id == asker.identity().device_id));
+        forget_node(&stranger);
+        forget_node(&asker);
+    }
+
+    #[test]
+    fn a_new_pairing_is_allowed_on_both_screens() {
+        let server = Arc::new(temp_node("both-host", false));
+        let port = server.start().unwrap();
+        let client = Arc::new(temp_node("both-guest", false));
+        let (server_tx, server_rx) = mpsc::channel();
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingRequested { device_id, code, .. } = event {
+                let _ = server_tx.send((device_id, code));
+            }
+        })));
+        let (client_tx, client_rx) = mpsc::channel();
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingRequested { device_id, code, .. } = event {
+                let _ = client_tx.send((device_id, code));
+            }
+        })));
+        let answering = (Arc::clone(&server), Arc::clone(&client));
+        let handle = thread::spawn(move || {
+            let (client_id, server_code) = server_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (server_id, client_code) = client_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(server_code, client_code, "both screens show one code");
+            // The asking side answers after the other one, later than the handshake timeout.
+            answering.0.decide_pairing(client_id, true).unwrap();
+            thread::sleep(HANDSHAKE_TIMEOUT + Duration::from_secs(1));
+            answering.1.decide_pairing(server_id, true).unwrap();
+        });
+        assert_eq!(client.connect("127.0.0.1", port).unwrap(), server.identity().device_id);
+        handle.join().unwrap();
+        assert_eq!(client.trust_label(server.identity().device_id, &server.identity().public_key_fingerprint), "trusted");
+        assert!(server.trusted().iter().any(|record| record.device_id == client.identity().device_id));
+        forget_node(&server);
+        forget_node(&client);
+    }
+
+    #[test]
+    fn a_refusal_on_the_asking_screen_trusts_neither_side() {
+        let server = Arc::new(temp_node("refused-host", false));
+        let port = server.start().unwrap();
+        let client = Arc::new(temp_node("refused-guest", false));
+        let answer = Arc::clone(&server);
+        server.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingRequested { device_id, .. } = event {
+                let answer = Arc::clone(&answer);
+                thread::spawn(move || {
+                    let _ = answer.decide_pairing(device_id, true);
+                });
+            }
+        })));
+        let refuse = Arc::clone(&client);
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::PairingRequested { device_id, .. } = event {
+                let refuse = Arc::clone(&refuse);
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(300));
+                    let _ = refuse.decide_pairing(device_id, false);
+                });
+            }
+        })));
+        assert!(matches!(client.connect("127.0.0.1", port), Err(NexusError::Rejected)));
+        thread::sleep(Duration::from_millis(300));
+        assert!(!client.trusted().iter().any(|record| record.device_id == server.identity().device_id));
+        assert!(!server.trusted().iter().any(|record| record.device_id == client.identity().device_id));
+        forget_node(&server);
+        forget_node(&client);
+    }
+
+    #[test]
+    fn another_device_at_a_trusted_address_gets_nothing() {
+        let phone = temp_node("real-phone", true);
+        let phone_port = phone.start().unwrap();
+        let mac = temp_node("mac", false);
+        // Paired before: the phone is trusted here with its own key.
+        let phone_id = phone.identity().device_id;
+        let phone_fp = phone.identity().public_key_fingerprint;
+        mac.inner.trust.lock().unwrap().trust_key(phone_id, phone_fp.clone(), "Phone".into(), "ios", Some(&phone.public_key_bytes()));
+        assert_eq!(mac.connect_expecting("127.0.0.1", phone_port, Some(phone_id)).unwrap(), phone_id);
+        mac.stop();
+        drop(phone);
+        let start = Instant::now();
+        while !mac.peers().is_empty() && start.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        // An attacker takes the address, first as itself, then under the phone's id with its own key.
+        let attacker = temp_node("attacker", true);
+        let attacker_port = attacker.start().unwrap();
+        let forged = forged_node("forged-phone", phone_id);
+        let forged_port = forged.start().unwrap();
+        for port in [attacker_port, forged_port] {
+            mac.note_observed(phone_id, "Phone", "ios", "", "127.0.0.1", port, SightSource::Lan);
+            let err = mac.connect_device(phone_id).unwrap_err();
+            assert!(crate::session::is_other_device(&err), "{err:?}");
+            let file = mac.inner.config.data_dir.join("secret.txt");
+            std::fs::write(&file, b"secret").unwrap();
+            assert!(mac.send_file(phone_id, &file).is_err());
+        }
+        assert!(!attacker.inner.config.save_dir.join("secret.txt").exists());
+        assert!(!forged.inner.config.save_dir.join("secret.txt").exists());
+        let record = mac.trusted().into_iter().find(|record| record.device_id == phone_id).unwrap();
+        assert_eq!(record.public_key_fingerprint, phone_fp, "the trusted key is not replaced");
+        assert!(!mac.trusted().iter().any(|record| record.device_id == attacker.identity().device_id));
+        // Asked to pair by hand, the forged key under the phone's id still needs a person here.
+        assert!(matches!(mac.connect("127.0.0.1", forged_port), Err(NexusError::Rejected)));
+        assert_eq!(mac.trusted().into_iter().find(|record| record.device_id == phone_id).unwrap().public_key_fingerprint, phone_fp);
+        forget_node(&attacker);
+        forget_node(&forged);
+        forget_node(&mac);
+    }
+
+    #[test]
+    fn a_blocked_device_is_not_paired_from_this_side() {
+        let other = temp_node("blocked-host", true);
+        let port = other.start().unwrap();
+        let here = temp_node("blocking", true);
+        here.inner.trust.lock().unwrap().block(other.identity().device_id, other.identity().public_key_fingerprint, "Blocked".into(), "windows");
+        assert!(matches!(here.connect("127.0.0.1", port), Err(NexusError::Rejected)));
+        assert_eq!(here.trust_label(other.identity().device_id, &other.identity().public_key_fingerprint), "blocked");
+        forget_node(&other);
+        forget_node(&here);
     }
 
     #[test]

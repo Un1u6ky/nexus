@@ -213,6 +213,7 @@ RU = {
     "The name could not be saved.": "Имя не сохранилось.",
     "Allow Nexus in System Settings, General, Login Items.": "Разрешите Nexus в Системных настройках › Основные › Объекты входа.",
     "That device is not on this network.": "Этого устройства нет в этой сети.",
+    "Another device answered at this address.": "По этому адресу ответило другое устройство.",
 
     # Settings
     "Other devices see this Mac under this name.": "Другие устройства видят этот Mac под этим именем.",

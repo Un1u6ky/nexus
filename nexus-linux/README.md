@@ -10,7 +10,7 @@
 
 ### Что умеет
 
-- **Устройства.** Страница Confirm devices: подтвердить, убрать или заблокировать устройство; под именем видно, как оно достижимо (LAN, BLE) и занят ли им кто-то (активен, простаивает, заблокирован). Новое сопряжение подтверждается паролем пользователя через polkit. Оба устройства показывают один и тот же шестизначный код сопряжения; разрешайте, только если коды совпали.
+- **Устройства.** Страница Confirm devices: подтвердить, убрать или заблокировать устройство; под именем видно, как оно достижимо (LAN, BLE) и занят ли им кто-то (активен, простаивает, заблокирован). Новое сопряжение подтверждается паролем пользователя через polkit. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
 - **Файлы** в обе стороны с компьютерами и телефонами: кнопками, перетаскиванием в окно и через Ctrl+V. Принятый файл можно показать в «Файлах».
 - **Буфер обмена** с Mac, Windows, iPhone и Android: текст и фото, с историей последних 10 копий. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer.
 - **Удалённый стол** с Mac и Windows в обе стороны. Linux отдаёт экран в HEVC, 60 или 120 к/с, монитор выбирается из списка, и принимает мышь и клавиатуру. Курсор идёт отдельно от картинки и двигается у зрителя, даже когда экран стоит. Частоту 60 или 120 можно сменить, не прекращая показ. Подтверждённый компьютер подключается без вопроса.
@@ -113,7 +113,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the
 
 ### What it does
 
-- **Devices.** The Confirm devices page confirms, removes, or blocks a device; the line under a name says how it is reached (LAN, BLE) and whether someone is at it (active, idle, locked). A new pairing is confirmed with the user's password through polkit. Both devices show the same six-digit pairing code; allow only if the codes match.
+- **Devices.** The Confirm devices page confirms, removes, or blocks a device; the line under a name says how it is reached (LAN, BLE) and whether someone is at it (active, idle, locked). A new pairing is confirmed with the user's password through polkit. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
 - **Files** both ways with computers and phones: with buttons, by dropping onto the window, and with Ctrl+V. A received file can be shown in Files.
 - **Clipboard** with a Mac, Windows, an iPhone, and an Android phone: text and photos, with a history of the last 10 copies. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer.
 - **Remote desktop** with a Mac and Windows both ways. Linux shares its screen as HEVC at 60 or 120 fps, the monitor picked from a list, and takes the mouse and keyboard. The pointer goes apart from the picture and moves for the viewer even while the screen stands still. The rate, 60 or 120, can change without stopping the share. A confirmed computer connects without a prompt.

@@ -163,6 +163,7 @@ struct VerifiedPeer {
     public_key: PublicKeyBytes,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn client_session(
     mut link: TlsLink,
     tls_fp: [u8; 32],
@@ -170,9 +171,10 @@ pub async fn client_session(
     mut commands: mpsc::UnboundedReceiver<Command>,
     host: String,
     port: u16,
+    expect: Option<Uuid>,
     ready: oneshot::Sender<Result<Uuid, NexusError>>,
 ) {
-    let peer = match handshake(&mut link, tls_fp, &shared, true).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, true, expect).await {
         Ok(peer) => peer,
         Err(err) => {
             (shared.emit)(NexusEvent::Error { message: err.to_string() });
@@ -188,7 +190,7 @@ pub async fn client_session(
 }
 
 pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Shared>) {
-    let peer = match handshake(&mut link, tls_fp, &shared, false).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, false, None).await {
         Ok(peer) => peer,
         Err(err) => {
             (shared.emit)(NexusEvent::Error { message: err.to_string() });
@@ -300,7 +302,7 @@ pub async fn media_client_session(
     generation: u64,
 ) {
     link.low_latency();
-    let peer = match handshake(&mut link, tls_fp, &shared, true).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, true, None).await {
         Ok(peer) => peer,
         Err(err) => {
             if shared.media_generation.load(Ordering::SeqCst) == generation {
@@ -523,7 +525,7 @@ pub async fn stream_client_session(
 ) {
     link.low_latency();
     let current = |shared: &Shared| shared.stream_generation.load(Ordering::SeqCst) == generation;
-    let peer = match handshake(&mut link, tls_fp, &shared, true).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, true, None).await {
         Ok(peer) => peer,
         Err(err) => {
             if clear_stream(&shared, &tx) && current(&shared) {
@@ -1281,6 +1283,7 @@ fn publish_clipboard_image(shared: &Shared, device: Uuid, bytes: &[u8]) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn transfer_session(
     mut link: TlsLink,
     tls_fp: [u8; 32],
@@ -1289,8 +1292,9 @@ pub async fn transfer_session(
     port: u16,
     paths: Vec<PathBuf>,
     drag: Option<Uuid>,
+    expect: Option<Uuid>,
 ) -> Result<String, NexusError> {
-    let peer = handshake(&mut link, tls_fp, &shared, true).await?;
+    let peer = handshake(&mut link, tls_fp, &shared, true, expect).await?;
     remember(&shared, &peer, &host, port);
     retain(&shared, peer.info.device_id);
     let result = send_path(&mut link, &shared, &peer, &paths, drag).await;
@@ -1361,10 +1365,35 @@ fn remember(shared: &Shared, peer: &VerifiedPeer, host: &str, port: u16) {
     map.insert(info.device_id, info);
 }
 
-async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool) -> Result<VerifiedPeer, NexusError> {
+/// What a connection to a known device reports when another device answered at its address.
+pub const OTHER_DEVICE: &str = "Another device answered at this address.";
+
+/// Whether `err` is a connection that reached another device than the one asked for. Nothing was sent on it.
+pub fn is_other_device(err: &NexusError) -> bool {
+    matches!(err, NexusError::Protocol(message) if message == OTHER_DEVICE)
+}
+
+/// A connection made to reach `expected` goes on only with that device. A device this side keeps a record of
+/// (trusted or blocked) must answer with its own id and the key it paired with; anything else is another device
+/// at that address. An id with no record is the rotating id of a device not paired yet: the pairing decides.
+fn check_expected(shared: &Shared, remote: &VerifiedPeer, expected: Uuid) -> Result<(), NexusError> {
+    let trust = shared.trust.lock().expect("trust");
+    if trust.stored(expected) == TrustDecision::Unknown {
+        return Ok(());
+    }
+    if remote.info.device_id == expected && trust.evaluate(expected, &remote.info.fingerprint) == TrustDecision::Trusted {
+        return Ok(());
+    }
+    Err(NexusError::Protocol(OTHER_DEVICE.into()))
+}
+
+async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>) -> Result<VerifiedPeer, NexusError> {
     let peer = if client {
         send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
         let remote = expect_hello(link, tls_fp).await?;
+        if let Some(expected) = expect {
+            check_expected(shared, &remote, expected)?;
+        }
         send_msg(link, ProtocolMessage::Capabilities(capabilities(shared))).await?;
         let remote_caps = expect_capabilities(link, remote.info.device_id).await?;
         finish_peer(shared, remote, remote_caps)
@@ -1402,6 +1431,10 @@ fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>
 
 async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, client: bool) -> Result<bool, NexusError> {
     if client {
+        // A device blocked here is not asked to pair, whatever it would answer.
+        if shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Blocked {
+            return Ok(false);
+        }
         let nonce: [u8; 16] = random_bytes();
         let code_nonce: [u8; 16] = random_bytes();
         {
@@ -1424,6 +1457,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
         let outcome = client_pair_answer(link, shared, peer, &nonce, &code_nonce, &mut showed_code).await;
         // The code on this screen goes away when the other side answers, refuses, or the link fails.
         if showed_code && !matches!(outcome, Ok(true)) {
+            drop_waiters(shared, peer);
             (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
         }
         return outcome;
@@ -1456,21 +1490,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
             // A second connection from the same device (a retry, the camera or a file) used to replace the
             // first waiter, which then read as a refusal. Now it joins the question already on screen.
             // A connection with another key under the same device id is refused: the answer would trust that key too.
-            let first = {
-                let mut wait = shared.pairing_wait.lock().expect("pair");
-                let entry = wait.entry(peer.info.device_id).or_insert_with(|| (peer.info.fingerprint.clone(), Vec::new()));
-                entry.1.retain(|waiter| !waiter.is_closed());
-                if entry.1.is_empty() {
-                    entry.0 = peer.info.fingerprint.clone();
-                }
-                if entry.0 == peer.info.fingerprint {
-                    entry.1.push(tx);
-                    Some(entry.1.len() == 1)
-                } else {
-                    None
-                }
-            };
-            match first {
+            match join_wait(shared, peer, tx) {
                 None => false,
                 Some(first) => {
                     if first {
@@ -1512,16 +1532,91 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
     )
     .await?;
     if accepted {
-        store_trust(shared, peer);
-        // A client that knows presence keys answers with its own right away.
-        if !body.commitment.is_empty() {
-            let ProtocolMessage::PresenceKey(key) = recv_handshake(link).await? else {
-                return Err(NexusError::Protocol("expected presence key".into()));
+        if body.commitment.is_empty() {
+            store_trust(shared, peer);
+        } else {
+            // A client that knows presence keys answers with its own once its own person allowed the pairing
+            // too, so wait as long as a person may take. Trust is kept only after that answer: a client that
+            // refused closes the connection and is not trusted here.
+            let answer = match tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link)).await {
+                Ok(result) => result,
+                Err(_) => Err(NexusError::Timeout),
             };
-            store_presence(shared, peer, &key.key);
+            match answer {
+                Ok(ProtocolMessage::PresenceKey(key)) => {
+                    store_trust(shared, peer);
+                    store_presence(shared, peer, &key.key);
+                }
+                _ => {
+                    (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
+                    return Err(NexusError::Rejected);
+                }
+            }
         }
     }
     Ok(accepted)
+}
+
+/// Adds a waiter for the person's answer about `peer`. `Some(true)` for the first waiter, which shows the question.
+/// `None` when another key under the same device id is being asked about: that answer would trust this key too.
+fn join_wait(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) -> Option<bool> {
+    let mut wait = shared.pairing_wait.lock().expect("pair");
+    let entry = wait.entry(peer.info.device_id).or_insert_with(|| (peer.info.fingerprint.clone(), Vec::new()));
+    entry.1.retain(|waiter| !waiter.is_closed());
+    if entry.1.is_empty() {
+        entry.0 = peer.info.fingerprint.clone();
+    }
+    if entry.0 == peer.info.fingerprint {
+        entry.1.push(tx);
+        Some(entry.1.len() == 1)
+    } else {
+        None
+    }
+}
+
+/// Joins a question about `peer` that another connection already put on screen. False when there is none.
+fn join_open_question(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) -> Result<(), oneshot::Sender<bool>> {
+    let mut wait = shared.pairing_wait.lock().expect("pair");
+    match wait.get_mut(&peer.info.device_id) {
+        Some(entry) if entry.0 == peer.info.fingerprint && entry.1.iter().any(|waiter| !waiter.is_closed()) => {
+            entry.1.push(tx);
+            Ok(())
+        }
+        _ => Err(tx),
+    }
+}
+
+/// Waits for the other device's next frame. A refusal by this device's own person ends the wait at once;
+/// an approval is kept in `allowed` and the wait goes on.
+async fn answer_or_refusal(
+    link: &mut TlsLink,
+    decision: &mut Option<oneshot::Receiver<bool>>,
+    allowed: &mut bool,
+) -> Result<ProtocolMessage, NexusError> {
+    loop {
+        let read = tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link));
+        let Some(rx) = decision.as_mut() else {
+            return match read.await {
+                Ok(result) => result,
+                Err(_) => Err(NexusError::Timeout),
+            };
+        };
+        tokio::select! {
+            result = read => {
+                return match result {
+                    Ok(result) => result,
+                    Err(_) => Err(NexusError::Timeout),
+                };
+            }
+            answer = rx => {
+                *decision = None;
+                if !answer.unwrap_or(false) {
+                    return Err(NexusError::Rejected);
+                }
+                *allowed = true;
+            }
+        }
+    }
 }
 
 /// The client half after its pair request: an optional code exchange, then the answer.
@@ -1533,39 +1628,90 @@ async fn client_pair_answer(
     code_nonce: &[u8; 16],
     showed_code: &mut bool,
 ) -> Result<bool, NexusError> {
+    // A device that is new here is trusted only when this device's own person allows it too, after comparing
+    // the code on both screens. The other side saying yes is not enough: anyone can answer at an address.
+    let local = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint);
+    let ask_here = local == TrustDecision::Unknown && !shared.auto_accept_pairing;
+    let mut decision: Option<oneshot::Receiver<bool>> = None;
+    let mut allowed = false;
     // The other side may be waiting for a person to answer, so wait as long as it does.
-    let mut response = match tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link)).await {
-        Ok(result) => result?,
-        Err(_) => return Err(NexusError::Timeout),
-    };
+    let mut response = answer_or_refusal(link, &mut decision, &mut allowed).await?;
     if let ProtocolMessage::PairCode(server) = &response {
         let server_nonce = decode_array::<16>(&server.nonce)?;
         send_msg(link, ProtocolMessage::PairCode(PairCodeBody { nonce: b64(code_nonce) })).await?;
         let code = pair_code(&shared.identity.public_key, &peer.public_key, code_nonce, &server_nonce);
         *showed_code = true;
-        (shared.emit)(NexusEvent::PairingCode {
-            device_id: peer.info.device_id,
-            name: peer.info.name.clone(),
-            platform: peer.info.platform.clone(),
-            code,
-        });
-        response = match tokio::time::timeout(PAIR_TIMEOUT + HANDSHAKE_TIMEOUT, recv_idle(link)).await {
-            Ok(result) => result?,
-            Err(_) => return Err(NexusError::Timeout),
-        };
+        if ask_here {
+            let (tx, rx) = oneshot::channel();
+            match join_wait(shared, peer, tx) {
+                None => return Ok(false),
+                Some(first) => {
+                    if first {
+                        (shared.emit)(NexusEvent::PairingRequested {
+                            device_id: peer.info.device_id,
+                            name: peer.info.name.clone(),
+                            platform: peer.info.platform.clone(),
+                            fingerprint: peer.info.fingerprint.clone(),
+                            code,
+                        });
+                    }
+                    decision = Some(rx);
+                }
+            }
+        } else {
+            (shared.emit)(NexusEvent::PairingCode {
+                device_id: peer.info.device_id,
+                name: peer.info.name.clone(),
+                platform: peer.info.platform.clone(),
+                code,
+            });
+        }
+        response = answer_or_refusal(link, &mut decision, &mut allowed).await?;
     }
     let ProtocolMessage::PairResponse(body) = response else {
         return Err(NexusError::Protocol("expected pair response".into()));
     };
-    verify_pair_response(&peer.public_key, &body, nonce)?;
-    if body.accepted {
-        store_trust(shared, peer);
-        if !body.presence.is_empty() {
-            store_presence(shared, peer, &body.presence);
-            send_msg(link, ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(&current_presence(shared)) })).await?;
+    verify_pair_response(peer, &body, nonce)?;
+    if !body.accepted {
+        return Ok(false);
+    }
+    if ask_here && !allowed {
+        if decision.is_none() {
+            // No code came: the other device already trusts this one. Another connection may have the question
+            // on screen; its answer counts here too.
+            let (tx, rx) = oneshot::channel();
+            if join_open_question(shared, peer, tx).is_ok() {
+                decision = Some(rx);
+            }
+        }
+        let Some(rx) = decision.take() else {
+            forget_one_sided(link, shared, &body).await;
+            return Ok(false);
+        };
+        allowed = matches!(tokio::time::timeout(PAIR_TIMEOUT, rx).await, Ok(Ok(true)));
+        if !allowed {
+            return Ok(false);
         }
     }
-    Ok(body.accepted)
+    if !body.presence.is_empty() {
+        send_msg(link, ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(&current_presence(shared)) })).await?;
+    }
+    store_trust(shared, peer);
+    if !body.presence.is_empty() {
+        store_presence(shared, peer, &body.presence);
+    }
+    Ok(true)
+}
+
+/// The other device trusts this one from an earlier pairing that this device no longer keeps (it was removed
+/// here, or this is an attacker who accepts everyone). Finish its handshake without the real presence key, then
+/// ask it to forget this device, so the next attempt asks both people again with a code.
+async fn forget_one_sided(link: &mut TlsLink, shared: &Shared, body: &PairResponseBody) {
+    if !body.presence.is_empty() {
+        let filler: [u8; nexus_protocol::PRESENCE_KEY_LEN] = random_bytes();
+        let _ = send_msg(link, ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(&filler) })).await;
+    }
+    let _ = send_msg(link, ProtocolMessage::TrustRevoke(nexus_protocol::TrustRevokeBody { device_id: shared.identity.device_id })).await;
 }
 
 /// The server half of the code exchange: its nonce goes out only after the client committed to its own.
@@ -1730,7 +1876,11 @@ async fn expect_capabilities(link: &mut TlsLink, device_id: Uuid) -> Result<Vec<
     Ok(body.capabilities)
 }
 
-fn verify_pair_response(public_key: &PublicKeyBytes, body: &PairResponseBody, nonce: &[u8; 16]) -> Result<(), NexusError> {
+fn verify_pair_response(peer: &VerifiedPeer, body: &PairResponseBody, nonce: &[u8; 16]) -> Result<(), NexusError> {
+    let public_key = &peer.public_key;
+    if body.device_id != peer.info.device_id {
+        return Err(NexusError::Protocol("pair device mismatch".into()));
+    }
     if decode_array::<16>(&body.nonce)? != *nonce {
         return Err(NexusError::Protocol("pair nonce mismatch".into()));
     }
