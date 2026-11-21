@@ -1327,6 +1327,26 @@ pub unsafe extern "C" fn nexus_agree_trusted(core: *mut NexusCore, device: *cons
 ///
 /// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
+pub unsafe extern "C" fn nexus_udp_key(core: *mut NexusCore, device: *const NexusUuid, context: *const u8, context_len: usize, out_key: *mut u8) -> NexusResult {
+    guard(|| {
+        if core.is_null() || device.is_null() || context.is_null() || out_key.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let context = std::slice::from_raw_parts(context, context_len);
+        match (*core).node.udp_key(uuid_from(&*device), context) {
+            Ok(key) => {
+                std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
+}
+
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
+#[no_mangle]
 pub unsafe extern "C" fn nexus_identity_text(core: *mut NexusCore, out_text: *mut *mut c_char) -> NexusResult {
     guard(|| {
         if core.is_null() || out_text.is_null() {

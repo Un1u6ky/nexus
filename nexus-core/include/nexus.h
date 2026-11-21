@@ -249,6 +249,10 @@ NexusResult nexus_agree_device(NexusCore *core, const NexusUuid *device, uint8_t
    public key it paired with. The screen and pointer use this for a hello that carries a key: the app's own list
    also holds blocked devices, and a blocked laptop kept getting the key. */
 NexusResult nexus_agree_trusted(NexusCore *core, const NexusUuid *device, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
+/* A 32-byte key for one screen or pointer session with a trusted device (not blocked, not removed): HKDF-SHA256 of
+   the pair key with `context` (1 to 256 bytes) as the salt. The screen passes the viewer's nonce and then the host's,
+   the pointer "NXSE" and the receiver's nonce. See protocol.md. */
+NexusResult nexus_udp_key(NexusCore *core, const NexusUuid *device, const uint8_t *context, size_t context_len, uint8_t *out_key);
 int nexus_pointer_decode(
     const uint8_t *bytes,
     size_t len,

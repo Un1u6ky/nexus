@@ -30,7 +30,10 @@ public:
         int width = 0;
         int height = 0;
         QString host;
-        DesktopKey key{};
+        // To it, for the nonce in its announcement; from it, for this run's nonce.
+        DesktopKey sendKey{};
+        DesktopKey openKey{};
+        Bytes nonce;
         qint64 heard = 0;
     };
 
@@ -80,6 +83,10 @@ private:
 
     mutable std::mutex lock_;
     std::map<QString, Neighbor> neighbors_;
+    // This run's nonce, in every announcement. Peers seal what they send here with the key for it.
+    const Bytes ownNonce_ = pointerNonce();
+    PointerCounter counter_;
+    PointerReplay replay_;
     std::set<QString> announced_;
     std::map<QString, QString> mdnsHosts_;
     QString target_;

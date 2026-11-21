@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
 ICONS="$ROOT/assets/macos"
 
-swift build -c release
+# Only the app: the test programs use @testable and build in debug (swift run).
+swift build -c release --product Nexus
 BIN_DIR="$(swift build -c release --show-bin-path)"
 APP="App/Nexus.app"
 # The app installs an agent that removes Nexus Microphone once the bundle is gone. Deleting the bundle

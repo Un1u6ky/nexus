@@ -67,8 +67,16 @@ public final class SharedPointerEngine {
     private var name = "Mac"
     private var trusted: Set<UUID> = []
     private var localPublic: Data?
+    /// The core's key for a trusted device and a context, or nil when it is not trusted.
     private var agree: ((UUID, Data) -> Data?)?
-    private var secrets: [UUID: Data] = [:]
+    /// This run's nonce, in every announcement. Peers seal what they send here with the key for it.
+    private let ownNonce = PointerSeal.nonce()
+    /// Keys for packets to each peer (from its nonce) and from each peer (from this run's nonce).
+    private var sendKeys: [UUID: Data] = [:]
+    private var openKeys: [UUID: Data] = [:]
+    private var peerNonces: [UUID: Data] = [:]
+    private var counter = PointerCounter()
+    private var replay = PointerReplay()
     private var hosts: [UUID: String] = [:]
     private var announced: [UUID: String] = [:]
     private let browser = PointerBrowser()
@@ -164,6 +172,7 @@ public final class SharedPointerEngine {
             self.lock.lock()
             defer { self.lock.unlock() }
             self.trusted = ids
+            self.dropKeys { !ids.contains($0) }
             if let target = self.target, !ids.contains(target) {
                 self.comeHome()
                 self.target = nil
@@ -782,7 +791,7 @@ public final class SharedPointerEngine {
             service?.stop()
             advertise()
         }
-        let bytes = [UInt8](PointerSeal.announce(id: announcedID, width: width, height: height, publicKey: Data(count: 65)))
+        let bytes = [UInt8](PointerSeal.announce(id: announcedID, width: width, height: height, nonce: ownNonce))
         var sent = Set<String>()
         func once(_ host: String) {
             guard sent.insert(host).inserted else { return }
@@ -794,22 +803,41 @@ public final class SharedPointerEngine {
         for (id, host) in announced where trusted.contains(id) { once(host) }
     }
 
-    private func rememberKey(_ id: UUID, publicKey: Data) -> Bool {
+    /// Keys for a peer whose announcement carried `nonce`. The core gives them only for a trusted device; a peer
+    /// that is not (any more) loses both.
+    private func rememberKeys(_ id: UUID, nonce: Data) -> Bool {
         lock.lock()
         let current = agree
+        let known = peerNonces[id] == nonce && sendKeys[id] != nil && openKeys[id] != nil
+        let own = ownNonce
         lock.unlock()
-        guard let secret = current?(id, publicKey), secret.count == 32 else { return false }
+        if known { return true }
+        guard let send = current?(id, PointerSeal.context(nonce)), send.count == 32,
+              let open = current?(id, PointerSeal.context(own)), open.count == 32 else {
+            lock.lock()
+            dropKeys { $0 == id }
+            lock.unlock()
+            return false
+        }
         lock.lock()
-        secrets[id] = secret
+        sendKeys[id] = send
+        openKeys[id] = open
+        peerNonces[id] = nonce
         lock.unlock()
         return true
     }
 
+    /// Call with the lock held.
+    private func dropKeys(_ matching: (UUID) -> Bool) {
+        for id in sendKeys.keys where matching(id) { sendKeys[id] = nil }
+        for id in openKeys.keys where matching(id) { openKeys[id] = nil }
+        for id in peerNonces.keys where matching(id) { peerNonces[id] = nil }
+    }
+
     private func openSealed(_ data: Data) -> PointerPacket? {
         lock.lock()
-        let keys = secrets
-        lock.unlock()
-        return PointerPacket.openMatching(data, keys: keys)
+        defer { lock.unlock() }
+        return PointerPacket.openMatching(data, keys: openKeys, replay: &replay)
     }
 
     private static func hostText(_ address: sockaddr_in) -> String {
@@ -833,7 +861,7 @@ public final class SharedPointerEngine {
             let data = Data(buffer.prefix(count))
             if let announced = PointerSeal.readAnnouncement(data) {
                 let id = resolve?(announced.id) ?? announced.id
-                if id != identity, rememberKey(id, publicKey: announced.publicKey), announced.width > 0, announced.height > 0 {
+                if id != identity, rememberKeys(id, nonce: announced.nonce), announced.width > 0, announced.height > 0 {
                     let hello = PointerPacket(kind: .hello, id: id, width: announced.width, height: announced.height)
                     queue.async { self.receive(hello, host: Self.hostText(address)) }
                 }
@@ -854,7 +882,7 @@ public final class SharedPointerEngine {
             announce(width: packet.width, height: packet.height)
             return
         }
-        guard let id, let key = secrets[id], let sealed = PointerSeal.seal(key: key, packet: packet.encode()) else { return }
+        guard let id, let key = sendKeys[id], let sealed = PointerPacket.seal(packet, key: key, counter: counter.next()) else { return }
         let bytes = [UInt8](sealed)
         if let neighbor = neighbors[id] {
             send(bytes, host: neighbor.host)

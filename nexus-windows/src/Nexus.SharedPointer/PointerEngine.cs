@@ -17,8 +17,16 @@ public sealed class PointerEngine : IDisposable
     readonly HashSet<Guid> trusted = new();
     readonly HashSet<Guid> naturalScroll = new();
     readonly object cipherGate = new();
-    readonly Dictionary<Guid, byte[]> secrets = new();
+    /// Keys for packets to each peer (from its nonce) and from each peer (from this run's nonce).
+    readonly Dictionary<Guid, byte[]> sendKeys = new();
+    readonly Dictionary<Guid, byte[]> openKeys = new();
+    readonly Dictionary<Guid, byte[]> peerNonces = new();
+    /// This run's nonce, in every announcement. Peers seal what they send here with the key for it.
+    readonly byte[] ownNonce = PointerSeal.Nonce();
+    readonly PointerCounter counter = new();
+    readonly PointerReplay replay = new();
     byte[]? localPublic;
+    /// The core's key for a trusted device and a context, or null when it is not trusted.
     Func<Guid, byte[], byte[]?>? agree;
     readonly HashSet<byte> buttons = new();
     readonly HashSet<byte> pressed = new();
@@ -219,9 +227,9 @@ public sealed class PointerEngine : IDisposable
             // A removed or blocked computer keeps no pointer key here: its sealed packets no longer open.
             lock (cipherGate)
             {
-                foreach (var id in secrets.Keys.Where(item => !trusted.Contains(item)).ToArray())
+                foreach (var id in sendKeys.Keys.Concat(openKeys.Keys).Where(item => !trusted.Contains(item)).Distinct().ToArray())
                 {
-                    secrets.Remove(id);
+                    DropKeys(id);
                 }
             }
 
@@ -1063,10 +1071,10 @@ public sealed class PointerEngine : IDisposable
                 IPEndPoint remote = new(IPAddress.Any, 0);
                 var data = client.Receive(ref remote);
                 var host = remote.Address.ToString();
-                if (PointerSeal.ReadAnnouncement(data, out var seen, out var width, out var height, out var publicKey))
+                if (PointerSeal.ReadAnnouncement(data, out var seen, out var width, out var height, out var nonce))
                 {
                     var announced = Resolve?.Invoke(seen) ?? seen;
-                    if (announced != identity && RememberKey(announced, publicKey) && width > 0 && height > 0)
+                    if (announced != identity && RememberKeys(announced, nonce) && width > 0 && height > 0)
                     {
                         Receive(new PointerPacket(PointerKind.Hello, announced, 0, 0, width, height, 0, false, 0), host);
                     }
@@ -1104,8 +1112,7 @@ public sealed class PointerEngine : IDisposable
             return;
         }
 
-        // A rotating id and no public key: a trusted computer reads the id back through its core
-        // and takes the key it stored when this PC connected.
+        // A rotating id and this run's nonce, no key: a trusted computer reads the id back through its core.
         if (Presence?.Invoke() is Guid next && next != announcedId)
         {
             announcedId = next;
@@ -1115,7 +1122,7 @@ public sealed class PointerEngine : IDisposable
             }
         }
 
-        var bytes = PointerSeal.Announce(announcedId, width, height, new byte[65]);
+        var bytes = PointerSeal.Announce(announcedId, width, height, ownNonce);
         var sent = new HashSet<string>(StringComparer.Ordinal);
         void Once(string host)
         {
@@ -1145,33 +1152,52 @@ public sealed class PointerEngine : IDisposable
         }
     }
 
-    bool RememberKey(Guid id, byte[] publicKey)
+    /// Keys for a peer whose announcement carried `nonce`. The core gives them only for a trusted device; a peer that
+    /// is not (any more) loses both.
+    bool RememberKeys(Guid id, byte[] nonce)
     {
         Func<Guid, byte[], byte[]?>? current;
         lock (cipherGate)
         {
+            if (peerNonces.TryGetValue(id, out var known) && known.AsSpan().SequenceEqual(nonce) && sendKeys.ContainsKey(id) && openKeys.ContainsKey(id))
+            {
+                return true;
+            }
+
             current = agree;
         }
 
-        var secret = current?.Invoke(id, publicKey);
-        if (secret is not { Length: 32 })
-        {
-            return false;
-        }
-
+        var send = current?.Invoke(id, PointerSeal.Context(nonce));
+        var open = current?.Invoke(id, PointerSeal.Context(ownNonce));
         lock (cipherGate)
         {
-            secrets[id] = secret;
+            if (send is not { Length: 32 } || open is not { Length: 32 })
+            {
+                DropKeys(id);
+                return false;
+            }
+
+            sendKeys[id] = send;
+            openKeys[id] = open;
+            peerNonces[id] = nonce;
         }
 
         return true;
+    }
+
+    /// Call with cipherGate held.
+    void DropKeys(Guid id)
+    {
+        sendKeys.Remove(id);
+        openKeys.Remove(id);
+        peerNonces.Remove(id);
     }
 
     bool TrySecret(Guid id, out byte[] key)
     {
         lock (cipherGate)
         {
-            return secrets.TryGetValue(id, out key!);
+            return sendKeys.TryGetValue(id, out key!);
         }
     }
 
@@ -1180,10 +1206,10 @@ public sealed class PointerEngine : IDisposable
         KeyValuePair<Guid, byte[]>[] pairs;
         lock (cipherGate)
         {
-            pairs = secrets.ToArray();
+            pairs = openKeys.ToArray();
         }
 
-        return PointerSeal.TryOpen(pairs, data, out packet);
+        return PointerSeal.TryOpen(pairs, data, replay, out packet);
     }
 
     void Send(PointerPacket packet, Guid? id)
@@ -1204,7 +1230,7 @@ public sealed class PointerEngine : IDisposable
             return;
         }
 
-        var bytes = PointerSeal.Seal(key, packet.Encode());
+        var bytes = PointerSeal.Seal(key, counter.Next(), packet.Encode());
         if (neighbors.TryGetValue(chosen, out var neighbor))
         {
             Send(bytes, neighbor.Host);

@@ -5,7 +5,9 @@
 
 #include "nexus.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QPointer>
 #include <QFile>
 #include <QSysInfo>
 #include <QMetaObject>
@@ -144,6 +146,8 @@ Session::~Session() {
         nexus_set_media_callback(core_->raw(), nullptr, nullptr);
         nexus_media_stop(core_->raw());
         nexus_stream_stop(core_->raw());
+        // A thread still sending may hold the core after this window is gone: no event may reach it then.
+        core_->setCallback(nullptr, nullptr);
     }
     core_.reset();
 }
@@ -190,7 +194,7 @@ void Session::start() {
 }
 
 void Session::open() {
-    core_ = std::make_unique<Core>(dataDir_.toStdString(), deviceName_.toStdString(), saveDir_.toStdString());
+    core_ = std::make_shared<Core>(dataDir_.toStdString(), deviceName_.toStdString(), saveDir_.toStdString());
     if (!core_->ok()) {
         status_ = QString::fromStdString(core_->error());
         core_.reset();
@@ -516,15 +520,20 @@ void Session::trustDevice(const QString& id) {
         host = found->host;
         port = found->port;
     }
-    Core* core = core_.get();
+    std::shared_ptr<Core> core = core_;
     const std::string key = id.toStdString();
-    std::thread([this, core, key, host, port] {
+    QPointer<Session> self(this);
+    std::thread([self, core, key, host, port] {
         const bool connected = (!host.empty() && core->connectHost(host, port)) || core->connectDevice(key);
-        QMetaObject::invokeMethod(this, [this, connected] {
-            trustStatus_ = connected ? QString() : QString("The device could not be confirmed.");
-            trusting_.clear();
-            refresh();
-            emit changed();
+        // The application, not this session, carries the answer back: the session may be gone by then.
+        QMetaObject::invokeMethod(qApp, [self, connected] {
+            if (!self) {
+                return;
+            }
+            self->trustStatus_ = connected ? QString() : QString("The device could not be confirmed.");
+            self->trusting_.clear();
+            self->refresh();
+            emit self->changed();
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -645,6 +654,7 @@ void Session::stopStream() {
 }
 
 Core* Session::core() const { return core_.get(); }
+std::shared_ptr<Core> Session::sharedCore() const { return core_; }
 QString Session::localId() const { return localId_; }
 
 QString Session::presenceId() const {

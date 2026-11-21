@@ -67,6 +67,11 @@ struct ContentView: View {
                 DesktopControl.key(code: CGKeyCode(code), down: down, flags: KeyModifiers.eventFlags(modifiers))
             }
         }
+        .onChange(of: model.trusted) { _, records in
+            let ids = Set(records.filter { $0.state == .trusted }.map(\.deviceId))
+            desktop.setTrusted(ids)
+            virtualDisplay.desktop.setTrusted(ids)
+        }
         .onChange(of: model.devices) { _, _ in
             desktop.setComputers(desktopComputers)
             virtualDisplay.desktop.setComputers(desktopComputers)

@@ -44,6 +44,15 @@ final class DesktopViewer {
     private var remoteID: UUID?
     private var localPublic: Data?
     private var sessionKey: Data?
+    private var session: UInt32 = 0
+    /// The keys of the challenges this viewer answered, by session. The host's accept names the one it took.
+    private var offered: [UInt32: Data] = [:]
+    /// The last sealed packet from the host. Silence for 5 seconds starts the hello again.
+    private var lastHeard = ContinuousClock.now
+    private var helloNonce = Data()
+    private var helloPacket: DesktopPacket?
+    private var lastHello = ContinuousClock.now
+    private var lastKeepalive = ContinuousClock.now
     private var agree: ((UUID, Data) -> Data?)?
     private var accepted = false
     private var socket: DesktopSocket?
@@ -94,36 +103,78 @@ final class DesktopViewer {
         running = true
         lock.unlock()
         self.remoteID = remoteID
-        var payload = localID.map { Data($0.uuidString.lowercased().utf8) } ?? Data()
-        if let localPublic, localPublic.count == 65 { payload.append(localPublic) }
+        // A rotating id and a fresh nonce, never the device id or key: the host reads the id back through its core.
+        let nonce = DesktopHandshake.nonce()
+        let payload = DesktopHandshake.hello(id: localID ?? UUID(), nonce: nonce)
+        let hello: DesktopPacket
         if let display {
-            socket.send(DesktopPacket(
+            hello = DesktopPacket(
                 kind: .hello,
                 flags: DesktopPacket.virtualDisplayFlag,
                 width: UInt16(clamping: display.width),
                 height: UInt16(clamping: display.height),
                 payload: payload
-            ), to: address)
+            )
         } else {
-            socket.send(DesktopPacket(kind: .hello, payload: payload), to: address)
+            hello = DesktopPacket(kind: .hello, payload: payload)
         }
+        lock.lock()
+        sessionKey = nil
+        session = 0
+        offered.removeAll()
+        helloNonce = nonce
+        helloPacket = hello
+        lastHello = .now
+        lock.unlock()
+        socket.send(hello, to: address)
         let thread = Thread { [weak self] in
             while let self, self.isSession(token) {
-                guard let (packet, _) = socket.receive() else {
-                    if !self.isSession(token) { break }
-                    continue
+                if let (packet, from) = socket.receive(), DesktopViewer.same(from, address) {
+                    self.receive(packet)
                 }
-                self.receive(packet)
+                if !self.isSession(token) { break }
+                self.tick(socket, address)
             }
         }
         thread.name = "nexus-desktop-view"
         thread.start()
     }
 
+    /// Until the host accepts, the hello goes again every second (UDP may lose it). After that a sealed keepalive
+    /// every 2 seconds tells the host the viewer is still here.
+    private func tick(_ socket: DesktopSocket, _ address: sockaddr_in) {
+        let now = ContinuousClock.now
+        lock.lock()
+        // Accepted but silent: the host may have moved to a key whose accept was lost. A new hello sorts it out.
+        let lost = accepted && now - lastHeard >= .seconds(5)
+        let hello = accepted && !lost ? nil : helloPacket
+        let dueHello = now - lastHello >= .seconds(1)
+        let key = sessionKey
+        let current = session
+        let dueKeepalive = accepted && now - lastKeepalive >= .seconds(2)
+        if hello != nil, dueHello { lastHello = now }
+        if dueKeepalive { lastKeepalive = now }
+        lock.unlock()
+        if let hello, dueHello {
+            socket.send(hello, to: address)
+        }
+        if dueKeepalive, let key {
+            socket.send(DesktopGuard.protect(DesktopPacket(kind: .keepalive, session: current), key: key), to: address)
+        }
+    }
+
+    static func same(_ left: sockaddr_in, _ right: sockaddr_in) -> Bool {
+        left.sin_addr.s_addr == right.sin_addr.s_addr && left.sin_port == right.sin_port
+    }
+
     func close() {
         // Tell the host this viewer is gone, so a virtual monitor made for it is removed.
+        lock.lock()
+        let current = session
+        helloPacket = nil
+        lock.unlock()
         if let socket, let host {
-            socket.send(DesktopPacket(kind: .reject), to: host)
+            socket.send(DesktopPacket(kind: .reject, session: current), to: host)
         }
         lock.lock()
         generation &+= 1
@@ -201,26 +252,62 @@ final class DesktopViewer {
         guard let socket, let host else { return }
         lock.lock()
         let key = sessionKey
+        var packet = packet
+        packet.session = session
         lock.unlock()
-        if packet.kind != .hello, key?.count != 32 { return }
+        guard let key, key.count == 32 else { return }
         socket.send(DesktopGuard.protect(packet, key: key), to: host)
     }
 
-    private func receive(_ packet: DesktopPacket) {
+    private func receive(_ raw: DesktopPacket) {
+        switch raw.kind {
+        case .challenge:
+            answer(raw)
+            return
+        case .accept:
+            // Sealed with the key of the challenge this viewer answered, for that session.
+            lock.lock()
+            let key = offered[raw.session]
+            lock.unlock()
+            guard let key, DesktopGuard.reveal(raw, key: key) != nil else { return }
+            lock.lock()
+            let first = !accepted
+            sessionKey = key
+            session = raw.session
+            accepted = true
+            lastKeepalive = .now
+            lastHeard = .now
+            lock.unlock()
+            requestKeyframe()
+            if first {
+                DispatchQueue.main.async { [weak self] in self?.onStatus?(String(localized: "Connected.")) }
+            }
+            return
+        default:
+            break
+        }
         lock.lock()
         let key = sessionKey
+        let current = session
         lock.unlock()
-        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
+        if raw.kind == .reject {
+            // An open reject: before a session any, after it only one for this session.
+            lock.lock()
+            let mine = !accepted || raw.session == current
+            lock.unlock()
+            if !mine { return }
+        } else if raw.session != current {
+            return
+        }
+        guard let packet = DesktopGuard.reveal(raw, key: key) else { return }
+        if !DesktopGuard.clear(packet.kind) {
+            lock.lock()
+            lastHeard = .now
+            lock.unlock()
+        }
         switch packet.kind {
-        case .accept:
-            accepted = true
-            if packet.payload.count == 65, let remoteID, let secret = agree?(remoteID, packet.payload), secret.count == 32 {
-                lock.lock()
-                sessionKey = secret
-                lock.unlock()
-                requestKeyframe()
-            }
-            DispatchQueue.main.async { [weak self] in self?.onStatus?(String(localized: "Connected.")) }
+        case .keepalive:
+            noteTraffic()
         case .reject:
             let connected = accepted
             accepted = false
@@ -259,6 +346,23 @@ final class DesktopViewer {
         default:
             break
         }
+    }
+
+    /// The host answered the hello with its nonce. The core gives the session key only for a trusted host; the
+    /// sealed answer proves this viewer holds it.
+    private func answer(_ challenge: DesktopPacket) {
+        guard challenge.payload.count == DesktopPacket.nonceSize, challenge.session != 0, let remoteID, let socket, let host else { return }
+        lock.lock()
+        let nonce = helloNonce
+        let currentAgree = agree
+        let known = offered[challenge.session]
+        lock.unlock()
+        guard let key = known ?? currentAgree?(remoteID, DesktopHandshake.context(viewer: nonce, host: Data(challenge.payload))), key.count == 32 else { return }
+        lock.lock()
+        if offered.count >= 16 { offered.removeAll() }
+        offered[challenge.session] = key
+        lock.unlock()
+        socket.send(DesktopGuard.protect(DesktopPacket(kind: .answer, session: challenge.session), key: key), to: host)
     }
 
     /// A frame was lost. The keyframe is not asked for yet: during the same hiccup it would be lost too.

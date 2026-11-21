@@ -54,6 +54,9 @@ private:
     void receiveLoop();
     void decodeLoop();
     void sendHello();
+    // The host answered the hello with its nonce. The sealed answer proves this viewer holds the session key.
+    void answerChallenge(const DesktopPacket& challenge);
+    void sendKeepalive();
     void sendInput(DesktopKind kind, std::uint16_t x, std::uint16_t y, Bytes payload);
     void requestKeyframe();
     void handleKey(QKeyEvent* event, bool down);
@@ -77,6 +80,13 @@ private:
     std::condition_variable wake_;
     std::deque<AssembledFrame> frames_;
     std::optional<DesktopKey> key_;
+    // This viewer's nonce, and the keys of the challenges it answered, by session.
+    Bytes helloNonce_;
+    std::map<std::uint32_t, DesktopKey> offered_;
+    // The last sealed packet from the host. Silence for 5 seconds starts the hello again.
+    std::int64_t lastHeardMs_ = 0;
+    std::int64_t lastHelloMs_ = 0;
+    std::int64_t lastKeepaliveMs_ = 0;
     bool accepted_ = false;
     std::uint32_t session_id_ = 0;
     std::uint32_t sequence_ = 1;

@@ -103,7 +103,7 @@ Bytes DesktopPacket::header() const {
     out[1] = 'X';
     out[2] = 'R';
     out[3] = 'D';
-    out[4] = 1;
+    out[4] = kVersion;
     out[5] = static_cast<std::uint8_t>(kind);
     put16(out, 6, flags);
     put32(out, 8, session);
@@ -123,10 +123,10 @@ Bytes DesktopPacket::encode() const {
 }
 
 std::optional<DesktopPacket> DesktopPacket::decode(const std::uint8_t* data, std::size_t size) {
-    if (size < static_cast<std::size_t>(kHeaderSize) || data[0] != 'N' || data[1] != 'X' || data[2] != 'R' || data[3] != 'D' || data[4] != 1) {
+    if (size < static_cast<std::size_t>(kHeaderSize) || data[0] != 'N' || data[1] != 'X' || data[2] != 'R' || data[3] != 'D' || data[4] != kVersion) {
         return std::nullopt;
     }
-    if (data[5] < 1 || data[5] > 15) {
+    if (data[5] < 1 || data[5] > static_cast<std::uint8_t>(DesktopKind::Keepalive)) {
         return std::nullopt;
     }
     DesktopPacket packet;

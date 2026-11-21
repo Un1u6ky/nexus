@@ -18,11 +18,19 @@ public enum DesktopPacketKind: UInt8 {
     case probe = 14
     /// The answer to a probe: the host's id and its mode.
     case present = 15
+    /// The host's answer to a hello: its nonce, open. Nothing changes on the host until the viewer proves the key.
+    case challenge = 16
+    /// The viewer's answer to a challenge, sealed with the new session key. It proves the viewer holds the key.
+    case answer = 17
+    /// Sealed, from the viewer every 2 seconds. A host that hears nothing for 10 seconds lets the viewer go.
+    case keepalive = 18
 }
 
 public struct DesktopPacket {
     public static let magic = [UInt8]("NXRD".utf8)
-    public static let version: UInt8 = 1
+    /// Version 2: a hello carries a rotating id and a nonce, and each session has its own key. Version 1 is dropped.
+    public static let version: UInt8 = 2
+    public static let nonceSize = 16
     public static let headerSize = 28
     public static let maxDatagram = 1200
     public static let sealOverhead = 28

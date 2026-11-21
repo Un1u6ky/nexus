@@ -29,6 +29,7 @@ public final class DesktopController: ObservableObject {
     private var localPublic: Data?
     private var agree: ((UUID, Data) -> Data?)?
     private var selfID: UUID?
+    private var trustedIDs: Set<UUID>?
     private var shareName = ""
     private var shareToken = 0
     private var viewingPeer: UUID?
@@ -148,6 +149,12 @@ public final class DesktopController: ObservableObject {
         viewer.setIdentity(publicKey: localPublic, agree: agree)
     }
 
+    /// The devices trusted now. A viewer that is not among them loses the screen at once and is forgotten.
+    public func setTrusted(_ ids: Set<UUID>) {
+        trustedIDs = ids
+        host?.keepTrusted(ids)
+    }
+
     public func browse(selfID: UUID?) {
         self.selfID = selfID
         browser.selfID = selfID
@@ -240,6 +247,7 @@ public final class DesktopController: ObservableObject {
                 session.outputHeight = size.height
             }
             session.setPeers(peers)
+            if let ids = trustedIDs { session.keepTrusted(ids) }
             session.onHello = { [weak self] name in
                 guard let self, self.incoming == nil else { return }
                 self.incoming = DesktopRequest(name: name)
@@ -290,6 +298,7 @@ public final class DesktopController: ObservableObject {
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
             session.setPeers(peers)
+            if let ids = trustedIDs { session.keepTrusted(ids) }
             let provider = displayProvider
             session.displayProvider = { width, height, rate in
                 guard let provider else { throw DesktopError.noDisplay }
@@ -390,7 +399,8 @@ public final class DesktopController: ObservableObject {
         viewingMissingSince = nil
         viewing = true
         viewingPeer = peer.id
-        viewer.localID = selfID
+        // The hello names this Mac by its rotating id, as every announcement does.
+        viewer.localID = presence?() ?? fallbackPresence
         status = String(localized: "Asking \(peer.name) to share the screen…")
         viewer.onPicture = { [weak self] in
             self?.objectWillChange.send()

@@ -318,6 +318,16 @@ public sealed class NexusClient : IDisposable
         return secret;
     }
 
+    /// The key of one screen or pointer session with a trusted device: the core's HKDF of the pair key with
+    /// `context`. A blocked or removed device gets an exception.
+    public byte[] UdpKey(Guid id, byte[] context)
+    {
+        var device = NexusNative.WriteUuid(id);
+        var secret = new byte[32];
+        Check(NexusNative.UdpKey(Handle, ref device, context, (UIntPtr)context.Length, secret));
+        return secret;
+    }
+
     public Guid ConnectDevice(Guid id)
     {
         var device = NexusNative.WriteUuid(id);
@@ -831,6 +841,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_agree_trusted")]
     public static extern Result AgreeTrusted(IntPtr core, ref Uuid device, byte[] peer, UIntPtr peerLen, byte[] key);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_udp_key")]
+    public static extern Result UdpKey(IntPtr core, ref Uuid device, byte[] context, UIntPtr contextLen, byte[] key);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_presence_id")]
     public static extern Result PresenceId(IntPtr core, ref Uuid id);

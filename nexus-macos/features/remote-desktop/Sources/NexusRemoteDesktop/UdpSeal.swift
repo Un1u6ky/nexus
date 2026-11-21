@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 enum UdpSeal {
     static func seal(key: Data, extra: Data, plain: Data) -> Data? {
@@ -28,6 +29,31 @@ enum UdpSeal {
     }
 }
 
+/// The key of one screen session: the core's HKDF of the pair key with "NXRD", the viewer's nonce, and the host's.
+enum DesktopHandshake {
+    static func context(viewer: Data, host: Data) -> Data {
+        Data("NXRD".utf8) + viewer + host
+    }
+
+    static func nonce() -> Data {
+        var bytes = [UInt8](repeating: 0, count: DesktopPacket.nonceSize)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes)
+    }
+
+    /// A hello: the viewer's rotating id as 36 characters, then its nonce.
+    static func hello(id: UUID, nonce: Data) -> Data {
+        Data(id.uuidString.lowercased().utf8) + nonce
+    }
+
+    static func readHello(_ payload: Data) -> (id: UUID, nonce: Data)? {
+        guard payload.count == 36 + DesktopPacket.nonceSize,
+              let text = String(data: payload.prefix(36), encoding: .ascii),
+              let id = UUID(uuidString: text) else { return nil }
+        return (id, Data(payload.suffix(DesktopPacket.nonceSize)))
+    }
+}
+
 enum DesktopGuard {
     static func protect(_ packet: DesktopPacket, key: Data?) -> DesktopPacket {
         guard let key, key.count == 32, !clear(packet.kind), let sealed = UdpSeal.seal(key: key, extra: header(packet), plain: packet.payload) else {
@@ -44,8 +70,8 @@ enum DesktopGuard {
         return copy(packet, plain)
     }
 
-    private static func clear(_ kind: DesktopPacketKind) -> Bool {
-        kind == .hello || kind == .accept || kind == .reject || kind == .probe || kind == .present
+    static func clear(_ kind: DesktopPacketKind) -> Bool {
+        kind == .hello || kind == .challenge || kind == .reject || kind == .probe || kind == .present
     }
 
     private static func header(_ packet: DesktopPacket) -> Data {

@@ -2,52 +2,100 @@
 
 #include "MacKeys.hpp"
 
+#include <openssl/rand.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 namespace nexus {
 
-Bytes encodeAnnouncement(const DeviceId& id, int width, int height, const std::array<std::uint8_t, 65>& publicKey) {
-    Bytes out(90, 0);
+Bytes encodeAnnouncement(const DeviceId& id, int width, int height, const Bytes& nonce) {
+    Bytes out(kAnnouncementSize, 0);
     out[0] = 'N';
     out[1] = 'X';
     out[2] = 'S';
     out[3] = 'K';
-    out[4] = 1;
+    out[4] = kPointerVersion;
     out[5] = static_cast<std::uint8_t>(width >> 8);
     out[6] = static_cast<std::uint8_t>(width);
     out[7] = static_cast<std::uint8_t>(height >> 8);
     out[8] = static_cast<std::uint8_t>(height);
     std::copy(id.begin(), id.end(), out.begin() + 9);
-    std::copy(publicKey.begin(), publicKey.end(), out.begin() + 25);
+    std::copy_n(nonce.begin(), std::min(nonce.size(), kPointerNonce), out.begin() + 25);
     return out;
 }
 
 std::optional<Announcement> readAnnouncement(const std::uint8_t* data, std::size_t size) {
-    if (size < 90 || data[0] != 'N' || data[1] != 'X' || data[2] != 'S' || data[3] != 'K' || data[4] != 1) {
+    if (size != kAnnouncementSize || data[0] != 'N' || data[1] != 'X' || data[2] != 'S' || data[3] != 'K' || data[4] != kPointerVersion) {
         return std::nullopt;
     }
     Announcement announcement;
     announcement.width = (data[5] << 8) | data[6];
     announcement.height = (data[7] << 8) | data[8];
     std::copy(data + 9, data + 25, announcement.id.begin());
-    std::copy(data + 25, data + 90, announcement.publicKey.begin());
+    announcement.nonce.assign(data + 25, data + kAnnouncementSize);
     return announcement;
 }
 
-Bytes sealPointer(const DesktopKey& key, const Bytes& packet) {
+Bytes pointerContext(const Bytes& nonce) {
+    Bytes context = {'N', 'X', 'S', 'E'};
+    context.insert(context.end(), nonce.begin(), nonce.end());
+    return context;
+}
+
+Bytes pointerNonce() {
+    Bytes nonce(kPointerNonce);
+    RAND_bytes(nonce.data(), static_cast<int>(nonce.size()));
+    return nonce;
+}
+
+Bytes sealPointer(const DesktopKey& key, std::uint64_t counter, const Bytes& packet) {
     const Bytes mark = {'N', 'X', 'S', 'E'};
-    Bytes sealed = sealBytes(key, mark, packet);
+    Bytes plain(8 + 40, 0);
+    for (int index = 0; index < 8; ++index) {
+        plain[index] = static_cast<std::uint8_t>(counter >> (56 - 8 * index));
+    }
+    std::copy_n(packet.begin(), std::min<std::size_t>(packet.size(), 40), plain.begin() + 8);
+    Bytes sealed = sealBytes(key, mark, plain);
     sealed.insert(sealed.begin(), mark.begin(), mark.end());
     return sealed;
 }
 
-std::optional<Bytes> openPointer(const DesktopKey& key, const std::uint8_t* data, std::size_t size) {
-    if (size < 4 + 12 + 16 || std::memcmp(data, "NXSE", 4) != 0) {
+std::optional<OpenedPointer> openPointer(const DesktopKey& key, const std::uint8_t* data, std::size_t size) {
+    if (size != kSealedPointer || std::memcmp(data, "NXSE", 4) != 0) {
         return std::nullopt;
     }
     const Bytes mark = {'N', 'X', 'S', 'E'};
-    return openBytes(key, mark, Bytes(data + 4, data + size));
+    const auto plain = openBytes(key, mark, Bytes(data + 4, data + size));
+    if (!plain || plain->size() != 48) {
+        return std::nullopt;
+    }
+    OpenedPointer opened;
+    for (int index = 0; index < 8; ++index) {
+        opened.counter = (opened.counter << 8) | (*plain)[index];
+    }
+    opened.packet.assign(plain->begin() + 8, plain->end());
+    return opened;
+}
+
+std::uint64_t PointerCounter::next(std::uint64_t nowMicros) {
+    last_ = std::max(nowMicros, last_ + 1);
+    return last_;
+}
+
+std::uint64_t PointerCounter::next() {
+    const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return next(static_cast<std::uint64_t>(std::max<std::int64_t>(0, micros)));
+}
+
+bool PointerReplay::fresh(const std::string& id, std::uint64_t counter) {
+    const auto found = last_.find(id);
+    if (found != last_.end() && counter <= found->second) {
+        return false;
+    }
+    last_[id] = counter;
+    return true;
 }
 
 int wheelToWire(int linuxValue120, bool naturalPeer) {

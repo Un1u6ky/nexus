@@ -10,6 +10,7 @@ mod frame;
 mod message;
 mod presence;
 mod sign;
+mod udp;
 
 pub use audio::AudioQueue;
 pub use error::ProtocolError;
@@ -25,6 +26,7 @@ pub use message::{
 pub use presence::{
     pair_code, pair_commitment, presence_id, presence_key, presence_key_at, presence_matches, PRESENCE_ID_LEN, PRESENCE_KEY_LEN, PRESENCE_ROTATE_SECS,
 };
+pub use udp::{udp_session_key, UDP_CONTEXT_MAX};
 pub use sign::{
     canonical_hello, canonical_pair_request, canonical_pair_response, fingerprint, public_key_of, random_bytes,
     sign_p256, verify_p256, PublicKeyBytes, SignatureBytes, HELLO_TAG, PAIR_REQ_TAG, PAIR_RES_TAG,

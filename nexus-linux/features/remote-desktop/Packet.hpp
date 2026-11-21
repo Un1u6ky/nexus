@@ -29,10 +29,20 @@ enum class DesktopKind : std::uint8_t {
     Probe = 14,
     // The answer to a probe: the host's id and its mode.
     Present = 15,
+    // The host's answer to a hello: its nonce, open. Nothing changes on the host until the viewer proves the key.
+    Challenge = 16,
+    // The viewer's answer to a challenge, sealed with the new session key. It proves the viewer holds the key.
+    Answer = 17,
+    // Sealed, from the viewer every 2 seconds and answered by the host. A host that hears nothing for 10 seconds
+    // lets the viewer go.
+    Keepalive = 18,
 };
 
 struct DesktopPacket {
     static constexpr int kHeaderSize = 28;
+    // Version 2: a hello carries a rotating id and a nonce, and each session has its own key. Version 1 is dropped.
+    static constexpr std::uint8_t kVersion = 2;
+    static constexpr int kNonceSize = 16;
     static constexpr int kSealOverhead = 28;
     static constexpr int kMaxDatagram = 1200;
     static constexpr int kMaxPayload = kMaxDatagram - kHeaderSize - kSealOverhead;

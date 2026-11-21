@@ -309,25 +309,15 @@ public final class NexusClient: @unchecked Sendable {
         return Data(bytes)
     }
 
-    public func agree(peer: Data) throws -> Data {
-        guard let core, peer.count == 65 else { throw NexusError.io(String(localized: "Nexus could not read this Mac.")) }
-        var output = [UInt8](repeating: 0, count: 32)
-        let result = peer.withUnsafeBytes { raw in
-            output.withUnsafeMutableBufferPointer { buffer in
-                nexus_agree(core, raw.bindMemory(to: UInt8.self).baseAddress, peer.count, buffer.baseAddress)
-            }
-        }
-        try check(result)
-        return Data(output)
-    }
-
-    /// The screen and pointer key with a trusted device, from the public key the core stored for it.
-    public func agreeDevice(_ id: UUID) throws -> Data {
-        guard let core else { throw NexusError.io(String(localized: "Nexus could not read this Mac.")) }
+    /// The key of one screen or pointer session with a trusted device. The core refuses a blocked or removed one.
+    public func udpKey(_ id: UUID, context: Data) throws -> Data {
+        guard let core, !context.isEmpty else { throw NexusError.io(String(localized: "Nexus could not read this Mac.")) }
         var device = NexusUuid(bytes: id.uuid)
         var output = [UInt8](repeating: 0, count: 32)
-        try output.withUnsafeMutableBufferPointer { buffer in
-            try check(nexus_agree_device(core, &device, buffer.baseAddress))
+        try context.withUnsafeBytes { raw in
+            try output.withUnsafeMutableBufferPointer { buffer in
+                try check(nexus_udp_key(core, &device, raw.bindMemory(to: UInt8.self).baseAddress, context.count, buffer.baseAddress))
+            }
         }
         return Data(output)
     }

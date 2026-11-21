@@ -26,6 +26,13 @@ public sealed class DesktopViewer : IDisposable
     Guid? peerId;
     byte[]? localPublic;
     byte[]? sessionKey;
+    uint session;
+    byte[] helloNonce = Array.Empty<byte>();
+    /// The keys of the challenges this viewer answered, by session. The host's accept names the one it took.
+    readonly Dictionary<uint, byte[]> offered = new();
+    long lastHeard;
+    long nextKeepalive;
+    /// The core's key for one session with a trusted device and a context, or null when it is not trusted.
     Func<Guid, byte[], byte[]?>? agree;
 
     public event Action<string>? Status;
@@ -70,6 +77,10 @@ public sealed class DesktopViewer : IDisposable
         naturalScroll = false;
         interrupted = false;
         lastVideo = 0;
+        sessionKey = null;
+        session = 0;
+        offered.Clear();
+        helloNonce = DesktopHandshake.Nonce();
         opened.Send(HelloPacket(), host);
         nextHello = Environment.TickCount64 + 500;
     }
@@ -91,10 +102,20 @@ public sealed class DesktopViewer : IDisposable
             return;
         }
 
-        if (!accepted && Environment.TickCount64 >= nextHello)
+        var now = Environment.TickCount64;
+        // Until the host accepts, the hello goes again (UDP may lose it). Accepted but silent for 5 seconds: the host
+        // may have moved to a key whose accept was lost, and a new hello sorts it out.
+        var lost = accepted && now - lastHeard >= 5000;
+        if ((!accepted || lost) && now >= nextHello)
         {
-            Send(HelloPacket());
-            nextHello = Environment.TickCount64 + 500;
+            SendOpen(HelloPacket());
+            nextHello = now + (lost ? 1000 : 500);
+        }
+
+        if (accepted && now >= nextKeepalive)
+        {
+            Send(new DesktopPacket { Kind = DesktopPacketKind.Keepalive });
+            nextKeepalive = now + 2000;
         }
 
         var ready = new List<AssembledFrame>();
@@ -237,7 +258,7 @@ public sealed class DesktopViewer : IDisposable
         {
             try
             {
-                socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject }, host);
+                socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, host);
             }
             catch (Exception)
             {
@@ -256,26 +277,47 @@ public sealed class DesktopViewer : IDisposable
     {
         switch (packet.Kind)
         {
+            case DesktopPacketKind.Challenge:
+                AnswerChallenge(packet);
+                return;
             case DesktopPacketKind.Accept:
-                accepted = true;
-                naturalScroll = (packet.Flags & DesktopPacket.NaturalScrollFlag) != 0;
-                if (packet.Payload.Length == 65 && peerId is Guid remote)
+            {
+                // Sealed with the key of a challenge this viewer answered, for that session.
+                if (!offered.TryGetValue(packet.Session, out var key) || DesktopGuard.Reveal(packet, key) is null)
                 {
-                    var secret = agree?.Invoke(remote, packet.Payload);
-                    if (secret is { Length: 32 })
-                    {
-                        sessionKey = secret;
-                    }
+                    return;
                 }
 
-                Status?.Invoke("Connected.");
-                if (sessionKey is { Length: 32 })
+                var first = !accepted;
+                sessionKey = key;
+                session = packet.Session;
+                accepted = true;
+                lastHeard = Environment.TickCount64;
+                nextKeepalive = lastHeard + 2000;
+                naturalScroll = (packet.Flags & DesktopPacket.NaturalScrollFlag) != 0;
+                if (first)
                 {
-                    RequestKeyframe();
+                    Status?.Invoke("Connected.");
+                }
+
+                keyframeWaiting = false;
+                RequestKeyframe();
+                break;
+            }
+            case DesktopPacketKind.Keepalive:
+                if (packet.Session == session && DesktopGuard.Reveal(packet, sessionKey) is not null)
+                {
+                    lastHeard = Environment.TickCount64;
                 }
 
                 break;
             case DesktopPacketKind.Reject:
+                // An open reject: before a session any, after it only one for this session.
+                if (accepted && packet.Session != session)
+                {
+                    return;
+                }
+
                 if (accepted)
                 {
                     Interrupt();
@@ -290,13 +332,14 @@ public sealed class DesktopViewer : IDisposable
             case DesktopPacketKind.Video:
             case DesktopPacketKind.Parity:
             case DesktopPacketKind.Parity2:
-                var revealed = DesktopGuard.Reveal(packet, sessionKey);
+                var revealed = packet.Session == session ? DesktopGuard.Reveal(packet, sessionKey) : null;
                 if (revealed is null)
                 {
                     return;
                 }
 
                 packet = revealed;
+                lastHeard = Environment.TickCount64;
                 Volatile.Write(ref lastVideo, Environment.TickCount64);
                 if (packet.Width != 0)
                 {
@@ -370,19 +413,38 @@ public sealed class DesktopViewer : IDisposable
         Status?.Invoke("The other computer stopped sharing.");
     }
 
+    /// The host answered the hello with its nonce. The core gives the session key only for a trusted host; the
+    /// sealed answer proves this viewer holds it.
+    void AnswerChallenge(DesktopPacket challenge)
+    {
+        if (challenge.Payload.Length != DesktopPacket.NonceSize || challenge.Session == 0 || peerId is not Guid remote)
+        {
+            return;
+        }
+
+        if (!offered.TryGetValue(challenge.Session, out var key))
+        {
+            key = agree?.Invoke(remote, DesktopHandshake.Context(helloNonce, challenge.Payload));
+            if (key is not { Length: 32 })
+            {
+                return;
+            }
+
+            if (offered.Count >= 16)
+            {
+                offered.Clear();
+            }
+
+            offered[challenge.Session] = key;
+        }
+
+        SendOpen(DesktopGuard.Protect(new DesktopPacket { Kind = DesktopPacketKind.Answer, Session = challenge.Session }, key));
+    }
+
+    /// A rotating id and this session's nonce, never the device id or key: the host reads the id back through its core.
     DesktopPacket HelloPacket()
     {
-        var payload = new List<byte>();
-        if (localId is Guid id)
-        {
-            payload.AddRange(Encoding.UTF8.GetBytes(id.ToString("D")));
-        }
-
-        if (localPublic is { Length: 65 })
-        {
-            payload.AddRange(localPublic);
-        }
-
+        var payload = DesktopHandshake.Hello(localId ?? Guid.NewGuid(), helloNonce);
         if (display is { } size)
         {
             return new DesktopPacket
@@ -391,11 +453,11 @@ public sealed class DesktopViewer : IDisposable
                 Flags = DesktopPacket.VirtualDisplayFlag,
                 Width = (ushort)Math.Clamp(size.Width, 0, ushort.MaxValue),
                 Height = (ushort)Math.Clamp(size.Height, 0, ushort.MaxValue),
-                Payload = payload.ToArray(),
+                Payload = payload,
             };
         }
 
-        return new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = payload.ToArray() };
+        return new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = payload };
     }
 
     public void AskKeyframe() => RequestKeyframe();
@@ -429,11 +491,22 @@ public sealed class DesktopViewer : IDisposable
             return;
         }
 
-        if (packet.Kind is not DesktopPacketKind.Hello && sessionKey is not { Length: 32 })
+        if (sessionKey is not { Length: 32 } key)
         {
             return;
         }
 
-        socket.Send(DesktopGuard.Protect(packet, sessionKey), host);
+        socket.Send(DesktopGuard.Protect(DesktopGuard.WithSession(packet, session), key), host);
+    }
+
+    /// A packet that is already what goes on the wire: the hello, or an answer sealed with its own key.
+    void SendOpen(DesktopPacket packet)
+    {
+        if (socket is null || host is null)
+        {
+            return;
+        }
+
+        socket.Send(packet, host);
     }
 }

@@ -1,7 +1,8 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import NexusRemoteDesktop
+import CryptoKit
+@testable import NexusRemoteDesktop
 
 func check(_ condition: Bool, _ message: String) {
     if !condition {
@@ -191,5 +192,149 @@ check(DesktopExitKey.matches(keyCode: 0x02, flags: [.control, .option, .shift, .
 check(!DesktopExitKey.matches(keyCode: 0x02, flags: [.control, .option, .shift, .command]), "Command added is sent on instead")
 check(!DesktopExitKey.matches(keyCode: 0x02, flags: [.control, .shift]), "Option is needed")
 check(!DesktopExitKey.matches(keyCode: 0x03, flags: [.control, .option, .shift]), "another key does not leave")
+
+// The handshake, against a host fed by hand on loopback ports. A fake core: a key only for trusted devices.
+do {
+    let hostSocket = try DesktopSocket()
+    let hostPort = try hostSocket.bind()
+    let hostAddress = DesktopSocket.address(host: "127.0.0.1", port: hostPort)!
+    let host = DesktopHost(socket: hostSocket)
+    let device = UUID()
+    let rotating = UUID()
+    let stranger = UUID()
+    var trustedNow: Set<UUID> = [device]
+    let pairKey = Data(repeating: 9, count: 32)
+    func coreKey(_ id: UUID, _ context: Data) -> Data? {
+        trustedNow.contains(id) ? Data(SHA256.hash(data: pairKey + context)) : nil
+    }
+    host.resolve = { $0 == rotating ? device : $0 }
+    host.setIdentity(publicKey: nil, agree: { coreKey($0, $1) })
+    let allowFile = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-allow-\(UUID()).txt")
+    try "ip 192.168.1.5\nid \(device.uuidString.lowercased())\n".write(to: allowFile, atomically: true, encoding: .utf8)
+    host.allowed = DesktopAllow(url: allowFile)
+    check(host.allowed.known(device), "an allowed id is read")
+    check(!((try? String(contentsOf: allowFile, encoding: .utf8)) ?? "").contains("ip "), "an address line of an older build is dropped")
+
+    let viewer = try DesktopSocket()
+    _ = try viewer.bind()
+    let attacker = try DesktopSocket()
+    _ = try attacker.bind()
+    func pump() {
+        if let (packet, from) = hostSocket.receive() { host.receive(packet, from: from) }
+    }
+    func hello(_ id: UUID, _ nonce: Data, from socket: DesktopSocket) -> DesktopPacket? {
+        socket.send(DesktopPacket(kind: .hello, payload: DesktopHandshake.hello(id: id, nonce: nonce)), to: hostAddress)
+        pump()
+        return socket.receive()?.0
+    }
+
+    let refused = hello(stranger, DesktopHandshake.nonce(), from: viewer)
+    check(refused?.kind == .reject, "a hello from a device that is not trusted hears reject")
+
+    let viewerNonce = DesktopHandshake.nonce()
+    let helloPacket = DesktopPacket(kind: .hello, payload: DesktopHandshake.hello(id: rotating, nonce: viewerNonce))
+    viewer.send(helloPacket, to: hostAddress)
+    pump()
+    let challenge = viewer.receive()?.0
+    check(challenge?.kind == .challenge && challenge?.payload.count == 16 && challenge?.session != 0, "a trusted hello gets a challenge with the host's nonce")
+    check(host.currentViewer == nil, "a challenge changes nothing on the host")
+    let key = coreKey(device, DesktopHandshake.context(viewer: viewerNonce, host: challenge!.payload))!
+
+    let wrong = DesktopGuard.protect(DesktopPacket(kind: .answer, session: challenge!.session), key: Data(repeating: 1, count: 32))
+    viewer.send(wrong, to: hostAddress)
+    pump()
+    check(viewer.receive() == nil && host.currentViewer == nil, "an answer sealed with another key is ignored")
+
+    viewer.send(DesktopGuard.protect(DesktopPacket(kind: .answer, session: challenge!.session), key: key), to: hostAddress)
+    pump()
+    let accept = viewer.receive()?.0
+    check(accept?.kind == .accept && accept?.session == challenge!.session, "the right answer from an allowed viewer is accepted")
+    check(accept.flatMap { DesktopGuard.reveal($0, key: key) } != nil, "the accept is sealed with the session key")
+    check(host.currentViewer == device, "the viewer holds the screen")
+
+    // Someone who recorded the hello sends it again from another address and cannot answer.
+    attacker.send(helloPacket, to: hostAddress)
+    pump()
+    let stolen = attacker.receive()?.0
+    check(stolen?.kind == .challenge, "a replayed hello only gets a challenge")
+    let replayedKey = coreKey(device, DesktopHandshake.context(viewer: viewerNonce, host: Data(repeating: 0, count: 16)))!
+    attacker.send(DesktopGuard.protect(DesktopPacket(kind: .answer, session: stolen!.session), key: replayedKey), to: hostAddress)
+    pump()
+    check(attacker.receive() == nil, "a guessed answer opens nothing")
+    viewer.send(DesktopGuard.protect(DesktopPacket(kind: .keepalive, session: challenge!.session), key: key), to: hostAddress)
+    pump()
+    let alive = viewer.receive()?.0
+    check(alive?.kind == .keepalive && alive.flatMap { DesktopGuard.reveal($0, key: key) } != nil, "the viewer keeps the screen and its key after the replay")
+    viewer.send(DesktopGuard.protect(DesktopPacket(kind: .keepalive, session: challenge!.session &+ 1), key: key), to: hostAddress)
+    pump()
+    check(viewer.receive() == nil, "a packet for another session is dropped")
+    let other = DesktopGuard.protect(DesktopPacket(kind: .keepalive, session: challenge!.session), key: coreKey(device, Data("old session".utf8))!)
+    viewer.send(other, to: hostAddress)
+    pump()
+    check(viewer.receive() == nil, "a packet sealed with the key of another session is dropped")
+
+    trustedNow = []
+    host.keepTrusted([])
+    let ended = viewer.receive()?.0
+    check(ended?.kind == .reject && host.currentViewer == nil, "a viewer that is blocked or removed loses the screen at once")
+    check(!host.allowed.known(device), "and is forgotten")
+    check(hello(rotating, DesktopHandshake.nonce(), from: viewer)?.kind == .reject, "its next hello hears reject")
+
+    trustedNow = [device]
+    host.allowed.remember(device)
+    let again = DesktopHandshake.nonce()
+    let second = hello(rotating, again, from: viewer)!
+    let secondKey = coreKey(device, DesktopHandshake.context(viewer: again, host: second.payload))!
+    check(secondKey != key, "each session has its own key")
+    viewer.send(DesktopGuard.protect(DesktopPacket(kind: .answer, session: second.session), key: secondKey), to: hostAddress)
+    pump()
+    check(viewer.receive()?.0.kind == .accept, "the trusted viewer comes back")
+    host.viewerTimeout = 0.2
+    Thread.sleep(forTimeInterval: 0.3)
+    host.dropSilentViewer()
+    check(viewer.receive()?.0.kind == .reject && host.currentViewer == nil, "a viewer silent past the timeout is let go")
+    try? FileManager.default.removeItem(at: allowFile)
+    for socket in [hostSocket, viewer, attacker] { socket.close() }
+} catch {
+    check(false, "loopback sockets: \(error)")
+}
+
+// The real viewer against the real host on loopback.
+do {
+    let hostSocket = try DesktopSocket()
+    let hostPort = try hostSocket.bind()
+    let host = DesktopHost(socket: hostSocket)
+    let viewerDevice = UUID()
+    let hostDevice = UUID()
+    let rotating = UUID()
+    let pairKey = Data(repeating: 5, count: 32)
+    host.resolve = { $0 == rotating ? viewerDevice : $0 }
+    host.setIdentity(publicKey: nil, agree: { id, context in id == viewerDevice ? Data(SHA256.hash(data: pairKey + context)) : nil })
+    let allowFile = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-allow-\(UUID()).txt")
+    host.allowed = DesktopAllow(url: allowFile)
+    host.allowed.remember(viewerDevice)
+    var pumping = true
+    let pump = Thread {
+        while pumping {
+            if let (packet, from) = hostSocket.receive() { host.receive(packet, from: from) }
+        }
+    }
+    pump.start()
+    let viewer = DesktopViewer()
+    viewer.localID = rotating
+    viewer.setIdentity(publicKey: nil, agree: { id, context in id == hostDevice ? Data(SHA256.hash(data: pairKey + context)) : nil })
+    try viewer.open(host: "127.0.0.1", port: hostPort, remoteID: hostDevice)
+    var connected = false
+    for _ in 0..<60 {
+        Thread.sleep(forTimeInterval: 0.1)
+        if host.currentViewer == viewerDevice { connected = true; break }
+    }
+    check(connected, "a real viewer gets the screen of a real host")
+    Thread.sleep(forTimeInterval: 2.5)
+    check(viewer.hasRecentTraffic(within: 2000), "the keepalive is answered")
+    viewer.close()
+    pumping = false
+    try? FileManager.default.removeItem(at: allowFile)
+}
 
 print("remote desktop packet tests passed")

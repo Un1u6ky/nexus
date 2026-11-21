@@ -105,9 +105,43 @@ public class PointerTests
             [other] = otherKey,
         };
 
-        Assert.False(PointerSeal.TryOpen(secrets, PointerSeal.Seal(otherKey, move.Encode()), out _));
-        Assert.True(PointerSeal.TryOpen(secrets, PointerSeal.Seal(ownerKey, move.Encode()), out var opened));
+        var counter = new PointerCounter();
+        var replay = new PointerReplay();
+        Assert.False(PointerSeal.TryOpen(secrets, PointerSeal.Seal(otherKey, counter.Next(), move.Encode()), replay, out _));
+        var real = PointerSeal.Seal(ownerKey, counter.Next(), move.Encode());
+        Assert.True(PointerSeal.TryOpen(secrets, real, replay, out var opened));
         Assert.Equal(move, opened);
+        Assert.False(PointerSeal.TryOpen(secrets, real, replay, out _), "the same sealed packet a second time is dropped");
+        Assert.True(PointerSeal.TryOpen(secrets, PointerSeal.Seal(ownerKey, counter.Next(), move.Encode()), replay, out _));
+        Assert.False(PointerSeal.TryOpen(secrets, PointerSeal.Seal(ownerKey, 1, move.Encode()), replay, out _), "a recorded older packet is dropped");
+        var restarted = new PointerCounter();
+        Assert.True(PointerSeal.TryOpen(secrets, PointerSeal.Seal(ownerKey, restarted.Next(DateTimeOffset.UtcNow.AddSeconds(1)), move.Encode()), replay, out _), "a sender that restarted keeps counting up");
+    }
+
+    [Fact]
+    public void TheCounterAlwaysGrows()
+    {
+        var counter = new PointerCounter();
+        var now = DateTimeOffset.UtcNow;
+        var first = counter.Next(now);
+        Assert.True(counter.Next(now) > first);
+        Assert.True(counter.Next(now.AddMinutes(-1)) > first);
+    }
+
+    [Fact]
+    public void AnAnnouncementCarriesANonceAndNoKey()
+    {
+        var id = Guid.NewGuid();
+        var nonce = Enumerable.Range(0, 16).Select(value => (byte)value).ToArray();
+        var bytes = PointerSeal.Announce(id, 1920, 1080, nonce);
+        Assert.Equal(41, bytes.Length);
+        Assert.True(PointerSeal.ReadAnnouncement(bytes, out var read, out var width, out var height, out var heard));
+        Assert.Equal((id, 1920, 1080), (read, width, height));
+        Assert.Equal(nonce, heard);
+        var old = new byte[90];
+        "NXSK"u8.CopyTo(old);
+        old[4] = 1;
+        Assert.False(PointerSeal.ReadAnnouncement(old, out _, out _, out _, out _), "an announcement of the old version is not read");
     }
 
     [Fact]

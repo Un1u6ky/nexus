@@ -21,11 +21,21 @@ public enum DesktopPacketKind : byte
     Probe = 14,
     /// The answer to a probe: the host's id and its mode.
     Present = 15,
+    /// The host's answer to a hello: its nonce, open. Nothing changes on the host until the viewer proves the key.
+    Challenge = 16,
+    /// The viewer's answer to a challenge, sealed with the new session key. It proves the viewer holds the key.
+    Answer = 17,
+    /// Sealed, from the viewer every 2 seconds and answered by the host. A host that hears nothing for 10 seconds
+    /// lets the viewer go.
+    Keepalive = 18,
 }
 
 public sealed class DesktopPacket
 {
     public const int HeaderSize = 28;
+    /// Version 2: a hello carries a rotating id and a nonce, and each session has its own key. Version 1 is dropped.
+    public const byte Version = 2;
+    public const int NonceSize = 16;
     public const int SealOverhead = 28;
     public const int MaxDatagram = 1200;
     public const int MaxPayload = MaxDatagram - HeaderSize - SealOverhead;
@@ -65,7 +75,7 @@ public sealed class DesktopPacket
     public void WriteHeader(Span<byte> bytes)
     {
         Magic.CopyTo(bytes);
-        bytes[4] = 1;
+        bytes[4] = Version;
         bytes[5] = (byte)Kind;
         BinaryPrimitives.WriteUInt16BigEndian(bytes[6..], Flags);
         BinaryPrimitives.WriteUInt32BigEndian(bytes[8..], Session);
@@ -79,7 +89,7 @@ public sealed class DesktopPacket
 
     public static DesktopPacket? Decode(ReadOnlySpan<byte> data)
     {
-        if (data.Length < HeaderSize || !data[..4].SequenceEqual(Magic) || data[4] != 1)
+        if (data.Length < HeaderSize || !data[..4].SequenceEqual(Magic) || data[4] != Version)
         {
             return null;
         }

@@ -129,7 +129,8 @@ void FindPage::send(bool play) {
         radio_->ring(selected_.toStdString(), packet);
     }
     const std::string id = selected_.toStdString();
-    std::thread([core, id, packet] {
+    // The thread holds the core, so quitting while it sends never frees the core under it.
+    std::thread([core = session_->sharedCore(), id, packet] {
         NexusUuid uuid{};
         if (parseUuid(id, uuid.bytes)) {
             NexusResult result = nexus_find_send(core->raw(), &uuid, packet.data(), packet.size());

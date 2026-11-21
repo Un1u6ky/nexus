@@ -5,6 +5,7 @@
 #include "BandPool.hpp"
 #include "MacKeys.hpp"
 #include "Session.hpp"
+#include "Uuid.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -21,6 +22,7 @@ extern "C" {
 #include <QPainter>
 #include <QProcess>
 #include <QTimer>
+#include <QUuid>
 #include <QWheelEvent>
 
 #include <arpa/inet.h>
@@ -130,17 +132,26 @@ DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName,
     setsockopt(socket_, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof buffer);
     receiver_ = std::thread([this] { receiveLoop(); });
     decoder_ = std::thread([this] { decodeLoop(); });
+    helloNonce_ = handshakeNonce();
     auto* hello = new QTimer(this);
-    connect(hello, &QTimer::timeout, this, [this, hello] {
+    connect(hello, &QTimer::timeout, this, [this] {
         std::lock_guard<std::mutex> guard(lock_);
-        if (accepted_) {
-            hello->stop();
-            return;
+        const std::int64_t now = nowMs();
+        // Until the host accepts, the hello goes again (UDP may lose it). Accepted but silent for 5 seconds: the host
+        // may have moved to a key whose accept was lost, and a new hello sorts it out. A keepalive every 2 seconds.
+        const bool lost = accepted_ && now - lastHeardMs_ >= 5000;
+        if (!accepted_ || (lost && now - lastHelloMs_ >= 1000)) {
+            sendHello();
         }
-        sendHello();
+        if (accepted_ && now - lastKeepaliveMs_ >= 2000) {
+            sendKeepalive();
+        }
     });
     hello->start(500);
-    sendHello();
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        sendHello();
+    }
     // GNOME takes Super+Space for itself, so the window never sees it. When the layout
     // changes while this window is in front, the other computer switches too.
     layoutWatch_ = new QProcess(this);
@@ -166,10 +177,8 @@ DesktopViewer::~DesktopViewer() {
     if (socket_ >= 0) ::close(socket_);
 }
 
+// Call with lock_ held. A rotating id and this window's nonce, never the device id or key.
 void DesktopViewer::sendHello() {
-    if (session_->core() == nullptr) {
-        return;
-    }
     DesktopPacket hello;
     hello.kind = DesktopKind::Hello;
     if (display_) {
@@ -177,12 +186,61 @@ void DesktopViewer::sendHello() {
         hello.width = static_cast<std::uint16_t>(std::min(screen_.width(), 3840) & ~1);
         hello.height = static_cast<std::uint16_t>(std::min(screen_.height(), 2160) & ~1);
     }
-    const QByteArray id = session_->localId().toLower().toLatin1();
-    hello.payload.assign(id.begin(), id.end());
-    std::array<std::uint8_t, 65> own{};
-    nexus_device_public_key(session_->core()->raw(), own.data());
-    hello.payload.insert(hello.payload.end(), own.begin(), own.end());
+    const QString announced = session_->presenceId();
+    const QString id = announced.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : announced;
+    hello.payload = helloPayload(id.toLower().toStdString(), helloNonce_);
+    lastHelloMs_ = nowMs();
     const Bytes bytes = hello.encode();
+    ::sendto(socket_, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr*>(&host_), sizeof host_);
+}
+
+// Call with lock_ held.
+void DesktopViewer::sendKeepalive() {
+    if (!key_) {
+        return;
+    }
+    lastKeepaliveMs_ = nowMs();
+    DesktopPacket alive;
+    alive.kind = DesktopKind::Keepalive;
+    alive.session = session_id_;
+    const Bytes bytes = protect(alive, key_).encode();
+    ::sendto(socket_, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr*>(&host_), sizeof host_);
+}
+
+void DesktopViewer::answerChallenge(const DesktopPacket& challenge) {
+    if (challenge.payload.size() != static_cast<std::size_t>(DesktopPacket::kNonceSize) || challenge.session == 0) {
+        return;
+    }
+    std::optional<DesktopKey> key;
+    Bytes nonce;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (const auto found = offered_.find(challenge.session); found != offered_.end()) {
+            key = found->second;
+        }
+        nonce = helloNonce_;
+    }
+    if (!key) {
+        // The core gives the key only for a trusted host.
+        NexusUuid device{};
+        DesktopKey derived{};
+        Core* core = session_->core();
+        const Bytes context = handshakeContext(nonce, challenge.payload);
+        if (core == nullptr || !parseUuid(peerId_.toStdString(), device.bytes)
+            || !core->check(nexus_udp_key(core->raw(), &device, context.data(), context.size(), derived.data()))) {
+            return;
+        }
+        key = derived;
+        std::lock_guard<std::mutex> guard(lock_);
+        if (offered_.size() >= 16) {
+            offered_.clear();
+        }
+        offered_[challenge.session] = derived;
+    }
+    DesktopPacket answer;
+    answer.kind = DesktopKind::Answer;
+    answer.session = challenge.session;
+    const Bytes bytes = protect(answer, key).encode();
     ::sendto(socket_, bytes.data(), bytes.size(), 0, reinterpret_cast<const sockaddr*>(&host_), sizeof host_);
 }
 
@@ -220,28 +278,26 @@ void DesktopViewer::receiveLoop() {
         if (!packet) {
             continue;
         }
+        if (packet->kind == DesktopKind::Challenge) {
+            answerChallenge(*packet);
+            continue;
+        }
         if (packet->kind == DesktopKind::Accept) {
-            if (packet->payload.size() < 65 || session_->core() == nullptr) {
-                continue;
-            }
-            const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(packet->payload.data()), 65), QCryptographicHash::Sha256).toHex();
-            if (fingerprint_.compare(QString::fromLatin1(hash), Qt::CaseInsensitive) != 0) {
-                continue;
-            }
-            DesktopKey key{};
-            if (!session_->core()->check(nexus_agree(session_->core()->raw(), packet->payload.data(), 65, key.data()))) {
-                continue;
-            }
+            // Sealed with the key of a challenge this viewer answered, for that session.
             std::lock_guard<std::mutex> guard(lock_);
-            if (!accepted_) {
-                accepted_ = true;
-                // A Mac host says it scrolls the natural way; the wheel turns over, as on Windows.
-                naturalScroll_ = (packet->flags & DesktopPacket::kNaturalScroll) != 0;
-                key_ = key;
-                session_id_ = packet->session;
-                lastKeyframeAsk_ = 0;
-                requestKeyframe();
+            const auto found = offered_.find(packet->session);
+            if (found == offered_.end() || !reveal(*packet, found->second)) {
+                continue;
             }
+            accepted_ = true;
+            // A Mac host says it scrolls the natural way; the wheel turns over, as on Windows.
+            naturalScroll_ = (packet->flags & DesktopPacket::kNaturalScroll) != 0;
+            key_ = found->second;
+            session_id_ = packet->session;
+            lastHeardMs_ = nowMs();
+            lastKeepaliveMs_ = lastHeardMs_;
+            lastKeyframeAsk_ = 0;
+            requestKeyframe();
             continue;
         }
         if (packet->kind == DesktopKind::Reject) {
@@ -249,6 +305,10 @@ void DesktopViewer::receiveLoop() {
             {
                 std::lock_guard<std::mutex> guard(lock_);
                 wasAccepted = accepted_;
+                // An open reject: before a session any, after it only one for this session.
+                if (accepted_ && packet->session != session_id_) {
+                    continue;
+                }
             }
             QMetaObject::invokeMethod(this, [this, wasAccepted] {
                 finish(wasAccepted ? "The other computer stopped sharing." : "The other computer declined.");
@@ -258,10 +318,20 @@ void DesktopViewer::receiveLoop() {
         std::optional<DesktopKey> key;
         {
             std::lock_guard<std::mutex> guard(lock_);
+            if (packet->session != session_id_) {
+                continue;
+            }
             key = key_;
         }
         auto open = reveal(*packet, key);
-        if (!open) {
+        if (!open || clearKind(open->kind)) {
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            lastHeardMs_ = nowMs();
+        }
+        if (open->kind == DesktopKind::Keepalive) {
             continue;
         }
         if (open->kind == DesktopKind::Cursor) {

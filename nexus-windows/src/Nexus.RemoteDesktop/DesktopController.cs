@@ -615,12 +615,12 @@ public sealed class DesktopController : IDisposable
             if (screen is { Width: > 0, Height: > 0 } target)
             {
                 var size = DisplaySize.Fit(target.Width, target.Height);
-                opened.Open(peer.Host, peer.Port, selfId, peer.Id, size);
+                opened.Open(peer.Host, peer.Port, Announced(), peer.Id, size);
                 DesktopWindow.Show(opened, "Display for " + peer.Name, target);
             }
             else
             {
-                opened.Open(peer.Host, peer.Port, selfId, peer.Id);
+                opened.Open(peer.Host, peer.Port, Announced(), peer.Id);
                 DesktopWindow.Show(opened, "Remote Desktop");
             }
         }

@@ -50,7 +50,7 @@ Core::Core(const std::string& dataDir, const std::string& name, const std::strin
     installKeyStore();
     core_ = nexus_core_create(dataDir.c_str(), name.c_str(), saveDir.c_str(), 0, 0, 0);
     if (core_ == nullptr) {
-        error_ = "Nexus could not start.";
+        setError("Nexus could not start.");
     }
 }
 
@@ -136,7 +136,7 @@ bool Core::sendFile(const std::string& id, const std::string& path) {
     }
     NexusUuid uuid{};
     if (!fillUuid(id, &uuid)) {
-        error_ = "Nexus could not read that device.";
+        setError("Nexus could not read that device.");
         return false;
     }
     char* hash = nullptr;
@@ -234,8 +234,14 @@ NexusCore* Core::raw() const {
     return core_;
 }
 
-const std::string& Core::error() const {
+std::string Core::error() const {
+    std::lock_guard<std::mutex> guard(errorLock_);
     return error_;
+}
+
+void Core::setError(std::string text) {
+    std::lock_guard<std::mutex> guard(errorLock_);
+    error_ = std::move(text);
 }
 
 bool Core::check(NexusResult result) {
@@ -243,7 +249,7 @@ bool Core::check(NexusResult result) {
         nexus_string_free(result.message);
         return true;
     }
-    error_ = result.message == nullptr ? "Nexus could not complete that." : std::string(result.message);
+    setError(result.message == nullptr ? "Nexus could not complete that." : std::string(result.message));
     nexus_string_free(result.message);
     return false;
 }

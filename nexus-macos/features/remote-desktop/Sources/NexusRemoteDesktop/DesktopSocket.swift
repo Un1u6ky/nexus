@@ -12,6 +12,9 @@ final class DesktopSocket {
         var buffer = 8 << 20
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, socklen_t(MemoryLayout.size(ofValue: buffer)))
         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, socklen_t(MemoryLayout.size(ofValue: buffer)))
+        // The receive loops wake once a second with nothing, so a host notices a silent viewer and a viewer repeats its hello.
+        var wait = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
     }
 
     func bind(port: UInt16 = 0) throws -> UInt16 {

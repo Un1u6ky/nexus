@@ -84,6 +84,8 @@ public:
     void stopStream();
 
     Core* core() const;
+    // For a thread that may outlive the window: it keeps the core alive until it is done.
+    std::shared_ptr<Core> sharedCore() const;
     const Device* device(const QString& id) const;
     const TrustedRecord* trustedRecord(const QString& id) const;
     QString localId() const;
@@ -131,7 +133,8 @@ private:
     void rememberTransfer(const std::string& id, const std::string& name, const std::string& status);
     std::vector<Device> withOffline(const std::vector<Device>& live) const;
 
-    std::unique_ptr<Core> core_;
+    // Shared with the threads that send in the background, so quitting while one waits never frees the core under it.
+    std::shared_ptr<Core> core_;
     std::atomic<bool> open_{false};
     std::map<std::string, HeldDevice> held_;
     std::vector<Device> devices_;

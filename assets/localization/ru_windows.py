@@ -201,4 +201,5 @@ RU_WINDOWS = {
     "120 fps": "120 кадр/с",
     "Model": "Модель",
     "Operating system": "Операционная система",
+    "A computer": "Компьютер",
 }

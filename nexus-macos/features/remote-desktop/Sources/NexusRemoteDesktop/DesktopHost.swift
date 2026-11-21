@@ -26,9 +26,18 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var destination: sockaddr_in?
     private var pending: sockaddr_in?
     private var pendingID: UUID?
+    private var pendingKey: Data?
+    private var pendingSession: UInt32 = 0
+    /// Hellos the host answered with a challenge, by viewer address. Nothing else changes until one is answered.
+    private var challenges: [String: DesktopChallenge] = [:]
+    /// The trusted device that holds the screen, and when it was last heard.
+    private var viewerID: UUID?
+    private var lastViewer = Date.distantPast
     private var pendingName = "A Mac"
     private var prompted: sockaddr_in?
-    private let allowed = DesktopAllow()
+    var allowed = DesktopAllow()
+    /// Seconds without a packet from the viewer before the host lets it go.
+    var viewerTimeout: TimeInterval = 10
     private var sessionID: UInt32 = 0
     private var frameID: UInt32 = 0
     private var forceKeyframe = true
@@ -57,6 +66,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var knownPeers: [DesktopPeer] = []
     private var localPublic: Data?
     private var sessionKey: Data?
+    /// The core's key for one session with a trusted device and a context, or nil when it is not trusted.
     private var agree: ((UUID, Data) -> Data?)?
     private var keyFlags = CGEventFlags()
     private var framesPerSecond: Int32 = 60
@@ -103,8 +113,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         running = true
         let thread = Thread { [weak self] in
             while let self, self.running {
-                guard let (packet, address) = self.socket.receive() else { continue }
-                self.receive(packet, from: address)
+                if let (packet, address) = self.socket.receive() {
+                    self.receive(packet, from: address)
+                }
+                self.dropSilentViewer()
             }
         }
         thread.name = "nexus-desktop-host"
@@ -124,8 +136,12 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         let ending = destination ?? pending
         let session = sessionID
         destination = nil
+        viewerID = nil
+        sessionKey = nil
         pending = nil
         pendingID = nil
+        pendingKey = nil
+        challenges.removeAll()
         prompted = nil
         paceArmed = false
         lock.unlock()
@@ -196,8 +212,9 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         preparing = false
         pending = nil
         pendingID = nil
+        pendingKey = nil
         prompted = nil
-        return sessionID
+        return pendingSession
     }
 
     private func stopCapture() {
@@ -208,38 +225,100 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func completeAllow() {
         lock.lock()
-        let address = pending
-        let id = pendingID
-        if let address {
-            allowed.remember(id, host: DesktopSocket.host(address))
-        }
-        guard sessionKey?.count == 32 else {
+        guard let address = pending, let id = pendingID, let key = pendingKey, key.count == 32 else {
             lock.unlock()
             return
         }
-        destination = pending
+        allowed.remember(id)
+        let previous = destination.flatMap { Self.sameViewer($0, address) ? nil : $0 }
+        let previousSession = sessionID
+        destination = address
+        viewerID = id
+        sessionKey = key
+        sessionID = pendingSession
+        lastViewer = Date()
+        lastMouse = 0
+        appliedInput.removeAll()
         pending = nil
         pendingID = nil
+        pendingKey = nil
         forceKeyframe = true
         pendingEncode = true
         let session = sessionID
-        let key = localPublic ?? Data()
+        let name = pendingName
         lock.unlock()
-        if let address {
-            socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: key), to: address)
-            let name = pendingName
-            DispatchQueue.main.async { [weak self] in self?.onAccepted?(name) }
+        if let previous {
+            socket.send(DesktopPacket(kind: .reject, session: previousSession), to: previous)
         }
+        sendAccept(to: address, session: session, key: key)
+        DispatchQueue.main.async { [weak self] in self?.onAccepted?(name) }
         scheduleEncode(becauseNewFrame: false)
+    }
+
+    private func sendAccept(to address: sockaddr_in, session: UInt32, key: Data) {
+        let accept = DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session)
+        socket.send(DesktopGuard.protect(accept, key: key), to: address)
+    }
+
+    /// The trusted list changed. A viewer that is no longer trusted loses the screen at once, and is forgotten.
+    func keepTrusted(_ ids: Set<UUID>) {
+        allowed.keep(ids)
+        lock.lock()
+        challenges = challenges.filter { ids.contains($0.value.device) }
+        if let id = pendingID, !ids.contains(id) {
+            pending = nil
+            pendingID = nil
+            pendingKey = nil
+            prompted = nil
+        }
+        guard let id = viewerID, !ids.contains(id) else {
+            lock.unlock()
+            return
+        }
+        let ending = endViewer()
+        lock.unlock()
+        finish(ending)
+    }
+
+    /// A viewer that sent nothing for 10 seconds, not even its keepalive, is gone.
+    func dropSilentViewer() {
+        lock.lock()
+        guard destination != nil, Date().timeIntervalSince(lastViewer) > viewerTimeout else {
+            lock.unlock()
+            return
+        }
+        let ending = endViewer()
+        lock.unlock()
+        finish(ending)
+    }
+
+    /// Call with the lock held. Returns where to send the closing reject.
+    private func endViewer() -> (address: sockaddr_in, session: UInt32, virtual: Bool)? {
+        guard let address = destination else { return nil }
+        destination = nil
+        viewerID = nil
+        sessionKey = nil
+        paceArmed = false
+        return (address, sessionID, displayProvider != nil)
+    }
+
+    private func finish(_ ending: (address: sockaddr_in, session: UInt32, virtual: Bool)?) {
+        guard let ending else { return }
+        socket.send(DesktopPacket(kind: .reject, session: ending.session), to: ending.address)
+        if ending.virtual {
+            stopCapture()
+            DispatchQueue.main.async { [weak self] in self?.onViewerLeft?() }
+        }
     }
 
     func reject() {
         lock.lock()
         let address = pending
+        let session = pendingSession
         pending = nil
         pendingID = nil
+        pendingKey = nil
         prompted = nil
-        let session = sessionID
         lock.unlock()
         if let address {
             socket.send(DesktopPacket(kind: .reject, session: session), to: address)
@@ -663,99 +742,55 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         return sets
     }
 
-    private func receive(_ packet: DesktopPacket, from address: sockaddr_in) {
+    /// The trusted device that holds the screen now.
+    var currentViewer: UUID? {
         lock.lock()
-        let key = sessionKey
-        let currentAgree = agree
-        lock.unlock()
-        guard let packet = DesktopGuard.reveal(packet, key: key) else { return }
-        switch packet.kind {
+        defer { lock.unlock() }
+        return viewerID
+    }
+
+    func receive(_ raw: DesktopPacket, from address: sockaddr_in) {
+        switch raw.kind {
         case .hello:
-            let host = DesktopSocket.host(address)
-            lock.lock()
-            let peer = knownPeers.first { $0.host == host }
-            lock.unlock()
-            let caller = Self.callerID(packet.payload) ?? peer?.id
-            var learned: Data?
-            if let caller, let peerKey = Self.peerPublic(packet.payload), let secret = currentAgree?(caller, peerKey), secret.count == 32 {
-                learned = secret
-            }
-            lock.lock()
-            if let learned {
-                let firstKey = sessionKey?.count != 32
-                sessionKey = learned
-                if firstKey {
-                    forceKeyframe = true
-                    pendingEncode = true
-                }
-            }
-            if let current = destination, Self.sameViewer(current, address) {
-                let again = sessionKey?.count == 32
-                let session = sessionID
-                let reply = localPublic ?? Data()
-                lock.unlock()
-                if again, reply.count == 65 {
-                    socket.send(DesktopPacket(kind: .accept, flags: DesktopPacket.naturalScrollFlag, session: session, payload: reply), to: address)
-                    scheduleEncode(becauseNewFrame: false)
-                }
-                return
-            }
-            if displayProvider != nil {
-                let width = Int(packet.width) & ~1
-                let height = Int(packet.height) & ~1
-                guard packet.flags & DesktopPacket.virtualDisplayFlag != 0, width >= 640, height >= 480 else {
-                    let session = sessionID
-                    lock.unlock()
-                    socket.send(DesktopPacket(kind: .reject, session: session), to: address)
-                    return
-                }
-                pendingSize = (width, height)
-            }
-            let known = allowed.known(caller, host: host)
-            let busy = destination != nil
-            if busy, !known {
-                let session = sessionID
-                lock.unlock()
-                socket.send(DesktopPacket(kind: .reject, session: session), to: address)
-                return
-            }
-            let repeatPrompt = prompted.map { Self.sameViewer($0, address) } ?? false
-            pending = address
-            pendingID = caller
-            let name = peer?.name ?? "A Mac"
-            pendingName = name
-            let keyed = sessionKey?.count == 32
-            if known, keyed {
-                prompted = nil
-                lock.unlock()
-                allow()
-            } else if !repeatPrompt {
-                prompted = address
-                lock.unlock()
-                DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
-            } else {
-                lock.unlock()
-            }
+            hello(raw, from: address)
+            return
+        case .answer:
+            answer(raw, from: address)
+            return
         case .probe:
-            // A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
-            // The probe carries the viewer's rotating id and no key: the core knows the trusted viewer and its key.
-            guard let id = localID, let seen = Self.callerID(packet.payload), let peerKey = Self.peerPublic(packet.payload) else { return }
-            let caller = resolve?(seen) ?? seen
-            guard let secret = currentAgree?(caller, peerKey), secret.count == 32 else { return }
-            let mode = displayProvider != nil ? "display" : ""
-            socket.send(DesktopPacket(kind: .present, payload: DesktopProbeMessage.reply(id: presence?() ?? id, mode: mode)), to: address)
+            probe(raw, from: address)
+            return
         case .reject:
-            // The viewer closed. Only the viewer that holds the screen can end it.
-            guard controls(address) else { return }
+            // The viewer closed. Only the viewer that holds the screen can end it, and only its own session.
             lock.lock()
-            destination = nil
-            paceArmed = false
-            let virtual = displayProvider != nil
+            guard let current = destination, Self.sameViewer(current, address), raw.session == sessionID else {
+                lock.unlock()
+                return
+            }
+            let ending = endViewer()
             lock.unlock()
-            if virtual {
+            if let ending, ending.virtual {
                 stopCapture()
                 DispatchQueue.main.async { [weak self] in self?.onViewerLeft?() }
             }
+            return
+        case .accept, .challenge, .present:
+            return
+        default:
+            break
+        }
+        // Everything else is sealed with this session's key and comes from the viewer that holds the screen.
+        lock.lock()
+        let key = sessionKey
+        let session = sessionID
+        let current = destination
+        lock.unlock()
+        guard let current, Self.sameViewer(current, address), raw.session == session,
+              let packet = DesktopGuard.reveal(raw, key: key) else { return }
+        lock.lock()
+        lastViewer = Date()
+        lock.unlock()
+        switch packet.kind {
         case .requestKeyframe:
             let now = Date()
             lock.lock()
@@ -770,15 +805,130 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
                 scheduleEncode(becauseNewFrame: false)
             }
         case .mouseMove:
-            guard controls(address), newer(packet.frameID, than: lastMouse) else { return }
+            guard newer(packet.frameID, than: lastMouse) else { return }
             lastMouse = packet.frameID
             move(packet)
         case .mouseButton, .key, .scroll:
-            guard controls(address), remember(packet.frameID) else { return }
+            guard remember(packet.frameID) else { return }
             apply(packet)
+        case .keepalive:
+            // Answered, so a viewer whose key went out of step hears silence and says hello again.
+            socket.send(DesktopGuard.protect(DesktopPacket(kind: .keepalive, session: session), key: key), to: address)
         default:
             break
         }
+    }
+
+    /// An open hello names a rotating id and a nonce. The core says whether it is a trusted device and gives the
+    /// key for this session; the host only answers with its own nonce. A recorded hello sent again changes nothing.
+    private func hello(_ packet: DesktopPacket, from address: sockaddr_in) {
+        guard let hello = DesktopHandshake.readHello(packet.payload) else { return }
+        let caller = resolve?(hello.id) ?? hello.id
+        let hostNonce = DesktopHandshake.nonce()
+        lock.lock()
+        let currentAgree = agree
+        lock.unlock()
+        guard let key = currentAgree?(caller, DesktopHandshake.context(viewer: hello.nonce, host: hostNonce)), key.count == 32 else {
+            socket.send(DesktopPacket(kind: .reject), to: address)
+            return
+        }
+        var size: (width: Int, height: Int)?
+        if displayProvider != nil {
+            let width = Int(packet.width) & ~1
+            let height = Int(packet.height) & ~1
+            guard packet.flags & DesktopPacket.virtualDisplayFlag != 0, width >= 640, height >= 480 else {
+                socket.send(DesktopPacket(kind: .reject), to: address)
+                return
+            }
+            size = (width, height)
+        }
+        let session = UInt32.random(in: 1...UInt32.max)
+        let now = Date()
+        lock.lock()
+        challenges = challenges.filter { now.timeIntervalSince($0.value.made) < 10 }
+        if challenges.count >= 16, challenges[Self.slot(address)] == nil {
+            lock.unlock()
+            return
+        }
+        challenges[Self.slot(address)] = DesktopChallenge(device: caller, session: session, key: key, size: size, made: now)
+        lock.unlock()
+        socket.send(DesktopPacket(kind: .challenge, session: session, payload: hostNonce), to: address)
+    }
+
+    /// The viewer sealed its answer with the session key: it holds the trusted device's key. Only now does the
+    /// host ask the person, switch the key, or move the picture to this address.
+    private func answer(_ packet: DesktopPacket, from address: sockaddr_in) {
+        let slot = Self.slot(address)
+        lock.lock()
+        guard let challenge = challenges[slot], challenge.session == packet.session,
+              Date().timeIntervalSince(challenge.made) < 10 else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        guard DesktopGuard.reveal(packet, key: challenge.key) != nil else { return }
+        lock.lock()
+        challenges[slot] = nil
+        if let current = destination, Self.sameViewer(current, address), viewerID == challenge.device {
+            // The same viewer again, for example after its accept was lost: it moves to the new key.
+            sessionKey = challenge.key
+            sessionID = challenge.session
+            lastViewer = Date()
+            lastMouse = 0
+            appliedInput.removeAll()
+            forceKeyframe = true
+            pendingEncode = true
+            lock.unlock()
+            sendAccept(to: address, session: challenge.session, key: challenge.key)
+            scheduleEncode(becauseNewFrame: false)
+            return
+        }
+        let known = allowed.known(challenge.device)
+        if destination != nil, !known {
+            lock.unlock()
+            socket.send(DesktopPacket(kind: .reject, session: challenge.session), to: address)
+            return
+        }
+        if let size = challenge.size {
+            pendingSize = size
+        }
+        let repeatPrompt = prompted.map { Self.sameViewer($0, address) } ?? false
+        pending = address
+        pendingID = challenge.device
+        pendingKey = challenge.key
+        pendingSession = challenge.session
+        let name = knownPeers.first { $0.id == challenge.device }?.name
+            ?? knownPeers.first { $0.host == DesktopSocket.host(address) }?.name
+            ?? "A Mac"
+        pendingName = name
+        if known {
+            prompted = nil
+            lock.unlock()
+            allow()
+        } else if !repeatPrompt {
+            prompted = address
+            lock.unlock()
+            DispatchQueue.main.async { [weak self] in self?.onHello?(name) }
+        } else {
+            lock.unlock()
+        }
+    }
+
+    /// A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
+    /// The probe carries the viewer's rotating id and no key: the core knows whether it is a trusted device.
+    private func probe(_ packet: DesktopPacket, from address: sockaddr_in) {
+        guard let id = localID, let seen = Self.callerID(packet.payload) else { return }
+        let caller = resolve?(seen) ?? seen
+        lock.lock()
+        let currentAgree = agree
+        lock.unlock()
+        guard let check = currentAgree?(caller, Data("NXRD-PROBE".utf8)), check.count == 32 else { return }
+        let mode = displayProvider != nil ? "display" : ""
+        socket.send(DesktopPacket(kind: .present, payload: DesktopProbeMessage.reply(id: presence?() ?? id, mode: mode)), to: address)
+    }
+
+    private static func slot(_ address: sockaddr_in) -> String {
+        "\(DesktopSocket.host(address)):\(UInt16(bigEndian: address.sin_port))"
     }
 
     private static func sameViewer(_ left: sockaddr_in, _ right: sockaddr_in) -> Bool {
@@ -788,21 +938,6 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private static func callerID(_ payload: Data) -> UUID? {
         guard payload.count >= 36, let text = String(data: payload.prefix(36), encoding: .utf8) else { return nil }
         return UUID(uuidString: text)
-    }
-
-    private static func peerPublic(_ payload: Data) -> Data? {
-        guard payload.count >= 101 else { return nil }
-        let start = payload.index(payload.startIndex, offsetBy: 36)
-        let end = payload.index(start, offsetBy: 65)
-        return Data(payload[start..<end])
-    }
-
-    private func controls(_ address: sockaddr_in) -> Bool {
-        lock.lock()
-        let current = destination
-        lock.unlock()
-        guard let current else { return false }
-        return current.sin_addr.s_addr == address.sin_addr.s_addr && current.sin_port == address.sin_port
     }
 
     private func remember(_ sequence: UInt32) -> Bool {
@@ -881,4 +1016,12 @@ private extension CMSampleBuffer {
         guard let raw = CFDictionaryGetValue(dictionary, Unmanaged.passUnretained(key).toOpaque()) else { return nil }
         return CFBooleanGetValue(unsafeBitCast(raw, to: CFBoolean.self))
     }
+}
+
+struct DesktopChallenge {
+    let device: UUID
+    let session: UInt32
+    let key: Data
+    let size: (width: Int, height: Int)?
+    let made: Date
 }

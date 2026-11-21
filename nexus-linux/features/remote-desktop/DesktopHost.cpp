@@ -101,6 +101,8 @@ DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, Q
         }
     });
     rotation->start(30000);
+    // Removing or blocking the viewer ends its screen at once: the core gives it no key from then on.
+    connect(session_, &Session::changed, this, &DesktopHost::keepTrusted);
     portal_ = new DesktopPortal(dataDir + "/desktop-portal-token.txt", this);
     connect(portal_, &DesktopPortal::closed, this, [this] {
         if (sharing_ && display_) {
@@ -385,6 +387,7 @@ void DesktopHost::viewerLeft() {
         std::lock_guard<std::mutex> guard(lock_);
         viewer_.reset();
         pending_.reset();
+        challenges_.clear();
     }
     for (int code : held_) {
         portal_->key(code, false);
@@ -490,6 +493,15 @@ void DesktopHost::sendReject(const sockaddr_in& to, std::uint32_t session) {
 void DesktopHost::receiveLoop() {
     std::vector<std::uint8_t> buffer(65536);
     while (running_.load()) {
+        {
+            // A viewer that sent nothing for 10 seconds, not even its keepalive, is gone.
+            std::lock_guard<std::mutex> guard(lock_);
+            if (viewer_ && viewer_->id != "selftest" && nowMs() - lastViewerMs_ > 10000) {
+                sendReject(viewer_->address, viewer_->session);
+                viewer_.reset();
+                QMetaObject::invokeMethod(this, &DesktopHost::viewerLeft, Qt::QueuedConnection);
+            }
+        }
         pollfd waiting{socket_, POLLIN, 0};
         if (::poll(&waiting, 1, 200) <= 0) {
             continue;
@@ -508,17 +520,24 @@ void DesktopHost::receiveLoop() {
             QMetaObject::invokeMethod(this, [this, hello = *packet, from] { this->hello(hello, from); }, Qt::QueuedConnection);
             continue;
         }
+        if (packet->kind == DesktopKind::Answer) {
+            QMetaObject::invokeMethod(this, [this, reply = *packet, from] { answer(reply, from); }, Qt::QueuedConnection);
+            continue;
+        }
         if (packet->kind == DesktopKind::Probe) {
             QMetaObject::invokeMethod(this, [this, probe = *packet, from] { answerProbe(probe, from); }, Qt::QueuedConnection);
             continue;
         }
+        // Everything else comes from the viewer that holds the screen, for its own session.
         std::optional<DesktopKey> key;
+        std::uint32_t session = 0;
         {
             std::lock_guard<std::mutex> guard(lock_);
-            if (!viewer_ || !sameAddress(viewer_->address, from)) {
+            if (!viewer_ || !sameAddress(viewer_->address, from) || packet->session != viewer_->session) {
                 continue;
             }
             key = viewer_->key;
+            session = viewer_->session;
         }
         if (packet->kind == DesktopKind::Reject) {
             // The viewer closed its window.
@@ -526,7 +545,19 @@ void DesktopHost::receiveLoop() {
             continue;
         }
         auto open = reveal(*packet, key);
-        if (!open) {
+        if (!open || clearKind(open->kind)) {
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            lastViewerMs_ = nowMs();
+        }
+        if (open->kind == DesktopKind::Keepalive) {
+            // Answered, so a viewer whose key went out of step hears silence and says hello again.
+            DesktopPacket alive;
+            alive.kind = DesktopKind::Keepalive;
+            alive.session = session;
+            send(alive, from, key);
             continue;
         }
         if (open->kind == DesktopKind::RequestKeyframe) {
@@ -539,39 +570,26 @@ void DesktopHost::receiveLoop() {
     }
 }
 
-std::optional<DesktopKey> DesktopHost::trustedKey(const QString& id, const Bytes& publicKey) const {
-    const TrustedRecord* record = session_->trustedRecord(id);
-    const bool keyless = publicKey.size() == 65 && std::all_of(publicKey.begin(), publicKey.end(), [](std::uint8_t byte) { return byte == 0; });
-    if (keyless) {
-        // A probe carries no key: the core takes the one it stored for this trusted computer.
-        NexusUuid device{};
-        DesktopKey derived{};
-        if (record == nullptr || record->trust != 1 || session_->core() == nullptr || !parseUuid(id.toStdString(), device.bytes)
-            || !session_->core()->check(nexus_agree_device(session_->core()->raw(), &device, derived.data()))) {
-            return std::nullopt;
-        }
-        return derived;
-    }
-    const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(publicKey.data()), 65), QCryptographicHash::Sha256).toHex();
-    if (record == nullptr || record->trust != 1 || QString::fromStdString(record->fingerprint).compare(QString::fromLatin1(hash), Qt::CaseInsensitive) != 0 || session_->core() == nullptr) {
-        return std::nullopt;
-    }
+std::optional<DesktopKey> DesktopHost::sessionKey(const QString& id, const Bytes& context) const {
+    NexusUuid device{};
     DesktopKey derived{};
-    if (!session_->core()->check(nexus_agree(session_->core()->raw(), publicKey.data(), publicKey.size(), derived.data()))) {
+    Core* core = session_->core();
+    if (core == nullptr || !parseUuid(id.toStdString(), device.bytes)
+        || !core->check(nexus_udp_key(core->raw(), &device, context.data(), context.size(), derived.data()))) {
         return std::nullopt;
     }
     return derived;
 }
 
 void DesktopHost::answerProbe(const DesktopPacket& packet, sockaddr_in from) {
-    if (packet.payload.size() < 36 + 65 || !sharing_) {
+    if (packet.payload.size() < 36 || !sharing_) {
         return;
     }
-    // The probe carries the viewer's rotating id and no key: the core knows the trusted viewer and its key.
+    // The probe carries the viewer's rotating id and no key: the core knows whether it is a trusted computer.
     const QString seen = QString::fromLatin1(reinterpret_cast<const char*>(packet.payload.data()), 36);
     const QString id = session_->resolvePresence(seen).toLower();
-    const Bytes publicKey(packet.payload.begin() + 36, packet.payload.begin() + 36 + 65);
-    if (!trustedKey(id, publicKey)) {
+    const std::string label = "NXRD-PROBE";
+    if (!sessionKey(id, Bytes(label.begin(), label.end()))) {
         return;
     }
     const QString announced = session_->presenceId();
@@ -582,56 +600,102 @@ void DesktopHost::answerProbe(const DesktopPacket& packet, sockaddr_in from) {
 }
 
 void DesktopHost::hello(const DesktopPacket& packet, sockaddr_in from) {
-    if (packet.payload.size() < 36 + 65 || !sharing_) {
+    if (!sharing_) {
         return;
     }
-    const QString id = QString::fromLatin1(reinterpret_cast<const char*>(packet.payload.data()), 36).toLower();
-    const Bytes publicKey(packet.payload.begin() + 36, packet.payload.begin() + 36 + 65);
-    // Only a trusted computer whose key matches the one it paired with gets a session key.
-    const std::optional<DesktopKey> key = trustedKey(id, publicKey);
+    const auto read = readHello(packet.payload);
+    if (!read) {
+        return;
+    }
+    // An open hello names a rotating id and a nonce. The core says whether it is a trusted computer and gives the
+    // key for this session; the host only answers with its own nonce. A recorded hello sent again changes nothing.
+    const QString id = session_->resolvePresence(QString::fromStdString(read->first)).toLower();
+    const Bytes hostNonce = handshakeNonce();
+    const std::optional<DesktopKey> key = sessionKey(id, handshakeContext(read->second, hostNonce));
     const bool wantsDisplay = (packet.flags & DesktopPacket::kVirtualDisplay) != 0 && packet.width >= 640 && packet.height >= 480;
-    std::unique_lock<std::mutex> guard(lock_);
-    const std::uint32_t current = viewer_ ? viewer_->session : 0;
     // A host that offers a monitor answers only a Hello that asks for one.
     if (!key || (display_ && !wantsDisplay)) {
-        sendReject(from, current);
+        sendReject(from, 0);
         return;
     }
-    if (viewer_ && sameAddress(viewer_->address, from)) {
-        // A repeated Hello from the viewer already accepted: answer again, as the Mac host does.
+    Challenge challenge;
+    challenge.key = *key;
+    challenge.id = id;
+    challenge.session = QRandomGenerator::global()->bounded(1u, 0x7fffffffu);
+    challenge.width = std::min<int>(packet.width, 3840) & ~1;
+    challenge.height = std::min<int>(packet.height, 2160) & ~1;
+    challenge.madeMs = nowMs();
+    const std::string slot = addressText(from).toStdString() + ":" + std::to_string(ntohs(from.sin_port));
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        for (auto it = challenges_.begin(); it != challenges_.end();) {
+            it = challenge.madeMs - it->second.madeMs >= 10000 ? challenges_.erase(it) : std::next(it);
+        }
+        if (challenges_.size() >= 16 && challenges_.count(slot) == 0) {
+            return;
+        }
+        challenges_[slot] = challenge;
+    }
+    DesktopPacket reply;
+    reply.kind = DesktopKind::Challenge;
+    reply.session = challenge.session;
+    reply.payload = hostNonce;
+    send(reply, from, std::nullopt);
+}
+
+void DesktopHost::answer(const DesktopPacket& packet, sockaddr_in from) {
+    if (!sharing_) {
+        return;
+    }
+    const std::string slot = addressText(from).toStdString() + ":" + std::to_string(ntohs(from.sin_port));
+    std::unique_lock<std::mutex> guard(lock_);
+    const auto found = challenges_.find(slot);
+    if (found == challenges_.end() || found->second.session != packet.session || nowMs() - found->second.madeMs >= 10000) {
+        return;
+    }
+    const Challenge challenge = found->second;
+    if (!reveal(packet, challenge.key)) {
+        return;
+    }
+    challenges_.erase(found);
+    if (viewer_ && sameAddress(viewer_->address, from) && viewer_->id == challenge.id) {
+        // The same viewer again, for example after its accept was lost: it moves to the new key.
+        viewer_->key = challenge.key;
+        viewer_->session = challenge.session;
+        lastViewerMs_ = nowMs();
+        keyframeWanted_ = true;
+        lastMouse_ = 0;
+        seen_.clear();
         DesktopPacket accept;
         accept.kind = DesktopKind::Accept;
-        accept.session = viewer_->session;
-        std::array<std::uint8_t, 65> own{};
-        nexus_device_public_key(session_->core()->raw(), own.data());
-        accept.payload.assign(own.begin(), own.end());
-        send(accept, from, std::nullopt);
+        accept.session = challenge.session;
+        send(accept, from, challenge.key);
+        wake_.notify_one();
         return;
     }
     // A trusted computer is let in without asking, as on Mac and Windows. Only one viewer at a time.
-    if (viewer_ && viewer_->id != id) {
-        sendReject(from, current);
+    if (viewer_ && viewer_->id != challenge.id) {
+        sendReject(from, challenge.session);
         return;
     }
     Viewer next;
     next.address = from;
-    next.key = *key;
-    next.id = id;
-    next.session = QRandomGenerator::global()->bounded(1u, 0x7fffffffu);
+    next.key = challenge.key;
+    next.id = challenge.id;
+    next.session = challenge.session;
     pending_ = next;
-    const TrustedRecord* record = session_->trustedRecord(id);
-    pendingName_ = record != nullptr ?QString::fromStdString(record->name) : QString("A computer");
+    const TrustedRecord* record = session_->trustedRecord(challenge.id);
+    pendingName_ = record != nullptr ? QString::fromStdString(record->name) : QString("A computer");
     if (display_) {
         if (!adding_) {
             // The viewer's screen in pixels, even and at most 3840×2160. Accept goes out once the monitor is there.
-            const int width = std::min<int>(packet.width, 3840) & ~1;
-            const int height = std::min<int>(packet.height, 2160) & ~1;
             guard.unlock();
-            addDisplay(width, height);
+            addDisplay(challenge.width, challenge.height);
         }
         return;
     }
-    QMetaObject::invokeMethod(this, &DesktopHost::allow, Qt::QueuedConnection);
+    guard.unlock();
+    allow();
 }
 
 void DesktopHost::allow() {
@@ -639,26 +703,43 @@ void DesktopHost::allow() {
     if (!pending_ || session_->core() == nullptr) {
         return;
     }
-    if (viewer_) {
+    if (viewer_ && !sameAddress(viewer_->address, pending_->address)) {
         sendReject(viewer_->address, viewer_->session);
     }
     viewer_ = pending_;
     pending_.reset();
     if (viewer_->id != "selftest") {
-        remember(viewer_->id, addressText(viewer_->address));
+        remember(viewer_->id);
     }
     DesktopPacket accept;
     accept.kind = DesktopKind::Accept;
     accept.session = viewer_->session;
-    std::array<std::uint8_t, 65> own{};
-    nexus_device_public_key(session_->core()->raw(), own.data());
-    accept.payload.assign(own.begin(), own.end());
-    send(accept, viewer_->address, std::nullopt);
+    send(accept, viewer_->address, viewer_->key);
+    lastViewerMs_ = nowMs();
     keyframeWanted_ = true;
     lastMouse_ = 0;
     seen_.clear();
     status_ = L::f(display_ ? "%@ is this PC's display." : "%@ is viewing this screen.", pendingName_);
     QMetaObject::invokeMethod(this, [this] { emit changed(); }, Qt::QueuedConnection);
+}
+
+void DesktopHost::keepTrusted() {
+    // The core decides, not the window's list: a computer is still trusted while the core gives it a key.
+    const std::string label = "NXRD-PROBE";
+    const Bytes probe(label.begin(), label.end());
+    std::optional<Viewer> gone;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        for (auto it = challenges_.begin(); it != challenges_.end();) {
+            it = sessionKey(it->second.id, probe) ? std::next(it) : challenges_.erase(it);
+        }
+        if (!viewer_ || viewer_->id == "selftest" || sessionKey(viewer_->id, probe)) {
+            return;
+        }
+        gone = viewer_;
+    }
+    sendReject(gone->address, gone->session);
+    viewerLeft();
 }
 
 void DesktopHost::reject() {
@@ -920,28 +1001,29 @@ void DesktopHost::key(std::uint16_t mac, bool down, std::uint8_t modifiers) {
     portal_->key(*evdev, down);
 }
 
-bool DesktopHost::known(const QString& id, const QString& address) const {
+// The viewers let in once, by device id only. Lines "ip <address>" of older builds are not read.
+bool DesktopHost::known(const QString& id) const {
     QFile file(allowFile_);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return false;
     }
     while (!file.atEnd()) {
         const QString line = QString::fromUtf8(file.readLine()).trimmed();
-        if (line.compare("id " + id, Qt::CaseInsensitive) == 0 || line == "ip " + address) {
+        if (line.compare("id " + id, Qt::CaseInsensitive) == 0) {
             return true;
         }
     }
     return false;
 }
 
-void DesktopHost::remember(const QString& id, const QString& address) {
-    if (known(id, address)) {
+void DesktopHost::remember(const QString& id) {
+    if (known(id)) {
         return;
     }
     QFile file(allowFile_);
     if (file.open(QIODevice::Append | QIODevice::Text)) {
         QTextStream out(&file);
-        out << "id " << id << "\n" << "ip " << address << "\n";
+        out << "id " << id << "\n";
     }
 }
 

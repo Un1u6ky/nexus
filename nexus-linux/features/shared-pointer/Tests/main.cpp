@@ -24,24 +24,40 @@ void expect(bool value, const char* what) {
 int main() {
     nexus::DeviceId id{};
     for (int index = 0; index < 16; ++index) id[static_cast<std::size_t>(index)] = static_cast<std::uint8_t>(index * 17);
-    std::array<std::uint8_t, 65> key{};
-    key[0] = 4;
-    const auto announce = nexus::encodeAnnouncement(id, 2560, 1440, key);
-    expect(announce.size() == 90 && announce[5] == 0x0A && announce[6] == 0x00, "NXSK width big-endian");
+    nexus::Bytes nonce(16);
+    for (int index = 0; index < 16; ++index) nonce[static_cast<std::size_t>(index)] = static_cast<std::uint8_t>(index);
+    const auto announce = nexus::encodeAnnouncement(id, 2560, 1440, nonce);
+    expect(announce.size() == 41 && announce[4] == 2 && announce[5] == 0x0A && announce[6] == 0x00, "NXSK version 2, width big-endian");
     const auto back = nexus::readAnnouncement(announce.data(), announce.size());
-    expect(back && back->id == id && back->width == 2560 && back->height == 1440 && back->publicKey[0] == 4, "NXSK round trip");
+    expect(back && back->id == id && back->width == 2560 && back->height == 1440 && back->nonce == nonce, "NXSK round trip carries the nonce and no key");
+    nexus::Bytes old(90, 0);
+    old[0] = 'N'; old[1] = 'X'; old[2] = 'S'; old[3] = 'K'; old[4] = 1;
+    expect(!nexus::readAnnouncement(old.data(), old.size()), "an announcement of the old version is not read");
+    const auto context = nexus::pointerContext(nonce);
+    expect(context.size() == 20 && context[0] == 'N' && context[3] == 'E' && context[4] == 0 && context[19] == 15, "the key context is NXSE and the receiver's nonce");
 
     std::uint8_t packet[40] = {};
     expect(nexus_pointer_encode(4, id.data(), 4, 9, 0, 0, 1, 1, -3, packet) == 0, "core encodes NXSP");
     expect(packet[32] == 0xFF && packet[33] == 0xFD, "scroll -3 at byte 32");
     nexus::DesktopKey secret{};
     secret[1] = 7;
-    const auto sealed = nexus::sealPointer(secret, nexus::Bytes(packet, packet + 40));
-    expect(sealed.size() == 72, "sealed pointer packet is 72 bytes");
+    nexus::PointerCounter counter;
+    const auto sealed = nexus::sealPointer(secret, counter.next(), nexus::Bytes(packet, packet + 40));
+    expect(sealed.size() == 80, "sealed pointer packet is 80 bytes");
     const auto opened = nexus::openPointer(secret, sealed.data(), sealed.size());
-    expect(opened && opened->size() == 40 && (*opened)[5] == 4, "NXSE round trip");
+    expect(opened && opened->packet.size() == 40 && opened->packet[5] == 4, "NXSE round trip");
     nexus::DesktopKey other{};
     expect(!nexus::openPointer(other, sealed.data(), sealed.size()), "another key cannot open it");
+    nexus::PointerReplay replay;
+    expect(replay.fresh("mac", opened->counter), "the first packet is taken");
+    expect(!replay.fresh("mac", opened->counter), "the same sealed packet a second time is dropped");
+    const auto later = nexus::openPointer(secret, nexus::sealPointer(secret, counter.next(), nexus::Bytes(packet, packet + 40)).data(), 80);
+    expect(later && replay.fresh("mac", later->counter), "the next packet with a higher counter is taken");
+    expect(!replay.fresh("mac", 1), "a recorded older packet is dropped");
+    expect(replay.fresh("pc", 1), "each device has its own counter");
+    nexus::PointerCounter clock;
+    const auto first = clock.next(5000);
+    expect(clock.next(5000) > first && clock.next(1000) > first, "the counter grows even when the clock stands or goes back");
 
     int kind = 0, remote = 0, x = 0, y = 0;
     expect(nexus_pointer_step(0, 99, 10, 1, 0, 100, 50, 80, 40, 0, &kind, &remote, &x, &y) == 0 && kind == 1 && x == 0 && y == 20, "leaving right lands at the left of the other screen");

@@ -3,6 +3,7 @@
 #include "Packet.hpp"
 #include "Seal.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -145,6 +146,51 @@ int main() {
         expect(monitor.preferred == 120 && monitor.min == 0 && monitor.max == 120, "a monitor is asked for twice the rate");
         const auto display = nexus::streamRate(120, true);
         expect(display.preferred == 120 && display.min == 120 && display.max == 120, "a virtual monitor is asked for exactly its rate, so GNOME makes it 120 Hz");
+    }
+    // Version 2 handshake: a hello with a rotating id and a nonce, an open challenge, a sealed answer and accept.
+    {
+        const std::string rotating = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+        const nexus::Bytes nonce = nexus::handshakeNonce();
+        expect(nonce.size() == 16 && nonce != nexus::handshakeNonce(), "each hello has a new 16-byte nonce");
+        const auto hello = nexus::readHello(nexus::helloPayload(rotating, nonce));
+        expect(hello && hello->first == rotating && hello->second == nonce, "a hello carries the rotating id and the nonce");
+        nexus::Bytes upper = nexus::helloPayload("6F9619FF-8B86-D011-B42D-00C04FC964FF", nonce);
+        expect(nexus::readHello(upper)->first == rotating, "the id is read in lower case");
+        nexus::Bytes old = nexus::helloPayload(rotating, nexus::Bytes(65, 4));
+        expect(!nexus::readHello(old), "a version 1 hello with a public key is not read");
+        const nexus::Bytes host = nexus::handshakeNonce();
+        const nexus::Bytes context = nexus::handshakeContext(nonce, host);
+        expect(context.size() == 36 && context[0] == 'N' && context[3] == 'D' && std::equal(nonce.begin(), nonce.end(), context.begin() + 4)
+            && std::equal(host.begin(), host.end(), context.begin() + 20), "the key context is NXRD, the viewer's nonce, then the host's");
+        expect(nexus::clearKind(nexus::DesktopKind::Challenge) && !nexus::clearKind(nexus::DesktopKind::Accept)
+            && !nexus::clearKind(nexus::DesktopKind::Answer) && !nexus::clearKind(nexus::DesktopKind::Keepalive), "only the challenge is open; answer, accept, and keepalive are sealed");
+        nexus::DesktopKey sessionKey{};
+        sessionKey[1] = 3;
+        DesktopPacket accept;
+        accept.kind = nexus::DesktopKind::Accept;
+        accept.session = 42;
+        const auto sealedAccept = nexus::protect(accept, sessionKey);
+        expect(nexus::reveal(sealedAccept, sessionKey).has_value(), "an empty accept seals and opens");
+        nexus::DesktopKey otherKey{};
+        expect(!nexus::reveal(sealedAccept, otherKey), "an accept opens only with its session key");
+        auto otherSession = sealedAccept;
+        otherSession.session = 43;
+        expect(!nexus::reveal(otherSession, sessionKey), "the session number is authenticated");
+        nexus::Bytes v1 = accept.encode();
+        v1[4] = 1;
+        expect(!DesktopPacket::decode(v1.data(), v1.size()), "a version 1 packet is dropped");
+        for (const auto kind : {nexus::DesktopKind::Challenge, nexus::DesktopKind::Answer, nexus::DesktopKind::Keepalive}) {
+            DesktopPacket wire;
+            wire.kind = kind;
+            wire.session = 7;
+            const nexus::Bytes bytes = nexus::protect(wire, sessionKey).encode();
+            const auto read = DesktopPacket::decode(bytes.data(), bytes.size());
+            expect(read && read->kind == kind && read->session == 7, "the handshake kinds survive the wire");
+        }
+        nexus::Bytes unknown = accept.encode();
+        unknown[5] = 19;
+        expect(!DesktopPacket::decode(unknown.data(), unknown.size()), "an unknown kind is dropped");
+        expect(static_cast<int>(nexus::DesktopKind::Challenge) == 16 && static_cast<int>(nexus::DesktopKind::Keepalive) == 18, "handshake kinds match Mac and Windows");
     }
     std::cout << checks << " checks passed\n";
     return 0;

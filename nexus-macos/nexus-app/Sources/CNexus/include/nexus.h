@@ -227,6 +227,12 @@ NexusResult nexus_find_open(NexusCore *core, const uint8_t *packet, size_t len, 
 NexusResult nexus_find_send(NexusCore *core, const NexusUuid *peer, const uint8_t *packet, size_t len);
 /* iPhone: keychain access group for the device key (the app group shared with the broadcast extension). Call before nexus_core_create. */
 void nexus_set_keychain_group(const char *group);
+/* Android and Linux: the app's key store for the device key. A call gets the key (seal) or the sealed blob (open),
+   hands the result to put(sink, bytes, len), and returns 0. Call before nexus_core_create. NULL removes it.
+   Windows, Mac, and iPhone keep their own store and ignore it. */
+typedef void (*NexusKeyBytes)(void *sink, const uint8_t *bytes, size_t len);
+typedef int (*NexusKeyStoreCall)(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put);
+void nexus_set_key_store(const char *name, NexusKeyStoreCall seal, NexusKeyStoreCall open, void *context);
 /* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
 NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
 /* Plays this computer's sound on a phone: PCM Int16 interleaved, 44100 or 48000 Hz, 1 or 2 channels. */
@@ -239,6 +245,14 @@ NexusResult nexus_agree(NexusCore *core, const uint8_t *peer, size_t peer_len, u
 /* The same 32-byte key with a trusted device, from the public key stored when it last connected.
    A pointer announcement carries no key; use this when its key bytes are all zero. */
 NexusResult nexus_agree_device(NexusCore *core, const NexusUuid *device, uint8_t *out_key);
+/* The same 32-byte key, only when `device` is trusted here (not blocked, not removed) and `peer` is the 65-byte
+   public key it paired with. The screen and pointer use this for a hello that carries a key: the app's own list
+   also holds blocked devices, and a blocked laptop kept getting the key. */
+NexusResult nexus_agree_trusted(NexusCore *core, const NexusUuid *device, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
+/* A 32-byte key for one screen or pointer session with a trusted device (not blocked, not removed): HKDF-SHA256 of
+   the pair key with `context` (1 to 256 bytes) as the salt. The screen passes the viewer's nonce and then the host's,
+   the pointer "NXSE" and the receiver's nonce. See protocol.md. */
+NexusResult nexus_udp_key(NexusCore *core, const NexusUuid *device, const uint8_t *context, size_t context_len, uint8_t *out_key);
 int nexus_pointer_decode(
     const uint8_t *bytes,
     size_t len,

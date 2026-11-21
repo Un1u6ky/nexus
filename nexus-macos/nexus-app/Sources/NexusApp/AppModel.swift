@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import CryptoKit
 import NexusClipboardSync
 import NexusCore
 import NexusDeviceContext
@@ -1357,23 +1356,17 @@ final class AppModel: ObservableObject {
 
     private func pushUdpIdentity() {
         guard let key = try? client?.devicePublicKey() else { return }
-        let agree: (UUID, Data) -> Data? = { [weak self] id, peer in
-            self?.agreeUdp(id: id, peer: peer)
+        let agree: (UUID, Data) -> Data? = { [weak self] id, context in
+            self?.agreeUdp(id: id, context: context)
         }
         installDesktop?(key, agree)
         pointer.setCipher(publicKey: key, agree: agree)
     }
 
-    private func agreeUdp(id: UUID, peer: Data) -> Data? {
-        guard peer.count == 65, let client else { return nil }
-        // A rotating announcement carries no key: the core uses the one it stored for the trusted device.
-        if peer.allSatisfy({ $0 == 0 }) {
-            guard trusted.contains(where: { $0.deviceId == id }) else { return nil }
-            return try? client.agreeDevice(id)
-        }
-        let hash = Data(SHA256.hash(data: peer))
-        guard trusted.contains(where: { $0.deviceId == id && $0.publicKeyFingerprint == hash }) else { return nil }
-        return try? client.agree(peer: peer)
+    /// The screen and pointer key for one session: only the core decides, from trust.json, whether `id` is
+    /// trusted. The app's own list also holds blocked devices.
+    private func agreeUdp(id: UUID, context: Data) -> Data? {
+        try? client?.udpKey(id, context: context)
     }
 
     func selectPointer(_ id: UUID) {

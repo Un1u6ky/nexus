@@ -234,7 +234,8 @@ void ClipboardPage::sendText(const QString& text) {
     lastSentText_ = text;
     lastSentImage_ = 0;
     remember({false, text.toStdString(), {}});
-    Core* core = session_->core();
+    // Each thread holds the core, so quitting while one waits for a slow device never frees it under the thread.
+    std::shared_ptr<Core> core = session_->sharedCore();
     const std::string body = text.toStdString();
     for (const auto& id : targets()) {
         std::thread([core, id, body] {
@@ -272,7 +273,7 @@ void ClipboardPage::sendImage(const QImage& image) {
         out.write(png);
     }
     remember({true, {}, file.toStdString()});
-    Core* core = session_->core();
+    std::shared_ptr<Core> core = session_->sharedCore();
     const std::string bytes = png.toStdString();
     for (const auto& id : targets()) {
         std::thread([core, id, bytes] {

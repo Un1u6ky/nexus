@@ -8,7 +8,6 @@
 #include "Session.hpp"
 #include "Uuid.hpp"
 
-#include <QCryptographicHash>
 #include <algorithm>
 #include <QDateTime>
 #include <QGuiApplication>
@@ -51,6 +50,14 @@ PointerEngine::PointerEngine(Session* session, Mdns* mdns, QObject* parent)
     : QObject(parent), session_(session), mdns_(mdns), injector_([this](int code, bool down) { inject_->key(code, down); }) {
     inject_ = new DesktopPortal(session_->dataDir() + "/pointer-portal-token.txt", this);
     capture_ = new InputCapture(this);
+    // A removed or blocked computer keeps no pointer key: its sealed packets no longer open here.
+    connect(session_, &Session::changed, this, [this] {
+        std::lock_guard<std::mutex> guard(lock_);
+        for (auto it = neighbors_.begin(); it != neighbors_.end();) {
+            const TrustedRecord* record = session_->trustedRecord(it->first);
+            it = (record == nullptr || record->trust != 1) ? neighbors_.erase(it) : std::next(it);
+        }
+    });
     capture_->onActivated = [this](double x, double y, int side) { activated(x, y, side); };
     capture_->onMotion = [this](double dx, double dy) { motion(dx, dy); };
     capture_->onButton = [this](int code, bool down) {
@@ -229,18 +236,16 @@ void PointerEngine::announce() {
     if (socket_ < 0 || session_->core() == nullptr) {
         return;
     }
-    // A rotating id and no public key: a trusted computer reads the id back through its core and
-    // takes the key it stored when this computer connected.
+    // A rotating id and this run's nonce, no key: a trusted computer reads the id back through its core.
     const QString next = session_->presenceId();
     if (!next.isEmpty() && next != announcedId_) {
         announcedId_ = next;
         mdns_->publish("_nexusptr._udp", session_->deviceName(), kPointerPort, {{"id", announcedId_}, {"name", session_->deviceName()}});
     }
-    const std::array<std::uint8_t, 65> publicKey{};
     DeviceId id{};
     parseUuid(announcedId_.toStdString(), id.data());
     const QRect area = inject_->streamRect().isValid() && inject_->streamRect().width() > 0 ? inject_->streamRect() : QRect(QPoint(), QGuiApplication::primaryScreen()->size());
-    const Bytes bytes = encodeAnnouncement(id, area.width(), area.height(), publicKey);
+    const Bytes bytes = encodeAnnouncement(id, area.width(), area.height(), ownNonce_);
     std::set<QString> hosts = {"255.255.255.255"};
     {
         std::lock_guard<std::mutex> guard(lock_);
@@ -285,25 +290,31 @@ void PointerEngine::receiveLoop() {
         std::vector<std::pair<QString, DesktopKey>> keys;
         {
             std::lock_guard<std::mutex> guard(lock_);
-            for (const auto& [id, neighbor] : neighbors_) keys.emplace_back(id, neighbor.key);
+            for (const auto& [id, neighbor] : neighbors_) keys.emplace_back(id, neighbor.openKey);
         }
-        if (keys.empty() || size < 30) {
+        if (keys.empty() || static_cast<std::size_t>(size) != kSealedPointer) {
             continue;
         }
         for (const auto& [id, key] : keys) {
-            const auto plain = openPointer(key, buffer.data(), static_cast<std::size_t>(size));
-            if (!plain || plain->size() < 40) {
+            const auto opened = openPointer(key, buffer.data(), static_cast<std::size_t>(size));
+            if (!opened) {
                 continue;
             }
             int kind = 0, x = 0, y = 0, width = 0, height = 0, down = 0, scroll = 0;
             std::uint8_t sender[16] = {};
             std::uint8_t button = 0;
-            if (nexus_pointer_decode(plain->data(), plain->size(), &kind, sender, &x, &y, &width, &height, &button, &down, &scroll) != 0) {
+            if (nexus_pointer_decode(opened->packet.data(), opened->packet.size(), &kind, sender, &x, &y, &width, &height, &button, &down, &scroll) != 0) {
                 continue;
             }
-            // Only the owner of the key that opened it may speak for that id.
+            // Only the owner of the key that opened it may speak for that id, and only with a new counter.
             if (idText(sender) != id) {
                 continue;
+            }
+            {
+                std::lock_guard<std::mutex> guard(lock_);
+                if (!replay_.fresh(id.toStdString(), opened->counter)) {
+                    break;
+                }
             }
             QMetaObject::invokeMethod(this, [=] { handle(kind, id, x, y, button, down != 0, scroll); }, Qt::QueuedConnection);
             break;
@@ -318,22 +329,34 @@ void PointerEngine::announcement(const Announcement& value, const QString& host)
     }
     const TrustedRecord* record = session_->trustedRecord(id);
     if (record == nullptr || record->trust != 1 || record->platform == "ios" || record->platform == "android") {
+        // A computer that is no longer trusted keeps no pointer key here.
+        std::lock_guard<std::mutex> guard(lock_);
+        neighbors_.erase(id);
         return;
     }
-    DesktopKey key{};
-    const bool keyless = std::all_of(value.publicKey.begin(), value.publicKey.end(), [](std::uint8_t byte) { return byte == 0; });
-    if (keyless) {
-        // A rotating announcement: the core takes the key it stored for this trusted computer.
+    // The core gives the keys only for a trusted computer: one for what goes to it (its nonce), one for what
+    // comes from it (this run's nonce). A computer whose nonce has not changed keeps the keys it has.
+    DesktopKey sendKey{};
+    DesktopKey openKey{};
+    bool known = false;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (const auto found = neighbors_.find(id); found != neighbors_.end() && found->second.nonce == value.nonce) {
+            sendKey = found->second.sendKey;
+            openKey = found->second.openKey;
+            known = true;
+        }
+    }
+    if (!known) {
         NexusUuid device{};
-        if (!parseUuid(id.toStdString(), device.bytes) || !session_->core()->check(nexus_agree_device(session_->core()->raw(), &device, key.data()))) {
-            return;
-        }
-    } else {
-        const QByteArray hash = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(value.publicKey.data()), 65), QCryptographicHash::Sha256).toHex();
-        if (QString::fromStdString(record->fingerprint).compare(QString::fromLatin1(hash), Qt::CaseInsensitive) != 0) {
-            return;
-        }
-        if (!session_->core()->check(nexus_agree(session_->core()->raw(), value.publicKey.data(), 65, key.data()))) {
+        const Bytes to = pointerContext(value.nonce);
+        const Bytes from = pointerContext(ownNonce_);
+        Core* core = session_->core();
+        if (!parseUuid(id.toStdString(), device.bytes)
+            || !core->check(nexus_udp_key(core->raw(), &device, to.data(), to.size(), sendKey.data()))
+            || !core->check(nexus_udp_key(core->raw(), &device, from.data(), from.size(), openKey.data()))) {
+            std::lock_guard<std::mutex> guard(lock_);
+            neighbors_.erase(id);
             return;
         }
     }
@@ -341,7 +364,7 @@ void PointerEngine::announcement(const Announcement& value, const QString& host)
     {
         std::lock_guard<std::mutex> guard(lock_);
         fresh = neighbors_.count(id) == 0 || neighbors_[id].width != value.width || neighbors_[id].height != value.height;
-        neighbors_[id] = {value.width, value.height, host, key, now()};
+        neighbors_[id] = {value.width, value.height, host, sendKey, openKey, value.nonce, now()};
         if (id == target_) lastTargetHeard_ = now();
     }
     // A drag held still sends no moves; the announcement shows the other computer is still there.
@@ -365,7 +388,12 @@ void PointerEngine::send(int kind, int x, int y, int button, bool down, int scro
     if (nexus_pointer_encode(kind, id.data(), x, y, 0, 0, static_cast<std::uint8_t>(button), down ? 1 : 0, scroll, packet) != 0) {
         return;
     }
-    const Bytes sealed = sealPointer(neighbor.key, Bytes(packet, packet + 40));
+    std::uint64_t counter = 0;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        counter = counter_.next();
+    }
+    const Bytes sealed = sealPointer(neighbor.sendKey, counter, Bytes(packet, packet + 40));
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_port = htons(kPointerPort);
@@ -416,8 +444,7 @@ void PointerEngine::activated(double x, double y, int side) {
         std::copy(dragId.begin(), dragId.end(), drag.bytes);
         std::vector<std::string> paths;
         for (const auto& path : dragged) paths.push_back(path.toStdString());
-        Core* core = session_->core();
-        std::thread([core, peer, drag, paths] {
+        std::thread([core = session_->sharedCore(), peer, drag, paths] {
             std::vector<const char*> raw;
             for (const auto& path : paths) raw.push_back(path.c_str());
             NexusResult result = nexus_send_drag(core->raw(), &peer, &drag, raw.data(), raw.size());

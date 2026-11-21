@@ -52,7 +52,43 @@ std::optional<Bytes> openBytes(const DesktopKey& key, const Bytes& extra, const 
 }
 
 bool clearKind(DesktopKind kind) {
-    return kind == DesktopKind::Hello || kind == DesktopKind::Accept || kind == DesktopKind::Reject || kind == DesktopKind::Probe || kind == DesktopKind::Present;
+    return kind == DesktopKind::Hello || kind == DesktopKind::Challenge || kind == DesktopKind::Reject || kind == DesktopKind::Probe || kind == DesktopKind::Present;
+}
+
+Bytes handshakeContext(const Bytes& viewerNonce, const Bytes& hostNonce) {
+    Bytes context{'N', 'X', 'R', 'D'};
+    context.insert(context.end(), viewerNonce.begin(), viewerNonce.end());
+    context.insert(context.end(), hostNonce.begin(), hostNonce.end());
+    return context;
+}
+
+Bytes handshakeNonce() {
+    Bytes nonce(DesktopPacket::kNonceSize);
+    RAND_bytes(nonce.data(), static_cast<int>(nonce.size()));
+    return nonce;
+}
+
+Bytes helloPayload(const std::string& rotatingId, const Bytes& nonce) {
+    Bytes payload(rotatingId.begin(), rotatingId.end());
+    payload.insert(payload.end(), nonce.begin(), nonce.end());
+    return payload;
+}
+
+std::optional<std::pair<std::string, Bytes>> readHello(const Bytes& payload) {
+    if (payload.size() != 36 + static_cast<std::size_t>(DesktopPacket::kNonceSize)) {
+        return std::nullopt;
+    }
+    std::string id(payload.begin(), payload.begin() + 36);
+    for (char& c : id) {
+        const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        if (!hex && c != '-') {
+            return std::nullopt;
+        }
+        if (c >= 'A' && c <= 'F') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return std::make_pair(id, Bytes(payload.begin() + 36, payload.end()));
 }
 
 DesktopPacket protect(DesktopPacket packet, const std::optional<DesktopKey>& key) {

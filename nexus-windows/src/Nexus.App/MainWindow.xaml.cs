@@ -562,6 +562,24 @@ public sealed partial class MainWindow : Window
 
     private static ContentDialog Localized(ContentDialog dialog) => UiText.Localize(dialog);
 
+    /// WinUI allows one ContentDialog at a time and ends the app on a second one ("Only a single ContentDialog can
+    /// be open at any time"). A pairing request that came while "Remote access was interrupted" or a screen request
+    /// was on screen did exactly that. Every dialog waits here for the one before it.
+    readonly SemaphoreSlim dialogGate = new(1, 1);
+
+    private async Task<ContentDialogResult> ShowOneAsync(ContentDialog dialog)
+    {
+        await dialogGate.WaitAsync();
+        try
+        {
+            return await Localized(dialog).ShowAsync();
+        }
+        finally
+        {
+            dialogGate.Release();
+        }
+    }
+
     private void SyncProgress()
     {
         var live = model.Transfers.Select(transfer => transfer.Id).ToHashSet();
@@ -1313,7 +1331,7 @@ public sealed partial class MainWindow : Window
                 deferral.Complete();
             }
         };
-        var result = await Localized(dialog).ShowAsync();
+        var result = await ShowOneAsync(dialog);
         return result == ContentDialogResult.Primary;
     }
 
@@ -1338,7 +1356,7 @@ public sealed partial class MainWindow : Window
             XamlRoot = Content.XamlRoot,
             DefaultButton = ContentDialogButton.Close,
         };
-        var result = await Localized(dialog).ShowAsync();
+        var result = await ShowOneAsync(dialog);
         return new IncomingDecision
         {
             Accepted = result == ContentDialogResult.Primary,
@@ -1598,7 +1616,7 @@ public sealed partial class MainWindow : Window
                 XamlRoot = Content.XamlRoot,
                 DefaultButton = ContentDialogButton.Close,
             };
-            var result = await Localized(dialog).ShowAsync();
+            var result = await ShowOneAsync(dialog);
             if (result == ContentDialogResult.Primary)
             {
                 display.Desktop.Allow();
@@ -3023,7 +3041,7 @@ public sealed partial class MainWindow : Window
                 XamlRoot = Content.XamlRoot,
                 DefaultButton = ContentDialogButton.Close,
             };
-            var result = await Localized(dialog).ShowAsync();
+            var result = await ShowOneAsync(dialog);
             if (result == ContentDialogResult.Primary)
             {
                 desktop.Allow();
@@ -3056,7 +3074,7 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = "OK",
                 XamlRoot = Content.XamlRoot,
             };
-            await Localized(dialog).ShowAsync();
+            await ShowOneAsync(dialog);
         }
         catch (Exception)
         {

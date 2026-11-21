@@ -89,20 +89,18 @@ public sealed class SessionModel : IDisposable
     /// The trusted device behind an announced id, or the id itself.
     public Guid ResolvePresence(Guid id) => client?.ResolvePresence(id) ?? id;
 
-    public byte[]? AgreeUdp(Guid id, byte[] peerPublic)
+    /// The key of one screen or pointer session. The core decides, from its own trust store, whether `id` is
+    /// trusted: the window's list also holds blocked devices, and a blocked laptop kept getting the key.
+    public byte[]? AgreeUdp(Guid id, byte[] context)
     {
-        if (client is null || peerPublic.Length != 65)
+        if (client is null || context.Length == 0)
         {
             return null;
         }
 
-        // The core decides, from its own trust store: only a trusted device, with the key it paired with.
-        // This used to read the window's Trusted list, which also holds blocked devices, from the screen and
-        // pointer threads while the window rebuilt it. A blocked laptop kept getting the key.
         try
         {
-            // A rotating announcement carries no key: the core uses the one it stored for the trusted device.
-            return peerPublic.All(value => value == 0) ? client.AgreeDevice(id) : client.AgreeTrusted(id, peerPublic);
+            return client.UdpKey(id, context);
         }
         catch (Exception)
         {

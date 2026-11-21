@@ -5,6 +5,7 @@
 #include "nexus.h"
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -40,7 +41,8 @@ public:
     bool connectHost(const std::string& host, int port);
     bool removeTrust(const std::string& id);
     bool block(const std::string& id);
-    const std::string& error() const;
+    // The last error. Threads that send in the background set it too, so it is a copy taken under a lock.
+    std::string error() const;
 
     // The other feature folders call the C ABI themselves through these two.
     NexusCore* raw() const;
@@ -48,7 +50,10 @@ public:
 
 private:
     NexusCore* core_ = nullptr;
+    mutable std::mutex errorLock_;
     std::string error_;
+
+    void setError(std::string text);
 };
 
 }

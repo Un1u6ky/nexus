@@ -12,6 +12,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <map>
 #include <netinet/in.h>
 #include <set>
 #include <thread>
@@ -57,6 +58,15 @@ private:
         QString id;
         std::uint32_t session = 0;
     };
+    // A hello answered with a challenge. Nothing else changes until the viewer proves it holds the key.
+    struct Challenge {
+        DesktopKey key{};
+        QString id;
+        std::uint32_t session = 0;
+        int width = 0;
+        int height = 0;
+        std::int64_t madeMs = 0;
+    };
 
     void openStream();
     void addDisplay(int width, int height);
@@ -66,10 +76,14 @@ private:
     void receiveLoop();
     void encodeLoop();
     void hello(const DesktopPacket& packet, sockaddr_in from);
+    // The viewer sealed its answer with the session key: only now is it let in, or moved to the new key.
+    void answer(const DesktopPacket& packet, sockaddr_in from);
+    // A viewer that is no longer trusted (removed or blocked) loses the screen at once.
+    void keepTrusted();
     // A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
     void answerProbe(const DesktopPacket& packet, sockaddr_in from);
-    // The session key for a trusted computer whose key matches the one it paired with.
-    std::optional<DesktopKey> trustedKey(const QString& id, const Bytes& publicKey) const;
+    // The core's key for one session with a trusted computer; nothing for a blocked or removed one.
+    std::optional<DesktopKey> sessionKey(const QString& id, const Bytes& context) const;
     void input(DesktopPacket packet);
     void send(const DesktopPacket& packet, const sockaddr_in& to, const std::optional<DesktopKey>& key);
     void sendReject(const sockaddr_in& to, std::uint32_t session);
@@ -80,8 +94,8 @@ private:
     bool cardPicture(const DmabufPicture& picture);
     void key(std::uint16_t mac, bool down, std::uint8_t modifiers);
     void syncModifiers(std::uint8_t modifiers);
-    bool known(const QString& id, const QString& address) const;
-    void remember(const QString& id, const QString& address);
+    bool known(const QString& id) const;
+    void remember(const QString& id);
     void setStatus(const QString& text);
 
     Session* session_;
@@ -115,6 +129,9 @@ private:
     std::condition_variable wake_;
     std::optional<Viewer> viewer_;
     std::optional<Viewer> pending_;
+    std::map<std::string, Challenge> challenges_;
+    // The last sealed packet from the viewer. Silence for 10 seconds lets it go.
+    std::int64_t lastViewerMs_ = 0;
     QString pendingName_;
     ScreenFrame latest_;
     // The newest picture made on the graphics card, for NVENC; it wins over latest_ when both are there.

@@ -8,7 +8,7 @@ namespace Nexus.RemoteDesktop;
 public sealed class DesktopHost : IDisposable
 {
     readonly object gate = new();
-    readonly DesktopSocket socket = new();
+    readonly DesktopSocket socket;
     readonly DesktopAllow allowed;
     readonly HashSet<uint> applied = new();
     DesktopCapture? capture;
@@ -17,6 +17,11 @@ public sealed class DesktopHost : IDisposable
     Guid? viewer;
     IPEndPoint? pending;
     Guid? pendingId;
+    byte[]? pendingKey;
+    uint pendingSession;
+    /// Hellos the host answered with a challenge, by viewer address. Nothing else changes until one is answered.
+    readonly Dictionary<string, DesktopChallenge> challenges = new();
+    long lastViewer;
     string pendingName = "A computer";
     uint sessionId;
     uint frameId;
@@ -31,7 +36,25 @@ public sealed class DesktopHost : IDisposable
     List<DesktopPeer> peers = new();
     byte[]? localPublic;
     byte[]? sessionKey;
+    /// The core's key for one session with a trusted device and a context, or null when it is not trusted.
     Func<Guid, byte[], byte[]?>? agree;
+
+    /// Milliseconds without a packet from the viewer before the host lets it go.
+    internal long ViewerTimeout { get; set; } = 10_000;
+
+    /// The trusted device that holds the screen now.
+    internal Guid? CurrentViewer
+    {
+        get
+        {
+            lock (gate)
+            {
+                return viewer;
+            }
+        }
+    }
+
+    internal DesktopAllow Allowed => allowed;
 
     public event Action<string>? Hello;
     /// The viewer that holds the screen closed it. For a virtual display the monitor can go.
@@ -61,9 +84,10 @@ public sealed class DesktopHost : IDisposable
     {
     }
 
-    internal DesktopHost(DesktopAllow allow)
+    internal DesktopHost(DesktopAllow allow, DesktopSocket? bound = null)
     {
         allowed = allow;
+        socket = bound ?? new DesktopSocket();
     }
 
     /// Called whenever the trust list changes. A viewer that is no longer trusted (removed or blocked) loses the
@@ -81,6 +105,12 @@ public sealed class DesktopHost : IDisposable
             {
                 pending = null;
                 pendingId = null;
+                pendingKey = null;
+            }
+
+            foreach (var slot in challenges.Where(item => !trusted.Contains(item.Value.Device)).Select(item => item.Key).ToList())
+            {
+                challenges.Remove(slot);
             }
 
             if (viewer is Guid holding && !trusted.Contains(holding))
@@ -198,7 +228,8 @@ public sealed class DesktopHost : IDisposable
                 {
                     pending = null;
                     pendingId = null;
-                    session = sessionId;
+                    pendingKey = null;
+                    session = pendingSession;
                 }
 
                 preparing = 0;
@@ -255,33 +286,67 @@ public sealed class DesktopHost : IDisposable
     void CompleteAllow()
     {
         IPEndPoint? address;
-        Guid? id;
+        IPEndPoint? previous = null;
+        uint previousSession;
+        Guid id;
         uint session;
         byte[] key;
         string name;
         lock (gate)
         {
+            if (pending is null || pendingId is not Guid asking || pendingKey is not { Length: 32 } proven)
+            {
+                return;
+            }
+
             address = pending;
-            id = pendingId ?? PeerId(pending);
-            destination = pending;
+            id = asking;
+            key = proven;
+            if (destination is not null && !SameEndPoint(destination, address))
+            {
+                previous = destination;
+            }
+
+            previousSession = sessionId;
+            destination = address;
             viewer = id;
+            sessionKey = key;
+            sessionId = pendingSession;
+            session = sessionId;
+            lastViewer = Environment.TickCount64;
+            lastMouse = 0;
+            applied.Clear();
             pending = null;
             pendingId = null;
-            session = sessionId;
-            key = localPublic ?? Array.Empty<byte>();
+            pendingKey = null;
             name = pendingName;
         }
 
-        if (address is not null)
+        allowed.Remember(id);
+        if (previous is not null)
         {
-            allowed.Remember(id);
+            SendQuietly(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = previousSession }, previous);
         }
 
         capture?.RequestKeyframe();
-        if (address is not null)
+        SendAccept(address, session, key);
+        ViewerAccepted?.Invoke(name);
+    }
+
+    void SendAccept(IPEndPoint address, uint session, byte[] key)
+    {
+        var accept = new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session };
+        SendQuietly(DesktopGuard.Protect(accept, key), address);
+    }
+
+    void SendQuietly(DesktopPacket packet, IPEndPoint address)
+    {
+        try
         {
-            socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Accept, Session = session, Payload = key }, address);
-            ViewerAccepted?.Invoke(name);
+            socket.Send(packet, address);
+        }
+        catch (Exception)
+        {
         }
     }
 
@@ -292,9 +357,10 @@ public sealed class DesktopHost : IDisposable
         lock (gate)
         {
             address = pending;
+            session = pendingSession;
             pending = null;
             pendingId = null;
-            session = sessionId;
+            pendingKey = null;
         }
 
         if (address is not null)
@@ -315,7 +381,10 @@ public sealed class DesktopHost : IDisposable
             endingSession = sessionId;
             destination = null;
             pending = null;
+            pendingKey = null;
             viewer = null;
+            sessionKey = null;
+            challenges.Clear();
         }
 
         if (ending is not null)
@@ -421,7 +490,6 @@ public sealed class DesktopHost : IDisposable
 
     void EncodeLoop()
     {
-        var bufferSession = sessionId;
         while (running)
         {
             EncodedFrame? encoded;
@@ -447,15 +515,13 @@ public sealed class DesktopHost : IDisposable
 
             IPEndPoint? address;
             uint id;
+            uint bufferSession;
+            byte[]? key;
             lock (gate)
             {
                 address = destination;
                 id = frameId++;
-            }
-
-            byte[]? key;
-            lock (gate)
-            {
+                bufferSession = sessionId;
                 key = sessionKey;
             }
 
@@ -500,18 +566,12 @@ public sealed class DesktopHost : IDisposable
         {
             try
             {
-                if (!socket.TryReceive(buffer, out var packet, out var remote) || packet is null || remote is null)
+                if (socket.TryReceive(buffer, out var packet, out var remote) && packet is not null && remote is not null)
                 {
-                    continue;
+                    Receive(packet, remote);
                 }
 
-                var opened = DesktopGuard.Reveal(packet, SessionKey());
-                if (opened is null)
-                {
-                    continue;
-                }
-
-                Receive(opened, remote);
+                DropSilentViewer();
             }
             catch (ObjectDisposedException)
             {
@@ -529,124 +589,81 @@ public sealed class DesktopHost : IDisposable
         }
     }
 
-    void Receive(DesktopPacket packet, IPEndPoint remote)
+    internal void Receive(DesktopPacket raw, IPEndPoint remote)
     {
-        switch (packet.Kind)
+        switch (raw.Kind)
         {
             case DesktopPacketKind.Hello:
-                string name;
-                bool busy;
-                bool same;
-                bool known;
-                uint session;
-                var trusted = false;
-                Guid? caller = CallerId(packet.Payload);
-                var peerKey = PeerPublic(packet.Payload);
-                if (caller is Guid id && peerKey is not null)
-                {
-                    Func<Guid, byte[], byte[]?>? current;
-                    lock (gate)
-                    {
-                        current = agree;
-                    }
-
-                    var secret = current?.Invoke(id, peerKey);
-                    if (secret is { Length: 32 })
-                    {
-                        lock (gate)
-                        {
-                            sessionKey = secret;
-                        }
-
-                        trusted = true;
-                    }
-                }
-
-                // A virtual display host takes only a hello that asks for a monitor and says how large.
-                var wantsDisplay = (packet.Flags & DesktopPacket.VirtualDisplayFlag) != 0 && packet.Width >= 640 && packet.Height >= 480;
-                if (DisplayRequested is not null && wantsDisplay)
-                {
-                    lock (gate)
-                    {
-                        pendingSize = (packet.Width & ~1, packet.Height & ~1);
-                    }
-                }
-
-                // Only a trusted computer has a device key this PC agrees with. Anyone else is turned away without a prompt.
-                if (!trusted || (DisplayRequested is not null && !wantsDisplay))
-                {
-                    lock (gate)
-                    {
-                        session = sessionId;
-                    }
-
-                    socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, remote);
-                    break;
-                }
-
-                lock (gate)
-                {
-                    same = destination is not null && destination.Address.Equals(remote.Address) && destination.Port == remote.Port;
-                    busy = destination is not null;
-                    session = sessionId;
-                    var peer = peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
-                    name = peer?.Name ?? pendingName;
-                    pendingId = caller ?? peer?.Id;
-                    known = allowed.Known(pendingId);
-                    if (!same && !(busy && !known))
-                    {
-                        pending = remote;
-                        pendingName = name;
-                    }
-                }
-
-                if (same)
-                {
-                    break;
-                }
-
-                if (busy && !known)
-                {
-                    socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, remote);
-                }
-                else if (known)
-                {
-                    Allow();
-                }
-                else
-                {
-                    Hello?.Invoke(name);
-                }
-
-                break;
+                AnswerHello(raw, remote);
+                return;
+            case DesktopPacketKind.Answer:
+                TakeAnswer(raw, remote);
+                return;
             case DesktopPacketKind.Probe:
-                AnswerProbe(packet, remote);
-                break;
+                AnswerProbe(raw, remote);
+                return;
             case DesktopPacketKind.Reject:
-                // The viewer closed. Only the viewer that holds the screen can end it.
-                if (!Accepted(remote))
-                {
-                    break;
-                }
-
+                // The viewer closed. Only the viewer that holds the screen can end it, and only its own session.
+                bool ended;
                 lock (gate)
                 {
-                    destination = null;
-                    viewer = null;
+                    ended = destination is not null && SameEndPoint(destination, remote) && raw.Session == sessionId;
+                    if (ended)
+                    {
+                        destination = null;
+                        viewer = null;
+                        sessionKey = null;
+                    }
                 }
 
-                if (DisplayRequested is not null)
+                if (ended && DisplayRequested is not null)
                 {
                     RetireCapture();
                     ViewerLeft?.Invoke();
                 }
 
-                break;
+                return;
+            case DesktopPacketKind.Accept:
+            case DesktopPacketKind.Challenge:
+            case DesktopPacketKind.Present:
+                return;
+        }
+
+        // Everything else is sealed with this session's key and comes from the viewer that holds the screen.
+        byte[]? key;
+        uint session;
+        lock (gate)
+        {
+            if (destination is null || !SameEndPoint(destination, remote) || raw.Session != sessionId)
+            {
+                return;
+            }
+
+            key = sessionKey;
+            session = sessionId;
+        }
+
+        if (DesktopGuard.Reveal(raw, key) is not { } packet || key is null)
+        {
+            return;
+        }
+
+        lock (gate)
+        {
+            lastViewer = Environment.TickCount64;
+        }
+
+        switch (packet.Kind)
+        {
             case DesktopPacketKind.RequestKeyframe:
                 capture?.RequestKeyframeFromViewer();
                 break;
+            case DesktopPacketKind.Keepalive:
+                // Answered, so a viewer whose key went out of step hears silence and says hello again.
+                SendQuietly(DesktopGuard.Protect(new DesktopPacket { Kind = DesktopPacketKind.Keepalive, Session = session }, key), remote);
+                break;
             case DesktopPacketKind.MouseMove:
-                if (!Accepted(remote) || !FrameAssembler.Newer(packet.FrameId, lastMouse))
+                if (!FrameAssembler.Newer(packet.FrameId, lastMouse))
                 {
                     return;
                 }
@@ -657,7 +674,7 @@ public sealed class DesktopHost : IDisposable
             case DesktopPacketKind.MouseButton:
             case DesktopPacketKind.Key:
             case DesktopPacketKind.Scroll:
-                if (!Accepted(remote) || !Remember(packet.FrameId))
+                if (!Remember(packet.FrameId))
                 {
                     return;
                 }
@@ -667,49 +684,195 @@ public sealed class DesktopHost : IDisposable
         }
     }
 
-    Guid? PeerId(IPEndPoint? remote)
+    /// An open hello names a rotating id and a nonce. The core says whether it is a trusted device and gives the key
+    /// for this session; the host only answers with its own nonce. A recorded hello sent again changes nothing.
+    void AnswerHello(DesktopPacket packet, IPEndPoint remote)
     {
-        if (remote is null)
-        {
-            return null;
-        }
-
-        return peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address))?.Id;
-    }
-
-    byte[]? SessionKey()
-    {
-        lock (gate)
-        {
-            return sessionKey;
-        }
-    }
-
-    /// A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
-    /// The key is only checked here: the session key stays as it was until a hello.
-    void AnswerProbe(DesktopPacket packet, IPEndPoint remote)
-    {
-        if (LocalId == Guid.Empty || CallerId(packet.Payload) is not Guid seen || PeerPublic(packet.Payload) is not { } peerKey)
+        if (!DesktopHandshake.ReadHello(packet.Payload, out var seen, out var viewerNonce))
         {
             return;
         }
 
-        // The probe carries the viewer's rotating id and no key: the core knows the trusted viewer and its key.
         var caller = ResolvePresence?.Invoke(seen) ?? seen;
-
+        var hostNonce = DesktopHandshake.Nonce();
         Func<Guid, byte[], byte[]?>? current;
         lock (gate)
         {
             current = agree;
         }
 
-        if (current?.Invoke(caller, peerKey) is not { Length: 32 })
+        var key = current?.Invoke(caller, DesktopHandshake.Context(viewerNonce, hostNonce));
+        // A virtual display host takes only a hello that asks for a monitor and says how large.
+        var wantsDisplay = (packet.Flags & DesktopPacket.VirtualDisplayFlag) != 0 && packet.Width >= 640 && packet.Height >= 480;
+        if (key is not { Length: 32 } || (DisplayRequested is not null && !wantsDisplay))
+        {
+            SendQuietly(new DesktopPacket { Kind = DesktopPacketKind.Reject }, remote);
+            return;
+        }
+
+        (int Width, int Height)? size = DisplayRequested is not null ? (packet.Width & ~1, packet.Height & ~1) : null;
+        var session = (uint)Random.Shared.NextInt64(1, uint.MaxValue);
+        var now = Environment.TickCount64;
+        var slot = Slot(remote);
+        lock (gate)
+        {
+            foreach (var old in challenges.Where(item => now - item.Value.Made >= 10_000).Select(item => item.Key).ToList())
+            {
+                challenges.Remove(old);
+            }
+
+            if (challenges.Count >= 16 && !challenges.ContainsKey(slot))
+            {
+                return;
+            }
+
+            challenges[slot] = new DesktopChallenge(caller, session, key, size, now);
+        }
+
+        SendQuietly(new DesktopPacket { Kind = DesktopPacketKind.Challenge, Session = session, Payload = hostNonce }, remote);
+    }
+
+    /// The viewer sealed its answer with the session key: it holds the trusted device's key. Only now does the host
+    /// ask the person, switch the key, or move the picture to this address.
+    void TakeAnswer(DesktopPacket packet, IPEndPoint remote)
+    {
+        var slot = Slot(remote);
+        DesktopChallenge challenge;
+        lock (gate)
+        {
+            if (!challenges.TryGetValue(slot, out var found) || found.Session != packet.Session || Environment.TickCount64 - found.Made >= 10_000)
+            {
+                return;
+            }
+
+            challenge = found;
+        }
+
+        if (DesktopGuard.Reveal(packet, challenge.Key) is null)
+        {
+            return;
+        }
+
+        var outcome = AnswerOutcome.Wait;
+        var name = "A computer";
+        lock (gate)
+        {
+            challenges.Remove(slot);
+            if (destination is not null && SameEndPoint(destination, remote) && viewer == challenge.Device)
+            {
+                // The same viewer again, for example after its accept was lost: it moves to the new key.
+                sessionKey = challenge.Key;
+                sessionId = challenge.Session;
+                lastViewer = Environment.TickCount64;
+                lastMouse = 0;
+                applied.Clear();
+                outcome = AnswerOutcome.Again;
+            }
+            else if (destination is not null && !allowed.Known(challenge.Device))
+            {
+                outcome = AnswerOutcome.Busy;
+            }
+            else
+            {
+                if (challenge.Size is { } wanted)
+                {
+                    pendingSize = wanted;
+                }
+
+                var asked = pending is not null && SameEndPoint(pending, remote) && pendingId == challenge.Device;
+                pending = remote;
+                pendingId = challenge.Device;
+                pendingKey = challenge.Key;
+                pendingSession = challenge.Session;
+                var peer = peers.FirstOrDefault(item => item.Id == challenge.Device)
+                    ?? peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
+                name = peer?.Name ?? "A computer";
+                pendingName = name;
+                outcome = allowed.Known(challenge.Device) ? AnswerOutcome.Allow : asked ? AnswerOutcome.Wait : AnswerOutcome.Ask;
+            }
+        }
+
+        switch (outcome)
+        {
+            case AnswerOutcome.Again:
+                capture?.RequestKeyframe();
+                SendAccept(remote, challenge.Session, challenge.Key);
+                break;
+            case AnswerOutcome.Busy:
+                SendQuietly(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = challenge.Session }, remote);
+                break;
+            case AnswerOutcome.Allow:
+                Allow();
+                break;
+            case AnswerOutcome.Ask:
+                Hello?.Invoke(name);
+                break;
+        }
+    }
+
+    enum AnswerOutcome
+    {
+        Wait,
+        Again,
+        Busy,
+        Allow,
+        Ask,
+    }
+
+    /// A viewer that sent nothing for the timeout, not even its keepalive, is gone.
+    internal void DropSilentViewer()
+    {
+        IPEndPoint? gone;
+        uint session;
+        lock (gate)
+        {
+            if (destination is null || Environment.TickCount64 - lastViewer <= ViewerTimeout)
+            {
+                return;
+            }
+
+            gone = destination;
+            session = sessionId;
+            destination = null;
+            viewer = null;
+            sessionKey = null;
+        }
+
+        SendQuietly(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, gone);
+        if (DisplayRequested is not null)
+        {
+            RetireCapture();
+            ViewerLeft?.Invoke();
+        }
+    }
+
+    static string Slot(IPEndPoint remote) => remote.Address + ":" + remote.Port;
+
+    static bool SameEndPoint(IPEndPoint left, IPEndPoint right) => left.Address.Equals(right.Address) && left.Port == right.Port;
+
+    /// A trusted viewer that could not see mDNS, over a mesh network, asks whether this computer shares.
+    /// The probe carries the viewer's rotating id and no key: the core knows whether it is a trusted device.
+    void AnswerProbe(DesktopPacket packet, IPEndPoint remote)
+    {
+        if (LocalId == Guid.Empty || CallerId(packet.Payload) is not Guid seen)
+        {
+            return;
+        }
+
+        var caller = ResolvePresence?.Invoke(seen) ?? seen;
+        Func<Guid, byte[], byte[]?>? current;
+        lock (gate)
+        {
+            current = agree;
+        }
+
+        if (current?.Invoke(caller, "NXRD-PROBE"u8.ToArray()) is not { Length: 32 })
         {
             return;
         }
 
         var mode = DisplayRequested is null ? "" : "display";
-        socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Present, Payload = DesktopProbeMessage.Reply(Presence?.Invoke() ?? LocalId, mode) }, remote);
+        SendQuietly(new DesktopPacket { Kind = DesktopPacketKind.Present, Payload = DesktopProbeMessage.Reply(Presence?.Invoke() ?? LocalId, mode) }, remote);
     }
 
     static Guid? CallerId(byte[] payload)
@@ -723,27 +886,9 @@ public sealed class DesktopHost : IDisposable
         return Guid.TryParse(text, out var id) ? id : null;
     }
 
-    static byte[]? PeerPublic(byte[] payload)
-    {
-        if (payload.Length < 101)
-        {
-            return null;
-        }
-
-        return payload[36..101];
-    }
-
     static bool SameAddress(string host, IPAddress address)
     {
         return IPAddress.TryParse(host, out var parsed) && parsed.Equals(address);
-    }
-
-    bool Accepted(IPEndPoint remote)
-    {
-        lock (gate)
-        {
-            return destination is not null && destination.Address.Equals(remote.Address) && destination.Port == remote.Port;
-        }
     }
 
     bool Remember(uint sequence)
@@ -868,6 +1013,8 @@ public sealed class DesktopHost : IDisposable
         }
     }
 }
+
+sealed record DesktopChallenge(Guid Device, uint Session, byte[] Key, (int Width, int Height)? Size, long Made);
 
 sealed class OutgoingFrame
 {

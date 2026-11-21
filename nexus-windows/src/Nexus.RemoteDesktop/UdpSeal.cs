@@ -75,7 +75,21 @@ static class DesktopGuard
         return plain is null ? null : Copy(packet, plain);
     }
 
-    static bool Clear(DesktopPacketKind kind) => kind is DesktopPacketKind.Hello or DesktopPacketKind.Accept or DesktopPacketKind.Reject or DesktopPacketKind.Probe or DesktopPacketKind.Present;
+    public static bool Clear(DesktopPacketKind kind) => kind is DesktopPacketKind.Hello or DesktopPacketKind.Challenge or DesktopPacketKind.Reject or DesktopPacketKind.Probe or DesktopPacketKind.Present;
+
+    public static DesktopPacket WithSession(DesktopPacket packet, uint session) => new()
+    {
+        Kind = packet.Kind,
+        Flags = packet.Flags,
+        Session = session,
+        FrameId = packet.FrameId,
+        FragmentIndex = packet.FragmentIndex,
+        FragmentCount = packet.FragmentCount,
+        Timestamp = packet.Timestamp,
+        Width = packet.Width,
+        Height = packet.Height,
+        Payload = packet.Payload,
+    };
 
     static DesktopPacket Copy(DesktopPacket packet, byte[] payload) => new()
     {
@@ -90,4 +104,42 @@ static class DesktopGuard
         Height = packet.Height,
         Payload = payload,
     };
+}
+
+/// The key of one screen session: the core's HKDF of the pair key with "NXRD", the viewer's nonce, and the host's.
+static class DesktopHandshake
+{
+    public static byte[] Context(byte[] viewerNonce, byte[] hostNonce)
+    {
+        var context = new byte[4 + viewerNonce.Length + hostNonce.Length];
+        "NXRD"u8.CopyTo(context);
+        viewerNonce.CopyTo(context, 4);
+        hostNonce.CopyTo(context, 4 + viewerNonce.Length);
+        return context;
+    }
+
+    public static byte[] Nonce() => RandomNumberGenerator.GetBytes(DesktopPacket.NonceSize);
+
+    /// A hello: the viewer's rotating id as 36 characters, then its nonce.
+    public static byte[] Hello(Guid id, byte[] nonce)
+    {
+        var text = System.Text.Encoding.ASCII.GetBytes(id.ToString("D"));
+        var payload = new byte[text.Length + nonce.Length];
+        text.CopyTo(payload, 0);
+        nonce.CopyTo(payload, text.Length);
+        return payload;
+    }
+
+    public static bool ReadHello(byte[] payload, out Guid id, out byte[] nonce)
+    {
+        id = Guid.Empty;
+        nonce = Array.Empty<byte>();
+        if (payload.Length != 36 + DesktopPacket.NonceSize || !Guid.TryParseExact(System.Text.Encoding.ASCII.GetString(payload, 0, 36), "D", out id))
+        {
+            return false;
+        }
+
+        nonce = payload[36..];
+        return true;
+    }
 }

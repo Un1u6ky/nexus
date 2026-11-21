@@ -10,6 +10,7 @@ use nexus_discovery::{DiscoveryProvider, LocalNetworkDiscovery};
 use nexus_transport::{TlsMaterial, TlsTransport};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
+use zeroize::Zeroize;
 
 use crate::capability::{capability_names, Capability};
 use crate::error::NexusError;
@@ -1043,6 +1044,18 @@ impl NexusNode {
         self.inner.identity.agree(&key)
     }
 
+    /// A key for one screen or pointer session with a trusted device: HKDF of the pair key with `context`
+    /// (the nonces of that session). A blocked or removed device gets nothing.
+    pub fn udp_key(&self, device_id: Uuid, context: &[u8]) -> Result<[u8; 32], NexusError> {
+        if context.is_empty() || context.len() > nexus_protocol::UDP_CONTEXT_MAX {
+            return Err(NexusError::InvalidArgument("bad key context".into()));
+        }
+        let mut pair = self.agree_device(device_id)?;
+        let key = nexus_protocol::udp_session_key(&pair, context);
+        pair.zeroize();
+        Ok(key)
+    }
+
     pub fn identity(&self) -> IdentityInfo {
         let id = &self.inner.identity;
         IdentityInfo {
@@ -1843,6 +1856,38 @@ mod tests {
         assert!(host.agree_trusted(id.device_id, &key).is_err(), "a blocked device gets no key");
         assert!(host.agree_device(id.device_id).is_err(), "nor through its stored key");
         for node in [&host, &viewer, &stranger] {
+            let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+        }
+    }
+
+    #[test]
+    fn each_screen_session_gets_its_own_key_and_a_blocked_device_none() {
+        let host = temp_node("rd-host", false);
+        let viewer = temp_node("rd-viewer", false);
+        let host_id = host.identity();
+        let viewer_id = viewer.identity();
+        let context = [1u8; 32];
+        assert!(host.udp_key(viewer_id.device_id, &context).is_err(), "an unknown device gets no key");
+        {
+            let mut trust = host.inner.trust.lock().expect("trust");
+            trust.trust_key(viewer_id.device_id, viewer_id.public_key_fingerprint.clone(), viewer_id.device_name.clone(), "macos", Some(&viewer.public_key_bytes()));
+        }
+        {
+            let mut trust = viewer.inner.trust.lock().expect("trust");
+            trust.trust_key(host_id.device_id, host_id.public_key_fingerprint.clone(), host_id.device_name.clone(), "macos", Some(&host.public_key_bytes()));
+        }
+        let mine = host.udp_key(viewer_id.device_id, &context).unwrap();
+        assert_eq!(mine, viewer.udp_key(host_id.device_id, &context).unwrap(), "both ends derive the same key");
+        assert_ne!(mine, host.udp_key(viewer_id.device_id, &[2u8; 32]).unwrap(), "another session, another key");
+        assert_ne!(mine.to_vec(), host.agree_device(viewer_id.device_id).unwrap().to_vec(), "not the pair key itself");
+        assert!(host.udp_key(viewer_id.device_id, &[]).is_err());
+        assert!(host.udp_key(viewer_id.device_id, &[0u8; 257]).is_err());
+        {
+            let mut trust = host.inner.trust.lock().expect("trust");
+            trust.block(viewer_id.device_id, viewer_id.public_key_fingerprint.clone(), viewer_id.device_name.clone(), "macos");
+        }
+        assert!(host.udp_key(viewer_id.device_id, &context).is_err(), "a blocked device gets no key");
+        for node in [&host, &viewer] {
             let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
         }
     }

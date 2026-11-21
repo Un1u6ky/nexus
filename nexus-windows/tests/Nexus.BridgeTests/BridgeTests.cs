@@ -96,7 +96,15 @@ public class BridgeTests
             var key = host.AgreeTrusted(viewerId, viewer.PublicKey());
             Assert.Equal(viewer.Agree(host.PublicKey()), key);
             Assert.Throws<NexusException>(() => host.AgreeTrusted(viewerId, stranger.PublicKey()));
+            var hostId = host.Identity().Id;
+            Wait(() => viewer.Trusted().Any(row => row.Id == hostId && row.Trust == NexusTrust.Trusted));
+            var context = new byte[] { 1, 2, 3, 4 };
+            var session = host.UdpKey(viewerId, context);
+            Assert.Equal(viewer.UdpKey(hostId, context), session);
+            Assert.NotEqual(session, host.UdpKey(viewerId, new byte[] { 5 }));
+            Assert.NotEqual(key, session);
             host.Block(viewerId);
+            Assert.Throws<NexusException>(() => host.UdpKey(viewerId, context));
             Assert.Throws<NexusException>(() => host.AgreeTrusted(viewerId, viewer.PublicKey()));
             Assert.Throws<NexusException>(() => host.AgreeDevice(viewerId));
             host.Stop();
