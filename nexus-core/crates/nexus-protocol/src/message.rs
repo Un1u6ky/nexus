@@ -289,6 +289,9 @@ impl MediaSample {
             }]);
         }
         let count = u16::try_from(data.len().div_ceil(chunk)).map_err(|_| ProtocolError::TooLarge)?;
+        if count > MAX_MEDIA_PARTS {
+            return Err(ProtocolError::TooLarge);
+        }
         let mut parts = Vec::with_capacity(count as usize);
         for (index, piece) in data.chunks(chunk).enumerate() {
             parts.push(Self {
@@ -323,7 +326,7 @@ impl MediaSample {
         let flags = u16::from_be_bytes(bytes[8..10].try_into().unwrap());
         let index = u16::from_be_bytes(bytes[10..12].try_into().unwrap());
         let count = u16::from_be_bytes(bytes[12..14].try_into().unwrap());
-        if count == 0 || index >= count {
+        if count == 0 || index >= count || count > MAX_MEDIA_PARTS {
             return Err(ProtocolError::Malformed);
         }
         Ok(Self {
@@ -336,6 +339,10 @@ impl MediaSample {
     }
 }
 
+/// The most parts one camera frame or sound block may have: 4 MiB. A phone's keyframe is well under that,
+/// and a trusted device could otherwise make the receiver hold up to 4 GiB for one frame.
+pub const MAX_MEDIA_PARTS: u16 = 64;
+
 /// Collects the parts of one access unit. A newer timestamp drops an unfinished one.
 #[derive(Debug, Default)]
 pub struct MediaAssembler {
@@ -347,7 +354,7 @@ pub struct MediaAssembler {
 #[allow(dead_code)]
 impl MediaAssembler {
     pub fn push(&mut self, sample: MediaSample) -> Option<(u64, u16, Vec<u8>)> {
-        if sample.count == 0 || sample.index >= sample.count {
+        if sample.count == 0 || sample.index >= sample.count || sample.count > MAX_MEDIA_PARTS {
             return None;
         }
         if self.count != sample.count || self.timestamp_us != sample.timestamp_us || self.parts.len() != sample.count as usize {
@@ -608,6 +615,17 @@ mod tests {
         reader.push(&bytes);
         let frame = reader.next_frame().unwrap().unwrap();
         assert_eq!(decode_message(&frame).unwrap(), ProtocolMessage::MediaVideo(parts[0].clone()));
+    }
+
+    #[test]
+    fn a_frame_of_too_many_parts_is_refused() {
+        let huge = MediaSample { timestamp_us: 1, flags: 0, index: 0, count: u16::MAX, data: vec![1] };
+        assert!(MediaAssembler::default().push(huge.clone()).is_none());
+        assert!(MediaSample::decode(&huge.encode().unwrap()).is_err(), "65535 parts do not decode");
+        let most = vec![0u8; MAX_MEDIA_PARTS as usize * frame::MAX_CHUNK_DATA as usize];
+        assert_eq!(MediaSample::split(1, 0, &most).unwrap().len(), MAX_MEDIA_PARTS as usize);
+        let more = vec![0u8; most.len() + 1];
+        assert!(MediaSample::split(1, 0, &more).is_err());
     }
 
     #[test]

@@ -31,7 +31,7 @@ Nexus — общее ядро экосистемы устройств. Rust-яд
 | `nexus-protocol` | Кадры `NXS1`, JSON-тела, канонические подписи |
 | `nexus-core` | Identity, capabilities, events, permissions, pairing, сессия, фичи |
 | `nexus-transport` | Trait `Transport`. Реализован TCP + TLS 1.3. Bluetooth и P2P возвращают `Unsupported` |
-| `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`, UDP-пробы присутствия. В объявлениях вместо `DeviceId` сменяемый идентификатор (раз в 15 минут и при смене адресов); `nexus-core` узнаёт в нём доверенное устройство по ключу присутствия. Ядро само раз в секунду отвечает на пробы и шлёт свои, даже если приложение не спрашивает список: иначе телефон в фоне через несколько секунд выглядел бы офлайн. BLE — тот же trait без реализации |
+| `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`, UDP-пробы присутствия. В объявлениях вместо `DeviceId` сменяемый идентификатор (раз в 15 минут и при смене адресов); `nexus-core` узнаёт в нём доверенное устройство по ключу присутствия. Ядро само раз в секунду отвечает на пробы и шлёт свои, даже если приложение не спрашивает список: иначе телефон в фоне через несколько секунд выглядел бы офлайн. Отвечает оно только частным и mesh-адресам и не чаще 4 раз в секунду на адрес; пиров Tailscale спрашивает раз в 45 с и при смене адресов. BLE — тот же trait без реализации |
 | `nexus-transfer` | Поток файла: хеш, прогресс, санитизация имени, частичный файл |
 | `nexus-ffi` | Стабильный C ABI. Там же формула общего курсора, без пикселей и ввода |
 | `nexus-cli` | Команды `nexus` для проверки ядра без GUI |
@@ -47,6 +47,8 @@ Nexus — общее ядро экосистемы устройств. Rust-яд
 Одно TLS-соединение сессии несёт файлы и буфер. Текст буфера и ping проходят сразу. Фото и файл идут по очереди пачками по 1 МиБ: ни одно не ждёт, пока второе закончится целиком. Кадр буфера посередине файла не обрывает передачу. Второе фото или второй файл ждут свободный слот. Сторона, которая сама открыла соединение, шлёт файл по отдельному TLS-соединению.
 
 Буфер требует `clipboard` в пересечении возможностей. Текст длиннее одного кадра управления режется на части и собирается у получателя; весь текст не длиннее 200 МиБ. Фото — PNG не больше 200 МиБ, кусками по 64 КиБ.
+
+Мёртвое соединение замечает система: у каждого сокета включён TCP keepalive (15 с тишины, затем 3 вопроса раз в 5 с), а запись, которая 30 с не уходит, закрывает соединение. Хеширование и чтение файлов идут вне рабочих потоков tokio, поэтому большая передача не задерживает другие сессии и камеру. Всё, что копится в памяти по воле другой стороны, ограничено: очередь камеры и звука — 4 МиБ, кадр — 64 куска, одно незавершённое фото буфера на устройство, описания файлов — по 1 КиБ на имя, увиденные устройства — 512 записей на 2 минуты, числа сопряжения — 4096 на 10 минут.
 
 ### Камера и микрофон
 
@@ -101,7 +103,7 @@ The boundaries are drawn by modules, not by a dozen empty crates.
 | `nexus-protocol` | `NXS1` frames, JSON bodies, canonical signatures |
 | `nexus-core` | Identity, capabilities, events, permissions, pairing, the session, features |
 | `nexus-transport` | The `Transport` trait. TCP + TLS 1.3 is implemented. Bluetooth and P2P return `Unsupported` |
-| `nexus-discovery` | The `DiscoveryProvider` trait, merging by `DeviceId`, mDNS `_nexus._tcp`, UDP presence probes. Announcements carry a rotating identifier in place of the `DeviceId` (every 15 minutes and when the addresses change); `nexus-core` recognizes a trusted device in it by its presence key. The core itself answers probes and sends its own once a second, even if the app does not ask for the list: otherwise a phone in the background would look offline after a few seconds. BLE is the same trait without an implementation |
+| `nexus-discovery` | The `DiscoveryProvider` trait, merging by `DeviceId`, mDNS `_nexus._tcp`, UDP presence probes. Announcements carry a rotating identifier in place of the `DeviceId` (every 15 minutes and when the addresses change); `nexus-core` recognizes a trusted device in it by its presence key. The core itself answers probes and sends its own once a second, even if the app does not ask for the list: otherwise a phone in the background would look offline after a few seconds. It answers only private and mesh addresses, at most 4 times a second per address, and asks for the Tailscale peers every 45 s and when the addresses change. BLE is the same trait without an implementation |
 | `nexus-transfer` | The file stream: hash, progress, name sanitizing, the partial file |
 | `nexus-ffi` | The stable C ABI. It also holds the shared-pointer formula, without pixels or input |
 | `nexus-cli` | The `nexus` commands that check the core without a GUI |
@@ -117,6 +119,8 @@ A feature does not know that TCP is underneath. The session in `nexus-core` talk
 One session TLS connection carries files and the clipboard. Clipboard text and ping pass at once. A photo and a file take turns in 1 MiB batches: neither waits until the other is completely done. A clipboard frame in the middle of a file does not break the transfer. A second photo or a second file waits for a free slot. The side that opened the connection itself sends a file over a separate TLS connection.
 
 The clipboard needs `clipboard` in the capability intersection. Text longer than one control frame is cut into parts and put together at the receiver; the whole text is at most 200 MiB. A picture is a PNG of at most 200 MiB, in 64 KiB pieces.
+
+The system notices a dead connection: every socket has TCP keepalive on (15 s of silence, then 3 questions every 5 s), and a write that does not go out for 30 s closes the connection. Hashing and reading files run off the tokio worker threads, so a large transfer does not hold up the other sessions or the camera. Everything that builds up in memory at the other side's will is bounded: the camera and sound queue at 4 MiB, a frame at 64 pieces, one unfinished clipboard photo per device, file descriptions at 1 KiB per name, devices seen at 512 entries for 2 minutes, pairing numbers at 4096 for 10 minutes.
 
 ### Camera and microphone
 

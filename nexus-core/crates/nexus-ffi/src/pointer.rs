@@ -1,6 +1,6 @@
 use std::os::raw::c_int;
 
-use crate::{NEXUS_INVALID_ARGUMENT, NEXUS_OK, NEXUS_PROTOCOL};
+use crate::{guard, NEXUS_INVALID_ARGUMENT, NEXUS_OK, NEXUS_PROTOCOL};
 
 pub const PACKET: usize = 40;
 
@@ -165,6 +165,9 @@ fn read_u16(bytes: &[u8], offset: usize) -> u16 {
     u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_pointer_step(
     remote: c_int,
@@ -182,34 +185,39 @@ pub unsafe extern "C" fn nexus_pointer_step(
     out_x: *mut c_int,
     out_y: *mut c_int,
 ) -> c_int {
-    if out_kind.is_null() || out_remote.is_null() || out_x.is_null() || out_y.is_null() {
-        return NEXUS_INVALID_ARGUMENT;
-    }
-    let cross = step(
-        Spot { remote: remote != 0, x, y },
-        dx,
-        dy,
-        local_width,
-        local_height,
-        remote_width,
-        remote_height,
-        home_right != 0,
-    );
-    let (kind, spot) = match cross {
-        Cross::Local(spot) => (0, spot),
-        Cross::Entered(spot) => (1, spot),
-        Cross::Remote(spot) => (2, spot),
-        Cross::Returned(spot) => (3, spot),
-    };
-    unsafe {
-        *out_kind = kind;
-        *out_remote = c_int::from(spot.remote);
-        *out_x = spot.x;
-        *out_y = spot.y;
-    }
-    NEXUS_OK
+    guard(|| {
+        if out_kind.is_null() || out_remote.is_null() || out_x.is_null() || out_y.is_null() {
+            return NEXUS_INVALID_ARGUMENT;
+        }
+        let cross = step(
+            Spot { remote: remote != 0, x, y },
+            dx,
+            dy,
+            local_width,
+            local_height,
+            remote_width,
+            remote_height,
+            home_right != 0,
+        );
+        let (kind, spot) = match cross {
+            Cross::Local(spot) => (0, spot),
+            Cross::Entered(spot) => (1, spot),
+            Cross::Remote(spot) => (2, spot),
+            Cross::Returned(spot) => (3, spot),
+        };
+        unsafe {
+            *out_kind = kind;
+            *out_remote = c_int::from(spot.remote);
+            *out_x = spot.x;
+            *out_y = spot.y;
+        }
+        NEXUS_OK
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_pointer_encode(
     kind: c_int,
@@ -223,30 +231,35 @@ pub unsafe extern "C" fn nexus_pointer_encode(
     scroll: c_int,
     out: *mut u8,
 ) -> c_int {
-    if id.is_null() || out.is_null() {
-        return NEXUS_INVALID_ARGUMENT;
-    }
-    let mut packet_id = [0u8; 16];
-    unsafe {
-        std::ptr::copy_nonoverlapping(id, packet_id.as_mut_ptr(), 16);
-    }
-    let bytes = encode(&Packet {
-        kind: kind as u8,
-        id: packet_id,
-        x,
-        y,
-        width,
-        height,
-        button,
-        down: down != 0,
-        scroll,
-    });
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, PACKET);
-    }
-    NEXUS_OK
+    guard(|| {
+        if id.is_null() || out.is_null() {
+            return NEXUS_INVALID_ARGUMENT;
+        }
+        let mut packet_id = [0u8; 16];
+        unsafe {
+            std::ptr::copy_nonoverlapping(id, packet_id.as_mut_ptr(), 16);
+        }
+        let bytes = encode(&Packet {
+            kind: kind as u8,
+            id: packet_id,
+            x,
+            y,
+            width,
+            height,
+            button,
+            down: down != 0,
+            scroll,
+        });
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, PACKET);
+        }
+        NEXUS_OK
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_pointer_decode(
     bytes: *const u8,
@@ -261,35 +274,37 @@ pub unsafe extern "C" fn nexus_pointer_decode(
     out_down: *mut c_int,
     out_scroll: *mut c_int,
 ) -> c_int {
-    if bytes.is_null()
-        || out_kind.is_null()
-        || out_id.is_null()
-        || out_x.is_null()
-        || out_y.is_null()
-        || out_width.is_null()
-        || out_height.is_null()
-        || out_button.is_null()
-        || out_down.is_null()
-        || out_scroll.is_null()
-    {
-        return NEXUS_INVALID_ARGUMENT;
-    }
-    let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
-    let Some(packet) = decode(slice) else {
-        return NEXUS_PROTOCOL;
-    };
-    unsafe {
-        *out_kind = c_int::from(packet.kind);
-        std::ptr::copy_nonoverlapping(packet.id.as_ptr(), out_id, 16);
-        *out_x = packet.x;
-        *out_y = packet.y;
-        *out_width = packet.width;
-        *out_height = packet.height;
-        *out_button = packet.button;
-        *out_down = c_int::from(packet.down);
-        *out_scroll = packet.scroll;
-    }
-    NEXUS_OK
+    guard(|| {
+        if bytes.is_null()
+            || out_kind.is_null()
+            || out_id.is_null()
+            || out_x.is_null()
+            || out_y.is_null()
+            || out_width.is_null()
+            || out_height.is_null()
+            || out_button.is_null()
+            || out_down.is_null()
+            || out_scroll.is_null()
+        {
+            return NEXUS_INVALID_ARGUMENT;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+        let Some(packet) = decode(slice) else {
+            return NEXUS_PROTOCOL;
+        };
+        unsafe {
+            *out_kind = c_int::from(packet.kind);
+            std::ptr::copy_nonoverlapping(packet.id.as_ptr(), out_id, 16);
+            *out_x = packet.x;
+            *out_y = packet.y;
+            *out_width = packet.width;
+            *out_height = packet.height;
+            *out_button = packet.button;
+            *out_down = c_int::from(packet.down);
+            *out_scroll = packet.scroll;
+        }
+        NEXUS_OK
+    })
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
@@ -16,7 +16,7 @@ use nexus_protocol::{
     ProtocolMessage, PublicKeyBytes, PROTOCOL_VERSION,
 };
 use nexus_transfer::{
-    bundle_hash, collect_tree, hash_file, sanitize_relative, unique_path, ChunkWriter, OutgoingItem, CHUNK, MAX_FILES,
+    bundle_hash, collect_tree, hash_file, place_file, sanitize_relative, ChunkWriter, OutgoingItem, CHUNK, MAX_FILES,
 };
 use nexus_transport::{read_frame, TlsLink, HANDSHAKE_TIMEOUT, PAIR_TIMEOUT};
 use tokio::sync::{mpsc, oneshot};
@@ -38,10 +38,14 @@ pub struct Shared {
     pub save_dir: Arc<Mutex<PathBuf>>,
     /// Where files dragged over with Shared pointer wait to be dropped, one folder per drag.
     pub drag_dir: PathBuf,
+    /// Where a photo copied on another device waits until the app puts it on this clipboard.
+    pub clip_dir: PathBuf,
     pub display_name: Arc<Mutex<String>>,
     pub auto_accept_pairing: bool,
     pub auto_accept_files: bool,
     pub emit: Arc<dyn Fn(NexusEvent) + Send + Sync>,
+    /// Called after a trusted device asked to be forgotten and its record was removed.
+    pub revoked: Arc<dyn Fn(Uuid) + Send + Sync>,
     /// Every connection from one device that waits for the person's answer. One answer settles them all.
     /// Who waits for a pairing answer, per device: the key fingerprint asked about and every waiting connection.
     pub pairing_wait: Arc<Mutex<std::collections::HashMap<Uuid, (String, Vec<oneshot::Sender<bool>>)>>>,
@@ -61,6 +65,7 @@ pub struct Shared {
     pub break_link: Arc<AtomicBool>,
     pub advertised: Arc<Mutex<Vec<Capability>>>,
     pub links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
+    /// The photo each device is sending to this clipboard. One per device: a new one replaces the unfinished one.
     pub clipboard_images: Arc<Mutex<HashMap<Uuid, ClipboardImagePart>>>,
     pub clipboard_texts: Arc<Mutex<HashMap<Uuid, ClipboardTextPart>>>,
     pub media: Arc<Mutex<Option<MediaSlot>>>,
@@ -73,6 +78,56 @@ pub struct Shared {
 
 pub struct StreamSlot {
     pub tx: mpsc::UnboundedSender<StreamOut>,
+    pub backlog: Arc<Backlog>,
+}
+
+/// How many sample bytes may wait for one camera or sound connection. A stalled Wi-Fi link used to keep every
+/// frame the phone captured in memory until the system closed the app.
+pub const MAX_MEDIA_BACKLOG: usize = 4 * 1024 * 1024;
+
+/// The sample bytes waiting in one media queue. A sample that does not fit is dropped before it is queued.
+#[derive(Default)]
+pub struct Backlog {
+    bytes: std::sync::atomic::AtomicUsize,
+    lost: AtomicBool,
+}
+
+impl Backlog {
+    /// Whether `len` more bytes may wait. A refused sample is remembered, so the video waits for a keyframe.
+    pub fn admit(&self, len: usize) -> bool {
+        let mut queued = self.bytes.load(Ordering::Acquire);
+        loop {
+            if queued.saturating_add(len) > MAX_MEDIA_BACKLOG {
+                self.lost.store(true, Ordering::Release);
+                return false;
+            }
+            match self.bytes.compare_exchange_weak(queued, queued + len, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return true,
+                Err(now) => queued = now,
+            }
+        }
+    }
+
+    /// A queued sample of `len` bytes left the queue.
+    pub fn taken(&self, len: usize) {
+        let mut queued = self.bytes.load(Ordering::Acquire);
+        loop {
+            match self.bytes.compare_exchange_weak(queued, queued.saturating_sub(len), Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return,
+                Err(now) => queued = now,
+            }
+        }
+    }
+
+    /// Whether a sample was refused since the last call.
+    pub fn take_lost(&self) -> bool {
+        self.lost.swap(false, Ordering::AcqRel)
+    }
+
+    #[cfg(test)]
+    pub fn queued(&self) -> usize {
+        self.bytes.load(Ordering::Acquire)
+    }
 }
 
 pub enum StreamOut {
@@ -82,6 +137,7 @@ pub enum StreamOut {
 
 pub struct MediaSlot {
     pub tx: mpsc::UnboundedSender<MediaOut>,
+    pub backlog: Arc<Backlog>,
 }
 
 pub enum MediaOut {
@@ -107,6 +163,7 @@ pub enum MediaNotice {
 }
 
 pub(crate) struct ClipboardImagePart {
+    id: Uuid,
     total: u64,
     data: Vec<u8>,
 }
@@ -161,6 +218,9 @@ pub enum Command {
 struct VerifiedPeer {
     info: PeerInfo,
     public_key: PublicKeyBytes,
+    /// On an incoming connection: what the device announced before it, to put back if this one turns out to be
+    /// a camera or sound connection from a helper that announces less.
+    announced: Option<(Vec<String>, Vec<String>)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,12 +260,14 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     // What this device announced before this connection. A camera or sound connection may come from a
     // helper process of the same device that announces less (the iPhone's broadcast extension), and it
     // must not shrink what the device's own app announced.
+    let mut peer = peer;
     let announced = shared
         .peers
         .lock()
-        .expect("peers")
+        .unwrap_or_else(PoisonError::into_inner)
         .get(&peer.info.device_id)
         .map(|record| (record.capabilities.clone(), record.common.clone()));
+    peer.announced = announced.clone();
     remember(&shared, &peer, "incoming", 0);
     retain(&shared, peer.info.device_id);
     // The file command channel is published immediately when this device has none,
@@ -213,12 +275,13 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     // not replace that channel until it proves it is another file session.
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
     let published = {
-        let mut links = shared.links.lock().expect("links");
-        if links.contains_key(&peer.info.device_id) {
-            false
-        } else {
-            links.insert(peer.info.device_id, cmd_tx.clone());
-            true
+        let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
+        match links.entry(peer.info.device_id) {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(cmd_tx.clone());
+                true
+            }
         }
     };
     let first = recv_for(&mut link, Duration::from_millis(80)).await;
@@ -239,13 +302,18 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
         }
         Ok(Some(message)) => {
             if !published {
-                shared.links.lock().expect("links").insert(peer.info.device_id, cmd_tx.clone());
+                shared.links.lock().unwrap_or_else(PoisonError::into_inner).insert(peer.info.device_id, cmd_tx.clone());
             }
             file_server(&mut link, &shared, &peer, &cmd_tx, &mut cmd_rx, Some(message)).await;
         }
         Ok(None) => {
+            // Silence is no proof of a file session: a camera or sound connection over a slow link speaks later.
+            // It takes the channel only from a session that has ended, never from the device's live one.
             if !published {
-                shared.links.lock().expect("links").insert(peer.info.device_id, cmd_tx.clone());
+                let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
+                if links.get(&peer.info.device_id).is_none_or(|current| current.is_closed()) {
+                    links.insert(peer.info.device_id, cmd_tx.clone());
+                }
             }
             file_server(&mut link, &shared, &peer, &cmd_tx, &mut cmd_rx, None).await;
         }
@@ -263,7 +331,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
 }
 
 fn unpublish_link(shared: &Shared, id: Uuid, tx: &mpsc::UnboundedSender<Command>) {
-    let mut links = shared.links.lock().expect("links");
+    let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
     if links.get(&id).is_some_and(|current| current.same_channel(tx)) {
         links.remove(&id);
     }
@@ -319,7 +387,7 @@ pub async fn media_client_session(
         return;
     }
     let (tx, mut rx) = mpsc::unbounded_channel();
-    install_media(&shared, tx.clone());
+    install_media(&shared, tx.clone(), Arc::new(Backlog::default()));
     if shared.media_generation.load(Ordering::SeqCst) != generation {
         clear_media(&shared, &tx);
         release(&shared, peer.info.device_id);
@@ -395,13 +463,14 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
     link.low_latency();
     if open.version != 1 {
         let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "The phone did not accept the camera session.".into() })).await;
-        if shared.media.lock().expect("media").is_none() {
+        if shared.media.lock().unwrap_or_else(PoisonError::into_inner).is_none() {
             (shared.media_emit)(MediaNotice::Stopped { reason: "stop".into() });
         }
         return;
     }
     let (tx, mut rx) = mpsc::unbounded_channel();
-    install_media(shared, tx.clone());
+    let backlog = Arc::new(Backlog::default());
+    install_media(shared, tx.clone(), Arc::clone(&backlog));
     (shared.media_emit)(MediaNotice::Opened {
         device_id: peer.info.device_id,
         video: open.video,
@@ -417,6 +486,13 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
     loop {
         tokio::select! {
             cmd = rx.recv() => {
+                if let Some(MediaOut::Sample { data, .. }) = &cmd {
+                    backlog.taken(data.len());
+                }
+                // Video the queue had no room for is gone, and the frames after it refer back to it.
+                if backlog.take_lost() {
+                    skipping = true;
+                }
                 let stop = match cmd {
                     Some(MediaOut::Ready(body)) => send_msg(link, ProtocolMessage::MediaReady(body)).await.is_err(),
                     Some(MediaOut::Sample { video: true, flags, queued, .. })
@@ -429,10 +505,8 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
                         false
                     }
                     Some(MediaOut::Sample { video, timestamp_us, flags, data, .. }) => {
-                        let parts = match MediaSample::split(timestamp_us, flags, &data) {
-                            Ok(parts) => parts,
-                            Err(_) => break,
-                        };
+                        // A frame too large to send is dropped; the session goes on.
+                        let Ok(parts) = MediaSample::split(timestamp_us, flags, &data) else { continue };
                         if video && flags & nexus_protocol::MEDIA_KEYFRAME != 0 {
                             keyframe_asked = None;
                         }
@@ -484,15 +558,15 @@ async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
     }
 }
 
-pub(crate) fn install_stream(shared: &Shared, tx: mpsc::UnboundedSender<StreamOut>) {
-    let mut slot = shared.stream.lock().expect("stream");
-    if let Some(old) = slot.replace(StreamSlot { tx }) {
+pub(crate) fn install_stream(shared: &Shared, tx: mpsc::UnboundedSender<StreamOut>, backlog: Arc<Backlog>) {
+    let mut slot = shared.stream.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(old) = slot.replace(StreamSlot { tx, backlog }) {
         let _ = old.tx.send(StreamOut::Stop { reason: "replaced".into() });
     }
 }
 
 fn clear_stream(shared: &Shared, tx: &mpsc::UnboundedSender<StreamOut>) -> bool {
-    let mut slot = shared.stream.lock().expect("stream");
+    let mut slot = shared.stream.lock().unwrap_or_else(PoisonError::into_inner);
     if slot.as_ref().is_some_and(|current| current.tx.same_channel(tx)) {
         *slot = None;
         true
@@ -522,6 +596,7 @@ pub async fn stream_client_session(
     generation: u64,
     tx: mpsc::UnboundedSender<StreamOut>,
     mut rx: mpsc::UnboundedReceiver<StreamOut>,
+    backlog: Arc<Backlog>,
 ) {
     link.low_latency();
     let current = |shared: &Shared| shared.stream_generation.load(Ordering::SeqCst) == generation;
@@ -558,6 +633,7 @@ pub async fn stream_client_session(
             tokio::select! {
                 out = rx.recv() => match out {
                     Some(StreamOut::Audio { timestamp_us, data }) => {
+                        backlog.taken(data.len());
                         let Ok(parts) = MediaSample::split(timestamp_us, 0, &data) else { continue };
                         let mut failed = false;
                         for part in parts {
@@ -601,13 +677,13 @@ pub async fn stream_client_session(
 /// The phone end: a trusted computer plays its sound here. Samples go to the app as `StreamAudio`.
 async fn stream_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, open: nexus_protocol::StreamOpenBody) {
     link.low_latency();
-    let trusted = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
+    let trusted = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
     if !trusted || !feature_shared(shared, peer, "media-streaming") || !stream_accepts(&open) {
         let _ = send_msg(link, ProtocolMessage::StreamStop(MediaStopBody { reason: "This device does not play this sound.".into() })).await;
         return;
     }
     let (tx, mut rx) = mpsc::unbounded_channel();
-    install_stream(shared, tx.clone());
+    install_stream(shared, tx.clone(), Arc::new(Backlog::default()));
     (shared.media_emit)(MediaNotice::StreamOpened { device_id: peer.info.device_id, sample_rate: open.sample_rate, channels: open.channels as u32 });
     let mut assembler = MediaAssembler::default();
     let mut reason = String::from("stop");
@@ -682,15 +758,15 @@ fn pace_video(next: &mut Option<std::time::Instant>, now: std::time::Instant, by
     start - now
 }
 
-fn install_media(shared: &Shared, tx: mpsc::UnboundedSender<MediaOut>) {
-    let mut slot = shared.media.lock().expect("media");
-    if let Some(old) = slot.replace(MediaSlot { tx }) {
+fn install_media(shared: &Shared, tx: mpsc::UnboundedSender<MediaOut>, backlog: Arc<Backlog>) {
+    let mut slot = shared.media.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(old) = slot.replace(MediaSlot { tx, backlog }) {
         let _ = old.tx.send(MediaOut::Stop { reason: "stop".into() });
     }
 }
 
 fn clear_media(shared: &Shared, tx: &mpsc::UnboundedSender<MediaOut>) -> bool {
-    let mut slot = shared.media.lock().expect("media");
+    let mut slot = shared.media.lock().unwrap_or_else(PoisonError::into_inner);
     if slot.as_ref().is_some_and(|current| current.tx.same_channel(tx)) {
         *slot = None;
         true
@@ -734,7 +810,7 @@ fn peer_went_away(err: &NexusError) -> bool {
 }
 
 fn drop_link(shared: &Shared, id: Uuid, ours: &mpsc::UnboundedSender<Command>) {
-    let mut links = shared.links.lock().expect("links");
+    let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
     if links.get(&id).is_some_and(|current| current.same_channel(ours)) {
         links.remove(&id);
     }
@@ -1224,9 +1300,7 @@ fn absorb_clipboard_text(parts: &mut HashMap<Uuid, ClipboardTextPart>, device: U
     if offset == 0 {
         parts.insert(device, ClipboardTextPart { total, data: String::new() });
     }
-    let Some(part) = parts.get_mut(&device) else {
-        return None;
-    };
+    let part = parts.get_mut(&device)?;
     if part.total != total || offset != part.data.len() as u64 {
         parts.remove(&device);
         return None;
@@ -1242,39 +1316,62 @@ fn absorb_clipboard_text(parts: &mut HashMap<Uuid, ClipboardTextPart>, device: U
     None
 }
 
-fn absorb_clipboard_image(parts: &mut HashMap<Uuid, ClipboardImagePart>, chunk: ClipboardImageChunk) -> Option<Vec<u8>> {
+/// Adds one chunk of the photo `device` is sending. A device sends one photo at a time: the first chunk of a new
+/// photo drops the unfinished one, and a chunk of any other photo is ignored. Each photo used to be kept under
+/// the id the sender chose, so one device could hold up to 200 MB per id.
+fn absorb_clipboard_image(parts: &mut HashMap<Uuid, ClipboardImagePart>, device: Uuid, chunk: ClipboardImageChunk) -> Option<Vec<u8>> {
     if chunk.total == 0 || chunk.total > MAX_CLIPBOARD_IMAGE as u64 || chunk.data.is_empty() {
-        parts.remove(&chunk.id);
+        parts.remove(&device);
         return None;
     }
     if chunk.offset == 0 {
-        parts.insert(chunk.id, ClipboardImagePart { total: chunk.total, data: Vec::new() });
+        parts.insert(device, ClipboardImagePart { id: chunk.id, total: chunk.total, data: Vec::new() });
     }
-    let Some(part) = parts.get_mut(&chunk.id) else {
+    let part = parts.get_mut(&device)?;
+    if part.id != chunk.id {
         return None;
-    };
+    }
     if part.total != chunk.total || chunk.offset as usize != part.data.len() {
-        parts.remove(&chunk.id);
+        parts.remove(&device);
         return None;
     }
     if part.data.len() as u64 + chunk.data.len() as u64 > part.total {
-        parts.remove(&chunk.id);
+        parts.remove(&device);
         return None;
     }
     part.data.extend_from_slice(&chunk.data);
     if part.data.len() as u64 == part.total {
-        return parts.remove(&chunk.id).map(|part| part.data);
+        return parts.remove(&device).map(|part| part.data);
     }
     None
 }
 
+/// The file extension that matches the photo's bytes. The apps send PNG; a `.jpg` name used to hide that.
+fn image_extension(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "png"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "jpg"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        "tiff"
+    } else if bytes.len() > 12 && &bytes[4..8] == b"ftyp" && matches!(&bytes[8..12], b"heic" | b"heix" | b"mif1") {
+        "heic"
+    } else {
+        "img"
+    }
+}
+
+/// Writes the photo where the app picks it up. It goes to the app's own data, not the download folder:
+/// an app with clipboard sync turned off leaves the file, and the core clears that folder at the next start.
 fn publish_clipboard_image(shared: &Shared, device: Uuid, bytes: &[u8]) {
-    let dir = shared.save_dir.lock().expect("save").clone();
-    if fs::create_dir_all(&dir).is_err() {
+    let dir = shared.clip_dir.clone();
+    if blocking(|| fs::create_dir_all(&dir)).is_err() {
         return;
     }
-    let path = dir.join(format!("nexus-clipboard-{}.jpg", Uuid::new_v4()));
-    if fs::write(&path, bytes).is_err() {
+    let path = dir.join(format!("nexus-clipboard-{}.{}", Uuid::new_v4(), image_extension(bytes)));
+    if blocking(|| fs::write(&path, bytes)).is_err() {
         return;
     }
     (shared.emit)(NexusEvent::ClipboardImageReceived {
@@ -1303,11 +1400,11 @@ pub async fn transfer_session(
 }
 
 fn retain(shared: &Shared, id: Uuid) {
-    *shared.presence.lock().expect("presence").entry(id).or_insert(0) += 1;
+    *shared.presence.lock().unwrap_or_else(PoisonError::into_inner).entry(id).or_insert(0) += 1;
 }
 
 fn release(shared: &Shared, id: Uuid) {
-    let mut presence = shared.presence.lock().expect("presence");
+    let mut presence = shared.presence.lock().unwrap_or_else(PoisonError::into_inner);
     let left = presence.get_mut(&id).map(|count| {
         *count = count.saturating_sub(1);
         *count
@@ -1315,7 +1412,7 @@ fn release(shared: &Shared, id: Uuid) {
     if left == 0 {
         presence.remove(&id);
         drop(presence);
-        shared.peers.lock().expect("peers").remove(&id);
+        shared.peers.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
         (shared.emit)(NexusEvent::DeviceLost { device_id: id });
     }
 }
@@ -1326,7 +1423,7 @@ fn keep_announced(shared: &Shared, id: Uuid, announced: Option<(Vec<String>, Vec
         return;
     };
     let changed = {
-        let mut map = shared.peers.lock().expect("peers");
+        let mut map = shared.peers.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(record) = map.get_mut(&id) else {
             return;
         };
@@ -1341,7 +1438,7 @@ fn keep_announced(shared: &Shared, id: Uuid, announced: Option<(Vec<String>, Vec
 }
 
 fn remember(shared: &Shared, peer: &VerifiedPeer, host: &str, port: u16) {
-    let mut map = shared.peers.lock().expect("peers");
+    let mut map = shared.peers.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(existing) = map.get_mut(&peer.info.device_id) {
         existing.name = peer.info.name.clone();
         existing.platform = peer.info.platform.clone();
@@ -1377,7 +1474,7 @@ pub fn is_other_device(err: &NexusError) -> bool {
 /// (trusted or blocked) must answer with its own id and the key it paired with; anything else is another device
 /// at that address. An id with no record is the rotating id of a device not paired yet: the pairing decides.
 fn check_expected(shared: &Shared, remote: &VerifiedPeer, expected: Uuid) -> Result<(), NexusError> {
-    let trust = shared.trust.lock().expect("trust");
+    let trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
     if trust.stored(expected) == TrustDecision::Unknown {
         return Ok(());
     }
@@ -1423,7 +1520,7 @@ async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client
 }
 
 fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>) -> VerifiedPeer {
-    let local = capability_names(&shared.advertised.lock().expect("caps"));
+    let local = capability_names(&shared.advertised.lock().unwrap_or_else(PoisonError::into_inner));
     peer.info.capabilities = remote_caps.clone();
     peer.info.common = intersection(&local, &remote_caps);
     peer
@@ -1432,13 +1529,13 @@ fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>
 async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, client: bool) -> Result<bool, NexusError> {
     if client {
         // A device blocked here is not asked to pair, whatever it would answer.
-        if shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Blocked {
+        if shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Blocked {
             return Ok(false);
         }
         let nonce: [u8; 16] = random_bytes();
         let code_nonce: [u8; 16] = random_bytes();
         {
-            let mut trust = shared.trust.lock().expect("trust");
+            let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
             trust.remember_nonce(&hex::encode(nonce))?;
         }
         let message = canonical_pair_request(shared.identity.device_id, &nonce);
@@ -1474,10 +1571,10 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
     verify_p256(&peer.public_key, &canonical_pair_request(body.device_id, &nonce), &signature)
         .map_err(|e| NexusError::Protocol(e.to_string()))?;
     {
-        let mut trust = shared.trust.lock().expect("trust");
+        let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
         trust.remember_nonce(&body.nonce)?;
     }
-    let decision = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint);
+    let decision = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint);
     let accepted = match decision {
         TrustDecision::Blocked => false,
         TrustDecision::Trusted => true,
@@ -1560,7 +1657,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
 /// Adds a waiter for the person's answer about `peer`. `Some(true)` for the first waiter, which shows the question.
 /// `None` when another key under the same device id is being asked about: that answer would trust this key too.
 fn join_wait(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) -> Option<bool> {
-    let mut wait = shared.pairing_wait.lock().expect("pair");
+    let mut wait = shared.pairing_wait.lock().unwrap_or_else(PoisonError::into_inner);
     let entry = wait.entry(peer.info.device_id).or_insert_with(|| (peer.info.fingerprint.clone(), Vec::new()));
     entry.1.retain(|waiter| !waiter.is_closed());
     if entry.1.is_empty() {
@@ -1576,7 +1673,7 @@ fn join_wait(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) ->
 
 /// Joins a question about `peer` that another connection already put on screen. False when there is none.
 fn join_open_question(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) -> Result<(), oneshot::Sender<bool>> {
-    let mut wait = shared.pairing_wait.lock().expect("pair");
+    let mut wait = shared.pairing_wait.lock().unwrap_or_else(PoisonError::into_inner);
     match wait.get_mut(&peer.info.device_id) {
         Some(entry) if entry.0 == peer.info.fingerprint && entry.1.iter().any(|waiter| !waiter.is_closed()) => {
             entry.1.push(tx);
@@ -1630,7 +1727,7 @@ async fn client_pair_answer(
 ) -> Result<bool, NexusError> {
     // A device that is new here is trusted only when this device's own person allows it too, after comparing
     // the code on both screens. The other side saying yes is not enough: anyone can answer at an address.
-    let local = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint);
+    let local = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint);
     let ask_here = local == TrustDecision::Unknown && !shared.auto_accept_pairing;
     let mut decision: Option<oneshot::Receiver<bool>> = None;
     let mut allowed = false;
@@ -1733,13 +1830,13 @@ async fn server_pair_code(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPe
 pub(crate) const PAIR_REFUSED_FOR: Duration = Duration::from_secs(60);
 
 fn recently_refused(shared: &Shared, peer: &VerifiedPeer) -> bool {
-    let mut refused = shared.pair_refused.lock().expect("refused");
+    let mut refused = shared.pair_refused.lock().unwrap_or_else(PoisonError::into_inner);
     refused.retain(|_, (_, at)| at.elapsed() < PAIR_REFUSED_FOR);
     refused.get(&peer.info.device_id).is_some_and(|(fingerprint, _)| *fingerprint == peer.info.fingerprint)
 }
 
 fn drop_waiters(shared: &Shared, peer: &VerifiedPeer) {
-    let mut wait = shared.pairing_wait.lock().expect("pair");
+    let mut wait = shared.pairing_wait.lock().unwrap_or_else(PoisonError::into_inner);
     if wait.get(&peer.info.device_id).is_some_and(|entry| entry.0 == peer.info.fingerprint) {
         wait.remove(&peer.info.device_id);
     }
@@ -1747,12 +1844,12 @@ fn drop_waiters(shared: &Shared, peer: &VerifiedPeer) {
 
 /// A copy of this device's presence key, so no lock is held across an await.
 fn current_presence(shared: &Shared) -> [u8; nexus_protocol::PRESENCE_KEY_LEN] {
-    *shared.presence_key.read().expect("presence key")
+    *shared.presence_key.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Sends the new presence key, only to a device this one still trusts.
 async fn push_presence(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, key: &[u8; nexus_protocol::PRESENCE_KEY_LEN]) -> Result<(), NexusError> {
-    let trusted = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
+    let trusted = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
     if !trusted {
         return Ok(());
     }
@@ -1763,14 +1860,14 @@ fn store_presence(shared: &Shared, peer: &VerifiedPeer, key: &str) {
     let Ok(key) = decode_array::<32>(key) else {
         return;
     };
-    let mut trust = shared.trust.lock().expect("trust");
+    let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
     if trust.set_presence_key(peer.info.device_id, &peer.info.fingerprint, &key) {
         let _ = trust.save(&shared.trust_path);
     }
 }
 
 fn store_trust(shared: &Shared, peer: &VerifiedPeer) {
-    let mut trust = shared.trust.lock().expect("trust");
+    let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
     trust.trust_key(peer.info.device_id, peer.info.fingerprint.clone(), peer.info.name.clone(), &peer.info.platform, Some(&peer.public_key));
     let _ = trust.save(&shared.trust_path);
     drop(trust);
@@ -1783,9 +1880,9 @@ fn store_trust(shared: &Shared, peer: &VerifiedPeer) {
 fn hello(shared: &Shared) -> Result<HelloBody, NexusError> {
     let identity = &shared.identity;
     let nonce: [u8; 16] = random_bytes();
-    let names = capability_names(&shared.advertised.lock().expect("caps"));
+    let names = capability_names(&shared.advertised.lock().unwrap_or_else(PoisonError::into_inner));
     let bits = signed_bits_of_names(&names);
-    let display_name = shared.display_name.lock().expect("name").clone();
+    let display_name = shared.display_name.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let message = canonical_hello(
         identity.device_id,
         &display_name,
@@ -1815,7 +1912,7 @@ fn hello(shared: &Shared) -> Result<HelloBody, NexusError> {
 fn capabilities(shared: &Shared) -> CapabilitiesBody {
     CapabilitiesBody {
         device_id: shared.identity.device_id,
-        capabilities: capability_names(&shared.advertised.lock().expect("caps")),
+        capabilities: capability_names(&shared.advertised.lock().unwrap_or_else(PoisonError::into_inner)),
     }
 }
 
@@ -1863,6 +1960,7 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
             lan: false,
         },
         public_key,
+        announced: None,
     })
 }
 
@@ -1902,7 +2000,7 @@ async fn push_find(link: &mut TlsLink, peer: &VerifiedPeer, packet: Vec<u8>) -> 
 
 /// Whether this side and the peer both announced `feature`, so the peer's core knows the frame.
 fn feature_shared(shared: &Shared, peer: &VerifiedPeer, feature: &str) -> bool {
-    let local = shared.advertised.lock().expect("caps").iter().any(|cap| cap.wire_name() == feature);
+    let local = shared.advertised.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|cap| cap.wire_name() == feature);
     local && peer.info.capabilities.iter().any(|item| item == feature)
 }
 
@@ -1919,7 +2017,7 @@ fn device_status_allowed(shared: &Shared, peer: &VerifiedPeer) -> bool {
     if !peer.info.capabilities.iter().any(|item| item == "device-context") {
         return false;
     }
-    shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted
+    shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted
 }
 
 pub(crate) fn accepted_status(body: DeviceStatusBody) -> Option<DeviceStatusBody> {
@@ -1954,7 +2052,7 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
         ProtocolMessage::Ping(body) => send_msg(link, ProtocolMessage::Pong(body)).await,
         ProtocolMessage::ClipboardText(body) => {
             if peer.info.common.iter().any(|item| item == "clipboard") {
-                let mut parts = shared.clipboard_texts.lock().expect("clipboard text");
+                let mut parts = shared.clipboard_texts.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(text) = absorb_clipboard_text(&mut parts, peer.info.device_id, body) {
                     drop(parts);
                     (shared.emit)(NexusEvent::ClipboardReceived {
@@ -1967,8 +2065,8 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
         }
         ProtocolMessage::ClipboardImage(chunk) => {
             if peer.info.common.iter().any(|item| item == "clipboard") {
-                let mut parts = shared.clipboard_images.lock().expect("clipboard images");
-                if let Some(bytes) = absorb_clipboard_image(&mut parts, chunk) {
+                let mut parts = shared.clipboard_images.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(bytes) = absorb_clipboard_image(&mut parts, peer.info.device_id, chunk) {
                     drop(parts);
                     publish_clipboard_image(shared, peer.info.device_id, &bytes);
                 }
@@ -1985,7 +2083,7 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
         ProtocolMessage::Feature(bytes) => {
             // Only a trusted device that announced the feature, to a device that announced it too.
             if let Ok(envelope) = nexus_protocol::check_feature(&bytes) {
-                let trusted = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
+                let trusted = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
                 if trusted && feature_shared(shared, peer, &envelope.feature) {
                     if let Ok(json) = String::from_utf8(bytes) {
                         (shared.emit)(NexusEvent::FeatureReceived { device_id: peer.info.device_id, feature: envelope.feature, json });
@@ -2045,10 +2143,24 @@ async fn handle_server_message(
     }
     match message {
         ProtocolMessage::FileTransferRequest(body) => receive_files(link, shared, peer, body, commands).await,
+        // The other device forgot this one. Only a trusted device, with the key it paired with, may say so: another
+        // key under its id would otherwise remove a trusted device, and a blocked one would lift its own block.
+        // The session ends, as when the person removes the device here.
         ProtocolMessage::TrustRevoke(_) => {
-            shared.trust.lock().expect("trust").remove(peer.info.device_id);
-            let _ = shared.trust.lock().expect("trust").save(&shared.trust_path);
-            Ok(())
+            let removed = {
+                let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+                if trust.evaluate(peer.info.device_id, &peer.info.fingerprint) != TrustDecision::Trusted {
+                    false
+                } else {
+                    trust.remove(peer.info.device_id);
+                    let _ = trust.save(&shared.trust_path);
+                    true
+                }
+            };
+            if removed {
+                (shared.revoked)(peer.info.device_id);
+            }
+            Err(NexusError::Io("connection closed".into()))
         }
         // The server waits only a moment for a stream's or the camera's first message before it treats the
         // connection as a file session. Over a slow phone Wi-Fi link the message comes later and lands here;
@@ -2056,11 +2168,14 @@ async fn handle_server_message(
         // new connection instead of leaving them behind a stream that may run for an hour.
         ProtocolMessage::StreamOpen(open) => {
             commands.close();
+            // It came later than the first moment, so the device's own announcement was not put back yet.
+            keep_announced(shared, peer.info.device_id, peer.announced.clone());
             stream_server(link, shared, peer, open).await;
             Err(NexusError::Io("connection closed".into()))
         }
         ProtocolMessage::MediaOpen(open) => {
             commands.close();
+            keep_announced(shared, peer.info.device_id, peer.announced.clone());
             media_server(link, shared, peer, open).await;
             Err(NexusError::Io("connection closed".into()))
         }
@@ -2086,6 +2201,7 @@ struct FileSend {
     total: u64,
     done: u64,
     pace: std::time::Instant,
+    reported: Option<std::time::Instant>,
     index: usize,
     offset: u64,
     reader: Option<File>,
@@ -2113,30 +2229,12 @@ async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pa
     if !peer.info.common.iter().any(|c| c == "file-transfer") {
         return Err(NexusError::Unsupported);
     }
-    let mut items = Vec::new();
-    for path in paths {
-        items.extend(collect_tree(path).map_err(|e| NexusError::Io(e.to_string()))?);
-    }
-    if items.is_empty() || items.len() > MAX_FILES as usize {
-        return Err(NexusError::InvalidArgument("nothing to send".into()));
-    }
-    let mut sizes = Vec::with_capacity(items.len());
-    let mut hashes = Vec::with_capacity(items.len());
-    let mut total = 0u64;
-    for item in &items {
-        if item.directory {
-            sizes.push(0);
-            hashes.push(String::new());
-            continue;
-        }
-        let (size, hash) = hash_file(&item.path).map_err(|e| NexusError::Io(e.to_string()))?;
-        total = total.saturating_add(size);
-        if total > MAX_FILE_BYTES {
-            return Err(NexusError::InvalidArgument("file is too large".into()));
-        }
-        sizes.push(size);
-        hashes.push(hash);
-    }
+    // Walking a folder and hashing 50 GB takes minutes: that runs on a blocking thread, so the other sessions,
+    // the camera, and new connections keep their worker threads meanwhile.
+    let paths = paths.to_vec();
+    let (items, sizes, hashes, total) = tokio::task::spawn_blocking(move || survey(&paths))
+        .await
+        .map_err(|e| NexusError::Io(e.to_string()))??;
     let transfer_id = Uuid::new_v4();
     let seal = bundle_hash(&hashes);
     send_msg(
@@ -2187,11 +2285,54 @@ async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pa
         total,
         done: 0,
         pace,
+        reported: None,
         index: 0,
         offset: 0,
         reader: None,
         ack: None,
     })
+}
+
+/// The files under `paths`, with the size and SHA-256 of each, and the total size.
+#[allow(clippy::type_complexity)]
+fn survey(paths: &[PathBuf]) -> Result<(Vec<OutgoingItem>, Vec<u64>, Vec<String>, u64), NexusError> {
+    let mut items = Vec::new();
+    for path in paths {
+        items.extend(collect_tree(path).map_err(|e| NexusError::Io(e.to_string()))?);
+        if items.len() > MAX_FILES as usize {
+            return Err(NexusError::InvalidArgument("nothing to send".into()));
+        }
+    }
+    if items.is_empty() {
+        return Err(NexusError::InvalidArgument("nothing to send".into()));
+    }
+    let mut sizes = Vec::with_capacity(items.len());
+    let mut hashes = Vec::with_capacity(items.len());
+    let mut total = 0u64;
+    for item in &items {
+        if item.directory {
+            sizes.push(0);
+            hashes.push(String::new());
+            continue;
+        }
+        let (size, hash) = hash_file(&item.path).map_err(|e| NexusError::Io(e.to_string()))?;
+        total = total.saturating_add(size);
+        if total > MAX_FILE_BYTES {
+            return Err(NexusError::InvalidArgument("file is too large".into()));
+        }
+        sizes.push(size);
+        hashes.push(hash);
+    }
+    Ok((items, sizes, hashes, total))
+}
+
+/// Runs file work that blocks (open, read, write, rename) without holding up the other tasks on this worker:
+/// a slow disk or a network folder otherwise stalls every session that shares the thread.
+fn blocking<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(work),
+        _ => work(),
+    }
 }
 
 async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sending: &mut FileSend) -> Result<Option<String>, NexusError> {
@@ -2219,10 +2360,11 @@ async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sen
                 continue;
             }
             let path = sending.items[sending.index].path.clone();
-            sending.reader = Some(File::open(&path).map_err(|e| NexusError::Io(e.to_string()))?);
+            sending.reader = Some(blocking(|| File::open(&path)).map_err(|e| NexusError::Io(e.to_string()))?);
             sending.offset = 0;
         }
-        let n = sending.reader.as_mut().expect("reader").read(&mut buf).map_err(|e| NexusError::Io(e.to_string()))?;
+        let reader = sending.reader.as_mut().expect("reader");
+        let n = blocking(|| reader.read(&mut buf)).map_err(|e| NexusError::Io(e.to_string()))?;
         if n == 0 {
             sending.reader = None;
             sending.index += 1;
@@ -2243,15 +2385,17 @@ async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sen
         sending.offset += n as u64;
         sending.done += n as u64;
         filled += n;
-        let (speed_bps, eta_ms) = pace_of(sending.pace, sending.done, sending.total);
-        (shared.emit)(NexusEvent::TransferProgress {
-            transfer_id: sending.transfer_id,
-            name: sending.label.clone(),
-            bytes_done: sending.done,
-            bytes_total: sending.total,
-            speed_bps,
-            eta_ms,
-        });
+        if progress_due(&mut sending.reported, sending.done, sending.total) {
+            let (speed_bps, eta_ms) = pace_of(sending.pace, sending.done, sending.total);
+            (shared.emit)(NexusEvent::TransferProgress {
+                transfer_id: sending.transfer_id,
+                name: sending.label.clone(),
+                bytes_done: sending.done,
+                bytes_total: sending.total,
+                speed_bps,
+                eta_ms,
+            });
+        }
     }
 }
 
@@ -2264,34 +2408,32 @@ async fn finish_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, s
         }),
     )
     .await?;
-    loop {
-        match recv_skipping_side(link, shared, peer).await? {
-            ProtocolMessage::FileTransferComplete(body) if body.sha256.eq_ignore_ascii_case(&sending.seal) => {
-                (shared.emit)(NexusEvent::TransferCompleted {
-                    transfer_id: sending.transfer_id,
-                    sha256: sending.seal.clone(),
-                    paths: Vec::new(),
-                });
-                return Ok(sending.seal.clone());
-            }
-            ProtocolMessage::Error(body) => {
-                (shared.emit)(NexusEvent::TransferFailed {
-                    transfer_id: sending.transfer_id,
-                    message: body.message.clone(),
-                });
-                return Err(NexusError::Protocol(body.message));
-            }
-            ProtocolMessage::FileTransferCancel(_) => {
-                (shared.emit)(NexusEvent::TransferCancelled { transfer_id: sending.transfer_id });
-                return Err(NexusError::Cancelled);
-            }
-            _ => return Err(NexusError::Protocol("expected complete".into())),
+    match recv_skipping_side(link, shared, peer).await? {
+        ProtocolMessage::FileTransferComplete(body) if body.sha256.eq_ignore_ascii_case(&sending.seal) => {
+            (shared.emit)(NexusEvent::TransferCompleted {
+                transfer_id: sending.transfer_id,
+                sha256: sending.seal.clone(),
+                paths: Vec::new(),
+            });
+            Ok(sending.seal.clone())
         }
+        ProtocolMessage::Error(body) => {
+            (shared.emit)(NexusEvent::TransferFailed {
+                transfer_id: sending.transfer_id,
+                message: body.message.clone(),
+            });
+            Err(NexusError::Protocol(body.message))
+        }
+        ProtocolMessage::FileTransferCancel(_) => {
+            (shared.emit)(NexusEvent::TransferCancelled { transfer_id: sending.transfer_id });
+            Err(NexusError::Cancelled)
+        }
+        _ => Err(NexusError::Protocol("expected complete".into())),
     }
 }
 
 fn stop_requested(shared: &Shared, id: Uuid) -> bool {
-    shared.cancel.load(Ordering::Relaxed) || shared.cancelled.lock().expect("cancelled").contains(&id)
+    shared.cancel.load(Ordering::Relaxed) || shared.cancelled.lock().unwrap_or_else(PoisonError::into_inner).contains(&id)
 }
 
 async fn drain_transfer_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, transfer_id: Uuid) -> Result<bool, NexusError> {
@@ -2381,14 +2523,14 @@ async fn side_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
             Command::SendPresence { key } => Ok(push_presence(link, shared, peer, &key).await.err().is_some_and(|err| link_closed(&err))),
             Command::Close => Ok(true),
             other => {
-                shared.later.lock().expect("later").entry(peer.info.device_id).or_default().push_back(other);
+                shared.later.lock().unwrap_or_else(PoisonError::into_inner).entry(peer.info.device_id).or_default().push_back(other);
                 Ok(false)
             }
         }
 }
 
 async fn play_later(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, lane: &mut Lane) -> bool {
-    let queued = shared.later.lock().expect("later").remove(&peer.info.device_id).unwrap_or_default();
+    let queued = shared.later.lock().unwrap_or_else(PoisonError::into_inner).remove(&peer.info.device_id).unwrap_or_default();
     for command in queued {
         if handle_command(link, shared, peer, lane, command).await {
             return true;
@@ -2421,6 +2563,28 @@ async fn receive_files(
     receive_one(link, shared, request, peer, commands).await
 }
 
+/// The longest name one received file may have, in bytes, path included.
+const MAX_NAME_BYTES: usize = 1024;
+
+/// Checks one file's description before it is kept, and returns the sizes so far with this file.
+/// Every description waits in memory until the person answers, so each is held to a few hundred bytes,
+/// and the sizes must add up to what the transfer announced.
+fn checked_metadata(meta: &FileMetadataBody, index: u32, sizes: u64, total: u64) -> Result<u64, NexusError> {
+    let bad = || NexusError::Protocol("bad file metadata".into());
+    if meta.file_index != index || meta.filename.is_empty() || meta.filename.len() > MAX_NAME_BYTES {
+        return Err(bad());
+    }
+    let directory = meta.mime_type == "inode/directory";
+    if meta.mime_type.len() > 128 || meta.sha256.len() > 64 || (directory && meta.size != 0) || meta.size > MAX_FILE_BYTES {
+        return Err(bad());
+    }
+    let sizes = sizes.checked_add(meta.size).ok_or_else(bad)?;
+    if sizes > total {
+        return Err(NexusError::Protocol("the file sizes do not add up to the transfer".into()));
+    }
+    Ok(sizes)
+}
+
 async fn receive_one(
     link: &mut TlsLink,
     shared: &Shared,
@@ -2429,14 +2593,21 @@ async fn receive_one(
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> Result<(), NexusError> {
     let mut metas = Vec::new();
-    for _ in 0..request.file_count {
+    let mut sizes = 0u64;
+    for index in 0..request.file_count {
         match recv(link).await? {
-            ProtocolMessage::FileMetadata(body) if body.transfer_id == request.transfer_id => metas.push(body),
+            ProtocolMessage::FileMetadata(body) if body.transfer_id == request.transfer_id => {
+                sizes = checked_metadata(&body, index, sizes, request.total_bytes)?;
+                metas.push(body);
+            }
             _ => return Err(NexusError::Protocol("expected metadata".into())),
         }
     }
+    if sizes != request.total_bytes {
+        return Err(NexusError::Protocol("the file sizes do not add up to the transfer".into()));
+    }
     let label = metas.first().map(|m| m.filename.clone()).unwrap_or_default();
-    let decision = shared.trust.lock().expect("trust").evaluate(peer.info.device_id, &peer.info.fingerprint);
+    let decision = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint);
     let trusted = shared.auto_accept_files || decision == TrustDecision::Trusted;
     let accept = if request.drag_id.is_some() {
         // A drag has no one to ask: it lands under the cursor. Only a confirmed computer may drag files in.
@@ -2451,7 +2622,7 @@ async fn receive_one(
             bytes: request.total_bytes,
         });
         let (tx, rx) = oneshot::channel();
-        shared.file_wait.lock().expect("files").insert(request.transfer_id, tx);
+        shared.file_wait.lock().unwrap_or_else(PoisonError::into_inner).insert(request.transfer_id, tx);
         let mut rx = rx;
         let started = std::time::Instant::now();
         loop {
@@ -2502,10 +2673,10 @@ async fn receive_one(
     (shared.emit)(NexusEvent::TransferStarted { transfer_id: request.transfer_id, name: label.clone() });
     let save_dir = match request.drag_id {
         Some(drag) => shared.drag_dir.join(drag.to_string()),
-        None => shared.save_dir.lock().expect("save").clone(),
+        None => shared.save_dir.lock().unwrap_or_else(PoisonError::into_inner).clone(),
     };
     let pace = std::time::Instant::now();
-    fs::create_dir_all(&save_dir).map_err(|e| NexusError::Io(e.to_string()))?;
+    blocking(|| fs::create_dir_all(&save_dir)).map_err(|e| NexusError::Io(e.to_string()))?;
     let mut partials: Vec<Option<PathBuf>> = Vec::with_capacity(metas.len());
     let mut writers: Vec<Option<ChunkWriter>> = Vec::with_capacity(metas.len());
     let mut sealed: Vec<Option<String>> = Vec::with_capacity(metas.len());
@@ -2514,17 +2685,18 @@ async fn receive_one(
     for meta in &metas {
         if meta.mime_type == "inode/directory" {
             let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
-            ensure_dir(&dest, &mut created_dirs)?;
+            blocking(|| ensure_dir(&dest, &mut created_dirs))?;
             writers.push(None);
             partials.push(None);
             sealed.push(None);
             continue;
         }
-        partials.push(Some(staging_file(&save_dir, &meta.filename, request.transfer_id, meta.file_index, &mut created_dirs)?));
+        partials.push(Some(blocking(|| staging_file(&save_dir, &meta.filename, request.transfer_id, meta.file_index, &mut created_dirs))?));
         writers.push(None);
         sealed.push(None);
     }
     let mut done = 0u64;
+    let mut reported = None;
     let outcome = async {
         let mut quiet = std::time::Instant::now();
         let mut commands_open = true;
@@ -2580,63 +2752,66 @@ async fn receive_one(
                     }
                     if writers[index].is_none() {
                         let partial = partials[index].as_ref().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
-                        writers[index] = Some(ChunkWriter::create(partial, metas[index].size).map_err(|e| NexusError::Io(e.to_string()))?);
+                        writers[index] = Some(blocking(|| ChunkWriter::create(partial, metas[index].size)).map_err(|e| NexusError::Io(e.to_string()))?);
                     }
                     let finished = {
                         let writer = writers[index].as_mut().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
-                        writer.write(chunk.offset, &chunk.data).map_err(|e| NexusError::Io(e.to_string()))?;
+                        blocking(|| writer.write(chunk.offset, &chunk.data)).map_err(|e| NexusError::Io(e.to_string()))?;
                         done += chunk.data.len() as u64;
                         writer.written == metas[index].size
                     };
                     if finished {
-                        let hex = writers[index]
-                            .take()
-                            .ok_or_else(|| NexusError::Protocol("missing file".into()))?
-                            .finish(&metas[index].sha256)
-                            .map_err(|_| NexusError::HashMismatch)?;
+                        let writer = writers[index].take().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                        let hex = blocking(|| writer.finish(&metas[index].sha256)).map_err(|_| NexusError::HashMismatch)?;
                         let partial = partials[index].take().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
-                        published.push(publish_file(&save_dir, &metas[index].filename, &partial, &mut created_dirs)?);
+                        published.push(blocking(|| publish_file(&save_dir, &metas[index].filename, &partial, &mut created_dirs))?);
                         sealed[index] = Some(hex);
                     }
-                    let (speed_bps, eta_ms) = pace_of(pace, done, request.total_bytes);
-                    (shared.emit)(NexusEvent::TransferProgress {
-                        transfer_id: request.transfer_id,
-                        name: label.clone(),
-                        bytes_done: done,
-                        bytes_total: request.total_bytes,
-                        speed_bps,
-                        eta_ms,
-                    });
+                    if progress_due(&mut reported, done, request.total_bytes) {
+                        let (speed_bps, eta_ms) = pace_of(pace, done, request.total_bytes);
+                        (shared.emit)(NexusEvent::TransferProgress {
+                            transfer_id: request.transfer_id,
+                            name: label.clone(),
+                            bytes_done: done,
+                            bytes_total: request.total_bytes,
+                            speed_bps,
+                            eta_ms,
+                        });
+                    }
                 }
                 ProtocolMessage::FileTransferComplete(body) => {
                     let mut seals = Vec::with_capacity(metas.len());
-                    for (index, meta) in metas.iter().enumerate() {
-                        if meta.mime_type == "inode/directory" {
-                            let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
-                            fs::create_dir_all(&dest).map_err(|e| NexusError::Io(e.to_string()))?;
-                            seals.push(meta.sha256.clone());
-                            continue;
+                    let settled: Result<(), NexusError> = blocking(|| {
+                        for (index, meta) in metas.iter().enumerate() {
+                            if meta.mime_type == "inode/directory" {
+                                let dest = sanitize_relative(&meta.filename, &save_dir).map_err(|e| NexusError::InvalidArgument(e.to_string()))?;
+                                fs::create_dir_all(&dest).map_err(|e| NexusError::Io(e.to_string()))?;
+                                seals.push(meta.sha256.clone());
+                                continue;
+                            }
+                            let hex = if let Some(hex) = sealed[index].clone() {
+                                hex
+                            } else if meta.size == 0 {
+                                let partial = partials[index].as_ref().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
+                                ChunkWriter::create(partial, 0)
+                                    .map_err(|e| NexusError::Io(e.to_string()))?
+                                    .finish(&meta.sha256)
+                                    .map_err(|_| NexusError::HashMismatch)?
+                            } else {
+                                writers[index]
+                                    .take()
+                                    .ok_or_else(|| NexusError::Protocol("missing file".into()))?
+                                    .finish(&meta.sha256)
+                                    .map_err(|_| NexusError::HashMismatch)?
+                            };
+                            if let Some(partial) = partials[index].take() {
+                                published.push(publish_file(&save_dir, &meta.filename, &partial, &mut created_dirs)?);
+                            }
+                            seals.push(hex);
                         }
-                        let hex = if let Some(hex) = sealed[index].clone() {
-                            hex
-                        } else if meta.size == 0 {
-                            let partial = partials[index].as_ref().ok_or_else(|| NexusError::Protocol("missing file".into()))?;
-                            ChunkWriter::create(partial, 0)
-                                .map_err(|e| NexusError::Io(e.to_string()))?
-                                .finish(&meta.sha256)
-                                .map_err(|_| NexusError::HashMismatch)?
-                        } else {
-                            writers[index]
-                                .take()
-                                .ok_or_else(|| NexusError::Protocol("missing file".into()))?
-                                .finish(&meta.sha256)
-                                .map_err(|_| NexusError::HashMismatch)?
-                        };
-                        if let Some(partial) = partials[index].take() {
-                            published.push(publish_file(&save_dir, &meta.filename, &partial, &mut created_dirs)?);
-                        }
-                        seals.push(hex);
-                    }
+                        Ok(())
+                    });
+                    settled?;
                     let hex = bundle_hash(&seals);
                     if !body.sha256.eq_ignore_ascii_case(&hex) {
                         return Err(NexusError::HashMismatch);
@@ -2786,7 +2961,7 @@ fn saved_roots(dir: &Path, published: &[PathBuf], metas: &[FileMetadataBody]) ->
     roots
 }
 
-/// Removes dragged files that waited more than an hour. A drop has copied them long before.
+/// Removes dragged files, and clipboard photos, that waited more than an hour. A drop has copied them long before.
 pub fn clear_old_drags(dir: &Path, age: Duration) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -2797,9 +2972,56 @@ pub fn clear_old_drags(dir: &Path, age: Duration) {
             .and_then(|time| time.elapsed().ok())
             .is_some_and(|elapsed| elapsed > age);
         if old {
-            let _ = fs::remove_dir_all(entry.path());
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(path);
+            } else {
+                let _ = fs::remove_file(path);
+            }
         }
     }
+}
+
+/// Whether `name` is a file a transfer is still writing: `.{transfer}.{index}.nexuspart`.
+fn partial_name(name: &str) -> bool {
+    name.starts_with('.') && name.ends_with(".nexuspart")
+}
+
+/// Removes unfinished received files older than `age` under `dir`. A crash, a forced quit, or the system
+/// closing a phone app left them hidden in the download folder for good. Only a few folders deep and a limited
+/// number of entries are looked at: the download folder can be large, and a transfer only nests what it sent.
+pub fn clear_old_partials(dir: &Path, age: Duration) {
+    fn walk(dir: &Path, depth: u32, budget: &mut usize, age: Duration) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                if depth > 0 {
+                    walk(&path, depth - 1, budget, age);
+                }
+                continue;
+            }
+            let stale = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|elapsed| elapsed > age);
+            if stale && entry.file_name().to_str().is_some_and(partial_name) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    let mut budget = 20_000;
+    walk(dir, 4, &mut budget, age);
 }
 
 fn staging_file(save_dir: &Path, filename: &str, transfer_id: Uuid, index: u32, created: &mut Vec<PathBuf>) -> Result<PathBuf, NexusError> {
@@ -2814,9 +3036,20 @@ fn publish_file(save_dir: &Path, filename: &str, partial: &Path, created: &mut V
     if let Some(parent) = dest.parent() {
         ensure_dir(parent, created)?;
     }
-    let dest = unique_path(dest);
-    fs::rename(partial, &dest).map_err(|e| NexusError::Io(e.to_string()))?;
-    Ok(dest)
+    place_file(partial, &dest).map_err(|e| NexusError::Io(e.to_string()))
+}
+
+/// Progress goes to the app at most this often, and once more at the end. Each 64 KB chunk used to send one
+/// event through the FFI thread to the window: 160 000 of them for 10 GB, on each side.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
+/// The first chunk is reported at once, then one event per `PROGRESS_EVERY`, and the last chunk always.
+fn progress_due(last: &mut Option<std::time::Instant>, done: u64, total: u64) -> bool {
+    if done >= total || last.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) {
+        *last = Some(std::time::Instant::now());
+        return true;
+    }
+    false
 }
 
 fn pace_of(started: std::time::Instant, done: u64, total: u64) -> (u64, i64) {
@@ -2879,6 +3112,46 @@ mod tests {
     }
 
     use super::quiet_disconnect;
+
+    #[test]
+    fn one_device_sends_one_clipboard_photo_at_a_time() {
+        use nexus_protocol::ClipboardImageChunk;
+        use std::collections::HashMap;
+        use uuid::Uuid;
+        let device = Uuid::new_v4();
+        let chunk = |id: Uuid, offset: u64, data: &[u8]| ClipboardImageChunk { id, offset, total: 4, data: data.to_vec() };
+        let mut parts = HashMap::new();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        assert!(super::absorb_clipboard_image(&mut parts, device, chunk(first, 0, b"ab")).is_none());
+        assert!(super::absorb_clipboard_image(&mut parts, device, chunk(second, 0, b"\x89P")).is_none());
+        assert_eq!(parts.len(), 1, "the new photo replaced the unfinished one");
+        assert!(super::absorb_clipboard_image(&mut parts, device, chunk(first, 2, b"cd")).is_none(), "the dropped photo does not finish");
+        assert_eq!(super::absorb_clipboard_image(&mut parts, device, chunk(second, 2, b"NG")).unwrap(), b"\x89PNG");
+        assert_eq!(super::image_extension(b"\x89PNG\r\n"), "png");
+        assert_eq!(super::image_extension(&[0xff, 0xd8, 0xff, 0xe0]), "jpg");
+    }
+
+    #[test]
+    fn file_descriptions_are_held_to_the_announced_transfer() {
+        use nexus_protocol::FileMetadataBody;
+        let meta = |index: u32, name: &str, size: u64| FileMetadataBody {
+            transfer_id: uuid::Uuid::nil(),
+            file_index: index,
+            filename: name.into(),
+            size,
+            mime_type: "application/octet-stream".into(),
+            sha256: "ab".repeat(32),
+        };
+        assert_eq!(super::checked_metadata(&meta(0, "a.txt", 5), 0, 0, 9).unwrap(), 5);
+        assert_eq!(super::checked_metadata(&meta(1, "b.txt", 4), 1, 5, 9).unwrap(), 9);
+        assert!(super::checked_metadata(&meta(1, "b.txt", 5), 1, 5, 9).is_err(), "more bytes than the transfer announced");
+        assert!(super::checked_metadata(&meta(2, "c.txt", 0), 1, 0, 9).is_err(), "out of order");
+        assert!(super::checked_metadata(&meta(0, &"n".repeat(super::MAX_NAME_BYTES + 1), 0), 0, 0, 9).is_err(), "name too long");
+        let mut folder = meta(0, "Album", 1);
+        folder.mime_type = "inode/directory".into();
+        assert!(super::checked_metadata(&folder, 0, 0, 9).is_err(), "a folder has no size");
+    }
 
     #[test]
     fn a_photo_goes_out_as_one_burst_of_many_chunks() {

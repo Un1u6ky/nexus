@@ -1,4 +1,6 @@
 //! Discovery providers. BLE is a platform concern: this crate only defines the slot and returns Unsupported.
+// Wire bodies and C calls carry many plain fields, and each platform branch under `cfg` ends in its own `return`.
+#![allow(clippy::too_many_arguments, clippy::needless_return)]
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -8,7 +10,7 @@ use std::path::PathBuf;
 #[cfg(any(test, not(target_os = "ios")))]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -102,7 +104,58 @@ pub struct LocalNetworkDiscovery {
     fresh_probe: BTreeMap<Uuid, Instant>,
     tailscale: Arc<Mutex<Vec<Ipv4Addr>>>,
     tailscale_busy: Arc<AtomicBool>,
+    /// When the Tailscale peers were last asked for, and this device's addresses then.
+    tailscale_at: Option<Instant>,
+    tailscale_net: String,
+    replies: ReplyBudget,
 }
+
+/// The Tailscale peer list is asked for this often, and whenever this device's addresses change. It used to be
+/// a new `tailscale status` process every second, which kept a laptop's processor awake in the background.
+const TAILSCALE_EVERY: Duration = Duration::from_secs(45);
+
+fn tailscale_due(last: Option<Instant>, now: Instant, net_before: &str, net_now: &str) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= TAILSCALE_EVERY) || net_before != net_now
+}
+
+/// Probe answers one address gets per second, and all addresses together. A device asks once a second from
+/// each of its sockets; the cap keeps the probe port from answering a flood, or a forged sender, at full rate.
+const PROBE_REPLIES_PER_SOURCE: u32 = 4;
+const PROBE_REPLIES_PER_SECOND: u32 = 64;
+
+#[derive(Default)]
+struct ReplyBudget {
+    window: Option<Instant>,
+    total: u32,
+    per_source: std::collections::HashMap<Ipv4Addr, u32>,
+}
+
+impl ReplyBudget {
+    fn allow(&mut self, source: Ipv4Addr, now: Instant) -> bool {
+        if self.window.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(1)) {
+            self.window = Some(now);
+            self.total = 0;
+            self.per_source.clear();
+        }
+        let count = self.per_source.entry(source).or_insert(0);
+        if *count >= PROBE_REPLIES_PER_SOURCE || self.total >= PROBE_REPLIES_PER_SECOND {
+            return false;
+        }
+        *count += 1;
+        self.total += 1;
+        true
+    }
+}
+
+/// Whether a probe from `source` is answered or remembered at all. Only a home or office network, a mesh such as
+/// Tailscale, a cable between two computers, or this computer: the answer carries the name and the addresses,
+/// and a computer with a public address would otherwise give them to anyone on the internet.
+fn probe_source_allowed(source: Ipv4Addr) -> bool {
+    source.is_private() || overlay_id(source).is_some() || source.is_link_local() || source.is_loopback()
+}
+
+/// The most addresses kept for one device. A repeated rotating id could otherwise add address after address.
+const MAX_ENDPOINTS: usize = 8;
 
 impl LocalNetworkDiscovery {
     pub fn new() -> Self {
@@ -118,6 +171,9 @@ impl LocalNetworkDiscovery {
             fresh_probe: BTreeMap::new(),
             tailscale: Arc::new(Mutex::new(Vec::new())),
             tailscale_busy: Arc::new(AtomicBool::new(false)),
+            tailscale_at: None,
+            tailscale_net: String::new(),
+            replies: ReplyBudget::default(),
         }
     }
 
@@ -252,9 +308,15 @@ impl LocalNetworkDiscovery {
         if !due {
             return;
         }
-        self.probed_at = Some(Instant::now());
-        self.kick_tailscale();
-        let peers = self.tailscale.lock().expect("tailscale peers").clone();
+        let now = Instant::now();
+        self.probed_at = Some(now);
+        let net = announced_addresses();
+        if tailscale_due(self.tailscale_at, now, &self.tailscale_net, &net) {
+            self.tailscale_at = Some(now);
+            self.tailscale_net = net;
+            self.kick_tailscale();
+        }
+        let peers = self.tailscale.lock().unwrap_or_else(PoisonError::into_inner).clone();
         self.refresh_lan_probes();
         let query = self.ad.as_ref().and_then(probe_query_from_ad).unwrap_or_else(|| probe_query().to_vec());
         let known = self.known_addresses();
@@ -334,11 +396,22 @@ impl LocalNetworkDiscovery {
     }
 
     fn handle_probe(&mut self, packet: &[u8], from: SocketAddr) {
+        let IpAddr::V4(source) = from.ip() else {
+            return;
+        };
+        if !probe_source_allowed(source) {
+            return;
+        }
         if probe_is_query(packet) {
             // The sender's identity rides in the query, so the side that cannot
-            // list Tailscale peers (the phone) still learns who knocked.
-            if let Some(query) = decode_probe_kind(packet, 1) {
-                self.remember_probe(query, from);
+            // list Tailscale peers (the phone) still learns who knocked. A bare six-byte query gets no answer:
+            // the answer is many times its size, and every Nexus that announces itself sends the long form.
+            let Some(query) = decode_probe_kind(packet, 1) else {
+                return;
+            };
+            self.remember_probe(query, from);
+            if !self.replies.allow(source, Instant::now()) {
+                return;
             }
             let Some(reply) = self.ad.as_ref().and_then(probe_reply) else {
                 return;
@@ -360,10 +433,20 @@ impl LocalNetworkDiscovery {
             return;
         };
         self.fresh_probe.insert(reply.id, Instant::now());
+        let announced: Vec<String> = reply.addresses.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_string).collect();
         let mut endpoints = vec![source.to_string()];
-        endpoints.extend(reply.addresses.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_string));
+        endpoints.extend(announced.iter().cloned());
         if let Some(existing) = self.seen.get_mut(&reply.id) {
+            // A device already known adds the sender's address only when its own packet lists it: a copy of its
+            // packet sent from another address is not that device. The connection check stops such an address
+            // before anything is sent; this keeps it from being tried at all.
+            if !announced.is_empty() && !announced.iter().any(|item| *item == source.to_string()) {
+                endpoints.remove(0);
+            }
             for endpoint in endpoints {
+                if existing.endpoints.len() >= MAX_ENDPOINTS {
+                    break;
+                }
                 if !existing.endpoints.iter().any(|item| item == &endpoint) {
                     existing.endpoints.push(endpoint);
                 }
@@ -386,6 +469,7 @@ impl LocalNetworkDiscovery {
             order_peer(existing);
             return;
         }
+        endpoints.truncate(MAX_ENDPOINTS);
         let ranked = order_list(&endpoints);
         let host = ranked.first().cloned().unwrap_or_else(|| endpoints.first().cloned().unwrap_or_default());
         let endpoints = if ranked.is_empty() { endpoints } else { ranked };
@@ -419,7 +503,7 @@ impl LocalNetworkDiscovery {
         let busy = Arc::clone(&self.tailscale_busy);
         std::thread::spawn(move || {
             let peers = tailscale_peers();
-            *cache.lock().expect("tailscale peers") = peers;
+            *cache.lock().unwrap_or_else(PoisonError::into_inner) = peers;
             busy.store(false, Ordering::Release);
         });
     }
@@ -441,6 +525,7 @@ impl LocalNetworkDiscovery {
         }
         let _ = self.refresh_advertisement();
         self.probed_at = None;
+        self.tailscale_at = None;
     }
 }
 
@@ -494,6 +579,9 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
                         self.names.insert(info.get_fullname().to_string(), peer.device_id);
                         if let Some(existing) = self.seen.get(&peer.device_id) {
                             for endpoint in &existing.endpoints {
+                                if peer.endpoints.len() >= MAX_ENDPOINTS {
+                                    break;
+                                }
                                 if !peer.endpoints.iter().any(|item| item == endpoint) {
                                     peer.endpoints.push(endpoint.clone());
                                 }
@@ -1477,6 +1565,60 @@ mod tests {
         let legacy = encode_probe_reply(id, 4312, "Mac", "macos", "abcd", "file-transfer", "");
         let without_addresses = &legacy[..legacy.len() - 1];
         assert_eq!(decode_probe_reply(without_addresses).expect("legacy").addresses, "");
+    }
+
+    #[test]
+    fn probe_answers_are_rate_limited_per_sender() {
+        let mut budget = ReplyBudget::default();
+        let now = Instant::now();
+        let one: Ipv4Addr = "192.168.1.20".parse().unwrap();
+        let answered = (0..1000).filter(|_| budget.allow(one, now)).count();
+        assert_eq!(answered, PROBE_REPLIES_PER_SOURCE as usize, "1000 queries from one address in a second");
+        let many = (0..1000u32).filter(|index| budget.allow(Ipv4Addr::from(0x0a00_0000 + index), now)).count();
+        assert!(many + answered <= PROBE_REPLIES_PER_SECOND as usize);
+        assert!(budget.allow(one, now + Duration::from_secs(1)), "the next second answers again");
+    }
+
+    #[test]
+    fn only_local_and_mesh_senders_are_answered() {
+        assert!(probe_source_allowed("192.168.1.20".parse().unwrap()));
+        assert!(probe_source_allowed("10.0.0.4".parse().unwrap()));
+        assert!(probe_source_allowed("100.70.0.13".parse().unwrap()), "Tailscale");
+        assert!(probe_source_allowed("169.254.10.1".parse().unwrap()), "a cable between two computers");
+        assert!(!probe_source_allowed("8.8.8.8".parse().unwrap()));
+        assert!(!probe_source_allowed("203.0.113.9".parse().unwrap()));
+        let mut discovery = LocalNetworkDiscovery::new();
+        let id = Uuid::new_v4();
+        let packet = encode_probe_reply(id, 4312, "Mac", "macos", "", "file-transfer", "192.168.1.140");
+        discovery.handle_probe(&packet, "8.8.8.8:47622".parse().unwrap());
+        assert!(discovery.seen.is_empty(), "an answer from the internet is not a device nearby");
+    }
+
+    #[test]
+    fn a_copied_announcement_from_another_address_adds_no_address() {
+        let mut discovery = LocalNetworkDiscovery::new();
+        let id = Uuid::new_v4();
+        let packet = encode_probe_reply(id, 4312, "Mac", "macos", "", "file-transfer", "192.168.1.140");
+        discovery.handle_probe(&packet, "192.168.1.140:47622".parse().unwrap());
+        assert!(discovery.seen.contains_key(&id));
+        // Someone else on the network sends the same packet from its own address.
+        discovery.handle_probe(&packet, "192.168.1.66:47622".parse().unwrap());
+        assert!(!discovery.seen[&id].endpoints.iter().any(|host| host == "192.168.1.66"));
+        for index in 0..50u32 {
+            let forged = encode_probe_reply(id, 4312, "Mac", "macos", "", "file-transfer", &format!("10.0.{index}.1"));
+            discovery.handle_probe(&forged, SocketAddr::new(Ipv4Addr::new(10, 0, index as u8, 1).into(), 47622));
+        }
+        assert!(discovery.seen[&id].endpoints.len() <= MAX_ENDPOINTS);
+    }
+
+    #[test]
+    fn tailscale_is_asked_now_and_then_and_when_the_network_changes() {
+        let start = Instant::now();
+        assert!(tailscale_due(None, start, "", "192.168.1.5"));
+        let asked = (1..=10).filter(|second| tailscale_due(Some(start), start + Duration::from_secs(*second), "192.168.1.5", "192.168.1.5")).count();
+        assert_eq!(asked, 0, "not again within ten seconds");
+        assert!(tailscale_due(Some(start), start + Duration::from_secs(2), "192.168.1.5", "192.168.1.5,100.70.0.2"), "a new address");
+        assert!(tailscale_due(Some(start), start + TAILSCALE_EVERY, "192.168.1.5", "192.168.1.5"));
     }
 
     #[test]

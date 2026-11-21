@@ -11,9 +11,13 @@ tokio.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
 sha2.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios", windows))'.dependencies]
 if-addrs = "0.13"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+rcgen.workspace = true

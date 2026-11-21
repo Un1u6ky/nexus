@@ -50,6 +50,10 @@ struct TrustFile {
     presence_generation: u32,
 }
 
+/// How long a used pairing nonce is remembered: longer than any pairing may take.
+const NONCE_KEEP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const MAX_NONCES: usize = 4096;
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0)
 }
@@ -61,7 +65,10 @@ fn is_zero(value: &u32) -> bool {
 #[derive(Debug, Default)]
 pub struct TrustStore {
     records: HashMap<Uuid, TrustRecord>,
-    seen_nonces: HashMap<String, ()>,
+    /// Pairing nonces used lately, with when. A pairing ends within `PAIR_TIMEOUT`; a replay later than that
+    /// is stopped by TLS anyway, so the set keeps `NONCE_KEEP` and at most `MAX_NONCES` of them.
+    seen_nonces: HashMap<String, std::time::Instant>,
+    nonces_pruned: Option<std::time::Instant>,
     /// Presence keys of devices removed while this process runs, so a removed device is still listed once,
     /// under its own id, and not again under each rotating id. Not saved.
     forgotten: HashMap<Uuid, String>,
@@ -91,6 +98,7 @@ impl TrustStore {
         Ok(Self {
             records,
             seen_nonces: HashMap::new(),
+            nonces_pruned: None,
             forgotten: HashMap::new(),
             presence_generation: file.presence_generation,
         })
@@ -134,10 +142,28 @@ impl TrustStore {
     }
 
     pub fn remember_nonce(&mut self, nonce: &str) -> Result<(), NexusError> {
+        self.remember_nonce_at(nonce, std::time::Instant::now())
+    }
+
+    fn remember_nonce_at(&mut self, nonce: &str, now: std::time::Instant) -> Result<(), NexusError> {
+        // Every pairing attempt, refused ones and those from anyone on the network included, used to stay for good.
+        let due = self.nonces_pruned.is_none_or(|at| now.saturating_duration_since(at) >= std::time::Duration::from_secs(60));
+        if due || self.seen_nonces.len() >= MAX_NONCES {
+            self.seen_nonces.retain(|_, at| now.saturating_duration_since(*at) < NONCE_KEEP);
+            self.nonces_pruned = Some(now);
+        }
         if self.seen_nonces.contains_key(nonce) {
             return Err(NexusError::Protocol("replayed nonce".into()));
         }
-        self.seen_nonces.insert(nonce.to_string(), ());
+        if self.seen_nonces.len() >= MAX_NONCES {
+            // The oldest quarter goes at once, so a flood does not sort the set on every attempt.
+            let mut ages: Vec<(std::time::Instant, String)> = self.seen_nonces.iter().map(|(key, at)| (*at, key.clone())).collect();
+            ages.sort();
+            for (_, key) in ages.into_iter().take(MAX_NONCES / 4) {
+                self.seen_nonces.remove(&key);
+            }
+        }
+        self.seen_nonces.insert(nonce.to_string(), now);
         Ok(())
     }
 
@@ -342,6 +368,19 @@ mod tests {
         let mut store = TrustStore::default();
         store.remember_nonce("n").unwrap();
         assert!(store.remember_nonce("n").is_err());
+    }
+
+    #[test]
+    fn used_nonces_are_kept_for_a_while_and_not_without_limit() {
+        let mut store = TrustStore::default();
+        let start = std::time::Instant::now();
+        for index in 0..100_000 {
+            store.remember_nonce_at(&index.to_string(), start).unwrap();
+        }
+        assert!(store.seen_nonces.len() <= MAX_NONCES);
+        assert!(store.remember_nonce_at("99999", start).is_err(), "a recent nonce is still refused");
+        store.remember_nonce_at("late", start + NONCE_KEEP + std::time::Duration::from_secs(1)).unwrap();
+        assert_eq!(store.seen_nonces.len(), 1, "old nonces are gone");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::error::NexusError;
 
@@ -25,11 +25,11 @@ static STORE: RwLock<Option<Arc<dyn KeyStore>>> = RwLock::new(None);
 
 /// Registers the app's key store. Windows, Mac, and iPhone keep their own store and ignore it.
 pub fn set_key_store(store: Option<Arc<dyn KeyStore>>) {
-    *STORE.write().expect("key store") = store;
+    *STORE.write().unwrap_or_else(PoisonError::into_inner) = store;
 }
 
 fn key_store() -> Option<Arc<dyn KeyStore>> {
-    STORE.read().expect("key store").clone()
+    STORE.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// Seals with the app's store, or keeps the key in the file when there is none or it fails.
@@ -39,7 +39,7 @@ fn key_store() -> Option<Arc<dyn KeyStore>> {
 fn seal_with(store: Option<&dyn KeyStore>, account: &str, key: &[u8]) -> Seal {
     if let Some(store) = store {
         if let Some(blob) = store.seal(account, key).filter(|blob| !blob.is_empty()) {
-            if store.open(account, &blob).as_deref() == Some(key) {
+            if store.open(account, &blob).map(zeroize::Zeroizing::new).as_deref().map(Vec::as_slice) == Some(key) {
                 return Seal::Store { name: store.name().to_string(), blob };
             }
         }
@@ -68,12 +68,12 @@ pub fn open_store(name: &str, account: &str, blob: &[u8]) -> Result<Vec<u8>, Nex
 static KEYCHAIN_GROUP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 pub fn set_keychain_group(group: Option<String>) {
-    *KEYCHAIN_GROUP.lock().expect("keychain group") = group.filter(|value| !value.trim().is_empty());
+    *KEYCHAIN_GROUP.lock().unwrap_or_else(PoisonError::into_inner) = group.filter(|value| !value.trim().is_empty());
 }
 
 #[allow(dead_code)]
 fn keychain_group() -> Option<String> {
-    KEYCHAIN_GROUP.lock().expect("keychain group").clone()
+    KEYCHAIN_GROUP.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 pub fn protects() -> bool {
@@ -121,7 +121,9 @@ pub fn open_keychain(account: &str) -> Result<Vec<u8>, NexusError> {
     }
 }
 
-#[cfg(test)]
+/// Removes a device key from the keychain. For tests that made a device: each one used to leave its key behind,
+/// and a developer's keychain held thousands of them.
+#[doc(hidden)]
 pub fn discard(account: &str) {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
@@ -132,6 +134,46 @@ pub fn discard(account: &str) {
         let _ = account;
     }
 }
+
+/// The core's own tests keep device keys in memory, not in the developer's keychain. A test that checks the
+/// keychain itself turns the real one on for its thread.
+#[cfg(all(test, target_os = "macos"))]
+mod test_keychain {
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::sync::{Mutex, PoisonError};
+
+    thread_local! {
+        static REAL: Cell<bool> = const { Cell::new(false) };
+    }
+
+    static KEYS: Mutex<Option<HashMap<String, Vec<u8>>>> = Mutex::new(None);
+
+    pub fn use_real(on: bool) {
+        REAL.with(|real| real.set(on));
+    }
+
+    pub fn real() -> bool {
+        REAL.with(Cell::get)
+    }
+
+    pub fn put(account: &str, key: &[u8]) {
+        KEYS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(account.to_string(), key.to_vec());
+    }
+
+    pub fn get(account: &str) -> Option<Vec<u8>> {
+        KEYS.lock().unwrap_or_else(PoisonError::into_inner).as_ref()?.get(account).cloned()
+    }
+
+    pub fn remove(account: &str) {
+        if let Some(keys) = KEYS.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            keys.remove(account);
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use test_keychain::use_real as use_real_keychain;
 
 #[cfg(windows)]
 fn protect(bytes: &[u8]) -> Result<Vec<u8>, NexusError> {
@@ -233,6 +275,11 @@ const SERVICE: &[u8] = b"Nexus.device-key";
 
 #[cfg(target_os = "macos")]
 fn store_keychain(account: &str, key: &[u8]) -> Result<(), NexusError> {
+    #[cfg(test)]
+    if !test_keychain::real() {
+        test_keychain::put(account, key);
+        return Ok(());
+    }
     let account = account.as_bytes();
     let status = unsafe {
         SecKeychainAddGenericPassword(
@@ -280,6 +327,10 @@ fn store_keychain(account: &str, key: &[u8]) -> Result<(), NexusError> {
 
 #[cfg(target_os = "macos")]
 fn read_keychain(account: &str) -> Result<Vec<u8>, NexusError> {
+    #[cfg(test)]
+    if !test_keychain::real() {
+        return test_keychain::get(account).ok_or_else(|| NexusError::Io("the device key could not be read".into()));
+    }
     let account = account.as_bytes();
     let mut length = 0u32;
     let mut data = std::ptr::null_mut();
@@ -305,8 +356,13 @@ fn read_keychain(account: &str) -> Result<Vec<u8>, NexusError> {
     Ok(key)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn delete_keychain(account: &str) -> Result<(), NexusError> {
+    #[cfg(test)]
+    if !test_keychain::real() {
+        test_keychain::remove(account);
+        return Ok(());
+    }
     let account = account.as_bytes();
     let mut item = std::ptr::null_mut();
     let status = unsafe {
@@ -367,7 +423,6 @@ extern "C" {
         data: *const u8,
     ) -> i32;
     fn SecKeychainItemFreeContent(attributes: *mut std::ffi::c_void, data: *mut std::ffi::c_void) -> i32;
-    #[cfg(test)]
     fn SecKeychainItemDelete(item: *mut std::ffi::c_void) -> i32;
 }
 
@@ -380,153 +435,239 @@ extern "C" {
 #[cfg(target_os = "ios")]
 const SERVICE: &str = "Nexus.device-key";
 
+/// Stores the device key in the app group the extensions share. The key goes in, and is read back, before any
+/// older copy is removed: the copy used to be deleted first, and a failed add then lost the key and every pairing.
 #[cfg(target_os = "ios")]
 fn store_keychain(account: &str, key: &[u8]) -> Result<(), NexusError> {
-    let _ = delete_keychain(account);
-    let owned = ios_dictionary(account, Some(key), false, keychain_group().as_deref())?;
-    let status = unsafe { SecItemAdd(owned.dict, std::ptr::null_mut()) };
-    owned.release();
-    if status != 0 {
-        return Err(NexusError::Io(format!("the device key could not be protected ({status})")));
+    let group = keychain_group();
+    put_keychain(account, key, group.as_deref())?;
+    match copy_keychain(account, group.as_deref()) {
+        Ok(stored) if stored.as_slice() == key => {}
+        _ => return Err(NexusError::Io("the device key could not be protected".into())),
+    }
+    if let Some(group) = &group {
+        remove_other_groups(account, group);
     }
     Ok(())
 }
 
 #[cfg(target_os = "ios")]
 fn read_keychain(account: &str) -> Result<Vec<u8>, NexusError> {
-    let owned = ios_item(account, None)?;
+    let group = keychain_group();
+    if let Some(group) = &group {
+        if let Ok(key) = copy_keychain(account, Some(group)) {
+            relax_keychain(account, Some(group));
+            return Ok(key);
+        }
+    }
+    let key = copy_keychain(account, None)?;
+    // A key from before the app group existed lives in the app's own group. Copy it into the shared one; the old
+    // copy goes only after the new one reads back.
+    if group.is_some() {
+        let _ = store_keychain(account, &key);
+    } else {
+        relax_keychain(account, None);
+    }
+    Ok(key)
+}
+
+/// Adds the key, or replaces the one already under this account in `group`.
+#[cfg(target_os = "ios")]
+fn put_keychain(account: &str, key: &[u8], group: Option<&str>) -> Result<(), NexusError> {
+    let item = CfQuery::item(account, group)?
+        .with_data(unsafe { kSecValueData }, key)?
+        .with(unsafe { kSecAttrAccessible }, unsafe { kSecAttrAccessibleAfterFirstUnlock })
+        .build()?;
+    let status = unsafe { SecItemAdd(item.dict, std::ptr::null_mut()) };
+    if status == 0 {
+        return Ok(());
+    }
+    if status != ERR_SEC_DUPLICATE_ITEM {
+        return Err(NexusError::Io(format!("the device key could not be protected ({status})")));
+    }
+    let query = CfQuery::item(account, group)?.build()?;
+    let change = CfQuery::empty()
+        .with_data(unsafe { kSecValueData }, key)?
+        .with(unsafe { kSecAttrAccessible }, unsafe { kSecAttrAccessibleAfterFirstUnlock })
+        .build()?;
+    let status = unsafe { SecItemUpdate(query.dict, change.dict) };
+    if status != 0 {
+        return Err(NexusError::Io(format!("the device key could not be protected ({status})")));
+    }
+    Ok(())
+}
+
+/// The key under this account, in `group` or in any group the app can read.
+#[cfg(target_os = "ios")]
+fn copy_keychain(account: &str, group: Option<&str>) -> Result<Vec<u8>, NexusError> {
+    let query = CfQuery::item(account, group)?
+        .with(unsafe { kSecReturnData }, unsafe { kCFBooleanTrue })
+        .with(unsafe { kSecMatchLimit }, unsafe { kSecMatchLimitOne })
+        .build()?;
     let mut result: *const std::ffi::c_void = std::ptr::null();
-    let status = unsafe { SecItemCopyMatching(owned.dict, &mut result) };
-    owned.release();
+    let status = unsafe { SecItemCopyMatching(query.dict, &mut result) };
     if status != 0 || result.is_null() {
         return Err(NexusError::Io(format!("the device key could not be read ({status})")));
     }
     let length = unsafe { CFDataGetLength(result) };
     let pointer = unsafe { CFDataGetBytePtr(result) };
-    if pointer.is_null() || length <= 0 {
-        unsafe { CFRelease(result) };
-        return Err(NexusError::Io("the device key could not be read".into()));
-    }
-    let key = unsafe { std::slice::from_raw_parts(pointer, length as usize).to_vec() };
+    let key = if pointer.is_null() || length <= 0 {
+        None
+    } else {
+        Some(unsafe { std::slice::from_raw_parts(pointer, length as usize).to_vec() })
+    };
     unsafe { CFRelease(result) };
-    // A key from before the app group existed lives in the app's own group. Move it into the shared one.
-    if let Some(group) = keychain_group() {
-        if !ios_present_in(account, &group) {
-            let _ = store_keychain(account, &key);
-        }
-    }
-    Ok(key)
+    key.ok_or_else(|| NexusError::Io("the device key could not be read".into()))
 }
 
+/// Lets the key be read after the first unlock since the phone started. With the default it could be read only
+/// while the phone is unlocked, and an app the system starts in the background on a locked phone (Bluetooth,
+/// sound) could not open its own identity. The key still stays in the keychain's encrypted backups as before.
 #[cfg(target_os = "ios")]
-fn ios_present_in(account: &str, group: &str) -> bool {
-    let Ok(owned) = ios_dictionary(account, None, false, Some(group)) else { return false };
-    let status = unsafe { SecItemCopyMatching(owned.dict, std::ptr::null_mut()) };
-    owned.release();
-    status == 0
+fn relax_keychain(account: &str, group: Option<&str>) {
+    let Ok(query) = CfQuery::item(account, group).and_then(CfQuery::build) else { return };
+    let Ok(change) = CfQuery::empty().with(unsafe { kSecAttrAccessible }, unsafe { kSecAttrAccessibleAfterFirstUnlock }).build() else {
+        return;
+    };
+    let _ = unsafe { SecItemUpdate(query.dict, change.dict) };
+}
+
+/// Removes the copies of this account's key that are not in `keep`, now that `keep` holds it.
+#[cfg(target_os = "ios")]
+fn remove_other_groups(account: &str, keep: &str) {
+    let Ok(query) = CfQuery::item(account, None).map(|query| {
+        query
+            .with(unsafe { kSecReturnAttributes }, unsafe { kCFBooleanTrue })
+            .with(unsafe { kSecMatchLimit }, unsafe { kSecMatchLimitAll })
+    }) else {
+        return;
+    };
+    let Ok(query) = query.build() else { return };
+    let mut result: *const std::ffi::c_void = std::ptr::null();
+    let status = unsafe { SecItemCopyMatching(query.dict, &mut result) };
+    if status != 0 || result.is_null() {
+        return;
+    }
+    let mut others = Vec::new();
+    let count = unsafe { CFArrayGetCount(result) };
+    for index in 0..count {
+        let attributes = unsafe { CFArrayGetValueAtIndex(result, index) };
+        if attributes.is_null() {
+            continue;
+        }
+        let group = unsafe { CFDictionaryGetValue(attributes, kSecAttrAccessGroup) };
+        if let Some(group) = cf_text(group) {
+            if group != keep {
+                others.push(group);
+            }
+        }
+    }
+    unsafe { CFRelease(result) };
+    for group in others {
+        if let Ok(item) = CfQuery::item(account, Some(&group)).and_then(CfQuery::build) {
+            let _ = unsafe { SecItemDelete(item.dict) };
+        }
+    }
 }
 
 #[cfg(target_os = "ios")]
 fn delete_keychain(account: &str) -> Result<(), NexusError> {
-    let owned = ios_query(account)?;
-    let status = unsafe { SecItemDelete(owned.dict) };
-    owned.release();
+    let item = CfQuery::item(account, None)?.build()?;
+    let status = unsafe { SecItemDelete(item.dict) };
     if status != 0 && status != ERR_SEC_ITEM_NOT_FOUND {
         return Err(NexusError::Io(format!("the device key could not be removed ({status})")));
     }
     Ok(())
 }
 
+/// A keychain query or attribute set being put together. The strings and data it made are released with it.
 #[cfg(target_os = "ios")]
-struct IosItem {
-    dict: *const std::ffi::c_void,
+struct CfQuery {
+    keys: Vec<*const std::ffi::c_void>,
+    values: Vec<*const std::ffi::c_void>,
     owned: Vec<*const std::ffi::c_void>,
 }
 
 #[cfg(target_os = "ios")]
-impl IosItem {
-    fn release(&self) {
-        unsafe {
-            if !self.dict.is_null() {
-                CFRelease(self.dict);
-            }
-            for item in &self.owned {
-                if !item.is_null() {
-                    CFRelease(*item);
-                }
-            }
+impl CfQuery {
+    fn empty() -> Self {
+        Self { keys: Vec::new(), values: Vec::new(), owned: Vec::new() }
+    }
+
+    /// The device key's generic password under `account`, in `group` when one is given.
+    fn item(account: &str, group: Option<&str>) -> Result<Self, NexusError> {
+        let mut query = Self::empty().with(unsafe { kSecClass }, unsafe { kSecClassGenericPassword });
+        query = query.with_string(unsafe { kSecAttrService }, SERVICE)?.with_string(unsafe { kSecAttrAccount }, account)?;
+        if let Some(group) = group {
+            query = query.with_string(unsafe { kSecAttrAccessGroup }, group)?;
         }
+        Ok(query)
     }
-}
 
-#[cfg(target_os = "ios")]
-fn ios_query(account: &str) -> Result<IosItem, NexusError> {
-    ios_dictionary(account, None, false, None)
-}
-
-#[cfg(target_os = "ios")]
-fn ios_item(account: &str, key: Option<&[u8]>) -> Result<IosItem, NexusError> {
-    ios_dictionary(account, key, key.is_none(), None)
-}
-
-#[cfg(target_os = "ios")]
-fn ios_dictionary(account: &str, key: Option<&[u8]>, returning: bool, group: Option<&str>) -> Result<IosItem, NexusError> {
-    let service = cf_string(SERVICE)?;
-    let account = cf_string(account)?;
-    let mut keys = vec![
-        unsafe { kSecClass as *const std::ffi::c_void },
-        unsafe { kSecAttrService as *const std::ffi::c_void },
-        unsafe { kSecAttrAccount as *const std::ffi::c_void },
-    ];
-    let mut values = vec![
-        unsafe { kSecClassGenericPassword as *const std::ffi::c_void },
-        service,
-        account,
-    ];
-    let mut owned = vec![service, account];
-    if let Some(group) = group {
-        let group = match cf_string(group) {
-            Ok(group) => group,
-            Err(err) => {
-                IosItem { dict: std::ptr::null(), owned }.release();
-                return Err(err);
-            }
-        };
-        keys.push(unsafe { kSecAttrAccessGroup as *const std::ffi::c_void });
-        values.push(group);
-        owned.push(group);
+    fn with(mut self, key: *const std::ffi::c_void, value: *const std::ffi::c_void) -> Self {
+        self.keys.push(key);
+        self.values.push(value);
+        self
     }
-    if let Some(key) = key {
-        let data = unsafe { CFDataCreate(std::ptr::null(), key.as_ptr(), key.len() as isize) };
-        if data.is_null() {
-            IosItem { dict: std::ptr::null(), owned }.release();
+
+    fn with_string(mut self, key: *const std::ffi::c_void, text: &str) -> Result<Self, NexusError> {
+        let value = cf_string(text)?;
+        self.owned.push(value);
+        Ok(self.with(key, value))
+    }
+
+    fn with_data(mut self, key: *const std::ffi::c_void, bytes: &[u8]) -> Result<Self, NexusError> {
+        let value = unsafe { CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize) };
+        if value.is_null() {
             return Err(NexusError::Io("the device key could not be protected".into()));
         }
-        keys.push(unsafe { kSecValueData as *const std::ffi::c_void });
-        values.push(data);
-        owned.push(data);
+        self.owned.push(value);
+        Ok(self.with(key, value))
     }
-    if returning {
-        keys.push(unsafe { kSecReturnData as *const std::ffi::c_void });
-        values.push(unsafe { kCFBooleanTrue });
-        keys.push(unsafe { kSecMatchLimit as *const std::ffi::c_void });
-        values.push(unsafe { kSecMatchLimitOne as *const std::ffi::c_void });
+
+    fn build(self) -> Result<CfDict, NexusError> {
+        let dict = unsafe {
+            CFDictionaryCreate(
+                std::ptr::null(),
+                self.keys.as_ptr(),
+                self.values.as_ptr(),
+                self.keys.len() as isize,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks,
+            )
+        };
+        if dict.is_null() {
+            return Err(NexusError::Io("the device key could not be protected".into()));
+        }
+        Ok(CfDict { dict, _parts: self })
     }
-    let dict = unsafe {
-        CFDictionaryCreate(
-            std::ptr::null(),
-            keys.as_ptr(),
-            values.as_ptr(),
-            keys.len() as isize,
-            &kCFTypeDictionaryKeyCallBacks,
-            &kCFTypeDictionaryValueCallBacks,
-        )
-    };
-    if dict.is_null() {
-        IosItem { dict: std::ptr::null(), owned }.release();
-        return Err(NexusError::Io("the device key could not be protected".into()));
+}
+
+#[cfg(target_os = "ios")]
+impl Drop for CfQuery {
+    fn drop(&mut self) {
+        for item in &self.owned {
+            if !item.is_null() {
+                unsafe { CFRelease(*item) };
+            }
+        }
     }
-    Ok(IosItem { dict, owned })
+}
+
+/// A finished dictionary. It holds its parts so they are released after it.
+#[cfg(target_os = "ios")]
+struct CfDict {
+    dict: *const std::ffi::c_void,
+    _parts: CfQuery,
+}
+
+#[cfg(target_os = "ios")]
+impl Drop for CfDict {
+    fn drop(&mut self) {
+        if !self.dict.is_null() {
+            unsafe { CFRelease(self.dict) };
+        }
+    }
 }
 
 #[cfg(target_os = "ios")]
@@ -538,8 +679,25 @@ fn cf_string(text: &str) -> Result<*const std::ffi::c_void, NexusError> {
     Ok(string)
 }
 
+/// The text of a CFString that someone else owns, or `None`.
+#[cfg(target_os = "ios")]
+fn cf_text(value: *const std::ffi::c_void) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    let mut buffer = [0 as std::ffi::c_char; 512];
+    let ok = unsafe { CFStringGetCString(value, buffer.as_mut_ptr(), buffer.len() as isize, 0x0800_0100) };
+    if ok == 0 {
+        return None;
+    }
+    unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_str().ok().map(str::to_string)
+}
+
 #[cfg(target_os = "ios")]
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+
+#[cfg(target_os = "ios")]
+const ERR_SEC_DUPLICATE_ITEM: i32 = -25299;
 
 #[cfg(target_os = "ios")]
 #[repr(C)]
@@ -570,12 +728,17 @@ extern "C" {
     static kSecAttrService: *const std::ffi::c_void;
     static kSecAttrAccount: *const std::ffi::c_void;
     static kSecAttrAccessGroup: *const std::ffi::c_void;
+    static kSecAttrAccessible: *const std::ffi::c_void;
+    static kSecAttrAccessibleAfterFirstUnlock: *const std::ffi::c_void;
     static kSecValueData: *const std::ffi::c_void;
     static kSecReturnData: *const std::ffi::c_void;
+    static kSecReturnAttributes: *const std::ffi::c_void;
     static kSecMatchLimit: *const std::ffi::c_void;
     static kSecMatchLimitOne: *const std::ffi::c_void;
+    static kSecMatchLimitAll: *const std::ffi::c_void;
     fn SecItemAdd(attributes: *const std::ffi::c_void, result: *mut *const std::ffi::c_void) -> i32;
     fn SecItemCopyMatching(query: *const std::ffi::c_void, result: *mut *const std::ffi::c_void) -> i32;
+    fn SecItemUpdate(query: *const std::ffi::c_void, attributes: *const std::ffi::c_void) -> i32;
     fn SecItemDelete(query: *const std::ffi::c_void) -> i32;
 }
 
@@ -592,9 +755,13 @@ extern "C" {
         encoding: u32,
         is_external: u8,
     ) -> *const std::ffi::c_void;
+    fn CFStringGetCString(string: *const std::ffi::c_void, buffer: *mut std::ffi::c_char, size: isize, encoding: u32) -> u8;
     fn CFDataCreate(allocator: *const std::ffi::c_void, bytes: *const u8, length: isize) -> *const std::ffi::c_void;
     fn CFDataGetBytePtr(data: *const std::ffi::c_void) -> *const u8;
     fn CFDataGetLength(data: *const std::ffi::c_void) -> isize;
+    fn CFArrayGetCount(array: *const std::ffi::c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const std::ffi::c_void, index: isize) -> *const std::ffi::c_void;
+    fn CFDictionaryGetValue(dict: *const std::ffi::c_void, key: *const std::ffi::c_void) -> *const std::ffi::c_void;
     fn CFDictionaryCreate(
         allocator: *const std::ffi::c_void,
         keys: *const *const std::ffi::c_void,

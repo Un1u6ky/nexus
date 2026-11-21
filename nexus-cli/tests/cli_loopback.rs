@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn bin() -> PathBuf {
@@ -13,7 +13,7 @@ struct Child {
 }
 
 impl Child {
-    fn receive(data: &PathBuf, save: &PathBuf, auto: bool) -> Self {
+    fn receive(data: &Path, save: &Path, auto: bool) -> Self {
         let mut cmd = Command::new(bin());
         cmd.args(["--data-dir", data.to_str().unwrap(), "--save-dir", save.to_str().unwrap(), "receive", "--port", "0", "--once"]);
         if auto {
@@ -97,5 +97,12 @@ fn two_cli_processes_pair_transfer_and_reconnect() {
 
     let caps = Command::new(bin()).args(["--data-dir", a.to_str().unwrap(), "capabilities"]).output().unwrap();
     assert_eq!(String::from_utf8(caps.stdout).unwrap().trim(), "file-transfer");
+    // Each process kept its device key in the keychain; take both out again.
+    for dir in [&a, &b] {
+        let text = fs::read_to_string(dir.join("identity.json")).unwrap_or_default();
+        if let Some(id) = text.split("\"deviceId\"").nth(1).and_then(|rest| rest.split('"').nth(1)) {
+            nexus_core::discard_device_key(id);
+        }
+    }
     let _ = fs::remove_dir_all(root);
 }

@@ -214,6 +214,9 @@ RU = {
     "Allow Nexus in System Settings, General, Login Items.": "Разрешите Nexus в Системных настройках › Основные › Объекты входа.",
     "That device is not on this network.": "Этого устройства нет в этой сети.",
     "Another device answered at this address.": "По этому адресу ответило другое устройство.",
+    "Nexus hit an internal error.": "Во время работы Nexus произошла внутренняя ошибка.",
+    "connection closed: the other device stopped reading": "Соединение закрыто: другое устройство перестало принимать данные.",
+    "every name for this file is taken": "Все имена для этого файла уже заняты.",
 
     # Settings
     "Other devices see this Mac under this name.": "Другие устройства видят этот Mac под этим именем.",

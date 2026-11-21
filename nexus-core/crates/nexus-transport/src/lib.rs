@@ -1,9 +1,11 @@
 //! Transports. TCP with mutual TLS 1.3 is implemented. Bluetooth and P2P
 //! share the trait and return Unsupported.
+// Wire bodies and C calls carry many plain fields, and each platform branch under `cfg` ends in its own `return`.
+#![allow(clippy::needless_return)]
 
 mod tls;
 
-pub use tls::{fingerprint, TlsLink, TlsMaterial, TlsTransport};
+pub use tls::{fingerprint, TlsLink, TlsMaterial, TlsTransport, STALLED_WRITE, WRITE_TIMEOUT};
 
 use std::net::SocketAddr;
 use std::time::Duration;

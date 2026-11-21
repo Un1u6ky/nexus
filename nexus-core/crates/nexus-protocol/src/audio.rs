@@ -31,6 +31,10 @@ impl AudioQueue {
         self.samples.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
     /// `None` until the start threshold is reached, and again after an underrun.
     pub fn pull(&mut self, count: usize) -> Option<Vec<i16>> {
         if count == 0 {

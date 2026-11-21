@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -96,6 +96,29 @@ struct Observation {
 struct NearbyRecord {
     lan: Option<Observation>,
     bluetooth: Option<Observation>,
+}
+
+impl NearbyRecord {
+    fn last_seen(&self) -> Option<Instant> {
+        [self.lan.as_ref(), self.bluetooth.as_ref()].into_iter().flatten().map(|obs| obs.seen).max()
+    }
+}
+
+/// A sighting is used for 30 seconds at most (`remembered_lan`); after this it is only memory.
+const NEARBY_KEEP: Duration = Duration::from_secs(120);
+/// The most sightings kept. Every rotating id of every device nearby, and every made-up id in a probe, used to
+/// stay for good, and each listing checked each of them against every trusted device.
+const NEARBY_MAX: usize = 512;
+
+fn prune_nearby(nearby: &mut HashMap<Uuid, NearbyRecord>, now: Instant) {
+    nearby.retain(|_, record| record.last_seen().is_some_and(|seen| now.saturating_duration_since(seen) < NEARBY_KEEP));
+    if nearby.len() > NEARBY_MAX {
+        let mut ages: Vec<(Instant, Uuid)> = nearby.iter().filter_map(|(id, record)| record.last_seen().map(|seen| (seen, *id))).collect();
+        ages.sort();
+        for (_, id) in ages.iter().take(nearby.len() - NEARBY_MAX) {
+            nearby.remove(id);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -201,7 +224,7 @@ impl Inner {
     /// The id to announce now. A new one is drawn every 15 minutes and whenever the addresses change,
     /// so the same device cannot be followed from one network or one quarter hour to the next.
     fn presence_id(&self) -> Uuid {
-        let mut announce = self.announce.lock().expect("announce");
+        let mut announce = self.announce.lock().unwrap_or_else(PoisonError::into_inner);
         let mut rotate = announce.born.elapsed() >= Duration::from_secs(nexus_protocol::PRESENCE_ROTATE_SECS);
         if !rotate && announce.checked.elapsed() >= Duration::from_secs(5) {
             announce.checked = Instant::now();
@@ -211,7 +234,7 @@ impl Inner {
             }
         }
         if rotate {
-            let key = *self.presence_key.read().expect("presence key");
+            let key = *self.presence_key.read().unwrap_or_else(PoisonError::into_inner);
             *announce = Announce::new(&key, nexus_discovery::announced_addresses());
         }
         Uuid::from_bytes(announce.id)
@@ -221,23 +244,54 @@ impl Inner {
     /// old announcements, or `id` itself for anyone else.
     fn resolve_presence(&self, id: Uuid) -> Uuid {
         let bytes = id.as_bytes();
-        let own = *self.presence_key.read().expect("presence key");
+        let own = *self.presence_key.read().unwrap_or_else(PoisonError::into_inner);
         if nexus_protocol::presence_matches(&own, bytes)
-            || self.old_presence_keys.lock().expect("old keys").iter().any(|key| nexus_protocol::presence_matches(key, bytes))
+            || self.old_presence_keys.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|key| nexus_protocol::presence_matches(key, bytes))
         {
             return self.identity.device_id;
         }
-        self.trust.lock().expect("trust").resolve_presence(bytes).unwrap_or(id)
+        self.trust.lock().unwrap_or_else(PoisonError::into_inner).resolve_presence(bytes).unwrap_or(id)
     }
 
     fn emit(self: &Arc<Self>, event: NexusEvent) {
         if self.config.keep_history {
-            self.history.lock().expect("history").push(event.clone());
+            self.history.lock().unwrap_or_else(PoisonError::into_inner).push(event.clone());
         }
-        let hook = self.hook.lock().expect("hook").clone();
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(hook) = hook {
             hook(event);
         }
+    }
+
+    fn rotate_presence_key(&self) -> Result<(), NexusError> {
+        let mut trust = self.trust.lock().unwrap_or_else(PoisonError::into_inner);
+        let generation = trust.next_presence_generation();
+        trust.save(&self.trust_path)?;
+        drop(trust);
+        let key = self.identity.presence_key(generation);
+        let old = std::mem::replace(&mut *self.presence_key.write().unwrap_or_else(PoisonError::into_inner), key);
+        self.old_presence_keys.lock().unwrap_or_else(PoisonError::into_inner).push(old);
+        *self.announce.lock().unwrap_or_else(PoisonError::into_inner) = Announce::new(&key, nexus_discovery::announced_addresses());
+        let links: Vec<_> = self.links.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect();
+        for tx in links {
+            let _ = tx.send(Command::SendPresence { key });
+        }
+        Ok(())
+    }
+
+    /// A device that is no longer trusted keeps no open session: its next connection asks again.
+    fn close_links(&self, device_id: Uuid) {
+        if let Some(tx) = self.links.lock().unwrap_or_else(PoisonError::into_inner).remove(&device_id) {
+            let _ = tx.send(Command::Close);
+        }
+    }
+
+    /// The other device asked this one to forget it, and the record is gone. The rest is what removing it here does:
+    /// no session stays open, this device moves to a new presence key, and the app hears of it.
+    fn forgotten_by_peer(self: &Arc<Self>, device_id: Uuid) {
+        self.close_links(device_id);
+        let _ = self.rotate_presence_key();
+        self.emit(NexusEvent::TrustChanged { device_id, state: "removed".into() });
     }
 
     fn shared(self: &Arc<Self>) -> Arc<Shared> {
@@ -248,10 +302,15 @@ impl Inner {
             trust_path: self.trust_path.clone(),
             save_dir: Arc::clone(&self.save_dir),
             drag_dir: self.config.data_dir.join("pointer-drop"),
+            clip_dir: self.config.data_dir.join(CLIPBOARD_DIR),
             display_name: Arc::clone(&self.display_name),
             auto_accept_pairing: self.auto_pair.load(Ordering::Relaxed),
             auto_accept_files: self.auto_files.load(Ordering::Relaxed),
             emit: Arc::new(move |event| inner.emit(event)),
+            revoked: {
+                let inner = Arc::clone(self);
+                Arc::new(move |device_id| inner.forgotten_by_peer(device_id))
+            },
             pairing_wait: Arc::clone(&self.pairing_wait),
             presence_key: Arc::clone(&self.presence_key),
             pair_refused: Arc::clone(&self.pair_refused),
@@ -274,7 +333,7 @@ impl Inner {
             media_emit: {
                 let inner = Arc::clone(self);
                 Arc::new(move |notice| {
-                    let hook = inner.media_hook.lock().expect("media hook").clone();
+                    let hook = inner.media_hook.lock().unwrap_or_else(PoisonError::into_inner).clone();
                     if let Some(hook) = hook {
                         hook(notice);
                     }
@@ -296,6 +355,8 @@ impl NexusNode {
         let trust = TrustStore::load(&trust_path)?;
         let presence_key = identity.presence_key(trust.presence_generation());
         session::clear_old_drags(&config.data_dir.join("pointer-drop"), Duration::from_secs(3600));
+        session::clear_old_drags(&config.data_dir.join(CLIPBOARD_DIR), Duration::from_secs(3600));
+        clear_partials_later(config.save_dir.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -407,8 +468,8 @@ impl NexusNode {
                     }
                 }
             });
-            *inner.accept.lock().expect("accept") = Some(handle);
-            *inner.transport.lock().expect("transport") = Some(transport);
+            *inner.accept.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
+            *inner.transport.lock().unwrap_or_else(PoisonError::into_inner) = Some(transport);
             Ok::<u16, NexusError>(port)
         })?;
         self.inner.port.store(port, Ordering::Relaxed);
@@ -417,8 +478,8 @@ impl NexusNode {
             discovery.start().map_err(|e| NexusError::Io(e.to_string()))?;
             // No device id and no key fingerprint: a rotating id only trusted devices can read back.
             let id = self.inner.presence_id().to_string();
-            let name = self.inner.display_name.lock().expect("name").clone();
-            let caps = capability_names(&self.inner.advertised.lock().expect("caps")).join(",");
+            let name = self.inner.display_name.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let caps = capability_names(&self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner)).join(",");
             let platform = self.inner.identity.platform.as_str();
             let txt = [
                 ("id", id.as_str()),
@@ -429,7 +490,7 @@ impl NexusNode {
             discovery
                 .advertise(&id, port, &txt)
                 .map_err(|e| NexusError::Io(e.to_string()))?;
-            *self.inner.discovery.lock().expect("discovery") = Some(discovery);
+            *self.inner.discovery.lock().unwrap_or_else(PoisonError::into_inner) = Some(discovery);
             let inner = Arc::clone(&self.inner);
             let ticker = self.runtime.spawn(async move {
                 let mut every = tokio::time::interval(Duration::from_secs(1));
@@ -437,13 +498,13 @@ impl NexusNode {
                 loop {
                     every.tick().await;
                     let id = inner.presence_id().to_string();
-                    if let Some(discovery) = inner.discovery.lock().expect("discovery").as_mut() {
+                    if let Some(discovery) = inner.discovery.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
                         let _ = discovery.reannounce(&id);
                         discovery.tick();
                     }
                 }
             });
-            if let Some(old) = self.inner.probe_ticker.lock().expect("ticker").replace(ticker) {
+            if let Some(old) = self.inner.probe_ticker.lock().unwrap_or_else(PoisonError::into_inner).replace(ticker) {
                 old.abort();
             }
         }
@@ -451,19 +512,19 @@ impl NexusNode {
     }
 
     pub fn stop(&self) {
-        if let Some(handle) = self.inner.accept.lock().expect("accept").take() {
+        if let Some(handle) = self.inner.accept.lock().unwrap_or_else(PoisonError::into_inner).take() {
             handle.abort();
         }
-        if let Some(ticker) = self.inner.probe_ticker.lock().expect("ticker").take() {
+        if let Some(ticker) = self.inner.probe_ticker.lock().unwrap_or_else(PoisonError::into_inner).take() {
             ticker.abort();
         }
-        let links: Vec<_> = self.inner.links.lock().expect("links").drain().map(|(_, tx)| tx).collect();
+        let links: Vec<_> = self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).drain().map(|(_, tx)| tx).collect();
         for tx in links {
             let _ = tx.send(Command::Close);
         }
         self.inner.port.store(0, Ordering::Relaxed);
-        *self.inner.transport.lock().expect("transport") = None;
-        if let Some(mut discovery) = self.inner.discovery.lock().expect("discovery").take() {
+        *self.inner.transport.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        if let Some(mut discovery) = self.inner.discovery.lock().unwrap_or_else(PoisonError::into_inner).take() {
             let _ = discovery.stop();
         }
     }
@@ -481,7 +542,7 @@ impl NexusNode {
         if port == 0 {
             return Err(NexusError::InvalidArgument("bad service port".into()));
         }
-        let mut discovery = self.inner.discovery.lock().expect("discovery");
+        let mut discovery = self.inner.discovery.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(discovery) = discovery.as_mut() else {
             return Ok(());
         };
@@ -492,7 +553,7 @@ impl NexusNode {
     /// poll would keep using them, so a peer learned before the swipe expires and
     /// nothing new arrives.
     pub fn refresh_discovery(&self) -> Result<(), NexusError> {
-        let mut discovery = self.inner.discovery.lock().expect("discovery");
+        let mut discovery = self.inner.discovery.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(discovery) = discovery.as_mut() {
             discovery.restart_sockets();
         }
@@ -568,16 +629,17 @@ impl NexusNode {
             port: if source == SightSource::Lan || !reported.is_empty() { port } else { 0 },
             announced_hosts: hosts.split(',').map(str::trim).filter(|host| !host.is_empty()).map(str::to_string).collect(),
         };
-        let mut nearby = self.inner.nearby.lock().expect("nearby");
+        let mut nearby = self.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner);
         let record = nearby.entry(id).or_default();
         match source {
             SightSource::Lan => record.lan = Some(observation),
             SightSource::Bluetooth => record.bluetooth = Some(observation),
         }
+        prune_nearby(&mut nearby, Instant::now());
     }
 
     pub fn cancel_transfer(&self, id: Uuid) {
-        self.inner.cancelled.lock().expect("cancelled").insert(id);
+        self.inner.cancelled.lock().unwrap_or_else(PoisonError::into_inner).insert(id);
         self.inner.cancel_wake.notify_waiters();
     }
 
@@ -608,7 +670,7 @@ impl NexusNode {
                 Err((false, err)) => return Err(err),
             }
         }
-        if self.inner.links.lock().expect("links").contains_key(&peer) {
+        if self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).contains_key(&peer) {
             return self.send_on_link(peer, paths, drag);
         }
         Err(failure.unwrap_or_else(|| NexusError::InvalidArgument("That device is not on this network.".into())))
@@ -632,7 +694,7 @@ impl NexusNode {
 
     /// Last LAN address from the past half minute. The on-screen list is stricter.
     fn remembered_lan(&self, id: Uuid) -> Option<(Vec<String>, u16)> {
-        let nearby = self.inner.nearby.lock().expect("nearby");
+        let nearby = self.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner);
         let obs = nearby.get(&id)?.lan.as_ref()?;
         if obs.seen.elapsed() > Duration::from_secs(30) || obs.port == 0 || obs.hosts.is_empty() {
             return None;
@@ -662,7 +724,7 @@ impl NexusNode {
             .inner
             .links
             .lock()
-            .expect("links")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&peer)
             .cloned()
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
@@ -686,7 +748,7 @@ impl NexusNode {
             .inner
             .links
             .lock()
-            .expect("links")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&peer)
             .cloned()
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
@@ -709,7 +771,7 @@ impl NexusNode {
             .inner
             .links
             .lock()
-            .expect("links")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&peer)
             .cloned()
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
@@ -729,7 +791,7 @@ impl NexusNode {
             .inner
             .links
             .lock()
-            .expect("links")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&peer)
             .cloned()
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
@@ -739,7 +801,7 @@ impl NexusNode {
     }
 
     pub fn request_device_status(&self, peer: Uuid) -> Result<(), NexusError> {
-        let record = self.inner.peers.lock().expect("peers").get(&peer).cloned();
+        let record = self.inner.peers.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned();
         if let Some(record) = &record {
             if !record.capabilities.is_empty() && !record.capabilities.iter().any(|name| name == "device-context") {
                 return Err(NexusError::InvalidArgument("device details are not shared".into()));
@@ -751,27 +813,25 @@ impl NexusNode {
         let Some(info) = located else {
             return Err(NexusError::InvalidArgument("peer is not connected".into()));
         };
-        if info.host.is_empty() || info.port == 0 {
-            if self.inner.links.lock().expect("links").get(&peer).is_none() {
-                return Err(NexusError::InvalidArgument("peer is not connected".into()));
-            }
+        if (info.host.is_empty() || info.port == 0) && self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).is_none() {
+            return Err(NexusError::InvalidArgument("peer is not connected".into()));
         }
         let inner = Arc::clone(&self.inner);
         let host = info.host.clone();
         let port = info.port;
         self.runtime.spawn(async move {
-            let existing = inner.links.lock().expect("links").get(&peer).cloned();
+            let existing = inner.links.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned();
             let tx = if let Some(tx) = existing {
                 tx
             } else {
                 {
-                    let mut opening = inner.status_connect.lock().expect("status");
+                    let mut opening = inner.status_connect.lock().unwrap_or_else(PoisonError::into_inner);
                     if !opening.insert(peer) {
                         return;
                     }
                 }
                 let opened = open_command_link(&inner, &host, port, Some(peer)).await;
-                inner.status_connect.lock().expect("status").remove(&peer);
+                inner.status_connect.lock().unwrap_or_else(PoisonError::into_inner).remove(&peer);
                 match opened {
                     Ok((_, tx)) => tx,
                     Err(_) => return,
@@ -780,7 +840,7 @@ impl NexusNode {
             let shares = inner
                 .peers
                 .lock()
-                .expect("peers")
+                .unwrap_or_else(PoisonError::into_inner)
                 .get(&peer)
                 .is_some_and(|item| item.capabilities.is_empty() || item.capabilities.iter().any(|name| name == "device-context"));
             if !shares {
@@ -801,12 +861,12 @@ impl NexusNode {
         let envelope = nexus_protocol::check_feature(json.as_bytes())
             .map_err(|_| NexusError::InvalidArgument("feature message does not fit its schema".into()))?;
         let feature = envelope.feature;
-        if !self.inner.advertised.lock().expect("caps").iter().any(|cap| cap.wire_name() == feature) {
+        if !self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|cap| cap.wire_name() == feature) {
             return Err(NexusError::InvalidArgument("this device does not announce the feature".into()));
         }
-        let record = self.inner.peers.lock().expect("peers").get(&peer).cloned();
+        let record = self.inner.peers.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned();
         if let Some(record) = &record {
-            if !record.capabilities.is_empty() && !record.capabilities.iter().any(|name| *name == feature) {
+            if !record.capabilities.is_empty() && !record.capabilities.contains(&feature) {
                 return Err(NexusError::Unsupported);
             }
         }
@@ -814,7 +874,7 @@ impl NexusNode {
         let Some(info) = located else {
             return Err(NexusError::InvalidArgument("peer is not connected".into()));
         };
-        if (info.host.is_empty() || info.port == 0) && self.inner.links.lock().expect("links").get(&peer).is_none() {
+        if (info.host.is_empty() || info.port == 0) && self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).is_none() {
             return Err(NexusError::InvalidArgument("peer is not connected".into()));
         }
         let mut hosts = vec![info.host.clone()];
@@ -828,7 +888,7 @@ impl NexusNode {
                 };
                 let (ack_tx, ack_rx) = oneshot::channel();
                 if tx.send(Command::SendFeature { json: json.clone(), ack: ack_tx }).is_err() {
-                    inner.links.lock().expect("links").remove(&peer);
+                    inner.links.lock().unwrap_or_else(PoisonError::into_inner).remove(&peer);
                     continue;
                 }
                 match ack_rx.await {
@@ -854,7 +914,7 @@ impl NexusNode {
             .inner
             .links
             .lock()
-            .expect("links")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&peer)
             .cloned()
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
@@ -911,14 +971,14 @@ impl NexusNode {
         let now = u32::try_from(now).unwrap_or(u32::MAX);
         let packet = nexus_protocol::open_find(bytes, now).map_err(|e| NexusError::Protocol(e.to_string()))?;
         let fingerprint = hex::encode(packet.fingerprint);
-        let decision = self.inner.trust.lock().expect("trust").evaluate(packet.sender, &fingerprint);
+        let decision = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(packet.sender, &fingerprint);
         if decision != TrustDecision::Trusted {
             return Err(NexusError::Protocol("find command is not from a trusted device".into()));
         }
         // The same command comes over the LAN and over Bluetooth. Only the first one counts, so the
         // sound does not start over. A packet lives about 30 s, so a minute of memory is enough.
         let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(bytes).into();
-        let mut seen = self.inner.seen_finds.lock().expect("finds");
+        let mut seen = self.inner.seen_finds.lock().unwrap_or_else(PoisonError::into_inner);
         seen.retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
         if seen.iter().any(|(known, _)| *known == digest) {
             return Err(NexusError::Protocol("find command already handled".into()));
@@ -943,7 +1003,7 @@ impl NexusNode {
             .inner
             .links
             .lock()
-            .expect("links")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&peer)
             .cloned()
             .ok_or_else(|| NexusError::InvalidArgument("peer is not connected".into()))?;
@@ -966,7 +1026,7 @@ impl NexusNode {
             .inner
             .trust
             .lock()
-            .expect("trust")
+            .unwrap_or_else(PoisonError::into_inner)
             .trusted_key(device_id)
             .ok_or_else(|| NexusError::InvalidArgument("unknown device".into()))?;
         self.inner.identity.agree(&key)
@@ -976,25 +1036,25 @@ impl NexusNode {
         let id = &self.inner.identity;
         IdentityInfo {
             device_id: id.device_id,
-            device_name: self.inner.display_name.lock().expect("name").clone(),
+            device_name: self.inner.display_name.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             platform: id.platform.as_str().into(),
             platform_version: id.platform_version.clone(),
             protocol_version: id.protocol_version,
             public_key_fingerprint: id.public_key_fingerprint(),
-            capabilities: capability_names(&self.inner.advertised.lock().expect("caps")),
+            capabilities: capability_names(&self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner)),
         }
     }
 
     pub fn set_capabilities(&self, capabilities: Vec<Capability>) {
-        *self.inner.advertised.lock().expect("caps") = capabilities;
+        *self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner) = capabilities;
     }
 
     pub fn trusted(&self) -> Vec<TrustRecord> {
-        self.inner.trust.lock().expect("trust").list()
+        self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).list()
     }
 
     pub fn remove_trust(&self, device_id: Uuid) -> Result<(), NexusError> {
-        let mut trust = self.inner.trust.lock().expect("trust");
+        let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
         trust.remove(device_id);
         trust.save(&self.inner.trust_path)?;
         drop(trust);
@@ -1006,26 +1066,11 @@ impl NexusNode {
     /// announcements. The new id goes out at once, and the trusted devices with an open session get the key
     /// now; the others get it at their next connection.
     fn rotate_presence_key(&self) -> Result<(), NexusError> {
-        let mut trust = self.inner.trust.lock().expect("trust");
-        let generation = trust.next_presence_generation();
-        trust.save(&self.inner.trust_path)?;
-        drop(trust);
-        let key = self.inner.identity.presence_key(generation);
-        let old = std::mem::replace(&mut *self.inner.presence_key.write().expect("presence key"), key);
-        self.inner.old_presence_keys.lock().expect("old keys").push(old);
-        *self.inner.announce.lock().expect("announce") = Announce::new(&key, nexus_discovery::announced_addresses());
-        let links: Vec<_> = self.inner.links.lock().expect("links").values().cloned().collect();
-        for tx in links {
-            let _ = tx.send(Command::SendPresence { key });
-        }
-        Ok(())
+        self.inner.rotate_presence_key()
     }
 
-    /// A device that is no longer trusted keeps no open session: its next connection asks again.
     fn close_links(&self, device_id: Uuid) {
-        if let Some(tx) = self.inner.links.lock().expect("links").remove(&device_id) {
-            let _ = tx.send(Command::Close);
-        }
+        self.inner.close_links(device_id);
     }
 
     pub fn block(&self, device_id: Uuid) -> Result<(), NexusError> {
@@ -1033,11 +1078,11 @@ impl NexusNode {
             .inner
             .peers
             .lock()
-            .expect("peers")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&device_id)
             .map(|peer| (peer.fingerprint.clone(), peer.name.clone(), peer.platform.clone()))
             .unwrap_or_default();
-        let mut trust = self.inner.trust.lock().expect("trust");
+        let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
         trust.block(device_id, fingerprint, name, &platform);
         trust.save(&self.inner.trust_path)?;
         drop(trust);
@@ -1055,13 +1100,13 @@ impl NexusNode {
             .inner
             .pairing_wait
             .lock()
-            .expect("pair")
+            .unwrap_or_else(PoisonError::into_inner)
             .remove(&device_id)
             .ok_or_else(|| NexusError::InvalidArgument("no pairing is waiting".into()))?;
         if !accept {
             // The other device reconnects at once (a retry, the camera, status). Its next requests are refused
             // without asking again for a minute, so a refusal does not bring the same window back.
-            self.inner.pair_refused.lock().expect("refused").insert(device_id, (fingerprint, Instant::now()));
+            self.inner.pair_refused.lock().unwrap_or_else(PoisonError::into_inner).insert(device_id, (fingerprint, Instant::now()));
         }
         let mut delivered = false;
         for tx in waiters {
@@ -1079,26 +1124,26 @@ impl NexusNode {
             .inner
             .file_wait
             .lock()
-            .expect("files")
+            .unwrap_or_else(PoisonError::into_inner)
             .remove(&transfer_id)
             .ok_or_else(|| NexusError::InvalidArgument("no transfer is waiting".into()))?;
         tx.send(accept).map_err(|_| NexusError::Io("transfer waiter is gone".into()))
     }
 
     pub fn peers(&self) -> Vec<PeerInfo> {
-        self.inner.peers.lock().expect("peers").values().cloned().collect()
+        self.inner.peers.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
     }
 
     pub fn events(&self) -> Vec<NexusEvent> {
-        self.inner.history.lock().expect("history").iter().cloned().collect()
+        self.inner.history.lock().unwrap_or_else(PoisonError::into_inner).iter().cloned().collect()
     }
 
     pub fn set_event_hook(&self, hook: Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>) {
-        *self.inner.hook.lock().expect("hook") = hook;
+        *self.inner.hook.lock().unwrap_or_else(PoisonError::into_inner) = hook;
     }
 
     pub fn set_media_hook(&self, hook: Option<Arc<dyn Fn(MediaNotice) + Send + Sync>>) {
-        *self.inner.media_hook.lock().expect("media hook") = hook;
+        *self.inner.media_hook.lock().unwrap_or_else(PoisonError::into_inner) = hook;
     }
 
     /// A second TLS connection. It uses the same handshake and does not replace the file channel.
@@ -1138,7 +1183,7 @@ impl NexusNode {
                         return;
                     }
                     inner.emit(NexusEvent::Error { message: err.to_string() });
-                    let hook = inner.media_hook.lock().expect("media hook").clone();
+                    let hook = inner.media_hook.lock().unwrap_or_else(PoisonError::into_inner).clone();
                     if let Some(hook) = hook {
                         hook(MediaNotice::Stopped { reason: "stop".into() });
                     }
@@ -1147,7 +1192,7 @@ impl NexusNode {
                     if inner.media_generation.load(Ordering::SeqCst) != generation {
                         return;
                     }
-                    let hook = inner.media_hook.lock().expect("media hook").clone();
+                    let hook = inner.media_hook.lock().unwrap_or_else(PoisonError::into_inner).clone();
                     if let Some(hook) = hook {
                         hook(MediaNotice::Stopped { reason: "The phone did not answer.".into() });
                     }
@@ -1185,21 +1230,22 @@ impl NexusNode {
         if !matches!(sample_rate, 44_100 | 48_000) || !(1..=2).contains(&channels) {
             return Err(NexusError::InvalidArgument("sound format".into()));
         }
-        if !self.inner.advertised.lock().expect("caps").contains(&Capability::MediaStreaming) {
+        if !self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner).contains(&Capability::MediaStreaming) {
             return Err(NexusError::InvalidArgument("this device does not announce media-streaming".into()));
         }
         let generation = self.inner.stream_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let shared = self.inner.shared();
         let (tx, rx) = mpsc::unbounded_channel();
-        session::install_stream(&shared, tx.clone());
+        let backlog = Arc::new(session::Backlog::default());
+        session::install_stream(&shared, tx.clone(), Arc::clone(&backlog));
         let material = material_of(&self.inner.identity);
         let host = host.to_string();
         self.runtime.spawn(async move {
             let transport = TlsTransport::new(material);
             match tokio::time::timeout(Duration::from_secs(5), transport.connect(addr)).await {
-                Ok(Ok((link, fp))) => session::stream_client_session(link, fp, shared, host, port, open, generation, tx, rx).await,
+                Ok(Ok((link, fp))) => session::stream_client_session(link, fp, shared, host, port, open, generation, tx, rx, backlog).await,
                 failed => {
-                    let mut slot = shared.stream.lock().expect("stream");
+                    let mut slot = shared.stream.lock().unwrap_or_else(PoisonError::into_inner);
                     if slot.as_ref().is_some_and(|current| current.tx.same_channel(&tx)) {
                         *slot = None;
                         drop(slot);
@@ -1216,38 +1262,57 @@ impl NexusNode {
     }
 
     pub fn send_stream(&self, timestamp_us: u64, data: Vec<u8>) -> Result<(), NexusError> {
-        let slot = self.inner.stream.lock().expect("stream");
+        let slot = self.inner.stream.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(slot) = slot.as_ref() else {
             return Err(NexusError::InvalidArgument("There is no sound stream.".into()));
         };
-        slot.tx.send(session::StreamOut::Audio { timestamp_us, data }).map_err(|_| NexusError::Io("sound stream closed".into()))
+        // Sound the stalled connection has no room for is dropped here instead of piling up in memory.
+        if !slot.backlog.admit(data.len()) {
+            return Ok(());
+        }
+        let len = data.len();
+        slot.tx.send(session::StreamOut::Audio { timestamp_us, data }).map_err(|_| {
+            slot.backlog.taken(len);
+            NexusError::Io("sound stream closed".into())
+        })
     }
 
     /// Ends the sound stream on either end.
     pub fn stop_stream(&self) {
-        let slot = self.inner.stream.lock().expect("stream");
+        let slot = self.inner.stream.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(slot) = slot.as_ref() {
             let _ = slot.tx.send(session::StreamOut::Stop { reason: "stop".into() });
         }
     }
 
     fn media_send(&self, message: MediaOut) -> Result<(), NexusError> {
-        let slot = self.inner.media.lock().expect("media");
+        let slot = self.inner.media.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(slot) = slot.as_ref() else {
             return Err(NexusError::InvalidArgument("There is no camera session.".into()));
         };
-        slot.tx.send(message).map_err(|_| NexusError::Io("camera session closed".into()))
+        // A frame the stalled connection has no room for is dropped here; the video then waits for a keyframe.
+        let len = match &message {
+            MediaOut::Sample { data, .. } => data.len(),
+            _ => 0,
+        };
+        if len > 0 && !slot.backlog.admit(len) {
+            return Ok(());
+        }
+        slot.tx.send(message).map_err(|_| {
+            slot.backlog.taken(len);
+            NexusError::Io("camera session closed".into())
+        })
     }
 
     pub fn capabilities(&self) -> Vec<String> {
-        capability_names(&self.inner.advertised.lock().expect("caps"))
+        capability_names(&self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub fn features(&self, device_id: Uuid) -> Result<Vec<String>, NexusError> {
         self.inner
             .peers
             .lock()
-            .expect("peers")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&device_id)
             .map(|peer| peer.common.clone())
             .ok_or_else(|| NexusError::InvalidArgument("unknown device".into()))
@@ -1264,12 +1329,16 @@ impl NexusNode {
     pub fn rename(&self, name: &str) -> Result<(), NexusError> {
         let trimmed = name.trim();
         IdentityStore::update_device_name(&self.inner.config.data_dir, trimmed)?;
-        *self.inner.display_name.lock().expect("name") = trimmed.to_string();
+        *self.inner.display_name.lock().unwrap_or_else(PoisonError::into_inner) = trimmed.to_string();
         Ok(())
     }
 
     pub fn set_save_dir(&self, path: PathBuf) {
-        *self.inner.save_dir.lock().expect("save") = path;
+        let changed = *self.inner.save_dir.lock().unwrap_or_else(PoisonError::into_inner) != path;
+        if changed {
+            clear_partials_later(path.clone());
+        }
+        *self.inner.save_dir.lock().unwrap_or_else(PoisonError::into_inner) = path;
     }
 
     /// The id this device announces right now, for the Bluetooth advertisement and the screen and pointer services.
@@ -1283,7 +1352,7 @@ impl NexusNode {
     }
 
     pub fn trust_label(&self, device_id: Uuid, fingerprint: &str) -> String {
-        let trust = self.inner.trust.lock().expect("trust");
+        let trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
         let decision = if fingerprint.is_empty() {
             trust.stored(device_id)
         } else {
@@ -1299,7 +1368,7 @@ impl NexusNode {
     pub fn discover(&self) -> Result<Vec<PeerInfo>, NexusError> {
         let myself = self.inner.identity.device_id;
         let mut found = self.peers();
-        if let Some(discovery) = self.inner.discovery.lock().expect("discovery").as_mut() {
+        if let Some(discovery) = self.inner.discovery.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             let peers = discovery.poll().map_err(|e| NexusError::Io(e.to_string()))?;
             for mut peer in peers {
                 peer.device_id = self.inner.resolve_presence(peer.device_id);
@@ -1341,7 +1410,7 @@ impl NexusNode {
             .inner
             .nearby
             .lock()
-            .expect("nearby")
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter_map(|(id, record)| observed_peer(*id, record, now))
             .collect();
@@ -1412,7 +1481,7 @@ impl NexusNode {
             .inner
             .nearby
             .lock()
-            .expect("nearby")
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .flat_map(|(id, record)| {
                 [record.lan.as_ref(), record.bluetooth.as_ref()].into_iter().flatten().map(move |obs| (*id, obs.announced_hosts.clone()))
@@ -1422,7 +1491,7 @@ impl NexusNode {
             heard.entry(self.inner.resolve_presence(id)).or_default().extend(hosts);
         }
         {
-            let trust = self.inner.trust.lock().expect("trust");
+            let trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
             merge_unknown_twins(&mut found, &heard, |id| trust.stored(id) == TrustDecision::Unknown);
         }
         for peer in &mut found {
@@ -1433,7 +1502,7 @@ impl NexusNode {
             }
         }
         found.retain(|peer| peer.device_id != myself && (peer.lan || peer.bluetooth));
-        let mut trust = self.inner.trust.lock().expect("trust");
+        let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
         let mut changed = false;
         for peer in &found {
             if trust.remember_platform(peer.device_id, &peer.platform) {
@@ -1450,7 +1519,7 @@ impl NexusNode {
         let start = Instant::now();
         let mut seen = 0u64;
         loop {
-            let history = self.inner.history.lock().expect("history");
+            let history = self.inner.history.lock().unwrap_or_else(PoisonError::into_inner);
             let skip = seen.saturating_sub(history.dropped) as usize;
             if let Some(event) = history.iter().skip(skip).find(|event| pred(event)) {
                 return Ok(event.clone());
@@ -1478,12 +1547,12 @@ fn ranked_endpoints(hosts: &[String]) -> Vec<String> {
 /// The command channel to `peer`: the live session, or a new one. A second caller waits for the first connect.
 async fn feature_link(inner: &Arc<Inner>, peer: Uuid, hosts: &[String], port: u16) -> Option<mpsc::UnboundedSender<Command>> {
     for _ in 0..100 {
-        if let Some(tx) = inner.links.lock().expect("links").get(&peer).cloned() {
+        if let Some(tx) = inner.links.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned() {
             if !tx.is_closed() {
                 return Some(tx);
             }
         }
-        let first = inner.status_connect.lock().expect("status").insert(peer);
+        let first = inner.status_connect.lock().unwrap_or_else(PoisonError::into_inner).insert(peer);
         if first {
             // Each address is tried in turn; one where another device answers gets nothing.
             let mut opened = None;
@@ -1495,7 +1564,7 @@ async fn feature_link(inner: &Arc<Inner>, peer: Uuid, hosts: &[String], port: u1
                     }
                 }
             }
-            inner.status_connect.lock().expect("status").remove(&peer);
+            inner.status_connect.lock().unwrap_or_else(PoisonError::into_inner).remove(&peer);
             return opened;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1517,7 +1586,7 @@ async fn open_command_link(
     let shared = inner.shared();
     tokio::spawn(session::client_session(link, fp, shared, cmd_rx, host.to_string(), port, expect, ready_tx));
     let id = ready_rx.await.map_err(|_| NexusError::Io("session ended".into()))??;
-    inner.links.lock().expect("links").insert(id, cmd_tx.clone());
+    inner.links.lock().unwrap_or_else(PoisonError::into_inner).insert(id, cmd_tx.clone());
     Ok((id, cmd_tx))
 }
 
@@ -1623,6 +1692,17 @@ fn observed_peer(id: Uuid, record: &NearbyRecord, now: Instant) -> Option<(Uuid,
         radio.is_some(),
     ))
 }
+
+/// Unfinished files an hour old belong to no transfer: one that stalls for half a minute ends.
+/// The folder is looked through on a thread of its own, so a large download folder does not slow the start.
+fn clear_partials_later(dir: PathBuf) {
+    let _ = thread::Builder::new()
+        .name("nexus-partials".into())
+        .spawn(move || session::clear_old_partials(&dir, Duration::from_secs(3600)));
+}
+
+/// The folder in the data folder where clipboard photos from other devices wait for the app.
+const CLIPBOARD_DIR: &str = "clipboard-in";
 
 /// TLS handshakes that may run at once on the listening port. A connection beyond them is closed at once.
 const MAX_HANDSHAKES: usize = 32;
@@ -1740,7 +1820,7 @@ mod tests {
         assert!(receiver.open_find(&play).is_err());
         let id = sender.identity();
         {
-            let mut trust = receiver.inner.trust.lock().expect("trust");
+            let mut trust = receiver.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
             trust.trust(id.device_id, id.public_key_fingerprint.clone(), id.device_name.clone(), "macos");
             trust.save(&receiver.inner.trust_path).unwrap();
         }
@@ -1749,7 +1829,7 @@ mod tests {
         assert!(!receiver.open_find(&stop).unwrap());
         assert!(receiver.open_find(&stranger.seal_find(true).unwrap()).is_err());
         {
-            let mut trust = receiver.inner.trust.lock().expect("trust");
+            let mut trust = receiver.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
             trust.block(id.device_id, id.public_key_fingerprint, id.device_name, "macos");
         }
         assert!(receiver.open_find(&play).is_err());
@@ -1763,7 +1843,7 @@ mod tests {
         let sender = temp_node("find-twice-s", false);
         let receiver = temp_node("find-twice-r", false);
         let id = sender.identity();
-        receiver.inner.trust.lock().expect("trust").trust(id.device_id, id.public_key_fingerprint.clone(), id.device_name.clone(), "macos");
+        receiver.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).trust(id.device_id, id.public_key_fingerprint.clone(), id.device_name.clone(), "macos");
         let play = sender.seal_find(true).unwrap();
         assert!(receiver.open_find(&play).unwrap());
         assert!(receiver.open_find(&play).is_err());
@@ -1784,7 +1864,7 @@ mod tests {
         client.send_find(id, &packet).unwrap();
         let mut got = None;
         for _ in 0..50 {
-            got = server.inner.history.lock().expect("history").iter().find_map(|event| match event {
+            got = server.inner.history.lock().unwrap_or_else(PoisonError::into_inner).iter().find_map(|event| match event {
                 NexusEvent::FindReceived { packet, .. } => Some(packet.clone()),
                 _ => None,
             });
@@ -1882,7 +1962,7 @@ mod tests {
         ];
         let mut saved = Vec::new();
         for _ in 0..100 {
-            saved = server.inner.history.lock().expect("history").iter().filter_map(|event| match event {
+            saved = server.inner.history.lock().unwrap_or_else(PoisonError::into_inner).iter().filter_map(|event| match event {
                 NexusEvent::TransferCompleted { paths, .. } => Some(paths.clone()),
                 _ => None,
             }).collect::<Vec<_>>();
@@ -1892,7 +1972,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(saved, wanted);
-        let sent = client.inner.history.lock().expect("history").iter().any(|event| matches!(event, NexusEvent::TransferCompleted { paths, .. } if !paths.is_empty()));
+        let sent = client.inner.history.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|event| matches!(event, NexusEvent::TransferCompleted { paths, .. } if !paths.is_empty()));
         assert!(!sent, "a sent transfer has no saved path");
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
@@ -1932,7 +2012,7 @@ mod tests {
         assert!(!server.inner.config.save_dir.join("photo.jpg").exists());
         let mut ready = None;
         for _ in 0..50 {
-            ready = server.inner.history.lock().expect("history").iter().find_map(|event| match event {
+            ready = server.inner.history.lock().unwrap_or_else(PoisonError::into_inner).iter().find_map(|event| match event {
                 NexusEvent::DragFilesReady { drag_id, paths, .. } if *drag_id == drag => Some(paths.clone()),
                 _ => None,
             });
@@ -1955,13 +2035,93 @@ mod tests {
         let client = temp_node("drag-stranger", true);
         let id = client.connect("127.0.0.1", port).unwrap();
         // Pairing on connect trusted the client. Forget it again, keeping the session open.
-        server.inner.trust.lock().expect("trust").remove(client.identity().device_id);
+        server.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).remove(client.identity().device_id);
         let file = client.inner.config.data_dir.join("x.txt");
         std::fs::write(&file, b"x").unwrap();
         assert!(client.send_drag(id, Uuid::new_v4(), &[file]).is_err());
         assert!(!server.inner.config.data_dir.join("pointer-drop").exists());
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn sightings_of_strangers_do_not_pile_up() {
+        let node = temp_node("sightings", true);
+        for _ in 0..10_000 {
+            node.note_observed(Uuid::new_v4(), "stranger", "windows", "", "192.168.1.9", 4000, SightSource::Lan);
+        }
+        assert!(node.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner).len() <= NEARBY_MAX);
+        let kept = Uuid::new_v4();
+        node.note_observed(kept, "phone", "ios", "", "192.168.1.7", 4000, SightSource::Lan);
+        let later = Instant::now() + NEARBY_KEEP + Duration::from_secs(1);
+        let mut nearby = node.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner);
+        prune_nearby(&mut nearby, later);
+        assert!(nearby.is_empty(), "sightings older than two minutes are gone");
+        drop(nearby);
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_stalled_camera_connection_keeps_a_bounded_queue() {
+        let node = temp_node("camera-queue", true);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let backlog = Arc::new(session::Backlog::default());
+        *node.inner.media.lock().unwrap_or_else(PoisonError::into_inner) = Some(MediaSlot { tx, backlog: Arc::clone(&backlog) });
+        // Nothing reads the queue, as when the Wi-Fi link stopped moving: 100 MiB of frames are offered.
+        for _ in 0..100 {
+            node.send_media(true, 0, 0, vec![0u8; 1024 * 1024]).unwrap();
+        }
+        assert!(backlog.queued() <= session::MAX_MEDIA_BACKLOG);
+        let mut waiting = 0usize;
+        while let Ok(MediaOut::Sample { data, .. }) = rx.try_recv() {
+            waiting += data.len();
+        }
+        assert!(waiting <= session::MAX_MEDIA_BACKLOG, "{waiting} bytes waited");
+        assert!(backlog.take_lost(), "the video knows frames were dropped and waits for a keyframe");
+        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_large_transfer_reports_progress_a_few_times_a_second() {
+        let server = temp_node("progress-recv", true);
+        let port = server.start().unwrap();
+        let client = temp_node("progress-send", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("big.bin");
+        std::fs::write(&file, vec![5u8; 32 * 1024 * 1024]).unwrap();
+        let started = Instant::now();
+        client.send_file(id, &file).unwrap();
+        let seconds = started.elapsed().as_secs_f64();
+        let count = |node: &NexusNode| node.events().iter().filter(|event| matches!(event, NexusEvent::TransferProgress { .. })).count();
+        // 512 chunks used to give 512 events on each side. Now about ten a second, and the first and the last.
+        let most = (seconds * 10.0) as usize + 4;
+        assert!(count(&client) <= most, "sender: {} events in {seconds:.1} s", count(&client));
+        assert!(count(&server) <= most, "receiver: {} events in {seconds:.1} s", count(&server));
+        assert!(client.events().iter().any(|event| matches!(event, NexusEvent::TransferProgress { bytes_done, bytes_total, .. } if bytes_done == bytes_total && *bytes_total > 0)));
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn an_unfinished_file_an_hour_old_is_removed() {
+        let dir = std::env::temp_dir().join(format!("nexus-partials-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("Album")).unwrap();
+        let aged = |path: &std::path::Path| {
+            std::fs::write(path, b"x").unwrap();
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 3600)).unwrap();
+        };
+        let old = dir.join("Album").join(".a.0.nexuspart");
+        aged(&old);
+        let photo = dir.join("photo.jpg");
+        aged(&photo);
+        let fresh = dir.join(".b.0.nexuspart");
+        std::fs::write(&fresh, b"x").unwrap();
+        session::clear_old_partials(&dir, Duration::from_secs(3600));
+        assert!(!old.exists(), "an old unfinished file is removed");
+        assert!(photo.exists(), "a received file stays");
+        assert!(fresh.exists(), "a transfer that is still running keeps its file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2072,7 +2232,7 @@ mod tests {
         server.set_event_hook(Some(Arc::new(move |event| {
             if let NexusEvent::TransferProgress { transfer_id, bytes_done, .. } = event {
                 if bytes_done > 0 {
-                    cancelled.lock().expect("cancelled").insert(transfer_id);
+                    cancelled.lock().unwrap_or_else(PoisonError::into_inner).insert(transfer_id);
                 }
             }
         })));
@@ -2188,6 +2348,12 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert!(!stranger.trusted().iter().any(|record| record.device_id == asker.identity().device_id));
+        // As when its own person removes a device: the app hears of it and the presence key moves on.
+        let asker_id = asker.identity().device_id;
+        stranger
+            .wait_for(Duration::from_secs(2), |event| matches!(event, NexusEvent::TrustChanged { device_id, state } if *device_id == asker_id && state == "removed"))
+            .unwrap();
+        assert_eq!(stranger.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).presence_generation(), 1);
         forget_node(&stranger);
         forget_node(&asker);
     }
@@ -2587,8 +2753,8 @@ mod tests {
             if !matches!(event, NexusEvent::TransferStarted { .. }) || once.swap(true, Ordering::Relaxed) {
                 return;
             }
-            let _ = started_tx.lock().expect("started").send(());
-            let _ = release_rx.lock().expect("release").recv();
+            let _ = started_tx.lock().unwrap_or_else(PoisonError::into_inner).send(());
+            let _ = release_rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
         })));
         let sending = Arc::clone(&server);
         let file_thread = thread::spawn(move || sending.send_file(client_id, &file));

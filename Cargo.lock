@@ -506,6 +506,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -562,11 +563,13 @@ dependencies = [
  "if-addrs",
  "libc",
  "nexus-protocol",
+ "rcgen",
  "rustls",
  "sha2",
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "zeroize",
 ]
 
 [[package]]

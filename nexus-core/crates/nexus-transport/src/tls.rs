@@ -2,7 +2,7 @@
 use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -229,17 +229,29 @@ fn same_net(dest: Ipv4Addr, addr: Ipv4Addr, mask: Ipv4Addr) -> bool {
 /// and a delayed acknowledgement drops it to tens of KB/s.
 const SOCKET_BUFFER: i32 = 4 * 1024 * 1024;
 
+/// A connection that says nothing for this long is asked by the system whether the other end is still there.
+const KEEPALIVE_IDLE_SECS: i32 = 15;
+/// Seconds between those questions, and how many go unanswered before the connection is closed:
+/// a device that slept, left the Wi-Fi, or lost power is gone from the list within about half a minute.
+const KEEPALIVE_INTERVAL_SECS: i32 = 5;
+const KEEPALIVE_PROBES: i32 = 3;
+
+/// A write that cannot hand its bytes to the system for this long means the other side stopped reading.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
 fn widen(stream: &TcpStream) {
     let _ = stream.set_nodelay(true);
     #[cfg(windows)]
     unsafe {
         use std::os::windows::io::AsRawSocket;
         set_socket_buffers(stream.as_raw_socket());
+        set_keepalive(stream.as_raw_socket());
     }
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd;
         set_socket_buffers(stream.as_raw_fd());
+        set_keepalive(stream.as_raw_fd());
     }
 }
 
@@ -250,12 +262,48 @@ fn widen_socket(socket: &tokio::net::TcpSocket) {
     unsafe {
         use std::os::windows::io::AsRawSocket;
         set_socket_buffers(socket.as_raw_socket());
+        set_keepalive(socket.as_raw_socket());
     }
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd;
         set_socket_buffers(socket.as_raw_fd());
+        set_keepalive(socket.as_raw_fd());
     }
+}
+
+#[cfg(windows)]
+unsafe fn set_keepalive(socket: std::os::windows::raw::SOCKET) {
+    const SOL_SOCKET: i32 = 0xffff;
+    const SO_KEEPALIVE: i32 = 0x0008;
+    const IPPROTO_TCP: i32 = 6;
+    const TCP_KEEPIDLE: i32 = 3;
+    const TCP_KEEPCNT: i32 = 16;
+    const TCP_KEEPINTVL: i32 = 17;
+    let on: i32 = 1;
+    let _ = setsockopt(socket, SOL_SOCKET, SO_KEEPALIVE, &on as *const i32 as *const u8, 4);
+    let _ = setsockopt(socket, IPPROTO_TCP, TCP_KEEPIDLE, &KEEPALIVE_IDLE_SECS as *const i32 as *const u8, 4);
+    let _ = setsockopt(socket, IPPROTO_TCP, TCP_KEEPINTVL, &KEEPALIVE_INTERVAL_SECS as *const i32 as *const u8, 4);
+    let _ = setsockopt(socket, IPPROTO_TCP, TCP_KEEPCNT, &KEEPALIVE_PROBES as *const i32 as *const u8, 4);
+}
+
+#[cfg(unix)]
+unsafe fn set_keepalive(socket: std::os::fd::RawFd) {
+    let len = std::mem::size_of::<i32>() as libc::socklen_t;
+    let int = |value: &i32| value as *const i32 as *const libc::c_void;
+    let on: i32 = 1;
+    let _ = libc::setsockopt(socket, libc::SOL_SOCKET, libc::SO_KEEPALIVE, int(&on), len);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let _ = libc::setsockopt(socket, libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, int(&KEEPALIVE_IDLE_SECS), len);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let _ = libc::setsockopt(socket, libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, int(&KEEPALIVE_IDLE_SECS), len);
+        // Bytes the other side never acknowledges close the connection too, not only silence.
+        let unacked_ms: i32 = (KEEPALIVE_IDLE_SECS + KEEPALIVE_INTERVAL_SECS * KEEPALIVE_PROBES) * 1000;
+        let _ = libc::setsockopt(socket, libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, int(&unacked_ms), len);
+    }
+    let _ = libc::setsockopt(socket, libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, int(&KEEPALIVE_INTERVAL_SECS), len);
+    let _ = libc::setsockopt(socket, libc::IPPROTO_TCP, libc::TCP_KEEPCNT, int(&KEEPALIVE_PROBES), len);
 }
 
 #[cfg(windows)]
@@ -282,7 +330,7 @@ struct RecordedCert {
 
 impl RecordedCert {
     fn store(&self, cert: &CertificateDer<'_>) {
-        *self.slot.lock().expect("cert slot") = Some(cert.as_ref().to_vec());
+        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(cert.as_ref().to_vec());
     }
 }
 
@@ -342,7 +390,8 @@ impl ClientCertVerifier for RecordedCert {
 
 pub struct TlsMaterial {
     pub cert_der: Vec<u8>,
-    pub key_pkcs8: Vec<u8>,
+    /// The private key, wiped from memory when the material goes away.
+    pub key_pkcs8: zeroize::Zeroizing<Vec<u8>>,
 }
 
 enum Role {
@@ -354,6 +403,7 @@ enum Role {
 pub struct TlsLink {
     role: Role,
     reader: FrameReader,
+    write_timeout: Duration,
 }
 
 impl TlsLink {
@@ -361,6 +411,7 @@ impl TlsLink {
         Self {
             role: Role::Client(stream),
             reader: FrameReader::default(),
+            write_timeout: WRITE_TIMEOUT,
         }
     }
 
@@ -368,7 +419,13 @@ impl TlsLink {
         Self {
             role: Role::Server(stream),
             reader: FrameReader::default(),
+            write_timeout: WRITE_TIMEOUT,
         }
+    }
+
+    /// How long one write may wait for the other side to read. Tests shorten it.
+    pub fn set_write_timeout(&mut self, timeout: Duration) {
+        self.write_timeout = timeout;
     }
 
     /// A delayed acknowledgement holds the tail of a frame on the sender, so
@@ -462,7 +519,17 @@ impl TlsLink {
         Ok(self.reader.next_frame()?)
     }
 
+    /// A peer that stopped reading (a frozen app, a half-open socket) used to hold this write, and every command
+    /// queued behind it, until the system gave up on the connection hours later.
     async fn write_all(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
+        let limit = self.write_timeout;
+        match tokio::time::timeout(limit, self.write_now(bytes)).await {
+            Ok(result) => result,
+            Err(_) => Err(TransportError::Io(STALLED_WRITE.into())),
+        }
+    }
+
+    async fn write_now(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
         match &mut self.role {
             Role::Client(stream) => stream.write_all(bytes).await.map_err(|e| TransportError::Io(e.to_string()))?,
             Role::Server(stream) => stream.write_all(bytes).await.map_err(|e| TransportError::Io(e.to_string()))?,
@@ -473,6 +540,21 @@ impl TlsLink {
         }
     }
 
+    #[cfg(all(test, unix))]
+    fn keepalive_on(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let stream = match &self.role {
+            Role::Client(stream) => stream.get_ref().0,
+            Role::Server(stream) => stream.get_ref().0,
+        };
+        let mut value: i32 = 0;
+        let mut len = std::mem::size_of::<i32>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_KEEPALIVE, &mut value as *mut i32 as *mut libc::c_void, &mut len)
+        };
+        rc == 0 && value != 0
+    }
+
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
         match &mut self.role {
             Role::Client(stream) => stream.read(buf).await.map_err(|e| TransportError::Io(e.to_string())),
@@ -480,6 +562,9 @@ impl TlsLink {
         }
     }
 }
+
+/// What a write reports when the other side stopped reading. It reads as a closed connection to the session.
+pub const STALLED_WRITE: &str = "connection closed: the other device stopped reading";
 
 #[cfg(windows)]
 fn prompt_acks(stream: &TcpStream) -> i32 {
@@ -530,7 +615,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 fn configs(material: &TlsMaterial, slot: Arc<Mutex<Option<Vec<u8>>>>) -> Result<(rustls::ClientConfig, rustls::ServerConfig), TransportError> {
     let provider = provider();
     let cert = CertificateDer::from(material.cert_der.clone());
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(material.key_pkcs8.clone()));
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(material.key_pkcs8.to_vec()));
     let client = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| TransportError::Io(e.to_string()))?
@@ -642,6 +727,43 @@ mod tests {
             addr: addr.parse().unwrap(),
             mask: mask.parse().unwrap(),
         }
+    }
+
+    fn material(pair: &rcgen::KeyPair, cert: &rcgen::Certificate) -> TlsMaterial {
+        TlsMaterial { cert_der: cert.der().to_vec(), key_pkcs8: zeroize::Zeroizing::new(pair.serialize_der()) }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_peer_that_stops_reading_ends_the_write_and_silence_is_watched() {
+        let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["nexus".into()]).unwrap().self_signed(&pair).unwrap();
+        let mut server = TlsTransport::new(material(&pair, &cert));
+        let port = server.bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let accept = tokio::spawn(async move {
+            let tcp = server.accept_tcp().await.unwrap();
+            let (link, _) = server.accept_stream(tcp).await.unwrap();
+            (server, link)
+        });
+        let client = TlsTransport::new(material(&pair, &cert));
+        let (mut link, _) = client.connect(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)).await.unwrap();
+        // The other side holds its end open and never reads.
+        let (_server, held) = accept.await.unwrap();
+        #[cfg(unix)]
+        {
+            assert!(link.keepalive_on(), "the dialing side asks the system to watch a silent connection");
+            assert!(held.keepalive_on(), "so does the accepting side");
+        }
+        link.set_write_timeout(Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        let block = vec![7u8; 1024 * 1024];
+        let err = loop {
+            match link.write_raw(&block).await {
+                Ok(()) => assert!(started.elapsed() < Duration::from_secs(20), "the writes never stalled"),
+                Err(err) => break err,
+            }
+        };
+        assert!(err.to_string().contains("connection closed"), "{err}");
+        drop(held);
     }
 
     #[test]

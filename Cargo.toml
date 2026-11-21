@@ -38,3 +38,4 @@ mdns-sd = "0.13"
 clap = { version = "4", features = ["derive"] }
 rand = "0.8"
 signature = "2"
+zeroize = "1"

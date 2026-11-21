@@ -236,6 +236,15 @@ int main(void) {
     if (check(nexus_core_stop(a), "stop a") || check(nexus_core_stop(b), "stop b")) failed = 1;
 
 done:
+    /* The device ids, so the test can take both keys out of the keychain again. */
+    for (int i = 0; i < 2; i++) {
+        NexusCore *core = i == 0 ? a : b;
+        char *identity = NULL;
+        if (core && nexus_identity_text(core, &identity).status == NEXUS_OK && identity) {
+            printf("device %.36s\n", identity);
+            nexus_string_free(identity);
+        }
+    }
     nexus_set_event_callback(a, NULL, NULL);
     nexus_set_event_callback(b, NULL, NULL);
     nexus_core_destroy(a);

@@ -10,6 +10,7 @@ use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::capability::{self, Capability};
 use crate::error::NexusError;
@@ -72,7 +73,8 @@ pub struct Identity {
     pub public_key: PublicKeyBytes,
     pub certificate_der: Vec<u8>,
     pub cert_fingerprint: [u8; 32],
-    pub key_pkcs8: Vec<u8>,
+    /// The private key, wiped from memory when the identity goes away. `signing` wipes itself too.
+    pub key_pkcs8: Zeroizing<Vec<u8>>,
 }
 
 impl Identity {
@@ -82,7 +84,11 @@ impl Identity {
 
     /// The key trusted devices use to recognize this device's rotating announcement id, in one generation.
     pub fn presence_key(&self, generation: u32) -> [u8; nexus_protocol::PRESENCE_KEY_LEN] {
-        nexus_protocol::presence_key_at(&self.signing.to_bytes(), generation)
+        let mut secret = self.signing.to_bytes();
+        let key = nexus_protocol::presence_key_at(&secret, generation);
+        let bytes: &mut [u8] = &mut secret;
+        bytes.zeroize();
+        key
     }
 
     /// Shared secret for the screen and pointer UDP channels. The peer key must be the trusted device key.
@@ -135,7 +141,7 @@ impl IdentityStore {
 
     fn generate(device_name: &str) -> Result<Identity, NexusError> {
         let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(|e| NexusError::Io(e.to_string()))?;
-        let pkcs8 = key_pair.serialize_der();
+        let pkcs8 = Zeroizing::new(key_pair.serialize_der());
         let signing = SigningKey::from_pkcs8_der(&pkcs8).map_err(|e| NexusError::Io(e.to_string()))?;
         let public_key = public_key_of(&signing).map_err(|e| NexusError::Protocol(e.to_string()))?;
         let mut params = CertificateParams::new(vec!["nexus".into()]).map_err(|e| NexusError::Io(e.to_string()))?;
@@ -226,22 +232,22 @@ impl IdentityStore {
 }
 
 struct Revealed {
-    key: Vec<u8>,
+    key: Zeroizing<Vec<u8>>,
     migrate: bool,
 }
 
 fn reveal(file: &IdentityFile) -> Result<Revealed, NexusError> {
     if let Some(protected) = &file.private_key_protected {
-        return Ok(Revealed { key: secret::open_protected(&b64_decode(protected)?)?, migrate: false });
+        return Ok(Revealed { key: Zeroizing::new(secret::open_protected(&b64_decode(protected)?)?), migrate: false });
     }
     if file.private_key_store.as_deref() == Some("keychain") {
-        return Ok(Revealed { key: secret::open_keychain(&file.device_id.to_string())?, migrate: false });
+        return Ok(Revealed { key: Zeroizing::new(secret::open_keychain(&file.device_id.to_string())?), migrate: false });
     }
     if let (Some(store), Some(sealed)) = (&file.private_key_store, &file.private_key_sealed) {
-        return Ok(Revealed { key: secret::open_store(store, &file.device_id.to_string(), &b64_decode(sealed)?)?, migrate: false });
+        return Ok(Revealed { key: Zeroizing::new(secret::open_store(store, &file.device_id.to_string(), &b64_decode(sealed)?)?), migrate: false });
     }
     if let Some(clear) = &file.private_key_pkcs8 {
-        return Ok(Revealed { key: b64_decode(clear)?, migrate: secret::protects() });
+        return Ok(Revealed { key: Zeroizing::new(b64_decode(clear)?), migrate: secret::protects() });
     }
     Err(NexusError::Io("the device key is missing".into()))
 }
@@ -322,6 +328,9 @@ mod tests {
 
     #[test]
     fn identity_round_trip_keeps_the_same_device() {
+        // This one test goes through the real keychain, and removes its key at the end.
+        #[cfg(target_os = "macos")]
+        secret::use_real_keychain(true);
         let dir = std::env::temp_dir().join(format!("nexus-id-{}", Uuid::new_v4()));
         let first = IdentityStore::load_or_create(&dir, "Desk").unwrap();
         let second = IdentityStore::load_or_create(&dir, "Desk").unwrap();

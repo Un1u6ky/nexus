@@ -1,12 +1,27 @@
 //! Stable C ABI. Rust types do not cross this boundary.
 //! Callbacks run on a dedicated thread and must not keep the event pointers.
+//!
+//! # Safety
+//!
+//! What every export expects of its pointers:
+//! - `core` comes from `nexus_core_create` and was not given to `nexus_core_destroy` yet;
+//! - a `*const c_char` is a NUL-terminated UTF-8 string that stays valid for the call;
+//! - a byte pointer with a length points to at least that many readable bytes; an `out_` pointer to writable
+//!   memory of its type (`nexus_find_seal` and `nexus_agree*` write the length their documentation names);
+//! - a string or list the core hands out is freed once, with `nexus_string_free`, `nexus_string_list_free`,
+//!   or `nexus_peer_list_free`.
+//!
+//! NULL is allowed wherever the export says so, and otherwise gives `NEXUS_INVALID_ARGUMENT`. A panic inside the
+//! core never crosses into the app: the export returns its failure value instead.
+// Wire bodies and C calls carry many plain fields, and each platform branch under `cfg` ends in its own `return`.
+#![allow(clippy::too_many_arguments)]
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::mpsc::{self, Sender};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use nexus_core::{MediaNotice, NexusError, NexusEvent, NexusNode, NodeConfig, SightSource};
@@ -167,6 +182,48 @@ pub struct NexusCore {
     media_worker: Mutex<Option<MediaWorker>>,
 }
 
+/// What an export returns when the core panicked inside it. A panic must not cross into C, Swift, C#, or Kotlin:
+/// since Rust 1.81 it ends the whole app there. Most exports used to have no such guard.
+trait Panicked {
+    fn panicked() -> Self;
+}
+
+/// What the app is told when the core stopped on an internal error and the call did nothing.
+pub const INTERNAL_ERROR: &str = "Nexus hit an internal error.";
+
+impl Panicked for NexusResult {
+    fn panicked() -> Self {
+        fail(NexusError::Io(INTERNAL_ERROR.into()))
+    }
+}
+
+impl Panicked for () {
+    fn panicked() -> Self {}
+}
+
+impl Panicked for u16 {
+    fn panicked() -> Self {
+        0
+    }
+}
+
+impl Panicked for c_int {
+    fn panicked() -> Self {
+        NEXUS_IO
+    }
+}
+
+impl<T> Panicked for *mut T {
+    fn panicked() -> Self {
+        ptr::null_mut()
+    }
+}
+
+/// Runs the body of an export, and turns a panic inside it into the export's failure value.
+fn guard<T: Panicked>(body: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or_else(|_| T::panicked())
+}
+
 fn ok() -> NexusResult {
     NexusResult {
         status: NEXUS_OK,
@@ -183,7 +240,7 @@ fn fail(err: NexusError) -> NexusResult {
         NexusError::Protocol(_) => NEXUS_PROTOCOL,
         _ => NEXUS_IO,
     };
-    let message = CString::new(err.to_string()).unwrap_or_else(|_| CString::new("error").unwrap());
+    let message = cstring(&err.to_string());
     NexusResult {
         status,
         message: message.into_raw(),
@@ -218,8 +275,18 @@ fn empty() -> CString {
     CString::new("").unwrap()
 }
 
+/// A C string of `value`. A NUL character cannot travel in one, and a copied text or a name with one inside
+/// used to arrive empty; now only the NUL characters are left out.
 fn cstring(value: &str) -> CString {
-    CString::new(value).unwrap_or_else(|_| empty())
+    CString::new(value).unwrap_or_else(|_| CString::new(value.replace('\0', "")).unwrap_or_else(|_| empty()))
+}
+
+/// Hands a list to C as a boxed slice, so its capacity is its length and `from_raw_parts(items, count, count)` or
+/// `Box::from_raw` gets back exactly what was allocated. A `Vec` from `collect()` can keep a larger allocation.
+fn into_c_list<T>(items: Vec<T>) -> (*mut T, usize) {
+    let boxed = items.into_boxed_slice();
+    let count = boxed.len();
+    (Box::into_raw(boxed) as *mut T, count)
 }
 
 fn event_kind(event: &NexusEvent) -> i32 {
@@ -342,13 +409,16 @@ fn deliver(callback: &Callback, event: NexusEvent) {
 impl NexusCore {
     fn clear_callback(&self) {
         self.node.set_event_hook(None);
-        if let Some(worker) = self.worker.lock().expect("worker").take() {
+        if let Some(worker) = self.worker.lock().unwrap_or_else(PoisonError::into_inner).take() {
             drop(worker.tx);
             let _ = worker.handle.join();
         }
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_core_create(
     data_dir: *const c_char,
@@ -358,122 +428,159 @@ pub unsafe extern "C" fn nexus_core_create(
     auto_accept_files: c_int,
     loopback_only: c_int,
 ) -> *mut NexusCore {
-    let created = std::panic::catch_unwind(|| {
-        let data_dir = c_str(data_dir)?;
-        let device_name = c_str(device_name)?;
-        let mut config = NodeConfig::new(PathBuf::from(data_dir), device_name);
-        if !save_dir.is_null() {
-            config.save_dir = PathBuf::from(c_str(save_dir)?);
+    guard(|| {
+        let created = std::panic::catch_unwind(|| {
+            let data_dir = c_str(data_dir)?;
+            let device_name = c_str(device_name)?;
+            let mut config = NodeConfig::new(PathBuf::from(data_dir), device_name);
+            if !save_dir.is_null() {
+                config.save_dir = PathBuf::from(c_str(save_dir)?);
+            }
+            config.auto_accept_pairing = auto_accept_pairing != 0;
+            config.auto_accept_files = auto_accept_files != 0;
+            config.loopback_only = loopback_only != 0;
+            // The app gets each event through its callback; the core keeps no copy of them.
+            config.keep_history = false;
+            let node = NexusNode::open(config)?;
+            Ok::<Box<NexusCore>, NexusError>(Box::new(NexusCore {
+                node,
+                worker: Mutex::new(None),
+                media_worker: Mutex::new(None),
+            }))
+        });
+        match created {
+            Ok(Ok(core)) => Box::into_raw(core),
+            _ => ptr::null_mut(),
         }
-        config.auto_accept_pairing = auto_accept_pairing != 0;
-        config.auto_accept_files = auto_accept_files != 0;
-        config.loopback_only = loopback_only != 0;
-        // The app gets each event through its callback; the core keeps no copy of them.
-        config.keep_history = false;
-        let node = NexusNode::open(config)?;
-        Ok::<Box<NexusCore>, NexusError>(Box::new(NexusCore {
-            node,
-            worker: Mutex::new(None),
-            media_worker: Mutex::new(None),
-        }))
-    });
-    match created {
-        Ok(Ok(core)) => Box::into_raw(core),
-        _ => ptr::null_mut(),
-    }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_core_destroy(core: *mut NexusCore) {
-    if core.is_null() {
-        return;
-    }
-    let _ = std::panic::catch_unwind(|| {
-        let core = Box::from_raw(core);
-        core.clear_callback();
-        core.clear_media_callback();
-        drop(core);
-    });
+    guard(|| {
+        if core.is_null() {
+            return;
+        }
+        let _ = std::panic::catch_unwind(|| {
+            let core = Box::from_raw(core);
+            core.clear_callback();
+            core.clear_media_callback();
+            drop(core);
+        });
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_listen_port(core: *mut NexusCore, port: u16) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    (*core).node.set_listen_port(port);
-    ok()
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        (*core).node.set_listen_port(port);
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_core_start(core: *mut NexusCore, out_port: *mut u16) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    match std::panic::catch_unwind(|| (*core).node.start()) {
-        Ok(Ok(port)) => {
-            if !out_port.is_null() {
-                *out_port = port;
-            }
-            ok()
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
         }
-        Ok(Err(err)) => fail(err),
-        Err(_) => fail(NexusError::Io("panic".into())),
-    }
+        match std::panic::catch_unwind(|| (*core).node.start()) {
+            Ok(Ok(port)) => {
+                if !out_port.is_null() {
+                    *out_port = port;
+                }
+                ok()
+            }
+            Ok(Err(err)) => fail(err),
+            Err(_) => fail(NexusError::Io("panic".into())),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_core_stop(core: *mut NexusCore) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    (*core).node.stop();
-    ok()
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        (*core).node.stop();
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_core_listening_port(core: *const NexusCore) -> u16 {
-    if core.is_null() {
-        0
-    } else {
-        (*core).node.listening_port()
-    }
+    guard(|| {
+        if core.is_null() {
+            0
+        } else {
+            (*core).node.listening_port()
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_service_port(core: *mut NexusCore, port: u16) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    match std::panic::catch_unwind(|| (*core).node.set_service_port(port)) {
-        Ok(Ok(())) => ok(),
-        Ok(Err(err)) => fail(err),
-        Err(_) => fail(NexusError::Io("panic".into())),
-    }
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        match std::panic::catch_unwind(|| (*core).node.set_service_port(port)) {
+            Ok(Ok(())) => ok(),
+            Ok(Err(err)) => fail(err),
+            Err(_) => fail(NexusError::Io("panic".into())),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_event_callback(core: *mut NexusCore, callback: NexusEventCallback, user_data: *mut c_void) {
-    if core.is_null() {
-        return;
-    }
-    let core = &*core;
-    core.clear_callback();
-    let Some(function) = callback else {
-        return;
-    };
-    let (tx, rx) = mpsc::channel();
-    let hook_tx = tx.clone();
-    core.node.set_event_hook(Some(std::sync::Arc::new(move |event| {
-        let _ = hook_tx.send(event);
-    })));
-    let callback = Callback { function, user_data };
-    let handle = std::thread::spawn(move || {
-        while let Ok(event) = rx.recv() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver(&callback, event)));
+    guard(|| {
+        if core.is_null() {
+            return;
         }
-    });
-    *core.worker.lock().expect("worker") = Some(Worker { tx, handle });
+        let core = &*core;
+        core.clear_callback();
+        let Some(function) = callback else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        let hook_tx = tx.clone();
+        core.node.set_event_hook(Some(std::sync::Arc::new(move |event| {
+            let _ = hook_tx.send(event);
+        })));
+        let callback = Callback { function, user_data };
+        let handle = std::thread::spawn(move || {
+            while let Ok(event) = rx.recv() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver(&callback, event)));
+            }
+        });
+        *core.worker.lock().unwrap_or_else(PoisonError::into_inner) = Some(Worker { tx, handle });
+    })
 }
 
 fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
@@ -514,43 +621,51 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
 impl NexusCore {
     fn clear_media_callback(&self) {
         self.node.set_media_hook(None);
-        if let Some(worker) = self.media_worker.lock().expect("media worker").take() {
+        if let Some(worker) = self.media_worker.lock().unwrap_or_else(PoisonError::into_inner).take() {
             let _ = worker.handle.join();
         }
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_media_callback(core: *mut NexusCore, callback: NexusMediaCallback, user_data: *mut c_void) {
-    if core.is_null() {
-        return;
-    }
-    let core = &*core;
-    core.clear_media_callback();
-    let Some(function) = callback else {
-        return;
-    };
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    core.node.set_media_hook(Some(std::sync::Arc::new(move |notice| {
-        match tx.try_send(notice) {
-            Ok(()) => {}
-            Err(std::sync::mpsc::TrySendError::Full(notice)) => {
-                if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. } | MediaNotice::KeyframeWanted | MediaNotice::StreamOpened { .. } | MediaNotice::StreamStopped { .. }) {
-                    let _ = tx.send(notice);
+    guard(|| {
+        if core.is_null() {
+            return;
+        }
+        let core = &*core;
+        core.clear_media_callback();
+        let Some(function) = callback else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        core.node.set_media_hook(Some(std::sync::Arc::new(move |notice| {
+            match tx.try_send(notice) {
+                Ok(()) => {}
+                Err(std::sync::mpsc::TrySendError::Full(notice)) => {
+                    if matches!(notice, MediaNotice::Stopped { .. } | MediaNotice::Opened { .. } | MediaNotice::Ready { .. } | MediaNotice::KeyframeWanted | MediaNotice::StreamOpened { .. } | MediaNotice::StreamStopped { .. }) {
+                        let _ = tx.send(notice);
+                    }
                 }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {}
             }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {}
-        }
-    })));
-    let callback = MediaCallback { function, user_data };
-    let handle = std::thread::spawn(move || {
-        while let Ok(notice) = rx.recv() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver_media(&callback, notice)));
-        }
-    });
-    *core.media_worker.lock().expect("media worker") = Some(MediaWorker { handle });
+        })));
+        let callback = MediaCallback { function, user_data };
+        let handle = std::thread::spawn(move || {
+            while let Ok(notice) = rx.recv() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver_media(&callback, notice)));
+            }
+        });
+        *core.media_worker.lock().unwrap_or_else(PoisonError::into_inner) = Some(MediaWorker { handle });
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_media_open(
     core: *mut NexusCore,
@@ -562,16 +677,21 @@ pub unsafe extern "C" fn nexus_media_open(
     max_height: u16,
     max_fps: u16,
 ) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    let host = match c_str(host) {
-        Ok(host) => host.to_string(),
-        Err(err) => return fail(err),
-    };
-    from_result((*core).node.open_media(&host, port, video != 0, audio != 0, max_width, max_height, max_fps))
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        let host = match c_str(host) {
+            Ok(host) => host.to_string(),
+            Err(err) => return fail(err),
+        };
+        from_result((*core).node.open_media(&host, port, video != 0, audio != 0, max_width, max_height, max_fps))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_media_ready(
     core: *mut NexusCore,
@@ -581,12 +701,17 @@ pub unsafe extern "C" fn nexus_media_ready(
     sample_rate: u32,
     channels: u16,
 ) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    from_result((*core).node.media_ready(width, height, fps, sample_rate, channels))
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        from_result((*core).node.media_ready(width, height, fps, sample_rate, channels))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_media_send(
     core: *mut NexusCore,
@@ -596,137 +721,188 @@ pub unsafe extern "C" fn nexus_media_send(
     bytes: *const u8,
     len: usize,
 ) -> NexusResult {
-    if core.is_null() || (len > 0 && bytes.is_null()) {
-        return fail(NexusError::InvalidArgument("null media".into()));
-    }
-    let data = if len == 0 {
-        Vec::new()
-    } else {
-        std::slice::from_raw_parts(bytes, len).to_vec()
-    };
-    from_result((*core).node.send_media(video != 0, timestamp_us, flags, data))
+    guard(|| {
+        if core.is_null() || (len > 0 && bytes.is_null()) {
+            return fail(NexusError::InvalidArgument("null media".into()));
+        }
+        let data = if len == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(bytes, len).to_vec()
+        };
+        from_result((*core).node.send_media(video != 0, timestamp_us, flags, data))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_media_stop(core: *mut NexusCore) {
-    nexus_media_stop_reason(core, std::ptr::null());
+    guard(|| {
+        nexus_media_stop_reason(core, std::ptr::null());
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_media_stop_reason(core: *mut NexusCore, reason: *const c_char) {
-    if core.is_null() {
-        return;
-    }
-    let text = if reason.is_null() {
-        "stop".to_string()
-    } else {
-        match CStr::from_ptr(reason).to_str() {
-            Ok(value) if !value.is_empty() => value.to_string(),
-            _ => "stop".to_string(),
+    guard(|| {
+        if core.is_null() {
+            return;
         }
-    };
-    (*core).node.stop_media_with(&text);
+        let text = if reason.is_null() {
+            "stop".to_string()
+        } else {
+            match CStr::from_ptr(reason).to_str() {
+                Ok(value) if !value.is_empty() => value.to_string(),
+                _ => "stop".to_string(),
+            }
+        };
+        (*core).node.stop_media_with(&text);
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_string_free(value: *mut c_char) {
-    if !value.is_null() {
-        drop(CString::from_raw(value));
-    }
+    guard(|| {
+        if !value.is_null() {
+            drop(CString::from_raw(value));
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_string_list_free(list: NexusStringList) {
-    if list.items.is_null() || list.count == 0 {
-        return;
-    }
-    let items = Vec::from_raw_parts(list.items, list.count, list.count);
-    for item in items {
-        if !item.is_null() {
-            drop(CString::from_raw(item));
+    guard(|| {
+        if list.items.is_null() || list.count == 0 {
+            return;
         }
-    }
+        let items = Box::from_raw(std::ptr::slice_from_raw_parts_mut(list.items, list.count));
+        for item in items.iter().copied() {
+            if !item.is_null() {
+                drop(CString::from_raw(item));
+            }
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_connect(core: *mut NexusCore, host: *const c_char, port: u16, out_id: *mut NexusUuid) -> NexusResult {
-    if core.is_null() || out_id.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    match c_str(host).and_then(|host| (*core).node.connect(host, port)) {
-        Ok(id) => {
-            *out_id = uuid_of(id);
-            ok()
+    guard(|| {
+        if core.is_null() || out_id.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        match c_str(host).and_then(|host| (*core).node.connect(host, port)) {
+            Ok(id) => {
+                *out_id = uuid_of(id);
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_send_file(core: *mut NexusCore, peer: *const NexusUuid, path: *const c_char, out_sha256: *mut *mut c_char) -> NexusResult {
-    if core.is_null() || peer.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let path = match c_str(path) {
-        Ok(path) => path,
-        Err(err) => return fail(err),
-    };
-    match (*core).node.send_file(uuid_from(&*peer), std::path::Path::new(path)) {
-        Ok(hash) => {
-            if !out_sha256.is_null() {
-                *out_sha256 = cstring(&hash).into_raw();
-            }
-            ok()
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        let path = match c_str(path) {
+            Ok(path) => path,
+            Err(err) => return fail(err),
+        };
+        match (*core).node.send_file(uuid_from(&*peer), std::path::Path::new(path)) {
+            Ok(hash) => {
+                if !out_sha256.is_null() {
+                    *out_sha256 = cstring(&hash).into_raw();
+                }
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
 /// Sends files dragged across the screen edge with Shared pointer. paths holds count C strings.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_send_drag(core: *mut NexusCore, peer: *const NexusUuid, drag_id: *const NexusUuid, paths: *const *const c_char, count: usize) -> NexusResult {
-    if core.is_null() || peer.is_null() || drag_id.is_null() || paths.is_null() || count == 0 {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let mut list = Vec::with_capacity(count);
-    for index in 0..count {
-        match c_str(*paths.add(index)) {
-            Ok(path) => list.push(std::path::PathBuf::from(path)),
-            Err(err) => return fail(err),
+    guard(|| {
+        if core.is_null() || peer.is_null() || drag_id.is_null() || paths.is_null() || count == 0 {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-    }
-    match (*core).node.send_drag(uuid_from(&*peer), uuid_from(&*drag_id), &list) {
-        Ok(_) => ok(),
-        Err(err) => fail(err),
-    }
+        let mut list = Vec::with_capacity(count);
+        for index in 0..count {
+            match c_str(*paths.add(index)) {
+                Ok(path) => list.push(std::path::PathBuf::from(path)),
+                Err(err) => return fail(err),
+            }
+        }
+        match (*core).node.send_drag(uuid_from(&*peer), uuid_from(&*drag_id), &list) {
+            Ok(_) => ok(),
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_send_clipboard(core: *mut NexusCore, peer: *const NexusUuid, text: *const c_char) -> NexusResult {
-    if core.is_null() || peer.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let text = match c_str(text) {
-        Ok(text) => text,
-        Err(err) => return fail(err),
-    };
-    match (*core).node.send_clipboard(uuid_from(&*peer), &text) {
-        Ok(()) => ok(),
-        Err(err) => fail(err),
-    }
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let text = match c_str(text) {
+            Ok(text) => text,
+            Err(err) => return fail(err),
+        };
+        match (*core).node.send_clipboard(uuid_from(&*peer), text) {
+            Ok(()) => ok(),
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_request_device_status(core: *mut NexusCore, peer: *const NexusUuid) -> NexusResult {
-    if core.is_null() || peer.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    match (*core).node.request_device_status(uuid_from(&*peer)) {
-        Ok(()) => ok(),
-        Err(err) => fail(err),
-    }
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        match (*core).node.request_device_status(uuid_from(&*peer)) {
+            Ok(()) => ok(),
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_reply_device_status(
     core: *mut NexusCore,
@@ -736,28 +912,33 @@ pub unsafe extern "C" fn nexus_reply_device_status(
     percent: c_int,
     state: *const c_char,
 ) -> NexusResult {
-    if core.is_null() || peer.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let model = match c_str(model) {
-        Ok(model) => model,
-        Err(err) => return fail(err),
-    };
-    let system = match c_str(system) {
-        Ok(system) => system,
-        Err(err) => return fail(err),
-    };
-    let state = match c_str(state) {
-        Ok(state) => state,
-        Err(err) => return fail(err),
-    };
-    let battery_percent = if percent < 0 { None } else { u8::try_from(percent).ok() };
-    match (*core).node.reply_device_status(uuid_from(&*peer), &model, &system, battery_percent, &state) {
-        Ok(()) => ok(),
-        Err(err) => fail(err),
-    }
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let model = match c_str(model) {
+            Ok(model) => model,
+            Err(err) => return fail(err),
+        };
+        let system = match c_str(system) {
+            Ok(system) => system,
+            Err(err) => return fail(err),
+        };
+        let state = match c_str(state) {
+            Ok(state) => state,
+            Err(err) => return fail(err),
+        };
+        let battery_percent = if percent < 0 { None } else { u8::try_from(percent).ok() };
+        match (*core).node.reply_device_status(uuid_from(&*peer), model, system, battery_percent, state) {
+            Ok(()) => ok(),
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_send_clipboard_image(
     core: *mut NexusCore,
@@ -765,122 +946,171 @@ pub unsafe extern "C" fn nexus_send_clipboard_image(
     bytes: *const u8,
     len: usize,
 ) -> NexusResult {
-    if core.is_null() || peer.is_null() || (bytes.is_null() && len != 0) {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let data = if len == 0 { &[] } else { std::slice::from_raw_parts(bytes, len) };
-    match (*core).node.send_clipboard_image(uuid_from(&*peer), data) {
-        Ok(()) => ok(),
-        Err(err) => fail(err),
-    }
+    guard(|| {
+        if core.is_null() || peer.is_null() || (bytes.is_null() && len != 0) {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let data = if len == 0 { &[] } else { std::slice::from_raw_parts(bytes, len) };
+        match (*core).node.send_clipboard_image(uuid_from(&*peer), data) {
+            Ok(()) => ok(),
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_capabilities(core: *mut NexusCore, names: *const c_char) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let text = match c_str(names) {
-        Ok(text) => text,
-        Err(err) => return fail(err),
-    };
-    let mut capabilities = Vec::new();
-    for name in text.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-        let Some(capability) = nexus_core::parse_capability(name) else {
-            return fail(NexusError::InvalidArgument(format!("unknown capability {name}")));
-        };
-        if !capabilities.contains(&capability) {
-            capabilities.push(capability);
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-    }
-    if capabilities.is_empty() {
-        return fail(NexusError::InvalidArgument("capabilities are empty".into()));
-    }
-    (*core).node.set_capabilities(capabilities);
-    ok()
+        let text = match c_str(names) {
+            Ok(text) => text,
+            Err(err) => return fail(err),
+        };
+        let mut capabilities = Vec::new();
+        for name in text.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+            let Some(capability) = nexus_core::parse_capability(name) else {
+                return fail(NexusError::InvalidArgument(format!("unknown capability {name}")));
+            };
+            if !capabilities.contains(&capability) {
+                capabilities.push(capability);
+            }
+        }
+        if capabilities.is_empty() {
+            return fail(NexusError::InvalidArgument("capabilities are empty".into()));
+        }
+        (*core).node.set_capabilities(capabilities);
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_cancel(core: *mut NexusCore) {
-    if !core.is_null() {
-        (*core).node.cancel();
-    }
+    guard(|| {
+        if !core.is_null() {
+            (*core).node.cancel();
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_ping(core: *mut NexusCore, peer: *const NexusUuid) -> NexusResult {
-    if core.is_null() || peer.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    from_result((*core).node.ping(uuid_from(&*peer)))
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        from_result((*core).node.ping(uuid_from(&*peer)))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_decide_pairing(core: *mut NexusCore, device: *const NexusUuid, accept: c_int) -> NexusResult {
-    if core.is_null() || device.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    from_result((*core).node.decide_pairing(uuid_from(&*device), accept != 0))
+    guard(|| {
+        if core.is_null() || device.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        from_result((*core).node.decide_pairing(uuid_from(&*device), accept != 0))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_device_public_key(core: *mut NexusCore, out_key: *mut u8) -> NexusResult {
-    if core.is_null() || out_key.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let key = (*core).node.public_key_bytes();
-    std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
-    ok()
+    guard(|| {
+        if core.is_null() || out_key.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let key = (*core).node.public_key_bytes();
+        std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_find_seal(core: *mut NexusCore, play: i32, out_packet: *mut u8, out_len: usize) -> NexusResult {
-    if core.is_null() || out_packet.is_null() || out_len < nexus_core::FIND_PACKET_LEN {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    match (*core).node.seal_find(play != 0) {
-        Ok(packet) => {
-            std::ptr::copy_nonoverlapping(packet.as_ptr(), out_packet, packet.len());
-            ok()
+    guard(|| {
+        if core.is_null() || out_packet.is_null() || out_len < nexus_core::FIND_PACKET_LEN {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        match (*core).node.seal_find(play != 0) {
+            Ok(packet) => {
+                std::ptr::copy_nonoverlapping(packet.as_ptr(), out_packet, packet.len());
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_find_open(core: *mut NexusCore, packet: *const u8, len: usize, out_play: *mut i32) -> NexusResult {
-    if core.is_null() || packet.is_null() || out_play.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let bytes = std::slice::from_raw_parts(packet, len);
-    match (*core).node.open_find(bytes) {
-        Ok(play) => {
-            *out_play = i32::from(play);
-            ok()
+    guard(|| {
+        if core.is_null() || packet.is_null() || out_play.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        let bytes = std::slice::from_raw_parts(packet, len);
+        match (*core).node.open_find(bytes) {
+            Ok(play) => {
+                *out_play = i32::from(play);
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
 /// Sends a sealed Find device packet over the LAN session to peer. Bluetooth stays the app's own path.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_find_send(core: *mut NexusCore, peer: *const NexusUuid, packet: *const u8, len: usize) -> NexusResult {
-    if core.is_null() || peer.is_null() || packet.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let bytes = std::slice::from_raw_parts(packet, len);
-    match (*core).node.send_find(uuid_from(&*peer), bytes) {
-        Ok(()) => ok(),
-        Err(err) => fail(err),
-    }
+    guard(|| {
+        if core.is_null() || peer.is_null() || packet.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let bytes = std::slice::from_raw_parts(packet, len);
+        match (*core).node.send_find(uuid_from(&*peer), bytes) {
+            Ok(()) => ok(),
+            Err(err) => fail(err),
+        }
+    })
 }
 
 /// iPhone: the keychain access group for the device key, normally the app group the app shares with its
 /// broadcast extension. Call it before `nexus_core_create`. NULL or "" keeps the app's own group.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_keychain_group(group: *const c_char) {
-    let value = if group.is_null() { None } else { CStr::from_ptr(group).to_str().ok().map(str::to_string) };
-    nexus_core::set_keychain_group(value);
+    guard(|| {
+        let value = if group.is_null() { None } else { CStr::from_ptr(group).to_str().ok().map(str::to_string) };
+        nexus_core::set_keychain_group(value);
+    })
 }
 
 /// Hands bytes back from a key store call. `sink` is the value the core passed in.
@@ -943,6 +1173,10 @@ impl nexus_core::KeyStore for ForeignKeyStore {
 /// Android and Linux: the app's key store for the device key (Android Keystore, the Secret Service).
 /// Call it before `nexus_core_create`. A NULL name or call removes it. Windows, Mac, and iPhone ignore it.
 /// The calls may run on any thread and must give their bytes through `put` before they return.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_key_store(
     name: *const c_char,
@@ -950,245 +1184,334 @@ pub unsafe extern "C" fn nexus_set_key_store(
     open: Option<NexusKeyStoreCall>,
     context: *mut c_void,
 ) {
-    let name = if name.is_null() { None } else { CStr::from_ptr(name).to_str().ok().map(str::to_string) };
-    let store = match (name.filter(|value| !value.is_empty() && value != "keychain"), seal, open) {
-        (Some(name), Some(seal), Some(open)) => {
-            Some(std::sync::Arc::new(ForeignKeyStore { name, seal, open, context: context as usize }) as std::sync::Arc<dyn nexus_core::KeyStore>)
-        }
-        _ => None,
-    };
-    nexus_core::set_key_store(store);
+    guard(|| {
+        let name = if name.is_null() { None } else { CStr::from_ptr(name).to_str().ok().map(str::to_string) };
+        let store = match (name.filter(|value| !value.is_empty() && value != "keychain"), seal, open) {
+            (Some(name), Some(seal), Some(open)) => {
+                Some(std::sync::Arc::new(ForeignKeyStore { name, seal, open, context: context as usize }) as std::sync::Arc<dyn nexus_core::KeyStore>)
+            }
+            _ => None,
+        };
+        nexus_core::set_key_store(store);
+    })
 }
 
 /// Sends one feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature.
 /// Returns at once: the core reuses or opens the session in the background.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_send_feature(core: *mut NexusCore, peer: *const NexusUuid, json: *const c_char) -> NexusResult {
-    if core.is_null() || peer.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let json = match c_str(json) {
-        Ok(json) => json.to_string(),
-        Err(err) => return fail(err),
-    };
-    from_result((*core).node.send_feature(uuid_from(&*peer), &json))
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let json = match c_str(json) {
+            Ok(json) => json.to_string(),
+            Err(err) => return fail(err),
+        };
+        from_result((*core).node.send_feature(uuid_from(&*peer), &json))
+    })
 }
 
 /// Plays this computer's sound on a phone at host:port. PCM Int16, interleaved, 44100 or 48000 Hz, 1 or 2 channels.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_stream_open(core: *mut NexusCore, host: *const c_char, port: u16, sample_rate: u32, channels: u16) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    let host = match c_str(host) {
-        Ok(host) => host.to_string(),
-        Err(err) => return fail(err),
-    };
-    from_result((*core).node.open_stream(&host, port, sample_rate, channels))
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        let host = match c_str(host) {
+            Ok(host) => host.to_string(),
+            Err(err) => return fail(err),
+        };
+        from_result((*core).node.open_stream(&host, port, sample_rate, channels))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_stream_send(core: *mut NexusCore, timestamp_us: u64, bytes: *const u8, len: usize) -> NexusResult {
-    if core.is_null() || bytes.is_null() || len == 0 {
-        return fail(NexusError::InvalidArgument("null sound".into()));
-    }
-    let data = std::slice::from_raw_parts(bytes, len).to_vec();
-    from_result((*core).node.send_stream(timestamp_us, data))
+    guard(|| {
+        if core.is_null() || bytes.is_null() || len == 0 {
+            return fail(NexusError::InvalidArgument("null sound".into()));
+        }
+        let data = std::slice::from_raw_parts(bytes, len).to_vec();
+        from_result((*core).node.send_stream(timestamp_us, data))
+    })
 }
 
 /// Ends the sound stream, on the computer or on the phone.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_stream_stop(core: *mut NexusCore) {
-    if core.is_null() {
-        return;
-    }
-    (*core).node.stop_stream();
+    guard(|| {
+        if core.is_null() {
+            return;
+        }
+        (*core).node.stop_stream();
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_agree(core: *mut NexusCore, peer: *const u8, peer_len: usize, out_key: *mut u8) -> NexusResult {
-    if core.is_null() || peer.is_null() || out_key.is_null() || peer_len != 65 {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let peer = std::slice::from_raw_parts(peer, peer_len);
-    match (*core).node.agree(peer) {
-        Ok(key) => {
-            std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
-            ok()
+    guard(|| {
+        if core.is_null() || peer.is_null() || out_key.is_null() || peer_len != 65 {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        let peer = std::slice::from_raw_parts(peer, peer_len);
+        match (*core).node.agree(peer) {
+            Ok(key) => {
+                std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_agree_device(core: *mut NexusCore, device: *const NexusUuid, out_key: *mut u8) -> NexusResult {
-    if core.is_null() || device.is_null() || out_key.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    match (*core).node.agree_device(uuid_from(&*device)) {
-        Ok(key) => {
-            std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
-            ok()
+    guard(|| {
+        if core.is_null() || device.is_null() || out_key.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        match (*core).node.agree_device(uuid_from(&*device)) {
+            Ok(key) => {
+                std::ptr::copy_nonoverlapping(key.as_ptr(), out_key, key.len());
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_identity_text(core: *mut NexusCore, out_text: *mut *mut c_char) -> NexusResult {
-    if core.is_null() || out_text.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let id = (*core).node.identity();
-    let text = format!("{}\t{}\t{}", id.device_id, id.device_name, id.public_key_fingerprint);
-    *out_text = cstring(&text).into_raw();
-    ok()
+    guard(|| {
+        if core.is_null() || out_text.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let id = (*core).node.identity();
+        let text = format!("{}\t{}\t{}", id.device_id, id.device_name, id.public_key_fingerprint);
+        *out_text = cstring(&text).into_raw();
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_capabilities(core: *mut NexusCore, out_list: *mut NexusStringList) -> NexusResult {
-    if core.is_null() || out_list.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let mut items: Vec<*mut c_char> = (*core).node.capabilities().into_iter().map(|name| cstring(&name).into_raw()).collect();
-    let count = items.len();
-    let ptr = items.as_mut_ptr();
-    std::mem::forget(items);
-    *out_list = NexusStringList { items: ptr, count };
-    ok()
+    guard(|| {
+        if core.is_null() || out_list.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let items: Vec<*mut c_char> = (*core).node.capabilities().into_iter().map(|name| cstring(&name).into_raw()).collect();
+        let (items, count) = into_c_list(items);
+        *out_list = NexusStringList { items, count };
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_trusted_text(core: *mut NexusCore, out_text: *mut *mut c_char) -> NexusResult {
-    if core.is_null() || out_text.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let mut lines = Vec::new();
-    for record in (*core).node.trusted() {
-        let state = match record.state {
-            nexus_core::TrustState::Trusted => "trusted",
-            nexus_core::TrustState::Blocked => "blocked",
-        };
-        lines.push(format!(
-            "{}\t{}\t{}\t{state}\t{}",
-            record.device_id, record.name, record.public_key_fingerprint, record.platform
-        ));
-    }
-    *out_text = cstring(&lines.join("\n")).into_raw();
-    ok()
+    guard(|| {
+        if core.is_null() || out_text.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let mut lines = Vec::new();
+        for record in (*core).node.trusted() {
+            let state = match record.state {
+                nexus_core::TrustState::Trusted => "trusted",
+                nexus_core::TrustState::Blocked => "blocked",
+            };
+            lines.push(format!(
+                "{}\t{}\t{}\t{state}\t{}",
+                record.device_id, record.name, record.public_key_fingerprint, record.platform
+            ));
+        }
+        *out_text = cstring(&lines.join("\n")).into_raw();
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_call_feature(core: *mut NexusCore, name: *const c_char) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    match c_str(name) {
-        Ok(name) => from_result((*core).node.invoke_feature(name)),
-        Err(err) => fail(err),
-    }
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        match c_str(name) {
+            Ok(name) => from_result((*core).node.invoke_feature(name)),
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_remove_trust(core: *mut NexusCore, device: *const NexusUuid) -> NexusResult {
-    if core.is_null() || device.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    from_result((*core).node.remove_trust(uuid_from(&*device)))
+    guard(|| {
+        if core.is_null() || device.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        from_result((*core).node.remove_trust(uuid_from(&*device)))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_block(core: *mut NexusCore, device: *const NexusUuid) -> NexusResult {
-    if core.is_null() || device.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    from_result((*core).node.block(uuid_from(&*device)))
+    guard(|| {
+        if core.is_null() || device.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        from_result((*core).node.block(uuid_from(&*device)))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_refresh_discovery(core: *mut NexusCore) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    match std::panic::catch_unwind(|| (*core).node.refresh_discovery()) {
-        Ok(Ok(())) => ok(),
-        Ok(Err(err)) => fail(err),
-        Err(_) => fail(NexusError::Io("panic".into())),
-    }
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        match std::panic::catch_unwind(|| (*core).node.refresh_discovery()) {
+            Ok(Ok(())) => ok(),
+            Ok(Err(err)) => fail(err),
+            Err(_) => fail(NexusError::Io("panic".into())),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut NexusPeerList) -> NexusResult {
-    if core.is_null() || out_list.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    match (*core).node.discover() {
-        Ok(peers) => {
-            let mut items = Vec::with_capacity(peers.len());
-            for peer in peers {
-                let trust = match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
-                    "trusted" => 1,
-                    "blocked" => 2,
-                    _ => 0,
-                };
-                items.push(NexusPeer {
-                    device_id: uuid_of(peer.device_id),
-                    name: cstring(&peer.name).into_raw(),
-                    platform: cstring(&peer.platform).into_raw(),
-                    host: cstring(&peer.host).into_raw(),
-                    port: peer.port,
-                    fingerprint: cstring(&peer.fingerprint).into_raw(),
-                    capabilities: cstring(&peer.capabilities.join(",")).into_raw(),
-                    trust,
-                    online: 1,
-                    bluetooth: if peer.bluetooth { 1 } else { 0 },
-                    lan: if peer.lan { 1 } else { 0 },
-                });
-            }
-            let count = items.len();
-            let ptr = items.as_mut_ptr();
-            std::mem::forget(items);
-            *out_list = NexusPeerList { items: ptr, count };
-            ok()
+    guard(|| {
+        if core.is_null() || out_list.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        match (*core).node.discover() {
+            Ok(peers) => {
+                let mut items = Vec::with_capacity(peers.len());
+                for peer in peers {
+                    let trust = match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
+                        "trusted" => 1,
+                        "blocked" => 2,
+                        _ => 0,
+                    };
+                    items.push(NexusPeer {
+                        device_id: uuid_of(peer.device_id),
+                        name: cstring(&peer.name).into_raw(),
+                        platform: cstring(&peer.platform).into_raw(),
+                        host: cstring(&peer.host).into_raw(),
+                        port: peer.port,
+                        fingerprint: cstring(&peer.fingerprint).into_raw(),
+                        capabilities: cstring(&peer.capabilities.join(",")).into_raw(),
+                        trust,
+                        online: 1,
+                        bluetooth: if peer.bluetooth { 1 } else { 0 },
+                        lan: if peer.lan { 1 } else { 0 },
+                    });
+                }
+                let (items, count) = into_c_list(items);
+                *out_list = NexusPeerList { items, count };
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_peer_list_free(list: NexusPeerList) {
-    if list.items.is_null() || list.count == 0 {
-        return;
-    }
-    let items = Vec::from_raw_parts(list.items, list.count, list.count);
-    for item in items {
-        nexus_string_free(item.name);
-        nexus_string_free(item.platform);
-        nexus_string_free(item.host);
-        nexus_string_free(item.fingerprint);
-        nexus_string_free(item.capabilities);
-    }
+    guard(|| {
+        if list.items.is_null() || list.count == 0 {
+            return;
+        }
+        let items = Box::from_raw(std::ptr::slice_from_raw_parts_mut(list.items, list.count));
+        for item in items.iter() {
+            nexus_string_free(item.name);
+            nexus_string_free(item.platform);
+            nexus_string_free(item.host);
+            nexus_string_free(item.fingerprint);
+            nexus_string_free(item.capabilities);
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_decide_transfer(core: *mut NexusCore, transfer: *const NexusUuid, accept: c_int) -> NexusResult {
-    if core.is_null() || transfer.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    from_result((*core).node.decide_transfer(uuid_from(&*transfer), accept != 0))
+    guard(|| {
+        if core.is_null() || transfer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        from_result((*core).node.decide_transfer(uuid_from(&*transfer), accept != 0))
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_rename(core: *mut NexusCore, name: *const c_char) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    match c_str(name) {
-        Ok(name) => from_result((*core).node.rename(name)),
-        Err(err) => fail(err),
-    }
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
+        }
+        match c_str(name) {
+            Ok(name) => from_result((*core).node.rename(name)),
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_note_nearby(
     core: *mut NexusCore,
@@ -1197,61 +1520,81 @@ pub unsafe extern "C" fn nexus_note_nearby(
     platform: *const c_char,
     fingerprint: *const c_char,
 ) -> NexusResult {
-    if core.is_null() || device.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let name = match c_str(name) {
-        Ok(value) => value.to_string(),
-        Err(err) => return fail(err),
-    };
-    let platform = match c_str(platform) {
-        Ok(value) => value.to_string(),
-        Err(err) => return fail(err),
-    };
-    let fingerprint = if fingerprint.is_null() {
-        String::new()
-    } else {
-        match c_str(fingerprint) {
+    guard(|| {
+        if core.is_null() || device.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let name = match c_str(name) {
             Ok(value) => value.to_string(),
             Err(err) => return fail(err),
-        }
-    };
-    (*core).node.note_nearby(uuid_from(&*device), &name, &platform, &fingerprint);
-    ok()
+        };
+        let platform = match c_str(platform) {
+            Ok(value) => value.to_string(),
+            Err(err) => return fail(err),
+        };
+        let fingerprint = if fingerprint.is_null() {
+            String::new()
+        } else {
+            match c_str(fingerprint) {
+                Ok(value) => value.to_string(),
+                Err(err) => return fail(err),
+            }
+        };
+        (*core).node.note_nearby(uuid_from(&*device), &name, &platform, &fingerprint);
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_presence_id(core: *mut NexusCore, out_id: *mut NexusUuid) -> NexusResult {
-    if core.is_null() || out_id.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    *out_id = uuid_of((*core).node.presence_id());
-    ok()
+    guard(|| {
+        if core.is_null() || out_id.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        *out_id = uuid_of((*core).node.presence_id());
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_resolve_presence(core: *mut NexusCore, seen: *const NexusUuid, out_id: *mut NexusUuid) -> NexusResult {
-    if core.is_null() || seen.is_null() || out_id.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    *out_id = uuid_of((*core).node.resolve_presence(uuid_from(&*seen)));
-    ok()
+    guard(|| {
+        if core.is_null() || seen.is_null() || out_id.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        *out_id = uuid_of((*core).node.resolve_presence(uuid_from(&*seen)));
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_connect_device(core: *mut NexusCore, device: *const NexusUuid, out_id: *mut NexusUuid) -> NexusResult {
-    if core.is_null() || device.is_null() || out_id.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    match (*core).node.connect_device(uuid_from(&*device)) {
-        Ok(id) => {
-            *out_id = uuid_of(id);
-            ok()
+    guard(|| {
+        if core.is_null() || device.is_null() || out_id.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        Err(err) => fail(err),
-    }
+        match (*core).node.connect_device(uuid_from(&*device)) {
+            Ok(id) => {
+                *out_id = uuid_of(id);
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_note_nearby_at(
     core: *mut NexusCore,
@@ -1263,60 +1606,72 @@ pub unsafe extern "C" fn nexus_note_nearby_at(
     listen_port: u16,
     source: i32,
 ) -> NexusResult {
-    if core.is_null() || device.is_null() {
-        return fail(NexusError::InvalidArgument("null argument".into()));
-    }
-    let name = match c_str(name) {
-        Ok(value) => value.to_string(),
-        Err(err) => return fail(err),
-    };
-    let platform = match c_str(platform) {
-        Ok(value) => value.to_string(),
-        Err(err) => return fail(err),
-    };
-    let fingerprint = if fingerprint.is_null() {
-        String::new()
-    } else {
-        match c_str(fingerprint) {
+    guard(|| {
+        if core.is_null() || device.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let name = match c_str(name) {
             Ok(value) => value.to_string(),
             Err(err) => return fail(err),
-        }
-    };
-    let hosts = if hosts.is_null() {
-        String::new()
-    } else {
-        match c_str(hosts) {
+        };
+        let platform = match c_str(platform) {
             Ok(value) => value.to_string(),
             Err(err) => return fail(err),
-        }
-    };
-    let source = match SightSource::from_code(source) {
-        Ok(source) => source,
-        Err(err) => return fail(err),
-    };
-    (*core).node.note_observed(uuid_from(&*device), &name, &platform, &fingerprint, &hosts, listen_port, source);
-    ok()
+        };
+        let fingerprint = if fingerprint.is_null() {
+            String::new()
+        } else {
+            match c_str(fingerprint) {
+                Ok(value) => value.to_string(),
+                Err(err) => return fail(err),
+            }
+        };
+        let hosts = if hosts.is_null() {
+            String::new()
+        } else {
+            match c_str(hosts) {
+                Ok(value) => value.to_string(),
+                Err(err) => return fail(err),
+            }
+        };
+        let source = match SightSource::from_code(source) {
+            Ok(source) => source,
+            Err(err) => return fail(err),
+        };
+        (*core).node.note_observed(uuid_from(&*device), &name, &platform, &fingerprint, &hosts, listen_port, source);
+        ok()
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_cancel_transfer(core: *mut NexusCore, transfer: *const NexusUuid) {
-    if !core.is_null() && !transfer.is_null() {
-        (*core).node.cancel_transfer(uuid_from(&*transfer));
-    }
+    guard(|| {
+        if !core.is_null() && !transfer.is_null() {
+            (*core).node.cancel_transfer(uuid_from(&*transfer));
+        }
+    })
 }
 
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_save_dir(core: *mut NexusCore, path: *const c_char) -> NexusResult {
-    if core.is_null() {
-        return fail(NexusError::InvalidArgument("null core".into()));
-    }
-    match c_str(path) {
-        Ok(path) => {
-            (*core).node.set_save_dir(std::path::PathBuf::from(path));
-            ok()
+    guard(|| {
+        if core.is_null() {
+            return fail(NexusError::InvalidArgument("null core".into()));
         }
-        Err(err) => fail(err),
-    }
+        match c_str(path) {
+            Ok(path) => {
+                (*core).node.set_save_dir(std::path::PathBuf::from(path));
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1339,6 +1694,13 @@ mod tests {
         assert_eq!(std::mem::offset_of!(NexusPeer, lan), 76);
     }
 
+    /// Destroys a test core and takes its device key out of the keychain.
+    unsafe fn finish(core: *mut NexusCore) {
+        let id = (*core).node.identity().device_id.to_string();
+        nexus_core_destroy(core);
+        nexus_core::discard_device_key(&id);
+    }
+
     unsafe fn temp(name: &str) -> (PathBuf, *mut NexusCore) {
         let dir = std::env::temp_dir().join(format!("nexus-ffi-{name}-{}", Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("in")).unwrap();
@@ -1348,6 +1710,33 @@ mod tests {
         let core = nexus_core_create(data.as_ptr(), device.as_ptr(), save.as_ptr(), 1, 1, 1);
         assert!(!core.is_null());
         (dir, core)
+    }
+
+    #[test]
+    fn a_nul_inside_a_text_is_left_out_not_the_whole_text() {
+        assert_eq!(cstring("a\0b").to_str().unwrap(), "ab");
+        assert_eq!(cstring("plain").to_str().unwrap(), "plain");
+    }
+
+    #[test]
+    fn a_list_goes_to_c_with_its_exact_size() {
+        let names: Vec<String> = (0..17).map(|index| format!("name-{index}")).collect();
+        let items: Vec<*mut c_char> = names.iter().map(|name| cstring(name).into_raw()).collect();
+        let (items, count) = into_c_list(items);
+        assert_eq!(count, 17);
+        unsafe { nexus_string_list_free(NexusStringList { items, count }) };
+    }
+
+    #[test]
+    fn a_panic_inside_an_export_becomes_an_error() {
+        let result: NexusResult = guard(|| panic!("inside the core"));
+        assert_eq!(result.status, NEXUS_IO);
+        unsafe {
+            assert_eq!(CStr::from_ptr(result.message).to_str().unwrap(), INTERNAL_ERROR);
+            nexus_string_free(result.message);
+        }
+        let port: u16 = guard(|| panic!("inside the core"));
+        assert_eq!(port, 0);
     }
 
     #[test]
@@ -1373,7 +1762,7 @@ mod tests {
             assert_eq!(stub.status, NEXUS_UNSUPPORTED);
             assert!(!stub.message.is_null());
             nexus_string_free(stub.message);
-            nexus_core_destroy(core);
+            finish(core);
             let _ = std::fs::remove_dir_all(dir);
         }
     }
@@ -1418,8 +1807,8 @@ mod tests {
             }
             nexus_set_event_callback(a, None, ptr::null_mut());
             nexus_core_stop(b);
-            nexus_core_destroy(a);
-            nexus_core_destroy(b);
+            finish(a);
+            finish(b);
             let _ = std::fs::remove_dir_all(dir_a);
             let _ = std::fs::remove_dir_all(dir_b);
         }

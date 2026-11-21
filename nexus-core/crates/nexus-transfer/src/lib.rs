@@ -213,9 +213,10 @@ pub fn sanitize_filename(name: &str, directory: &Path) -> Result<PathBuf, Transf
     Ok(dest)
 }
 
-pub fn unique_path(path: PathBuf) -> PathBuf {
+/// `path`, or the first `name (n).ext` that is free. After 10 000 taken names there is no free one.
+pub fn unique_path(path: PathBuf) -> Result<PathBuf, TransferError> {
     if !path.exists() {
-        return path;
+        return Ok(path);
     }
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
@@ -227,10 +228,35 @@ pub fn unique_path(path: PathBuf) -> PathBuf {
             parent.join(format!("{stem} ({n}).{ext}"))
         };
         if !candidate.exists() {
-            return candidate;
+            return Ok(candidate);
         }
     }
-    path
+    Err(TransferError::Io("every name for this file is taken".into()))
+}
+
+/// Moves a finished file from `partial` to `dest`, or to the first free `name (n).ext`, and never over a file
+/// that is already there: two transfers of one name at once, or a file saved between the check and the move,
+/// used to be replaced. A hard link claims the name only if it is free; a file system without hard links
+/// (FAT, some phone storage) checks the name and then renames.
+pub fn place_file(partial: &Path, dest: &Path) -> Result<PathBuf, TransferError> {
+    for _ in 0..16 {
+        let target = unique_path(dest.to_path_buf())?;
+        match std::fs::hard_link(partial, &target) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(partial);
+                return Ok(target);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                if target.exists() {
+                    continue;
+                }
+                std::fs::rename(partial, &target).map_err(|e| TransferError::Io(e.to_string()))?;
+                return Ok(target);
+            }
+        }
+    }
+    Err(TransferError::Io("every name for this file is taken".into()))
 }
 
 pub struct ChunkWriter {
@@ -271,6 +297,8 @@ impl ChunkWriter {
         if !hex.eq_ignore_ascii_case(expected_hex) {
             return Err(TransferError::HashMismatch);
         }
+        // On disk before it is shown as received: a power cut otherwise could leave an empty "finished" file.
+        self.file.sync_all().map_err(|e| TransferError::Io(e.to_string()))?;
         Ok(hex)
     }
 }
@@ -301,6 +329,22 @@ mod tests {
         assert!(sanitize_relative("../secret", dir).is_err());
         assert!(sanitize_relative("Album/../secret", dir).is_err());
         assert_eq!(sanitize_relative("Album/a.txt", dir).unwrap(), dir.join("Album").join("a.txt"));
+    }
+
+    #[test]
+    fn a_finished_file_never_replaces_one_already_there() {
+        let dir = std::env::temp_dir().join(format!("nexus-place-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("photo.jpg");
+        std::fs::write(&dest, b"first").unwrap();
+        let partial = dir.join(".t.0.nexuspart");
+        std::fs::write(&partial, b"second").unwrap();
+        let placed = place_file(&partial, &dest).unwrap();
+        assert_eq!(placed, dir.join("photo (2).jpg"));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"first");
+        assert_eq!(std::fs::read(&placed).unwrap(), b"second");
+        assert!(!partial.exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

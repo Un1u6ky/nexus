@@ -1,5 +1,7 @@
 //! Nexus node: identity, trust, session, and the feature surface.
 //! Platform UIs are not linked here. The device private key is sealed with DPAPI on Windows, the keychain on Mac and iPhone, and the key store the app registers on Android (Keystore) and Linux (Secret Service).
+// Wire bodies and C calls carry many plain fields, and each platform branch under `cfg` ends in its own `return`.
+#![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::needless_return)]
 
 mod capability;
 mod error;
@@ -22,4 +24,6 @@ pub use nexus_protocol::FIND_PACKET_LEN;
 pub use session::MediaNotice;
 pub use permissions::{gate, PermissionRequirement};
 pub use secret::{set_key_store, set_keychain_group, KeyStore};
+#[doc(hidden)]
+pub use secret::discard as discard_device_key;
 pub use trust::{TrustDecision, TrustState, TrustStore};

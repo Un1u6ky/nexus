@@ -36,6 +36,9 @@ fn c_harness_links_the_static_library_and_checks_sha256() {
     let run = Command::new(&out).output().expect("harness");
     let stdout = String::from_utf8_lossy(&run.stdout);
     let stderr = String::from_utf8_lossy(&run.stderr);
+    for id in stdout.lines().filter_map(|line| line.strip_prefix("device ")) {
+        nexus_core::discard_device_key(id.trim());
+    }
     assert!(run.status.success(), "harness failed\n{stdout}{stderr}");
     assert!(stdout.contains("event DeviceFound"), "{stdout}");
     assert!(stdout.contains("event TransferProgress"), "{stdout}");

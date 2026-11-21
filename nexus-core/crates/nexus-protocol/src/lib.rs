@@ -1,4 +1,6 @@
 //! Nexus wire protocol `NXS1`. Platform-independent. Signatures are over canonical bytes, not JSON.
+// Wire bodies and C calls carry many plain fields, and each platform branch under `cfg` ends in its own `return`.
+#![allow(clippy::too_many_arguments)]
 
 mod audio;
 mod error;
@@ -17,7 +19,7 @@ pub use frame::{decode_frame, encode_frame, try_decode, Frame, FrameReader, HEAD
 pub use message::{
     decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, DeviceStatusBody,
     DeviceStatusRequestBody, ErrorBody, FileChunk, FileMetadataBody,
-    FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MEDIA_KEYFRAME, MediaAssembler, MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody,
+    FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MEDIA_KEYFRAME, MAX_MEDIA_PARTS, MediaAssembler, MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody,
     PairCodeBody, PairRequestBody, PairResponseBody, PresenceKeyBody, PingBody, ProtocolMessage, StreamOpenBody, TrustRevokeBody,
 };
 pub use presence::{
