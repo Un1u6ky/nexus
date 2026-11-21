@@ -2,11 +2,13 @@
 #include "L.hpp"
 #include "DesktopViewer.hpp"
 
+#include "BandPool.hpp"
 #include "MacKeys.hpp"
 #include "Session.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/hwcontext.h>
 #include <libswscale/swscale.h>
 }
 
@@ -23,8 +25,12 @@ extern "C" {
 
 #include <arpa/inet.h>
 #include <chrono>
+#include <algorithm>
+#include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <poll.h>
+#include <string>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -36,6 +42,63 @@ constexpr int kHostPort = 47623;
 std::int64_t nowMs() {
     return QDateTime::currentMSecsSinceEpoch();
 }
+
+// The hardware picture format the decoder opened with, when the stream allows it; otherwise the
+// first software one, so an odd stream still decodes on the processor.
+AVPixelFormat pickFormat(AVCodecContext* context, const AVPixelFormat* offered) {
+    const auto wanted = static_cast<AVPixelFormat>(reinterpret_cast<std::intptr_t>(context->opaque));
+    for (const AVPixelFormat* format = offered; *format != AV_PIX_FMT_NONE; ++format) {
+        if (*format == wanted) return *format;
+    }
+    for (const AVPixelFormat* format = offered; *format != AV_PIX_FMT_NONE; ++format) {
+        if (*format != AV_PIX_FMT_CUDA && *format != AV_PIX_FMT_VAAPI) return *format;
+    }
+    return AV_PIX_FMT_NONE;
+}
+
+// HEVC on the graphics card: NVDEC on NVIDIA, VA-API on AMD and Intel, as Moonlight does. The
+// Mac's VideoToolbox makes one slice a picture, so slice threads on the processor ran one at a
+// time and could not keep up with 2560×1440 at 60 or 120 a second: the queue filled, was dropped,
+// and the picture stood still until the next keyframe. The processor stays as the fallback.
+AVCodecContext* openDecoder(std::string& name) {
+    const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_HEVC);
+    const std::pair<AVHWDeviceType, AVPixelFormat> devices[] = {{AV_HWDEVICE_TYPE_CUDA, AV_PIX_FMT_CUDA}, {AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_VAAPI}};
+    for (const auto& [type, format] : devices) {
+        if (qEnvironmentVariableIsSet("NEXUS_VIEWER_SOFTWARE")) break;
+        AVBufferRef* device = nullptr;
+        if (av_hwdevice_ctx_create(&device, type, nullptr, nullptr, 0) < 0) continue;
+        AVCodecContext* context = avcodec_alloc_context3(codec);
+        context->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        context->hw_device_ctx = device;
+        context->opaque = reinterpret_cast<void*>(static_cast<std::intptr_t>(format));
+        context->get_format = pickFormat;
+        // The newest picture waits for the shower while the decoder goes on: room for it.
+        context->extra_hw_frames = 4;
+        if (avcodec_open2(context, codec, nullptr) == 0) {
+            name = av_hwdevice_get_type_name(type);
+            return context;
+        }
+        avcodec_free_context(&context);
+    }
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    // Low delay: every picture comes out as soon as it arrives. Frame threads would hold the
+    // last one back until the next, which on a quiet screen looks like typing lag.
+    context->flags |= AV_CODEC_FLAG_LOW_DELAY | AV_CODEC_FLAG_OUTPUT_CORRUPT;
+    context->thread_count = 8;
+    context->thread_type = FF_THREAD_SLICE;
+    avcodec_open2(context, codec, nullptr);
+    name = "processor";
+    return context;
+}
+
+// Counted for the once-a-second line the viewer prints (stderr, so the journal keeps it).
+std::atomic<int> traceAssembled{0};
+std::atomic<int> traceKeyframeAsks{0};
+std::atomic<int> traceQueueDrops{0};
+std::atomic<int> tracePaints{0};
+std::atomic<long long> tracePaintUs{0};
+std::atomic<long long> tracePaintMaxUs{0};
+std::atomic<int> traceInFlight{0};
 
 std::uint8_t macModifiers(Qt::KeyboardModifiers modifiers) {
     std::uint8_t mask = 0;
@@ -129,6 +192,7 @@ void DesktopViewer::requestKeyframe() {
         return;
     }
     lastKeyframeAsk_ = now;
+    ++traceKeyframeAsks;
     DesktopPacket ask;
     ask.kind = DesktopKind::RequestKeyframe;
     ask.session = session_id_;
@@ -257,9 +321,13 @@ void DesktopViewer::receiveLoop() {
                 }
             }
             waitingKeyframe_ = false;
-            if (frames_.size() > 8 && !frame->keyframe) {
+            ++traceAssembled;
+            if (frames_.size() > 60 && !frame->keyframe) {
+                ++traceQueueDrops;
                 // Dropping a frame silently would leave the next ones without their reference
-                // and grey. Wait for a keyframe instead: the picture holds for a moment.
+                // and grey. A decoder this far behind waits for a keyframe instead: the picture
+                // holds for a moment. A shorter queue catches up (decodeLoop shows the newest);
+                // the first pictures, while NVDEC starts, once filled 30.
                 waitingKeyframe_ = true;
                 frames_.clear();
                 requestKeyframe();
@@ -272,85 +340,127 @@ void DesktopViewer::receiveLoop() {
 }
 
 void DesktopViewer::decodeLoop() {
-    const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_HEVC);
-    AVCodecContext* context = avcodec_alloc_context3(codec);
-    // Low delay: every picture comes out as soon as it arrives. Frame threads would hold the
-    // last one back until the next, which on a quiet screen looks like typing lag.
-    context->flags |= AV_CODEC_FLAG_LOW_DELAY | AV_CODEC_FLAG_OUTPUT_CORRUPT;
-    context->thread_count = 8;
-    context->thread_type = FF_THREAD_SLICE;
-    avcodec_open2(context, codec, nullptr);
+    std::string decoderName;
+    AVCodecContext* context = openDecoder(decoderName);
+    std::fprintf(stderr, "Remote desktop viewer: HEVC decoded on the %s\n", decoderName.c_str());
+    // NEXUS_DESKTOP_TRACE: one line a second on how the pictures come, decode, and show.
+    const bool trace = qEnvironmentVariableIsSet("NEXUS_DESKTOP_TRACE");
     AVFrame* frame = av_frame_alloc();
     AVPacket* packet = av_packet_alloc();
-    SwsContext* scale = nullptr;
-    std::vector<SwsContext*> bands(8, nullptr);
-    while (running_.load()) {
-        AssembledFrame next;
-        {
-            std::unique_lock<std::mutex> guard(lock_);
-            wake_.wait_for(guard, std::chrono::milliseconds(200), [this] { return !running_.load() || !frames_.empty(); });
-            if (!running_.load()) break;
-            if (frames_.empty()) continue;
-            next = std::move(frames_.front());
-            frames_.pop_front();
-            // Frames queued before a loss would decode against a missing picture and come out grey.
-            if (waitingKeyframe_ && !next.keyframe) {
-                continue;
+
+    // Decoding and showing run apart. Every picture has to be decoded, since the next ones refer
+    // to it, and that takes about a millisecond on the card. Making it a picture for the window
+    // took five or more, so at 120 a second the decoder fell behind, the queue overflowed, and the
+    // picture stood still until the next keyframe. The decoder now only leaves its newest picture
+    // here; the shower takes whatever is newest when it is free and skips the ones in between.
+    struct Newest {
+        std::mutex lock;
+        std::condition_variable wake;
+        AVFrame* frame = av_frame_alloc();
+        int width = 0;
+        int height = 0;
+        bool fresh = false;
+        bool quit = false;
+    } newest;
+    std::atomic<int> shown{0};
+    std::atomic<int> replaced{0};
+    std::atomic<long long> showUs{0};
+    std::atomic<long long> showMaxUs{0};
+    std::thread shower([this, &newest, &shown, &replaced, &showUs, &showMaxUs] {
+        constexpr int kBands = 8;
+        BandPool pool(kBands);
+        std::vector<SwsContext*> bands(kBands, nullptr);
+        AVFrame* picture = av_frame_alloc();
+        AVFrame* inMemory = av_frame_alloc();
+        // A few window-sized images that come round again: a new 15 MB image for every picture
+        // cost the kernel more than the conversion. One still held by the window is not reused.
+        std::vector<QImage> images(3);
+        for (;;) {
+            int width = 0;
+            int height = 0;
+            {
+                std::unique_lock<std::mutex> guard(newest.lock);
+                newest.wake.wait(guard, [&newest] { return newest.quit || newest.fresh; });
+                if (newest.quit) break;
+                av_frame_unref(picture);
+                av_frame_move_ref(picture, newest.frame);
+                width = newest.width;
+                height = newest.height;
+                newest.fresh = false;
             }
-        }
-        if (next.keyframe) {
-            avcodec_flush_buffers(context);
-        }
-        av_new_packet(packet, static_cast<int>(next.payload.size()));
-        std::copy(next.payload.begin(), next.payload.end(), packet->data);
-        bool failed = avcodec_send_packet(context, packet) < 0;
-        av_packet_unref(packet);
-        while (!failed && avcodec_receive_frame(context, frame) >= 0) {
-            // A picture the decoder had to patch up is grey: skip it and ask for a keyframe.
-            if (frame->decode_error_flags != 0 || (frame->flags & AV_FRAME_FLAG_CORRUPT)) {
-                failed = true;
-                break;
+            const auto started = std::chrono::steady_clock::now();
+            const AVFrame* source = picture;
+            if (picture->hw_frames_ctx != nullptr) {
+                av_frame_unref(inMemory);
+                if (av_hwframe_transfer_data(inMemory, picture, 0) < 0) {
+                    continue;
+                }
+                source = inMemory;
             }
             // Scale straight to the window size, in eight bands at once, so painting is a plain copy.
             const QSize box(targetWidth_.load(), targetHeight_.load());
-            const QSize fitted = QSize(frame->width, frame->height).scaled(box, Qt::KeepAspectRatio);
+            const QSize fitted = QSize(source->width, source->height).scaled(box, Qt::KeepAspectRatio);
             const int outWidth = std::max(2, fitted.width() & ~1);
             const int outHeight = std::max(2, fitted.height() & ~1);
-            QImage image(outWidth, outHeight, QImage::Format_RGB32);
-            constexpr int kBands = 8;
+            // Written in place while only this list holds it (bits() on a shared image would copy it).
+            QImage* image = nullptr;
+            for (auto& spare : images) {
+                if (spare.size() == QSize(outWidth, outHeight) && spare.isDetached()) {
+                    image = &spare;
+                    break;
+                }
+            }
+            if (image == nullptr) {
+                std::rotate(images.begin(), images.begin() + 1, images.end());
+                images.back() = QImage(outWidth, outHeight, QImage::Format_RGB32);
+                image = &images.back();
+            }
             const int band = ((outHeight / kBands) + 2) & ~1;
-            std::vector<std::thread> workers;
-            const auto format = static_cast<AVPixelFormat>(frame->format);
+            const auto format = static_cast<AVPixelFormat>(source->format);
+            struct Band {
+                SwsContext* context = nullptr;
+                int top = 0;
+                int srcTop = 0;
+                int srcRows = 0;
+            };
+            std::vector<Band> work;
             for (int index = 0; index < kBands; ++index) {
                 const int top = index * band;
                 const int rows = std::min(band, outHeight - top);
                 if (rows <= 0) break;
                 // The source rows that land in this band, rounded to whole chroma rows.
-                const int srcTop = (static_cast<long long>(top) * frame->height / outHeight) & ~1;
-                const int srcBottom = index == kBands - 1 || top + rows >= outHeight ? frame->height : (static_cast<long long>(top + rows) * frame->height / outHeight) & ~1;
+                const int srcTop = (static_cast<long long>(top) * source->height / outHeight) & ~1;
+                const int srcBottom = index == kBands - 1 || top + rows >= outHeight ? source->height : (static_cast<long long>(top + rows) * source->height / outHeight) & ~1;
                 const int srcRows = srcBottom - srcTop;
                 if (srcRows <= 0) continue;
-                bands[index] = sws_getCachedContext(bands[index], frame->width, srcRows, format, outWidth, rows, AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+                bands[index] = sws_getCachedContext(bands[index], source->width, srcRows, format, outWidth, rows, AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr);
                 if (bands[index] == nullptr) continue;
                 const int* bt709 = sws_getCoefficients(SWS_CS_ITU709);
                 sws_setColorspaceDetails(bands[index], bt709, 0, bt709, 1, 0, 1 << 16, 1 << 16);
-                SwsContext* context = bands[index];
-                workers.emplace_back([&image, frame, format, context, top, rows, srcTop, srcRows] {
-                    const bool nv12 = format == AV_PIX_FMT_NV12;
-                    const std::uint8_t* source[4] = {
-                        frame->data[0] + static_cast<std::ptrdiff_t>(srcTop) * frame->linesize[0],
-                        frame->data[1] + static_cast<std::ptrdiff_t>(srcTop / 2) * frame->linesize[1],
-                        nv12 ? nullptr : frame->data[2] + static_cast<std::ptrdiff_t>(srcTop / 2) * frame->linesize[2],
-                        nullptr,
-                    };
-                    std::uint8_t* target[1] = {image.bits() + static_cast<std::ptrdiff_t>(top) * image.bytesPerLine()};
-                    const int strides[1] = {static_cast<int>(image.bytesPerLine())};
-                    (void)rows;
-                    sws_scale(context, source, frame->linesize, 0, srcRows, target, strides);
-                });
+                work.push_back({bands[index], top, srcTop, srcRows});
             }
-            for (auto& worker : workers) worker.join();
-            QMetaObject::invokeMethod(this, [this, image, width = next.width, height = next.height] {
+            std::uint8_t* bits = image->bits();
+            const int stride = static_cast<int>(image->bytesPerLine());
+            pool.run(static_cast<int>(work.size()), [&](int index) {
+                const Band& part = work[static_cast<std::size_t>(index)];
+                const bool nv12 = format == AV_PIX_FMT_NV12;
+                const std::uint8_t* planes[4] = {
+                    source->data[0] + static_cast<std::ptrdiff_t>(part.srcTop) * source->linesize[0],
+                    source->data[1] + static_cast<std::ptrdiff_t>(part.srcTop / 2) * source->linesize[1],
+                    nv12 ? nullptr : source->data[2] + static_cast<std::ptrdiff_t>(part.srcTop / 2) * source->linesize[2],
+                    nullptr,
+                };
+                std::uint8_t* target[1] = {bits + static_cast<std::ptrdiff_t>(part.top) * stride};
+                const int strides[1] = {stride};
+                sws_scale(part.context, planes, source->linesize, 0, part.srcRows, target, strides);
+            });
+            const long long took = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count();
+            ++shown;
+            showUs += took;
+            if (took > showMaxUs.load()) showMaxUs = took;
+            ++traceInFlight;
+            QMetaObject::invokeMethod(this, [this, image = *image, width, height] {
+                --traceInFlight;
                 picture_ = image;
                 frameWidth_ = width;
                 frameHeight_ = height;
@@ -364,15 +474,88 @@ void DesktopViewer::decodeLoop() {
                 update();
             }, Qt::QueuedConnection);
         }
+        for (auto* part : bands) sws_freeContext(part);
+        av_frame_free(&picture);
+        av_frame_free(&inMemory);
+    });
+
+    std::int64_t traceStart = nowMs();
+    int traceDecoded = 0, traceFailed = 0, traceWaiting = 0;
+    std::size_t traceQueue = 0;
+    double traceDecodeMs = 0, traceDecodeMax = 0;
+    while (running_.load()) {
+        if (trace && nowMs() - traceStart >= 1000) {
+            const int paints = tracePaints.exchange(0);
+            const int showed = shown.exchange(0);
+            std::fprintf(stderr, "Viewer pace: assembled %d decoded %d shown %d painted %d, decode avg %.2f ms max %.2f ms, to a picture avg %.2f ms max %.2f ms, paint avg %.2f ms max %.2f ms, skipped as older %d, longest queue %zu, skipped waiting for a keyframe %d, keyframe asks %d, queue dropped %d, failed %d\n",
+                traceAssembled.exchange(0), traceDecoded, showed, paints, traceDecodeMs / std::max(1, traceDecoded), traceDecodeMax,
+                showUs.exchange(0) / 1000.0 / std::max(1, showed), showMaxUs.exchange(0) / 1000.0,
+                tracePaintUs.exchange(0) / 1000.0 / std::max(1, paints), tracePaintMaxUs.exchange(0) / 1000.0, replaced.exchange(0),
+                traceQueue, traceWaiting, traceKeyframeAsks.exchange(0), traceQueueDrops.exchange(0), traceFailed);
+            traceStart = nowMs();
+            traceDecoded = traceFailed = traceWaiting = 0;
+            traceQueue = 0;
+            traceDecodeMs = traceDecodeMax = 0;
+        }
+        AssembledFrame next;
+        {
+            std::unique_lock<std::mutex> guard(lock_);
+            wake_.wait_for(guard, std::chrono::milliseconds(200), [this] { return !running_.load() || !frames_.empty(); });
+            if (!running_.load()) break;
+            if (frames_.empty()) continue;
+            traceQueue = std::max(traceQueue, frames_.size());
+            next = std::move(frames_.front());
+            frames_.pop_front();
+            // Frames queued before a loss would decode against a missing picture and come out grey.
+            if (waitingKeyframe_ && !next.keyframe) {
+                ++traceWaiting;
+                continue;
+            }
+        }
+        if (next.keyframe) {
+            avcodec_flush_buffers(context);
+        }
+        av_new_packet(packet, static_cast<int>(next.payload.size()));
+        std::copy(next.payload.begin(), next.payload.end(), packet->data);
+        const auto decodeStart = std::chrono::steady_clock::now();
+        bool failed = avcodec_send_packet(context, packet) < 0;
+        av_packet_unref(packet);
+        while (!failed && avcodec_receive_frame(context, frame) >= 0) {
+            const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - decodeStart).count();
+            ++traceDecoded;
+            traceDecodeMs += took;
+            traceDecodeMax = std::max(traceDecodeMax, took);
+            // A picture the decoder had to patch up is grey: skip it and ask for a keyframe.
+            if (frame->decode_error_flags != 0 || (frame->flags & AV_FRAME_FLAG_CORRUPT)) {
+                failed = true;
+                break;
+            }
+            {
+                std::lock_guard<std::mutex> guard(newest.lock);
+                if (newest.fresh) ++replaced;
+                av_frame_unref(newest.frame);
+                av_frame_move_ref(newest.frame, frame);
+                newest.width = next.width;
+                newest.height = next.height;
+                newest.fresh = true;
+            }
+            newest.wake.notify_one();
+        }
         if (failed) {
+            ++traceFailed;
             std::lock_guard<std::mutex> guard(lock_);
             waitingKeyframe_ = true;
             frames_.clear();
             requestKeyframe();
         }
     }
-    sws_freeContext(scale);
-    for (auto* band : bands) sws_freeContext(band);
+    {
+        std::lock_guard<std::mutex> guard(newest.lock);
+        newest.quit = true;
+    }
+    newest.wake.notify_one();
+    shower.join();
+    av_frame_free(&newest.frame);
     av_frame_free(&frame);
     av_packet_free(&packet);
     avcodec_free_context(&context);
@@ -397,6 +580,16 @@ std::pair<std::uint16_t, std::uint16_t> DesktopViewer::framePoint(const QPointF&
 }
 
 void DesktopViewer::paintEvent(QPaintEvent*) {
+    const auto paintStart = std::chrono::steady_clock::now();
+    struct Timed {
+        std::chrono::steady_clock::time_point start;
+        ~Timed() {
+            const long long us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+            ++tracePaints;
+            tracePaintUs += us;
+            if (us > tracePaintMaxUs.load()) tracePaintMaxUs = us;
+        }
+    } timed{paintStart};
     QPainter painter(this);
     painter.fillRect(rect(), Qt::black);
     if (picture_.isNull()) {
