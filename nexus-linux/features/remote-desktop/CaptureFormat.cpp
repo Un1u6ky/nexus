@@ -31,7 +31,7 @@ std::uint32_t drmFourcc(std::uint32_t spaFormat) {
 StreamRate streamRate(int fps, bool virtualMonitor) {
     const int rate = std::max(1, fps);
     if (virtualMonitor) {
-        return {rate * 2, rate * 2, rate * 2};
+        return {rate, rate, rate};
     }
     return {rate * 2, 0, rate * 2};
 }

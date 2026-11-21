@@ -144,7 +144,7 @@ int main() {
         const auto monitor = nexus::streamRate(60, false);
         expect(monitor.preferred == 120 && monitor.min == 0 && monitor.max == 120, "a monitor is asked for twice the rate");
         const auto display = nexus::streamRate(120, true);
-        expect(display.preferred == 240 && display.min == 240 && display.max == 240, "a virtual monitor is asked for one rate, twice the shared one, so GNOME drops no picture that is due");
+        expect(display.preferred == 120 && display.min == 120 && display.max == 120, "a virtual monitor is asked for exactly its rate, so GNOME makes it 120 Hz");
     }
     std::cout << checks << " checks passed\n";
     return 0;
