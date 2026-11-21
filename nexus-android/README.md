@@ -84,6 +84,8 @@ gradle :nexus-app:assembleDebug
 
 **Android Studio.** File → Open, выберите папку `nexus-android` (не весь репозиторий), дождитесь Gradle Sync. Если Studio предложит создать Gradle Wrapper, согласитесь.
 
+**Release.** `:nexus-app:assembleRelease` собирает APK через R8 (сжатие кода и ресурсов), без подписи: подпишите его своим ключом (`apksigner`). Классы и методы, которые мост JNI ищет по имени, R8 сохраняет по правилам `core/consumer-rules.pro`; новый вызов из C по имени добавляйте туда же.
+
 ### Установка и запуск
 
 Готовый APK на подключённый телефон (`adb` лежит в `platform-tools` внутри SDK):
@@ -98,7 +100,7 @@ adb install -r app/Nexus.apk
 
 ### Тесты
 
-Тесты каждой возможности лежат в `features/<name>/src/test`, тесты схем сообщений и перевода — в `core/src/test`. Все сразу:
+Тесты каждой возможности лежат в `features/<name>/src/test`, тесты схем сообщений, перевода и хранилища ключа — в `core/src/test`. Перевод строк между Kotlin и ядром (UTF-16 и UTF-8, эмодзи) проверяет `core/src/test/cpp/utf_test.c`: задача `:core:nativeUtfTest` собирает его компилятором C этого компьютера и запускается вместе с `testDebugUnitTest`; без компилятора C она пропускается с предупреждением. Все сразу:
 
 ```bash
 ~/.gradle/gradle-9.3.1/bin/gradle testDebugUnitTest
@@ -121,7 +123,7 @@ adb install -r app/Nexus.apk
 - После выключения и включения Bluetooth Nexus сам заново запускает своё объявление и службу Bluetooth, поэтому компьютер, который следит за телефоном (Lock when away на Mac), снова его находит.
 - Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия.
 - При выключении телефона Nexus сразу отпускает Bluetooth, Wi-Fi и уведомление и не перезапускается до следующей загрузки, поэтому выключение не затягивается и не превращается в перезагрузку.
-- Ключ устройства зашифрован ключом из Android Keystore (StrongBox, если есть) и в резервную копию не попадает. После переноса на новый телефон или восстановления из копии Nexus создаёт новый ключ, и телефон нужно заново подтвердить на компьютерах.
+- Ключ устройства зашифрован ключом из Android Keystore (StrongBox, если есть) и в резервную копию не попадает. После переноса на новый телефон или восстановления из копии Nexus создаёт новый ключ, и телефон нужно заново подтвердить на компьютерах. Поэтому в копию не идёт и ничего другое из Nexus, список доверенных устройств тоже: без ключа он бесполезен. Если Keystore на миг не отвечает (бывает сразу после загрузки), Nexus не трогает ключ и не создаёт новый, а пробует снова при следующем запуске.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с телефона на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 
 ## English
@@ -206,6 +208,8 @@ gradle :nexus-app:assembleDebug
 
 **Android Studio.** File → Open, choose the `nexus-android` folder (not the whole repository), and wait for Gradle Sync. If Studio offers to create the Gradle Wrapper, accept.
 
+**Release.** `:nexus-app:assembleRelease` builds the APK through R8 (code and resource shrinking), unsigned: sign it with your own key (`apksigner`). The classes and methods the JNI bridge looks up by name are kept by the rules in `core/consumer-rules.pro`; add any new call from C by name there too.
+
 ### Install and run
 
 The APK onto a connected phone (`adb` is in `platform-tools` inside the SDK):
@@ -220,7 +224,7 @@ From Android Studio: pick the phone at the top of the window and press Run. Emul
 
 ### Tests
 
-Each feature's tests live in `features/<name>/src/test`, the message schema and translation tests in `core/src/test`. All at once:
+Each feature's tests live in `features/<name>/src/test`, the message schema, translation, and key store tests in `core/src/test`. The string conversion between Kotlin and the core (UTF-16 and UTF-8, emoji) is checked by `core/src/test/cpp/utf_test.c`: the `:core:nativeUtfTest` task builds it with this computer's C compiler and runs with `testDebugUnitTest`; without a C compiler it is skipped with a warning. All at once:
 
 ```bash
 ~/.gradle/gradle-9.3.1/bin/gradle testDebugUnitTest
@@ -243,5 +247,5 @@ With background work on, tap Allow background work in Nexus Settings: Android th
 - After Bluetooth is switched off and on again, Nexus starts its advertisement and its Bluetooth service again by itself, so a computer that watches the phone (Lock when away on a Mac) finds it again.
 - With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again.
 - When the phone powers off, Nexus lets go of Bluetooth, Wi-Fi, and its notification at once and does not start again until the next boot, so the power-off is not slowed down and does not turn into a reboot.
-- The device key is encrypted with a key from Android Keystore (StrongBox if there is one) and does not go into the backup. After a move to a new phone or a restore from a backup, Nexus makes a new key, and the phone has to be confirmed again on the computers.
+- The device key is encrypted with a key from Android Keystore (StrongBox if there is one) and does not go into the backup. After a move to a new phone or a restore from a backup, Nexus makes a new key, and the phone has to be confirmed again on the computers. So nothing else of Nexus goes into the backup either, the list of trusted devices included: without the key it is of no use. If Keystore does not answer for a moment (it happens right after a boot), Nexus leaves the key alone instead of making a new one, and tries again at the next launch.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The phone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

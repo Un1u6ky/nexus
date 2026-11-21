@@ -412,6 +412,7 @@
 "The clipboard could not be sent." = "Буфер не отправлен.";
 "The connection to the other device dropped." = "Соединение с другим устройством оборвалось.";
 "The device could not be trusted." = "Устройству не удалось доверять.";
+"The file changed while it was being sent." = "Файл изменился во время отправки.";
 "The file could not be sent." = "Файл не отправлен.";
 "The files could not be sent." = "Файлы не отправлены.";
 "The hardware encoder could not start." = "Аппаратный кодировщик не запустился.";
@@ -509,6 +510,7 @@
 "Write on Phone" = "Написать на телефоне";
 "connection closed: the other device stopped reading" = "Соединение закрыто: другое устройство перестало принимать данные.";
 "every name for this file is taken" = "Все имена для этого файла уже заняты.";
+"hash mismatch" = "Файл пришёл повреждённым: контрольная сумма не совпала.";
 "iOS did not start the sound." = "iOS не запустила звук.";
 "iOS sends the sound of the apps on screen through its own screen broadcast, so a red indicator shows while it runs. Mute this iPhone turns its volume to zero and brings it back when the broadcast stops and Nexus is on screen. You can also start it from Control Center: touch and hold Screen Recording, choose Nexus. iOS keeps Apple Music, Netflix, and other protected sound out of it, and Nexus does not use the picture." = "iOS передаёт звук приложений на экране через свою трансляцию экрана, поэтому, пока она идёт, горит красный индикатор. «Глушить этот iPhone» убирает громкость в ноль и возвращает её, когда трансляция остановлена и Nexus на экране. Трансляцию можно запустить и из Пункта управления: удерживайте «Запись экрана» и выберите Nexus. Apple Music, Netflix и другой защищённый звук iOS не отдаёт, а картинку Nexus не использует.";
 "iPhone sound on a computer" = "Звук iPhone на компьютере";

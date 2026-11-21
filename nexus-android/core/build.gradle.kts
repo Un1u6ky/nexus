@@ -10,6 +10,7 @@ android {
 
     defaultConfig {
         minSdk = 26
+        consumerProguardFiles("consumer-rules.pro")
         externalNativeBuild {
             cmake {
                 abiFilters += listOf("arm64-v8a", "x86_64")
@@ -99,4 +100,41 @@ fun localProperties(key: String): String? {
     val properties = Properties()
     propertiesFile.inputStream().use { properties.load(it) }
     return properties.getProperty(key)
+}
+
+// The JNI bridge's UTF-16 <-> UTF-8 conversion, built and run with this computer's C compiler. A computer
+// without one (Windows without Visual Studio's clang) skips it and says so.
+val nativeUtfTest = tasks.register("nativeUtfTest") {
+    group = "verification"
+    description = "Test nexus_utf.h with the host C compiler"
+    val source = layout.projectDirectory.file("src/test/cpp/utf_test.c").asFile
+    val header = layout.projectDirectory.file("src/main/cpp/nexus_utf.h").asFile
+    val binary = layout.buildDirectory.file("native-test/utf_test").get().asFile
+    inputs.files(source, header)
+    doLast {
+        val compiler = listOf("cc", "clang", "gcc").firstOrNull { name ->
+            runCatching { ProcessBuilder(name, "--version").redirectErrorStream(true).start().waitFor() == 0 }.getOrDefault(false)
+        }
+        if (compiler == null) {
+            logger.warn("nativeUtfTest skipped: no C compiler on this computer")
+            return@doLast
+        }
+        binary.parentFile.mkdirs()
+        fun run(vararg command: String): Pair<Int, String> {
+            val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            return process.waitFor() to output
+        }
+        val (built, compileOutput) = run(compiler, "-Wall", "-Wextra", "-Werror", "-o", binary.absolutePath, source.absolutePath)
+        if (built != 0) throw GradleException("utf_test.c did not compile:\n$compileOutput")
+        val (passed, output) = run(binary.absolutePath)
+        if (passed != 0) throw GradleException("nexus_utf.h tests failed:\n$output")
+        logger.lifecycle(output.trim())
+    }
+}
+
+tasks.configureEach {
+    if (name.startsWith("test") && name.endsWith("UnitTest")) {
+        dependsOn(nativeUtfTest)
+    }
 }

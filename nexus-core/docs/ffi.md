@@ -16,6 +16,8 @@ Handle — непрозрачный `NexusCore *`. Снаружи нет `Vec`, 
 
 `NexusStringList` — массив `char *`, который выделило ядро. Освобождение целиком через `nexus_string_list_free`. Отдельные строки из списка повторно не освобождаются. Списки `NexusStringList` и `NexusPeerList` ядро выделяет ровно на `count` элементов, поэтому освобождение возвращает аллокатору тот же размер.
 
+На Android мост JNI (`nexus_jni.c`) переводит строки Kotlin в UTF-8 сам, через `GetStringChars`, и обратно через `NewString` (`nexus_utf.h`). `GetStringUTFChars` и `NewStringUTF` дают «modified UTF-8»: эмодзи там — два суррогата по три байта, ядро не принимало такую строку, и имя, буфер, уведомление или файл с эмодзи не проходили. Одиночный суррогат становится U+FFFD.
+
 Указатели внутри `NexusEvent` живут только на время вызова callback. Их нельзя сохранять. Нужные строки копируются до возврата. Строка C не может нести символ NUL: если он есть в тексте (буфер, имя), из строки выпадает только он, а не весь текст, как раньше.
 
 ### Потоки
@@ -26,7 +28,7 @@ Callback вызывается с отдельного потока, не из-п
 
 Паника внутри ядра не выходит за границу: каждый экспорт ловит её и возвращает `NEXUS_IO` с текстом `Nexus hit an internal error.` (у функций без результата — ничего, у `nexus_core_listening_port` — `0`, у `nexus_core_create` — `NULL`). Раньше так защищались лишь несколько вызовов, а с Rust 1.81 паника на границе `extern "C"` закрывает всё приложение. Замок, отравленный такой паникой, ядро не считает ошибкой: следующий вызов работает дальше. Требования к указателям каждого экспорта описаны в разделе `# Safety` документации крейта `nexus-ffi`.
 
-`NEXUS_EVENT_TRANSFER_PROGRESS` (`2`) приходит с первым чанком, затем не чаще раза в 100 мс и с последним чанком, а не на каждые 64 КиБ. `NEXUS_EVENT_TRUST_CHANGED` (`10`) с `message` `removed` значит, что другое устройство попросило его забыть (`TRUST_REVOKE`) и ядро удалило его из доверенных; приложение обновляет список, как после своего «Удалить». `NEXUS_EVENT_CLIPBOARD_IMAGE` (`14`) несёт в `message` путь фото в папке `clipboard-in` каталога данных; приложение читает файл и удаляет его, а забытые файлы ядро удаляет через час, при следующем запуске.
+`NEXUS_EVENT_TRANSFER_FAILED` (`4`) приходит и отправителю, если отправка оборвалась не отменой (соединение закрылось, файл изменился во время отправки). На Mac и iPhone текст ошибки ядра переводится через таблицу `Localizable.strings`, если там есть такая строка. `NEXUS_EVENT_TRANSFER_PROGRESS` (`2`) приходит с первым чанком, затем не чаще раза в 100 мс и с последним чанком, а не на каждые 64 КиБ. `NEXUS_EVENT_TRUST_CHANGED` (`10`) с `message` `removed` значит, что другое устройство попросило его забыть (`TRUST_REVOKE`) и ядро удалило его из доверенных; приложение обновляет список, как после своего «Удалить». `NEXUS_EVENT_CLIPBOARD_IMAGE` (`14`) несёт в `message` путь фото в папке `clipboard-in` каталога данных; приложение читает файл и удаляет его, а забытые файлы ядро удаляет через час, при следующем запуске.
 
 ### Swift
 
@@ -131,6 +133,8 @@ The handle is an opaque `NexusCore *`. No `Vec`, `String`, `Result`, or trait ob
 
 `NexusStringList` is an array of `char *` allocated by the core. It is freed as a whole with `nexus_string_list_free`. The individual strings of the list are not freed again. The core allocates `NexusStringList` and `NexusPeerList` for exactly `count` items, so freeing gives the allocator back the same size.
 
+On Android the JNI bridge (`nexus_jni.c`) turns Kotlin strings into UTF-8 itself, through `GetStringChars`, and back through `NewString` (`nexus_utf.h`). `GetStringUTFChars` and `NewStringUTF` give "modified UTF-8": an emoji there is two 3-byte surrogates, the core refused such a string, and a name, clipboard text, notification, or file with an emoji did not go through. A lone surrogate becomes U+FFFD.
+
 The pointers inside `NexusEvent` live only for the duration of the callback. They must not be kept. Copy the strings you need before returning. A C string cannot carry a NUL character: if a text has one (the clipboard, a name), only that character is left out, not the whole text as before.
 
 ### Threads
@@ -141,7 +145,7 @@ Errors are an integer code (`NEXUS_OK`, `NEXUS_NOT_IMPLEMENTED`, `NEXUS_UNSUPPOR
 
 A panic inside the core does not cross the boundary: every export catches it and returns `NEXUS_IO` with the text `Nexus hit an internal error.` (nothing for a function without a result, `0` for `nexus_core_listening_port`, `NULL` for `nexus_core_create`). Only a few calls were guarded before, and since Rust 1.81 a panic at an `extern "C"` boundary closes the whole app. A lock poisoned by such a panic is not an error to the core: the next call carries on. The pointer rules of every export are in the `# Safety` section of the `nexus-ffi` crate documentation.
 
-`NEXUS_EVENT_TRANSFER_PROGRESS` (`2`) arrives with the first chunk, then at most every 100 ms, and with the last chunk, not for every 64 KiB. `NEXUS_EVENT_TRUST_CHANGED` (`10`) with `message` `removed` means another device asked to be forgotten (`TRUST_REVOKE`) and the core removed it from trust; the app refreshes its list as after its own Remove. `NEXUS_EVENT_CLIPBOARD_IMAGE` (`14`) carries in `message` the path of the photo in the `clipboard-in` folder of the data folder; the app reads the file and removes it, and the core removes forgotten files an hour old at the next launch.
+`NEXUS_EVENT_TRANSFER_FAILED` (`4`) also reaches the sender when a send ended other than by a cancel (the connection closed, the file changed while it was sent). On the Mac and the iPhone the core's error text is translated through `Localizable.strings` when the table has that string. `NEXUS_EVENT_TRANSFER_PROGRESS` (`2`) arrives with the first chunk, then at most every 100 ms, and with the last chunk, not for every 64 KiB. `NEXUS_EVENT_TRUST_CHANGED` (`10`) with `message` `removed` means another device asked to be forgotten (`TRUST_REVOKE`) and the core removed it from trust; the app refreshes its list as after its own Remove. `NEXUS_EVENT_CLIPBOARD_IMAGE` (`14`) carries in `message` the path of the photo in the `clipboard-in` folder of the data folder; the app reads the file and removes it, and the core removes forgotten files an hour old at the next launch.
 
 ### Swift
 

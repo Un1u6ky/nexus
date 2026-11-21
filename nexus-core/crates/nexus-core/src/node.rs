@@ -2082,6 +2082,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_cut_short_while_it_is_sent_fails_instead_of_finishing() {
+        let server = temp_node("changed-recv", true);
+        let port = server.start().unwrap();
+        let client = temp_node("changed-send", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("video.bin");
+        std::fs::write(&file, vec![1u8; 8 * 1024 * 1024]).unwrap();
+        // As when the phone app copied the same file again over the copy being sent.
+        let cut = file.clone();
+        client.set_event_hook(Some(Arc::new(move |event| {
+            if matches!(event, NexusEvent::TransferProgress { bytes_done, .. } if bytes_done > 0) {
+                let _ = std::fs::write(&cut, b"short");
+            }
+        })));
+        let err = client.send_file(id, &file).unwrap_err();
+        assert_eq!(err, NexusError::Io(session::FILE_CHANGED.into()));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let saved = server.inner.config.save_dir.join("video.bin");
+        while Instant::now() < deadline && std::fs::read_dir(&server.inner.config.save_dir).map(|dir| dir.count()).unwrap_or(0) > 0 {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!saved.exists(), "no cut-short file is published");
+        assert!(
+            client.events().iter().any(|event| matches!(event, NexusEvent::TransferFailed { message, .. } if message == session::FILE_CHANGED)),
+            "the sending side hears that the transfer ended"
+        );
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
     fn a_large_transfer_reports_progress_a_few_times_a_second() {
         let server = temp_node("progress-recv", true);
         let port = server.start().unwrap();

@@ -1100,6 +1100,7 @@ async fn step_lane(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, lan
             Err(err) => {
                 let broken = link_closed(&err);
                 if let Some(file) = lane.file.take() {
+                    send_failed(shared, file.transfer_id, &err);
                     if let Some(ack) = file.ack {
                         let _ = ack.send(Err(err));
                     }
@@ -2196,6 +2197,8 @@ async fn ping(link: &mut TlsLink) -> Result<(), NexusError> {
 struct FileSend {
     transfer_id: Uuid,
     items: Vec<OutgoingItem>,
+    /// The size of each item when it was hashed. The bytes sent must match it.
+    sizes: Vec<u64>,
     seal: String,
     label: String,
     total: u64,
@@ -2220,7 +2223,10 @@ async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pat
                 (shared.emit)(NexusEvent::TransferCancelled { transfer_id });
                 return Err(NexusError::Cancelled);
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                send_failed(shared, transfer_id, &err);
+                return Err(err);
+            }
         }
     }
 }
@@ -2280,6 +2286,7 @@ async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pa
     Ok(FileSend {
         transfer_id,
         items,
+        sizes,
         seal,
         label,
         total,
@@ -2363,9 +2370,16 @@ async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sen
             sending.reader = Some(blocking(|| File::open(&path)).map_err(|e| NexusError::Io(e.to_string()))?);
             sending.offset = 0;
         }
+        // Only the bytes that were hashed. A file that grew since is sent as it was; one that shrank or was
+        // rewritten ends the transfer here. It used to end early with COMPLETE, and the receiver saw a hash mismatch.
+        let left = sending.sizes[sending.index].saturating_sub(sending.offset);
+        let want = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let reader = sending.reader.as_mut().expect("reader");
-        let n = blocking(|| reader.read(&mut buf)).map_err(|e| NexusError::Io(e.to_string()))?;
+        let n = if want == 0 { 0 } else { blocking(|| reader.read(&mut buf[..want])).map_err(|e| NexusError::Io(e.to_string()))? };
         if n == 0 {
+            if left > 0 {
+                return changed_while_sending(link, sending.transfer_id).await;
+            }
             sending.reader = None;
             sending.index += 1;
             continue;
@@ -2417,19 +2431,31 @@ async fn finish_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, s
             });
             Ok(sending.seal.clone())
         }
-        ProtocolMessage::Error(body) => {
-            (shared.emit)(NexusEvent::TransferFailed {
-                transfer_id: sending.transfer_id,
-                message: body.message.clone(),
-            });
-            Err(NexusError::Protocol(body.message))
-        }
+        ProtocolMessage::Error(body) => Err(NexusError::Protocol(body.message)),
         ProtocolMessage::FileTransferCancel(_) => {
             (shared.emit)(NexusEvent::TransferCancelled { transfer_id: sending.transfer_id });
             Err(NexusError::Cancelled)
         }
         _ => Err(NexusError::Protocol("expected complete".into())),
     }
+}
+
+/// What a sender reports when a file got shorter or was replaced while it was being sent.
+pub const FILE_CHANGED: &str = "The file changed while it was being sent.";
+
+/// Tells the receiver the transfer is off, so it removes the partial file, and fails the send.
+async fn changed_while_sending(link: &mut TlsLink, transfer_id: Uuid) -> Result<Option<String>, NexusError> {
+    let _ = send_msg(link, ProtocolMessage::FileTransferCancel(FileTransferCompleteBody { transfer_id, sha256: String::new() })).await;
+    Err(NexusError::Io(FILE_CHANGED.into()))
+}
+
+/// Tells the app a send ended without the file arriving. A dropped connection used to say nothing, and the
+/// sending side kept showing the transfer as running. A cancel has its own event.
+fn send_failed(shared: &Shared, transfer_id: Uuid, err: &NexusError) {
+    if matches!(err, NexusError::Cancelled) {
+        return;
+    }
+    (shared.emit)(NexusEvent::TransferFailed { transfer_id, message: err.to_string() });
 }
 
 fn stop_requested(shared: &Shared, id: Uuid) -> bool {

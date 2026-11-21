@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Only the folders whose files the app hands to other apps. The whole files/ folder used to be listed, so a
+     wrong URI could have given out identity.json and trust.json. -->
 <paths>
     <cache-path name="clipboard" path="clipboard/" />
     <cache-path name="send" path="send/" />
-    <files-path name="files" path="." />
 </paths>

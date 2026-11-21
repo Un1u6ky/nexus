@@ -52,13 +52,27 @@ object KeyVault {
      * Returns true when it moved one.
      */
     @JvmStatic
-    fun setAsideForeignIdentity(dataDir: File): Boolean {
+    fun setAsideForeignIdentity(dataDir: File): Boolean = setAsideIfKeyGone(dataDir) { hasKey() }
+
+    /**
+     * Moves identity.json aside only when [keyPresent] says the store answered and has no key. A store that
+     * throws (a Keystore that is busy or not ready yet right after boot) leaves the file alone: it used to count
+     * as "no key", and a passing error gave the phone a new identity and lost every pairing without a word.
+     */
+    internal fun setAsideIfKeyGone(dataDir: File, keyPresent: () -> Boolean): Boolean {
         val file = File(dataDir, "identity.json")
         if (!file.isFile) return false
         val text = runCatching { file.readText() }.getOrNull() ?: return false
         if (!text.contains("\"privateKeyStore\"") || !text.contains("\"$STORE\"")) return false
-        if (runCatching { secret(create = false) }.getOrNull() != null) return false
+        val present = runCatching(keyPresent).getOrElse { return false }
+        if (present) return false
         return file.renameTo(File(dataDir, "identity-unreadable-${System.currentTimeMillis()}.json"))
+    }
+
+    /** Whether Android Keystore holds the AES key. Throws when the store itself cannot be read. */
+    private fun hasKey(): Boolean {
+        val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
+        return store.containsAlias(ALIAS)
     }
 
     private fun secret(create: Boolean): SecretKey? {

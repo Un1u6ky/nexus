@@ -150,7 +150,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val details = HashMap<UUID, Pair<DeviceFacts, Long>>()
     private val asked = HashMap<UUID, Long>()
     private var detailTick by mutableStateOf(0)
-    private var shareFiles = listOf<File>()
+    /** What another app shared, copied only when it is sent: a large video read on the main thread froze the window. */
+    private var shareUris = listOf<Uri>()
     private var multicast: WifiManager.MulticastLock? = null
     private var treeUri: Uri? = null
     private val incomingTransfers = HashSet<UUID>()
@@ -216,6 +217,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val data = File(context.filesDir, "Nexus").apply { mkdirs() }
         val save = File(context.filesDir, "Downloads").apply { mkdirs() }
         savePath = save.absolutePath
+        // Copies of sent files left by a send that the system stopped halfway.
+        io.execute { File(context.cacheDir, "send").deleteRecursively() }
         loadDetails()
         loadSaveFolder()
         clipboardHistory = ClipboardHistory.load(clipboardFolder())
@@ -509,23 +512,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun receiveShare(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        shareFiles = uris.mapNotNull { copyUri(it) }
-        if (shareFiles.isEmpty()) {
-            status = "That file could not be read."
-            return
-        }
+        shareUris = uris
         shareOpen = true
     }
 
     fun sendShared(id: UUID) {
         shareOpen = false
-        send(shareFiles, id)
-        shareFiles = emptyList()
+        sendUris(shareUris, id)
+        shareUris = emptyList()
     }
 
     fun dismissShare() {
         shareOpen = false
-        shareFiles = emptyList()
+        shareUris = emptyList()
     }
 
     fun cancel(id: UUID) {
@@ -1153,42 +1152,54 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return uri
     }
 
+    /**
+     * Copies what was picked into a folder of this send's own and sends it, all on the transfer thread. The copy
+     * used to run on the main thread, which froze the window for a large file, and every send of one name used
+     * the same cache file: a second send overwrote the copy the first was still reading, which then ended early.
+     */
     private fun sendUris(uris: List<Uri>, id: UUID) {
-        val files = uris.mapNotNull { copyUri(it) }
-        if (files.isEmpty()) {
-            status = "That file could not be read."
-            return
-        }
-        send(files, id)
-    }
-
-    private fun send(files: List<File>, id: UUID) {
+        if (uris.isEmpty()) return
         val device = devices.firstOrNull { it.id == id } ?: return
         if (!device.canSendFiles) {
             status = "That computer cannot receive files."
             return
         }
-        if (files.isEmpty()) return
         val core = client ?: return
         status = null
         val token = sendToken
+        val folder = File(getApplication<Application>().cacheDir, "send/${UUID.randomUUID()}")
         io.execute {
-            for (file in files) {
+            try {
                 if (token != sendToken) return@execute
-                try {
-                    try {
-                        TransferChime.sending()
-                        core.sendFile(id, file.absolutePath)
-                    } catch (error: NexusException) {
-                        if (token != sendToken || !error.reconnect()) throw error
-                        val peer = core.connectDevice(id)
-                        core.sendFile(peer, file.absolutePath)
-                    }
-                } catch (error: NexusException) {
-                    if (token != sendToken) return@execute
-                    main.post { status = error.userMessage() }
+                val files = uris.mapNotNull { copyUri(it, folder) }
+                if (files.isEmpty()) {
+                    main.post { status = "That file could not be read." }
                     return@execute
                 }
+                send(core, files, id, token)
+            } finally {
+                folder.deleteRecursively()
+            }
+        }
+    }
+
+    /** Sends on the transfer thread, one file after another. */
+    private fun send(core: NexusClient, files: List<File>, id: UUID, token: Int) {
+        for (file in files) {
+            if (token != sendToken) return
+            try {
+                try {
+                    TransferChime.sending()
+                    core.sendFile(id, file.absolutePath)
+                } catch (error: NexusException) {
+                    if (token != sendToken || !error.reconnect()) throw error
+                    val peer = core.connectDevice(id)
+                    core.sendFile(peer, file.absolutePath)
+                }
+            } catch (error: NexusException) {
+                if (token != sendToken) return
+                main.post { status = error.userMessage() }
+                return
             }
         }
     }
@@ -1303,10 +1314,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         clipboard?.setPrimaryClip(ClipData.newUri(context.contentResolver, "Nexus", uri))
     }
 
-    private fun copyUri(uri: Uri): File? {
+    private fun copyUri(uri: Uri, folder: File): File? {
         val context = getApplication<Application>()
-        val name = displayName(uri) ?: "file"
-        val dest = File(context.cacheDir, "send/$name").apply { parentFile?.mkdirs() }
+        // Only the last part of the name: a provider may report one with a slash in it.
+        val name = (displayName(uri) ?: "file").substringAfterLast('/').ifBlank { "file" }
+        val dest = File(folder, name).apply { parentFile?.mkdirs() }
         return try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { input.copyTo(it) }

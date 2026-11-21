@@ -217,6 +217,8 @@ RU = {
     "Nexus hit an internal error.": "Во время работы Nexus произошла внутренняя ошибка.",
     "connection closed: the other device stopped reading": "Соединение закрыто: другое устройство перестало принимать данные.",
     "every name for this file is taken": "Все имена для этого файла уже заняты.",
+    "The file changed while it was being sent.": "Файл изменился во время отправки.",
+    "hash mismatch": "Файл пришёл повреждённым: контрольная сумма не совпала.",
 
     # Settings
     "Other devices see this Mac under this name.": "Другие устройства видят этот Mac под этим именем.",

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "nexus.h"
+#include "nexus_utf.h"
 
 static JavaVM *vm;
 static jobject client;
@@ -66,11 +67,16 @@ static JNIEnv *env_for_thread(void) {
     return env;
 }
 
+/* A Java string from the core's UTF-8. NewStringUTF reads modified UTF-8 and is not told about 4-byte sequences. */
 static jstring jstr(JNIEnv *env, const char *text) {
-    jstring out = (*env)->NewStringUTF(env, text ? text : "");
+    size_t count = 0;
+    uint16_t *units = nexus_utf16_from_utf8(text, &count);
+    jstring out = units && count <= 0x7fffffff ? (*env)->NewString(env, (const jchar *)units, (jsize)count) : NULL;
+    free(units);
     if (!out) {
         (*env)->ExceptionClear(env);
-        out = (*env)->NewStringUTF(env, "");
+        const jchar none = 0;
+        out = (*env)->NewString(env, &none, 0);
     }
     return out;
 }
@@ -137,17 +143,28 @@ static int read_uuid(JNIEnv *env, jbyteArray array, NexusUuid *out) {
 
 static const char empty_string[] = "";
 
+/* Real UTF-8 of a Java string, for the core. GetStringUTFChars gave modified UTF-8, which the core refused
+ * whenever the text had an emoji. Free it with release_utf. */
 static const char *utf(JNIEnv *env, jstring value) {
     if (!value) {
         return empty_string;
     }
-    const char *text = (*env)->GetStringUTFChars(env, value, NULL);
+    jsize count = (*env)->GetStringLength(env, value);
+    const jchar *units = (*env)->GetStringChars(env, value, NULL);
+    if (!units) {
+        (*env)->ExceptionClear(env);
+        return empty_string;
+    }
+    char *text = nexus_utf8_from_utf16((const uint16_t *)units, (size_t)count);
+    (*env)->ReleaseStringChars(env, value, units);
     return text ? text : empty_string;
 }
 
 static void release_utf(JNIEnv *env, jstring value, const char *text) {
-    if (value && text && text != empty_string) {
-        (*env)->ReleaseStringUTFChars(env, value, text);
+    (void)env;
+    (void)value;
+    if (text && text != empty_string) {
+        free((void *)text);
     }
 }
 
@@ -696,10 +713,10 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStopMedia(JNIEn
     if (!handle) {
         return;
     }
-    const char *text = reason ? (*env)->GetStringUTFChars(env, reason, NULL) : NULL;
+    const char *text = reason ? utf(env, reason) : NULL;
     nexus_media_stop_reason(core_of(handle), text);
     if (text) {
-        (*env)->ReleaseStringUTFChars(env, reason, text);
+        release_utf(env, reason, text);
     }
 }
 

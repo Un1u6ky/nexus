@@ -137,7 +137,8 @@ private func sanitized(_ message: String, fallback: String) -> String {
     if let network = networkMessage(lower) {
         return network
     }
-    return message.isEmpty ? fallback : message
+    // The core writes English. A message the Russian table knows is shown in Russian; any other stays as it is.
+    return message.isEmpty ? fallback : String(localized: String.LocalizationValue(message))
 }
 
 /// Socket errors in words a person can act on. The other app is closed, or the device is off the network.
