@@ -587,11 +587,13 @@ impl TlsTransport {
         Err(last)
     }
 
-    pub async fn accept(&mut self) -> Result<(TlsLink, [u8; 32]), TransportError> {
+    /// Takes the next TCP connection only. The TLS handshake runs apart (`accept_stream`), so a peer that
+    /// connects and then says nothing does not hold up the connections behind it.
+    pub async fn accept_tcp(&mut self) -> Result<TcpStream, TransportError> {
         let listener = self.listener.as_mut().ok_or_else(|| TransportError::Io("not listening".into()))?;
         let (stream, _) = listener.accept().await.map_err(|e| TransportError::Io(e.to_string()))?;
         widen(&stream);
-        self.accept_stream(stream).await
+        Ok(stream)
     }
 
     pub async fn connect(&self, addr: SocketAddr) -> Result<(TlsLink, [u8; 32]), TransportError> {

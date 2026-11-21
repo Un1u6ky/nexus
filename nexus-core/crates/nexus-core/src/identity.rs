@@ -256,8 +256,11 @@ fn b64_decode(text: &str) -> Result<Vec<u8>, NexusError> {
         .map_err(|e| NexusError::Io(e.to_string()))
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), NexusError> {
+/// Writes a file only this user can read (0600 on Unix) through a temporary file, so a crash leaves the old one whole.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), NexusError> {
     let tmp = path.with_extension("json.tmp");
+    // A leftover temporary file would keep its old permissions through `truncate`.
+    let _ = fs::remove_file(&tmp);
     if let Err(error) = write_new(&tmp, bytes) {
         let _ = fs::remove_file(&tmp);
         return Err(error);

@@ -20,7 +20,7 @@ Handle — непрозрачный `NexusCore *`. Снаружи нет `Vec`, 
 
 ### Потоки
 
-Callback вызывается с отдельного потока, не из-под замка ядра. Перед `nexus_core_destroy` callback снимается: `nexus_set_event_callback(core, NULL, NULL)`. `user_data` возвращается как есть.
+Callback вызывается с отдельного потока, не из-под замка ядра. Перед `nexus_core_destroy` callback снимается: `nexus_set_event_callback(core, NULL, NULL)`. `user_data` возвращается как есть. Ядро, созданное через `nexus_core_create`, не хранит копий событий: каждое событие уходит только в callback, поэтому текст буфера и сообщения фич не остаются в памяти ядра.
 
 Ошибки — целый код (`NEXUS_OK`, `NEXUS_NOT_IMPLEMENTED`, `NEXUS_UNSUPPORTED`, `NEXUS_PERMISSION_REQUIRED`, `NEXUS_INVALID_ARGUMENT`, `NEXUS_IO`, `NEXUS_PROTOCOL`) и текст. Вызов заглушки возвращает `NEXUS_NOT_IMPLEMENTED` или `NEXUS_UNSUPPORTED`.
 
@@ -131,7 +131,7 @@ The pointers inside `NexusEvent` live only for the duration of the callback. The
 
 ### Threads
 
-The callback is called from a separate thread, not from under the core's lock. Before `nexus_core_destroy` the callback is removed: `nexus_set_event_callback(core, NULL, NULL)`. `user_data` comes back as it is.
+The callback is called from a separate thread, not from under the core's lock. Before `nexus_core_destroy` the callback is removed: `nexus_set_event_callback(core, NULL, NULL)`. `user_data` comes back as it is. A core made with `nexus_core_create` keeps no copies of events: each event goes only to the callback, so clipboard text and feature messages do not stay in the core's memory.
 
 Errors are an integer code (`NEXUS_OK`, `NEXUS_NOT_IMPLEMENTED`, `NEXUS_UNSUPPORTED`, `NEXUS_PERMISSION_REQUIRED`, `NEXUS_INVALID_ARGUMENT`, `NEXUS_IO`, `NEXUS_PROTOCOL`) plus text. A call to a stub returns `NEXUS_NOT_IMPLEMENTED` or `NEXUS_UNSUPPORTED`.
 

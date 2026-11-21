@@ -368,6 +368,8 @@ pub unsafe extern "C" fn nexus_core_create(
         config.auto_accept_pairing = auto_accept_pairing != 0;
         config.auto_accept_files = auto_accept_files != 0;
         config.loopback_only = loopback_only != 0;
+        // The app gets each event through its callback; the core keeps no copy of them.
+        config.keep_history = false;
         let node = NexusNode::open(config)?;
         Ok::<Box<NexusCore>, NexusError>(Box::new(NexusCore {
             node,

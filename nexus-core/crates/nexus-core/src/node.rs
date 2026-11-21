@@ -28,6 +28,9 @@ pub struct NodeConfig {
     pub auto_accept_files: bool,
     pub loopback_only: bool,
     pub listen_port: u16,
+    /// Keep the last events for `events` and `wait_for` (the CLI and tests). The apps get every event through
+    /// the hook and turn it off, so clipboard text and feature messages do not stay in memory.
+    pub keep_history: bool,
 }
 
 impl NodeConfig {
@@ -42,6 +45,7 @@ impl NodeConfig {
             auto_accept_files: false,
             loopback_only: true,
             listen_port: 0,
+            keep_history: true,
         }
     }
 }
@@ -110,7 +114,7 @@ struct Inner {
     identity: Arc<Identity>,
     trust: Arc<Mutex<TrustStore>>,
     trust_path: PathBuf,
-    history: Mutex<Vec<NexusEvent>>,
+    history: Mutex<History>,
     hook: Mutex<Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>>,
     links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
     peers: Arc<Mutex<HashMap<Uuid, PeerInfo>>>,
@@ -148,6 +152,29 @@ struct Inner {
     /// This device's earlier presence keys, only to know its own old announcements still in a cache.
     old_presence_keys: Mutex<Vec<[u8; nexus_protocol::PRESENCE_KEY_LEN]>>,
     announce: Mutex<Announce>,
+}
+
+/// Events kept for `events` and `wait_for`: the newest `HISTORY_LIMIT`. `dropped` counts the older ones that left.
+#[derive(Default)]
+struct History {
+    items: VecDeque<NexusEvent>,
+    dropped: u64,
+}
+
+const HISTORY_LIMIT: usize = 1024;
+
+impl History {
+    fn push(&mut self, event: NexusEvent) {
+        self.items.push_back(event);
+        while self.items.len() > HISTORY_LIMIT {
+            self.items.pop_front();
+            self.dropped += 1;
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &NexusEvent> {
+        self.items.iter()
+    }
 }
 
 /// The rotating id this device announces over mDNS, the LAN probe, and Bluetooth instead of its device id.
@@ -204,7 +231,9 @@ impl Inner {
     }
 
     fn emit(self: &Arc<Self>, event: NexusEvent) {
-        self.history.lock().expect("history").push(event.clone());
+        if self.config.keep_history {
+            self.history.lock().expect("history").push(event.clone());
+        }
         let hook = self.hook.lock().expect("hook").clone();
         if let Some(hook) = hook {
             hook(event);
@@ -285,7 +314,7 @@ impl NexusNode {
                 identity,
                 trust: Arc::new(Mutex::new(trust)),
                 trust_path,
-                history: Mutex::new(Vec::new()),
+                history: Mutex::new(History::default()),
                 hook: Mutex::new(None),
                 links: Arc::new(Mutex::new(HashMap::new())),
                 peers: Arc::new(Mutex::new(HashMap::new())),
@@ -336,6 +365,7 @@ impl NexusNode {
             let accept_inner = Arc::clone(&inner);
             let wake = Arc::clone(&inner.accept_wake);
             let again = SocketAddr::new(addr.ip(), port);
+            let handshakes = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
             let handle = tokio::spawn(async move {
                 loop {
                     let accepted = {
@@ -346,13 +376,26 @@ impl NexusNode {
                                 let _ = guard.rebind(again).await;
                                 continue;
                             }
-                            result = guard.accept() => result,
+                            result = guard.accept_tcp() => result,
                         }
                     };
                     match accepted {
-                        Ok((link, fp)) => {
-                            let shared = accept_inner.shared();
-                            tokio::spawn(session::server_session(link, fp, shared));
+                        Ok(stream) => {
+                            // The handshake runs on its own task with a time limit. One connection that never
+                            // speaks used to hold this loop, and nobody else could connect until it closed.
+                            // A failed handshake leaves the listening socket alone.
+                            let Ok(permit) = Arc::clone(&handshakes).try_acquire_owned() else {
+                                continue;
+                            };
+                            let inner = Arc::clone(&accept_inner);
+                            tokio::spawn(async move {
+                                let tls = TlsTransport::new(material_of(&inner.identity));
+                                let opened = tokio::time::timeout(nexus_transport::HANDSHAKE_TIMEOUT, tls.accept_stream(stream)).await;
+                                drop(permit);
+                                if let Ok(Ok((link, fp))) = opened {
+                                    session::server_session(link, fp, inner.shared()).await;
+                                }
+                            });
                         }
                         Err(_) => {
                             let mut guard = accept_transport.lock().await;
@@ -1047,7 +1090,7 @@ impl NexusNode {
     }
 
     pub fn events(&self) -> Vec<NexusEvent> {
-        self.inner.history.lock().expect("history").clone()
+        self.inner.history.lock().expect("history").iter().cloned().collect()
     }
 
     pub fn set_event_hook(&self, hook: Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>) {
@@ -1405,13 +1448,14 @@ impl NexusNode {
 
     pub fn wait_for(&self, timeout: Duration, mut pred: impl FnMut(&NexusEvent) -> bool) -> Result<NexusEvent, NexusError> {
         let start = Instant::now();
-        let mut seen = 0usize;
+        let mut seen = 0u64;
         loop {
             let history = self.inner.history.lock().expect("history");
-            if let Some(event) = history.iter().skip(seen).find(|event| pred(event)) {
+            let skip = seen.saturating_sub(history.dropped) as usize;
+            if let Some(event) = history.iter().skip(skip).find(|event| pred(event)) {
                 return Ok(event.clone());
             }
-            seen = history.len();
+            seen = history.dropped + history.items.len() as u64;
             drop(history);
             if start.elapsed() > timeout {
                 return Err(NexusError::Timeout);
@@ -1579,6 +1623,9 @@ fn observed_peer(id: Uuid, record: &NearbyRecord, now: Instant) -> Option<(Uuid,
         radio.is_some(),
     ))
 }
+
+/// TLS handshakes that may run at once on the listening port. A connection beyond them is closed at once.
+const MAX_HANDSHAKES: usize = 32;
 
 fn material_of(identity: &Identity) -> TlsMaterial {
     TlsMaterial {
@@ -2253,6 +2300,63 @@ mod tests {
         forget_node(&attacker);
         forget_node(&forged);
         forget_node(&mac);
+    }
+
+    #[test]
+    fn a_silent_connection_does_not_hold_up_the_others() {
+        let host = temp_node("silent-host", true);
+        let port = host.start().unwrap();
+        let guest = temp_node("silent-guest", true);
+        // One connection that never speaks, and one that sends bytes that are not TLS.
+        let _silent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        {
+            use std::io::Write;
+            let mut junk = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = junk.write_all(b"not a TLS hello at all");
+        }
+        let started = Instant::now();
+        assert_eq!(guest.connect("127.0.0.1", port).unwrap(), host.identity().device_id);
+        assert!(started.elapsed() < Duration::from_secs(3), "waited {:?}", started.elapsed());
+        assert_eq!(host.listening_port(), port, "a failed handshake leaves the listening socket alone");
+        forget_node(&host);
+        forget_node(&guest);
+    }
+
+    #[test]
+    fn the_event_history_stays_bounded() {
+        let node = temp_node("history", true);
+        for index in 0..(HISTORY_LIMIT + 500) {
+            node.inner.emit(NexusEvent::Error { message: format!("e{index}") });
+        }
+        assert_eq!(node.events().len(), HISTORY_LIMIT);
+        // `wait_for` still finds an event that came after the old ones left.
+        let waiter = {
+            let inner = Arc::clone(&node.inner);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                inner.emit(NexusEvent::Error { message: "late".into() });
+            })
+        };
+        node.wait_for(Duration::from_secs(2), |event| matches!(event, NexusEvent::Error { message } if message == "late")).unwrap();
+        waiter.join().unwrap();
+        forget_node(&node);
+    }
+
+    #[test]
+    fn an_app_node_keeps_no_history() {
+        let dir = std::env::temp_dir().join(format!("nexus-node-quiet-{}", Uuid::new_v4()));
+        let mut config = NodeConfig::new(&dir, "quiet");
+        config.keep_history = false;
+        let node = NexusNode::open(config).unwrap();
+        let heard = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&heard);
+        node.set_event_hook(Some(Arc::new(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+        })));
+        node.inner.emit(NexusEvent::ClipboardReceived { device_id: Uuid::nil(), text: "secret".into() });
+        assert!(node.events().is_empty());
+        assert_eq!(heard.load(Ordering::SeqCst), 1, "the app still gets the event");
+        forget_node(&node);
     }
 
     #[test]

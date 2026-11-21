@@ -50,6 +50,10 @@ struct TrustFile {
     presence_generation: u32,
 }
 
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0)
+}
+
 fn is_zero(value: &u32) -> bool {
     *value == 0
 }
@@ -70,7 +74,16 @@ impl TrustStore {
             return Ok(Self::default());
         }
         let text = fs::read_to_string(path).map_err(|e| NexusError::Io(e.to_string()))?;
-        let file: TrustFile = serde_json::from_str(&text).map_err(|e| NexusError::Io(e.to_string()))?;
+        let file: TrustFile = match serde_json::from_str(&text) {
+            Ok(file) => file,
+            Err(_) => {
+                // A file cut short by a crash or a power loss used to keep Nexus from starting at all. It is set
+                // aside, and Nexus starts with no trusted devices; they are confirmed again.
+                let aside = path.with_file_name(format!("trust-unreadable-{}.json", unix_now()));
+                fs::rename(path, &aside).map_err(|e| NexusError::Io(e.to_string()))?;
+                return Ok(Self::default());
+            }
+        };
         let mut records = HashMap::new();
         for record in file.records {
             records.insert(record.device_id, record);
@@ -92,7 +105,8 @@ impl TrustStore {
             presence_generation: self.presence_generation,
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| NexusError::Io(e.to_string()))?;
-        fs::write(path, text).map_err(|e| NexusError::Io(e.to_string()))
+        // Through a temporary file and a rename, readable only by this user: the presence keys are in it.
+        crate::identity::write_private(path, text.as_bytes())
     }
 
     /// A Bluetooth sight often has no fingerprint. The saved device id is still the same phone or Mac.
@@ -288,6 +302,39 @@ mod tests {
         let id = Uuid::parse_str("4d2f2255-0379-4381-8f7b-bd4084c294d6").unwrap();
         assert_eq!(store.evaluate(id, "aa"), TrustDecision::Trusted);
         assert_eq!(store.stored(id), TrustDecision::Trusted);
+    }
+
+    #[test]
+    fn a_cut_short_trust_file_is_set_aside_and_nexus_starts() {
+        let dir = std::env::temp_dir().join(format!("nexus-trust-cut-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trust.json");
+        fs::write(&path, r#"{"records":[{"deviceId":"4d2f2255-0379"#).unwrap();
+        let store = TrustStore::load(&path).unwrap();
+        assert!(store.list().is_empty());
+        assert!(!path.exists());
+        let aside: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        assert!(aside.iter().any(|name| name.starts_with("trust-unreadable-")), "{aside:?}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn trust_is_saved_whole_and_private() {
+        let dir = std::env::temp_dir().join(format!("nexus-trust-save-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trust.json");
+        let mut store = TrustStore::default();
+        store.trust(Uuid::new_v4(), "aa".into(), "mac".into(), "macos");
+        store.save(&path).unwrap();
+        store.save(&path).unwrap();
+        assert_eq!(TrustStore::load(&path).unwrap().list().len(), 1);
+        assert!(!dir.join("trust.json.tmp").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
