@@ -1,0 +1,5 @@
+# The Mac app runs on macOS 14 and later (Package.swift, LSMinimumSystemVersion). Without this the core and
+# the C code of its crates are built for the macOS of the building computer, and the app links objects newer
+# than the systems it says it supports.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

@@ -8,9 +8,13 @@ let nexusLibrary = URL(fileURLWithPath: #filePath)
     .appendingPathComponent("target/release")
     .path
 
+// The static archive by its path: with `-lnexus_ffi` the linker takes libnexus_ffi.dylib from the same
+// folder, and the app then loads the core from target/release instead of carrying it in the bundle.
 let linkNexus: [LinkerSetting] = [
     .linkedLibrary("iconv"),
-    .unsafeFlags(["-L", nexusLibrary, "-lnexus_ffi"]),
+    .linkedFramework("Security"),
+    .linkedFramework("CoreFoundation"),
+    .unsafeFlags([nexusLibrary + "/libnexus_ffi.a"]),
 ]
 
 let settings: [SwiftSetting] = [
