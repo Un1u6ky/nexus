@@ -47,7 +47,7 @@ nexus_feature(nexus_remote_audio features/remote-audio
     TESTS features/remote-audio/Tests/main.cpp)
 find_package(OpenSSL REQUIRED)
 nexus_feature(nexus_remote_desktop features/remote-desktop
-    SOURCES features/remote-desktop/Packet.cpp features/remote-desktop/MacKeys.cpp features/remote-desktop/Seal.cpp
+    SOURCES features/remote-desktop/Packet.cpp features/remote-desktop/MacKeys.cpp features/remote-desktop/Seal.cpp features/remote-desktop/CaptureFormat.cpp
     TESTS features/remote-desktop/Tests/main.cpp
     LINKS OpenSSL::Crypto)
 nexus_feature(nexus_secure_approval features/secure-approval
@@ -139,6 +139,7 @@ add_executable(Nexus
     nexus-app/DesktopPortal.cpp
     nexus-app/Mdns.cpp
     features/remote-desktop/ScreenStream.cpp
+    features/remote-desktop/GpuFrames.cpp
     features/remote-desktop/HevcEncoder.cpp
     features/remote-desktop/DesktopHost.cpp
     features/remote-desktop/DesktopViewer.cpp

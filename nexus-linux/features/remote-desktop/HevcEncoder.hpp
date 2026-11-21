@@ -25,6 +25,12 @@ public:
 
     ~HevcEncoder();
     bool open(int width, int height, int fps);
+    // NVENC fed straight from the graphics card: CUDA NV12 pictures of this pool (GpuFrames).
+    bool openCuda(int width, int height, int fps, AVBufferRef* frames);
+    // Open on this pool already.
+    bool usesFrames(const AVBufferRef* frames) const;
+    // Open for pictures on the card, not for pixels in memory.
+    bool cuda() const { return cudaPool_ != nullptr; }
     void close();
     bool isOpen() const { return codec_ != nullptr; }
     const std::string& name() const { return name_; }
@@ -33,12 +39,16 @@ public:
 
     // One screen picture in, Annex-B access units out. A keyframe carries VPS, SPS, and PPS.
     std::vector<Bytes> encode(const std::uint8_t* pixels, int width, int height, int stride, int pixelFormat, bool keyframe);
+    // A picture already on the card, from the pool openCuda() took.
+    std::vector<Bytes> encode(AVFrame* frame, bool keyframe);
 
 private:
-    bool tryOpen(const char* encoder, int width, int height, int fps);
+    bool tryOpen(const char* encoder, int width, int height, int fps, AVBufferRef* cudaFrames = nullptr);
+    std::vector<Bytes> send(AVFrame* input);
 
     AVCodecContext* codec_ = nullptr;
     AVBufferRef* device_ = nullptr;
+    const void* cudaPool_ = nullptr;
     AVFrame* frame_ = nullptr;
     AVFrame* hardware_ = nullptr;
     AVPacket* packet_ = nullptr;

@@ -132,6 +132,7 @@ void HevcEncoder::close() {
     for (auto* band : bands_) sws_freeContext(band);
     bands_.clear();
     name_.clear();
+    cudaPool_ = nullptr;
     parameterSets_.clear();
     pts_ = 0;
 }
@@ -149,7 +150,23 @@ bool HevcEncoder::open(int width, int height, int fps) {
     return false;
 }
 
-bool HevcEncoder::tryOpen(const char* encoder, int width, int height, int fps) {
+bool HevcEncoder::openCuda(int width, int height, int fps, AVBufferRef* frames) {
+    close();
+    if (frames != nullptr && tryOpen("hevc_nvenc", width, height, fps, frames)) {
+        name_ = "hevc_nvenc";
+        cudaPool_ = frames->data;
+        std::fprintf(stderr, "Remote desktop encoder: hevc_nvenc from the graphics card %dx%d %d fps\n", width, height, fps);
+        return true;
+    }
+    close();
+    return false;
+}
+
+bool HevcEncoder::usesFrames(const AVBufferRef* frames) const {
+    return codec_ != nullptr && frames != nullptr && cudaPool_ == frames->data;
+}
+
+bool HevcEncoder::tryOpen(const char* encoder, int width, int height, int fps, AVBufferRef* cudaFrames) {
     const AVCodec* codec = avcodec_find_encoder_by_name(encoder);
     if (codec == nullptr) {
         return false;
@@ -208,6 +225,12 @@ bool HevcEncoder::tryOpen(const char* encoder, int width, int height, int fps) {
         av_dict_set(&options, "x265-params", params, 0);
     } else {
         codec_->pix_fmt = AV_PIX_FMT_NV12;
+        if (cudaFrames != nullptr) {
+            // The pictures are made on the card: the encoder takes their pool and copies nothing.
+            codec_->pix_fmt = AV_PIX_FMT_CUDA;
+            codec_->sw_pix_fmt = AV_PIX_FMT_NV12;
+            codec_->hw_frames_ctx = av_buffer_ref(cudaFrames);
+        }
         av_dict_set(&options, "preset", "p1", 0);
         av_dict_set(&options, "tune", "ull", 0);
         av_dict_set(&options, "rc", "cbr", 0);
@@ -220,6 +243,12 @@ bool HevcEncoder::tryOpen(const char* encoder, int width, int height, int fps) {
     if (result < 0) {
         return false;
     }
+    packet_ = av_packet_alloc();
+    width_ = width;
+    height_ = height;
+    if (cudaFrames != nullptr) {
+        return true;
+    }
     frame_ = av_frame_alloc();
     frame_->format = softwareFormat_;
     frame_->width = width;
@@ -230,15 +259,21 @@ bool HevcEncoder::tryOpen(const char* encoder, int width, int height, int fps) {
     if (vaapi) {
         hardware_ = av_frame_alloc();
     }
-    packet_ = av_packet_alloc();
-    width_ = width;
-    height_ = height;
     return true;
+}
+
+std::vector<Bytes> HevcEncoder::encode(AVFrame* frame, bool keyframe) {
+    if (codec_ == nullptr || cudaPool_ == nullptr || frame == nullptr) {
+        return {};
+    }
+    frame->pts = pts_++;
+    frame->pict_type = keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+    return send(frame);
 }
 
 std::vector<Bytes> HevcEncoder::encode(const std::uint8_t* pixels, int width, int height, int stride, int pixelFormat, bool keyframe) {
     std::vector<Bytes> out;
-    if (codec_ == nullptr) {
+    if (codec_ == nullptr || frame_ == nullptr) {
         return out;
     }
     av_frame_make_writable(frame_);
@@ -309,6 +344,11 @@ std::vector<Bytes> HevcEncoder::encode(const std::uint8_t* pixels, int width, in
         hardware_->pict_type = frame_->pict_type;
         input = hardware_;
     }
+    return send(input);
+}
+
+std::vector<Bytes> HevcEncoder::send(AVFrame* input) {
+    std::vector<Bytes> out;
     if (avcodec_send_frame(codec_, input) < 0) {
         return out;
     }

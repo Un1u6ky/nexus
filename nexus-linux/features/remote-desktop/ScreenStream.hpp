@@ -1,7 +1,11 @@
 #pragma once
 
+#include "GpuFrames.hpp"
+
 #include <cstdint>
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <vector>
 
 struct pw_thread_loop;
@@ -23,7 +27,10 @@ struct ScreenFrame {
     std::vector<std::uint8_t> pixels;
 };
 
-// The portal's monitor stream from PipeWire, in shared memory, as 32-bit pixels.
+// GNOME's monitor stream from PipeWire. The picture comes as a DMA-BUF when EGL can open one
+// (GpuFrames), and as 32-bit pixels in shared memory otherwise. On NVIDIA, GNOME's shared-memory
+// path read each picture back while it drew and gave a few pictures a second; the DMA-BUF path
+// keeps up with the monitor.
 class ScreenStream {
 public:
     ~ScreenStream();
@@ -33,8 +40,16 @@ public:
     // A new frame rate while the stream runs.
     void setRate(int fps);
 
-    // Called on the PipeWire thread with each new picture.
+    // Called on the PipeWire thread with each new picture in shared memory.
     std::function<void(const std::uint8_t* pixels, int width, int height, int stride, int pixelFormat)> onFrame;
+    // Called on the PipeWire thread with each new picture on the graphics card. The buffer goes
+    // back to GNOME when this returns. False means it could not be used; after a few of those in
+    // a row the stream asks for shared memory instead.
+    std::function<bool(const DmabufPicture& picture)> onDmabuf;
+    // EGL for onDmabuf, used on the PipeWire thread only. Null while the stream is closed.
+    GpuFrames* gpu() { return gpu_.get(); }
+    // How the pictures come now, for the self-test line.
+    bool dmabuf() const { return dmabuf_; }
 
     // The pointer on the shared monitor, in the picture's pixels. GNOME sends it apart from the
     // picture, so it moves while nothing else on the screen changes. Both are called on the PipeWire thread.
@@ -50,8 +65,11 @@ public:
 
 private:
     void cursor(pw_buffer* buffer);
-    const ::spa_pod* format(std::uint8_t* buffer, std::size_t size, int fps) const;
+    // The formats offered: DMA-BUF with the modifiers EGL takes, then shared memory.
+    int formats(std::uint8_t* buffer, std::size_t size, int fps, const ::spa_pod** params, int most) const;
+    const ::spa_pod* format(void* builder, int fps, std::uint32_t spaFormat, const std::vector<std::uint64_t>* modifiers) const;
     void deliver(pw_buffer* buffer, std::int64_t now);
+    void fallBackToMemory();
 
     pw_thread_loop* loop_ = nullptr;
     pw_context* context_ = nullptr;
@@ -72,6 +90,13 @@ private:
     int rate_ = 60;
     std::int64_t lastPictureNs_ = 0;
     std::uint32_t cursorId_ = 0;
+    std::unique_ptr<GpuFrames> gpu_;
+    // The 32-bit formats and the modifiers EGL takes for each; empty when the card is not used.
+    std::vector<std::pair<std::uint32_t, std::vector<std::uint64_t>>> modifiers_;
+    std::atomic<bool> dmabuf_{false};
+    std::uint32_t spaFormat_ = 0;
+    std::uint64_t modifier_ = 0;
+    int failures_ = 0;
 };
 
 }

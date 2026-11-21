@@ -1,8 +1,10 @@
+#include "CaptureFormat.hpp"
 #include "MacKeys.hpp"
 #include "Packet.hpp"
 #include "Seal.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -125,6 +127,24 @@ int main() {
         const auto hosts = nexus::probeHosts("192.168.1.10, 100.64.1.8,fe80::1,");
         expect(hosts.size() == 2 && hosts[0] == "192.168.1.10" && hosts[1] == "100.64.1.8", "every IPv4 session address is probed");
         expect(static_cast<int>(nexus::DesktopKind::Probe) == 14 && static_cast<int>(nexus::DesktopKind::Present) == 15, "probe kinds match Mac and Windows");
+    }
+    {
+        // The capture on the graphics card: colour, formats, and the rate GNOME is asked for.
+        double y = 0, cb = 0, cr = 0;
+        nexus::bt709Limited(1, 1, 1, y, cb, cr);
+        expect(std::fabs(y - 235) < 0.01 && std::fabs(cb - 128) < 0.01 && std::fabs(cr - 128) < 0.01, "white is 235, 128, 128");
+        nexus::bt709Limited(0, 0, 0, y, cb, cr);
+        expect(std::fabs(y - 16) < 0.01 && std::fabs(cb - 128) < 0.01 && std::fabs(cr - 128) < 0.01, "black is 16, 128, 128");
+        nexus::bt709Limited(1, 0, 0, y, cb, cr);
+        expect(std::lround(y) == 63 && std::lround(cb) == 102 && std::lround(cr) == 240, "red is 63, 102, 240 in BT.709");
+        expect(nexus::drmFourcc(8) == 0x34325258u, "SPA BGRx is DRM XRGB8888");
+        expect(nexus::drmFourcc(12) == 0x34325241u, "SPA BGRA is DRM ARGB8888");
+        expect(nexus::drmFourcc(7) == 0x34324258u && nexus::drmFourcc(11) == 0x34324241u, "SPA RGBx and RGBA are DRM XBGR and ABGR");
+        expect(nexus::drmFourcc(2) == 0, "a YUV format has no 32-bit fourcc");
+        const auto monitor = nexus::streamRate(60, false);
+        expect(monitor.preferred == 120 && monitor.min == 0 && monitor.max == 120, "a monitor is asked for twice the rate");
+        const auto display = nexus::streamRate(120, true);
+        expect(display.preferred == 240 && display.min == 240 && display.max == 240, "a virtual monitor is asked for one rate, twice the shared one, so GNOME drops no picture that is due");
     }
     std::cout << checks << " checks passed\n";
     return 0;

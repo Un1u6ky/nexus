@@ -16,6 +16,8 @@
 #include <set>
 #include <thread>
 
+struct AVFrame;
+
 namespace nexus {
 
 class DesktopPortal;
@@ -73,6 +75,9 @@ private:
     void sendReject(const sockaddr_in& to, std::uint32_t session);
     // The pointer goes to the viewer apart from the picture, as the Windows host sends it.
     void sendCursor();
+    // A new picture for the encoder, in memory or as CUDA NV12 on the card. PipeWire thread.
+    void picture(const std::uint8_t* pixels, int width, int height, int stride, int format);
+    bool cardPicture(const DmabufPicture& picture);
     void key(std::uint16_t mac, bool down, std::uint8_t modifiers);
     void syncModifiers(std::uint8_t modifiers);
     bool known(const QString& id, const QString& address) const;
@@ -112,6 +117,11 @@ private:
     std::optional<Viewer> pending_;
     QString pendingName_;
     ScreenFrame latest_;
+    // The newest picture made on the graphics card, for NVENC; it wins over latest_ when both are there.
+    AVFrame* latestCard_ = nullptr;
+    // Cleared when NVENC would not take pictures from the card: they are read back instead.
+    std::atomic<bool> cardEncode_{true};
+    std::vector<std::uint8_t> readback_;
     bool fresh_ = false;
     bool trace_ = false;
     std::int64_t lastCaptureNs_ = 0;
@@ -144,6 +154,8 @@ private:
     std::uint32_t lastMouse_ = 0;
     std::set<std::uint32_t> seen_;
     std::set<int> held_;
+    // A Control-click from a Mac went out as a right click; its release goes out the same way.
+    bool controlClick_ = false;
 };
 
 }

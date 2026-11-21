@@ -7,6 +7,11 @@
 #include "Session.hpp"
 #include "Uuid.hpp"
 
+extern "C" {
+#include <libavutil/frame.h>
+#include <libavutil/pixfmt.h>
+}
+
 #include <QCryptographicHash>
 #include <algorithm>
 #include <QDateTime>
@@ -106,28 +111,9 @@ DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, Q
         }
     });
     stream_.onFrame = [this](const std::uint8_t* pixels, int width, int height, int stride, int format) {
-        std::lock_guard<std::mutex> guard(lock_);
-        if (!viewer_) {
-            return;
-        }
-        if (trace_) {
-            const std::int64_t now = nowNs();
-            if (lastCaptureNs_ != 0) {
-                maxCaptureGapNs_ = std::max(maxCaptureGapNs_, now - lastCaptureNs_);
-            }
-            lastCaptureNs_ = now;
-            ++captured_;
-        }
-        streamWidth_ = width;
-        streamHeight_ = height;
-        latest_.width = width;
-        latest_.height = height;
-        latest_.stride = stride;
-        latest_.pixelFormat = format;
-        latest_.pixels.assign(pixels, pixels + static_cast<std::size_t>(stride) * height);
-        fresh_ = true;
-        wake_.notify_one();
+        picture(pixels, width, height, stride, format);
     };
+    stream_.onDmabuf = [this](const DmabufPicture& picture) { return cardPicture(picture); };
     stream_.onCursor = [this](int x, int y, bool visible) {
         {
             std::lock_guard<std::mutex> guard(lock_);
@@ -148,6 +134,76 @@ DesktopHost::DesktopHost(Session* session, Mdns* mdns, const QString& dataDir, Q
         ++cursorShape_;
         cursorShapeSession_ = 0;
     };
+}
+
+void DesktopHost::picture(const std::uint8_t* pixels, int width, int height, int stride, int format) {
+    std::lock_guard<std::mutex> guard(lock_);
+    if (!viewer_) {
+        return;
+    }
+    if (trace_) {
+        const std::int64_t now = nowNs();
+        if (lastCaptureNs_ != 0) {
+            maxCaptureGapNs_ = std::max(maxCaptureGapNs_, now - lastCaptureNs_);
+        }
+        lastCaptureNs_ = now;
+        ++captured_;
+    }
+    streamWidth_ = width;
+    streamHeight_ = height;
+    latest_.width = width;
+    latest_.height = height;
+    latest_.stride = stride;
+    latest_.pixelFormat = format;
+    latest_.pixels.assign(pixels, pixels + static_cast<std::size_t>(stride) * height);
+    av_frame_free(&latestCard_);
+    fresh_ = true;
+    wake_.notify_one();
+}
+
+bool DesktopHost::cardPicture(const DmabufPicture& source) {
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (!viewer_) {
+            return true;
+        }
+    }
+    GpuFrames* gpu = stream_.gpu();
+    if (gpu == nullptr) {
+        return false;
+    }
+    if (cardEncode_.load() && gpu->cudaReady()) {
+        // NV12 at the size the viewer gets, made by a shader and handed to NVENC on the card.
+        int width = 0;
+        int height = 0;
+        encodedSize(source.width, source.height, width, height);
+        if (AVFrame* frame = gpu->toCuda(source, width, height)) {
+            std::lock_guard<std::mutex> guard(lock_);
+            if (trace_) {
+                const std::int64_t now = nowNs();
+                if (lastCaptureNs_ != 0) {
+                    maxCaptureGapNs_ = std::max(maxCaptureGapNs_, now - lastCaptureNs_);
+                }
+                lastCaptureNs_ = now;
+                ++captured_;
+            }
+            streamWidth_ = source.width;
+            streamHeight_ = source.height;
+            av_frame_free(&latestCard_);
+            latestCard_ = frame;
+            fresh_ = true;
+            wake_.notify_one();
+            return true;
+        }
+        cardEncode_.store(false);
+    }
+    // No CUDA (AMD, Intel) or NVENC said no: the picture is read back, still much faster than
+    // GNOME's own shared-memory path.
+    if (!gpu->toMemory(source, readback_)) {
+        return false;
+    }
+    picture(readback_.data(), source.width, source.height, source.width * 4, AV_PIX_FMT_BGR0);
+    return true;
 }
 
 void DesktopHost::sendCursor() {
@@ -346,6 +402,7 @@ void DesktopHost::viewerLeft() {
 
 void DesktopHost::openStream() {
     stream_.close();
+    cardEncode_.store(true);
     const int fd = portal_->pipeWireFd();
     if (fd < 0 || !stream_.open(fd, portal_->node(), fps_.load(), display_ ? displayWidth_ : 0, display_ ? displayHeight_ : 0)) {
         setStatus("The screen stream could not open.");
@@ -372,6 +429,10 @@ void DesktopHost::stopSharing() {
     if (receiver_.joinable()) receiver_.join();
     if (encoder_.joinable()) encoder_.join();
     stream_.close();
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        av_frame_free(&latestCard_);
+    }
     if (socket_ >= 0) {
         ::close(socket_);
         socket_ = -1;
@@ -613,6 +674,8 @@ void DesktopHost::encodeLoop() {
     HevcEncoder encoder;
     Pacer pacer;
     ScreenFrame frame;
+    // A picture on the card (CUDA NV12) when the capture makes them; frame is used otherwise.
+    AVFrame* card = nullptr;
     bool haveFrame = false;
     std::int64_t traceStartNs = nowNs();
     std::int64_t traceEncodeNs = 0;
@@ -632,10 +695,18 @@ void DesktopHost::encodeLoop() {
             if (!viewer) {
                 fresh_ = false;
                 haveFrame = false;
+                av_frame_free(&card);
+                av_frame_free(&latestCard_);
                 continue;
             }
             if (fresh_) {
-                std::swap(frame, latest_);
+                av_frame_free(&card);
+                if (latestCard_ != nullptr) {
+                    card = latestCard_;
+                    latestCard_ = nullptr;
+                } else {
+                    std::swap(frame, latest_);
+                }
                 fresh_ = false;
                 haveFrame = true;
             }
@@ -643,7 +714,7 @@ void DesktopHost::encodeLoop() {
             if (keyframeWanted_ && (nowMs() - lastKeyframeMs_ >= 1000 || !encoder.isOpen())) {
                 keyframe = true;
                 keyframeWanted_ = false;
-            } else if (!haveFrame || frame.pixels.empty()) {
+            } else if (!haveFrame || (card == nullptr && frame.pixels.empty())) {
                 continue;
             }
         }
@@ -652,10 +723,29 @@ void DesktopHost::encodeLoop() {
         }
         int width = 0;
         int height = 0;
-        encodedSize(frame.width, frame.height, width, height);
+        if (card != nullptr) {
+            width = card->width;
+            height = card->height;
+        } else {
+            encodedSize(frame.width, frame.height, width, height);
+        }
         // A new size, or a new rate picked while sharing: the encoder's rate control counts on its frame rate.
         const int rate = fps_.load();
-        if (!encoder.isOpen() || encoder.width() != width || encoder.height() != height || encodedRate != rate) {
+        if (card != nullptr && (!encoder.usesFrames(card->hw_frames_ctx) || encoder.width() != width || encoder.height() != height || encodedRate != rate)) {
+            encodedRate = rate;
+            if (!encoder.openCuda(width, height, rate, card->hw_frames_ctx)) {
+                // The capture reads the pictures back from now on; the next one opens the usual encoder.
+                cardEncode_.store(false);
+                av_frame_free(&card);
+                haveFrame = false;
+                std::lock_guard<std::mutex> guard(lock_);
+                keyframeWanted_ = true;
+                continue;
+            }
+            std::lock_guard<std::mutex> guard(lock_);
+            encoderName_ = encoder.name();
+            keyframe = true;
+        } else if (card == nullptr && (!encoder.isOpen() || encoder.cuda() || encoder.width() != width || encoder.height() != height || encodedRate != rate)) {
             encodedRate = rate;
             if (!encoder.open(width, height, rate)) {
                 QMetaObject::invokeMethod(this, [this] { setStatus("No HEVC encoder could start."); }, Qt::QueuedConnection);
@@ -670,7 +760,7 @@ void DesktopHost::encodeLoop() {
             lastKeyframeMs_ = nowMs();
         }
         const std::int64_t encodeStart = nowNs();
-        const auto units = encoder.encode(frame.pixels.data(), frame.width, frame.height, frame.stride, frame.pixelFormat, keyframe);
+        const auto units = card != nullptr ? encoder.encode(card, keyframe) : encoder.encode(frame.pixels.data(), frame.width, frame.height, frame.stride, frame.pixelFormat, keyframe);
         if (trace_) {
             // One line a second: how evenly the pictures come and how long one takes to encode.
             const std::int64_t took = nowNs() - encodeStart;
@@ -688,8 +778,8 @@ void DesktopHost::encodeLoop() {
                     captured_ = 0;
                     maxCaptureGapNs_ = 0;
                 }
-                std::fprintf(stderr, "Desktop pace: %s %dx%d captured %d encoded %d, encode avg %.2f ms max %.2f ms, longest wait for a picture %.1f ms, %.1f Mbit/s\n",
-                    encoder.name().c_str(), width, height, captured, traceFrames, traceEncodeNs / 1e6 / std::max(1, traceFrames), traceEncodeMaxNs / 1e6, gap / 1e6, traceBytes * 8 / 1e6);
+                std::fprintf(stderr, "Desktop pace: %s%s %dx%d captured %d encoded %d, encode avg %.2f ms max %.2f ms, longest wait for a picture %.1f ms, %.1f Mbit/s\n",
+                    encoder.name().c_str(), card != nullptr ? " (card)" : stream_.dmabuf() ? " (read back)" : " (shared memory)", width, height, captured, traceFrames, traceEncodeNs / 1e6 / std::max(1, traceFrames), traceEncodeMaxNs / 1e6, gap / 1e6, traceBytes * 8 / 1e6);
                 traceStartNs = encodeStart;
                 traceFrames = 0;
                 traceEncodeNs = 0;
@@ -715,6 +805,7 @@ void DesktopHost::encodeLoop() {
         frameWidth_ = width;
         frameHeight_ = height;
     }
+    av_frame_free(&card);
 }
 
 void DesktopHost::input(DesktopPacket packet) {
@@ -744,7 +835,22 @@ void DesktopHost::input(DesktopPacket packet) {
     case DesktopKind::MouseButton:
         if (packet.payload.size() >= 2) {
             portal_->moveTo(packet.width / frameWidth * areaWidth, packet.height / frameHeight * areaHeight);
-            portal_->button(packet.payload[0] == 1 ? 0x111 : 0x110, packet.payload[1] != 0);
+            const bool down = packet.payload[1] != 0;
+            int code = packet.payload[0] == 1 ? 0x111 : 0x110;
+            // Control-click is the right click on a Mac. Mac Control arrives here as Super (the
+            // keys swap as on Windows), and Super-click does nothing useful on GNOME, so a left
+            // press with it held is a right click; Super is let go for it.
+            if (code == 0x110 && down && (held_.count(125) != 0 || held_.count(126) != 0)) {
+                for (const int super : {125, 126}) {
+                    if (held_.erase(super) != 0) portal_->key(super, false);
+                }
+                controlClick_ = true;
+                code = 0x111;
+            } else if (code == 0x110 && !down && controlClick_) {
+                controlClick_ = false;
+                code = 0x111;
+            }
+            portal_->button(code, down);
         }
         break;
     case DesktopKind::Scroll:
