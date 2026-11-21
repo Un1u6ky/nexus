@@ -173,12 +173,77 @@ public enum NexusMediaEvent: Sendable {
     case streamStopped(reason: String)
 }
 
+/// Where the core's callback threads hand their events: the handlers and how to call them, apart from the
+/// client. The client itself used to be handed over unretained. When its last owner let go, `deinit` waited for
+/// those threads while one of them could be retaining the client that was already being destroyed; and a thread
+/// that held the last reference would run `deinit` on itself and wait for itself. The callback threads now touch
+/// only this object, which the core holds retained until the callbacks are cleared.
+private final class Deliveries: @unchecked Sendable {
+    private let lock = NSLock()
+    private var onEvent: (@Sendable (NexusEventModel) -> Void)?
+    private var onMedia: (@Sendable (NexusMediaEvent) -> Void)?
+    private var onMain = true
+
+    var deliverOnMain: Bool {
+        get { locked { onMain } }
+        set { locked { onMain = newValue } }
+    }
+
+    var eventHandler: (@Sendable (NexusEventModel) -> Void)? {
+        get { locked { onEvent } }
+        set { locked { onEvent = newValue } }
+    }
+
+    var mediaHandler: (@Sendable (NexusMediaEvent) -> Void)? {
+        get { locked { onMedia } }
+        set { locked { onMedia = newValue } }
+    }
+
+    func event(_ event: NexusEventModel) {
+        let (handler, main) = locked { (onEvent, onMain) }
+        deliver(handler, event, onMain: main)
+    }
+
+    func media(_ event: NexusMediaEvent) {
+        let (handler, main) = locked { (onMedia, onMain) }
+        deliver(handler, event, onMain: main)
+    }
+
+    private func deliver<Value: Sendable>(_ handler: (@Sendable (Value) -> Void)?, _ value: Value, onMain: Bool) {
+        guard let handler else { return }
+        if onMain {
+            DispatchQueue.main.async {
+                handler(value)
+            }
+        } else {
+            handler(value)
+        }
+    }
+
+    private func locked<Result>(_ body: () -> Result) -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+}
+
 public final class NexusClient: @unchecked Sendable {
     private var core: OpaquePointer?
-    private let lock = NSLock()
-    public var deliverOnMain = true
-    public var onEvent: (@Sendable (NexusEventModel) -> Void)?
-    public var onMedia: (@Sendable (NexusMediaEvent) -> Void)?
+    private let deliveries = Deliveries()
+    /// The core's retain on `deliveries` while the callbacks are installed.
+    private var installed: Unmanaged<Deliveries>?
+    public var deliverOnMain: Bool {
+        get { deliveries.deliverOnMain }
+        set { deliveries.deliverOnMain = newValue }
+    }
+    public var onEvent: (@Sendable (NexusEventModel) -> Void)? {
+        get { deliveries.eventHandler }
+        set { deliveries.eventHandler = newValue }
+    }
+    public var onMedia: (@Sendable (NexusMediaEvent) -> Void)? {
+        get { deliveries.mediaHandler }
+        set { deliveries.mediaHandler = newValue }
+    }
 
     public init(
         dataDirectory: URL,
@@ -226,8 +291,11 @@ public final class NexusClient: @unchecked Sendable {
         self.core = nil
         var stopped = nexus_core_stop(core)
         releaseMessage(&stopped)
+        // Clearing a callback waits for its thread, so nothing uses `deliveries` from there after this.
         nexus_set_event_callback(core, nil, nil)
         nexus_set_media_callback(core, nil, nil)
+        installed?.release()
+        installed = nil
         nexus_core_destroy(core)
     }
 
@@ -563,34 +631,19 @@ public final class NexusClient: @unchecked Sendable {
 
     private func installCallback() {
         guard let core else { return }
-        let user = Unmanaged.passUnretained(self).toOpaque()
+        let retained = Unmanaged.passRetained(deliveries)
+        let user = retained.toOpaque()
         nexus_set_event_callback(core, { event, user in
             guard let event, let user else { return }
-            let copied = NexusClient.copyEvent(event.pointee)
-            let client = Unmanaged<NexusClient>.fromOpaque(user).takeUnretainedValue()
-            client.enqueue(copied)
+            Unmanaged<Deliveries>.fromOpaque(user).takeUnretainedValue().event(NexusClient.copyEvent(event.pointee))
         }, user)
         nexus_set_media_callback(core, { event, user in
             guard let event, let user else { return }
-            let copied = NexusClient.copyMedia(event.pointee)
-            let client = Unmanaged<NexusClient>.fromOpaque(user).takeUnretainedValue()
-            client.enqueueMedia(copied)
+            Unmanaged<Deliveries>.fromOpaque(user).takeUnretainedValue().media(NexusClient.copyMedia(event.pointee))
         }, user)
-    }
-
-    private func enqueueMedia(_ event: NexusMediaEvent) {
-        lock.lock()
-        let handler = onMedia
-        let main = deliverOnMain
-        lock.unlock()
-        guard let handler else { return }
-        if main {
-            DispatchQueue.main.async {
-                handler(event)
-            }
-        } else {
-            handler(event)
-        }
+        // Installing the new callbacks waited for the old threads, so the earlier retain can go.
+        installed?.release()
+        installed = retained
     }
 
     private static func copyMedia(_ event: NexusMediaC) -> NexusMediaEvent {
@@ -625,21 +678,6 @@ public final class NexusClient: @unchecked Sendable {
         default:
             let reason = String(data: bytes, encoding: .utf8) ?? ""
             return .stopped(reason: reason)
-        }
-    }
-
-    private func enqueue(_ event: NexusEventModel) {
-        lock.lock()
-        let handler = onEvent
-        let main = deliverOnMain
-        lock.unlock()
-        guard let handler else { return }
-        if main {
-            DispatchQueue.main.async {
-                handler(event)
-            }
-        } else {
-            handler(event)
         }
     }
 

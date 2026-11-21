@@ -6,6 +6,7 @@ struct NexusBridgeTests {
     static func main() {
         do {
             try run()
+            try releaseWhileEventsArrive()
             print("nexus bridge tests passed")
         } catch {
             let message = (error as? NexusError)?.userMessage ?? String(describing: error)
@@ -133,6 +134,76 @@ struct NexusBridgeTests {
         receiver.stop()
         sender.shutdown()
         receiver.shutdown()
+    }
+}
+
+extension NexusBridgeTests {
+    /// A client let go while the core still delivers its events must not crash (NX-041). Each round a peer keeps
+    /// connecting to a fresh client from another thread, so the client's callback thread is busy with events,
+    /// and the client is dropped in the middle of that.
+    static func releaseWhileEventsArrive() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-bridge-release-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let peerDir = root.appendingPathComponent("peer", isDirectory: true)
+        let peer = try NexusClient(dataDirectory: peerDir, deviceName: "Peer", saveDirectory: peerDir.appendingPathComponent("in"), autoAcceptPairing: true, autoAcceptFiles: true, loopbackOnly: true)
+        peer.deliverOnMain = false
+        try peer.start()
+        // The core prints a panic it caught to stderr. The old client made the callback thread run `deinit`
+        // and wait for itself, which shows here as "failed to join thread".
+        let errors = root.appendingPathComponent("stderr.txt")
+        FileManager.default.createFile(atPath: errors.path, contents: nil)
+        let capture = open(errors.path, O_WRONLY)
+        let saved = dup(STDERR_FILENO)
+        dup2(capture, STDERR_FILENO)
+        let counter = Counter()
+        for round in 0..<40 {
+            let dir = root.appendingPathComponent("client-\(round)", isDirectory: true)
+            var client: NexusClient? = try NexusClient(dataDirectory: dir, deviceName: "Client \(round)", saveDirectory: dir.appendingPathComponent("in"), autoAcceptPairing: true, autoAcceptFiles: true, loopbackOnly: true)
+            client?.deliverOnMain = false
+            // A slow handler keeps the callback thread busy, as the app's own handler may be, while the client goes.
+            client?.onEvent = { _ in
+                counter.add()
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            try client?.start()
+            let port = client?.listeningPort ?? 0
+            let running = Counter()
+            let knocking = Thread {
+                while running.value == 0 {
+                    _ = try? peer.connect(host: "127.0.0.1", port: port)
+                }
+            }
+            knocking.start()
+            Thread.sleep(forTimeInterval: 0.02 + Double(round % 5) * 0.01)
+            client = nil
+            running.add()
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        peer.shutdown()
+        fflush(stderr)
+        dup2(saved, STDERR_FILENO)
+        close(saved)
+        close(capture)
+        let printed = (try? String(contentsOf: errors, encoding: .utf8)) ?? ""
+        expect(!printed.contains("panicked"), "letting a client go never panics inside the core: \(printed.prefix(300))")
+        expect(counter.value > 0, "events reached the clients before they were let go")
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func add() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
     }
 }
 

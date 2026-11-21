@@ -49,6 +49,8 @@ func nexus_core_create(
 func nexus_core_destroy(_ core: OpaquePointer?)
 ```
 
+`user_data` колбэков в `NexusClient.swift` (Mac и iPhone) — не сам клиент, а отдельный объект `Deliveries` с обработчиками событий. Ядро держит его retained, пока колбэки установлены, и отпускает после того, как `nexus_set_event_callback(core, NULL, NULL)` дождался потока колбэков. Раньше туда передавался клиент без удержания: если последний владелец отпускал его, пока шло событие, `deinit` либо видел, как поток колбэков удерживает уже уничтожаемый объект, либо запускался на самом этом потоке и ждал сам себя (`failed to join thread`). Проверка — `nexus-bridge-tests`.
+
 ### C#
 
 ```csharp
@@ -165,6 +167,8 @@ func nexus_core_create(
 @_silgen_name("nexus_core_destroy")
 func nexus_core_destroy(_ core: OpaquePointer?)
 ```
+
+The callbacks' `user_data` in `NexusClient.swift` (Mac and iPhone) is not the client itself but a separate `Deliveries` object with the event handlers. The core holds it retained while the callbacks are installed and lets it go after `nexus_set_event_callback(core, NULL, NULL)` has waited for the callback thread. The client used to be passed unretained: if its last owner let go while an event was being delivered, `deinit` either saw the callback thread retain an object already being destroyed, or ran on that very thread and waited for itself (`failed to join thread`). The check is `nexus-bridge-tests`.
 
 ### C#
 
