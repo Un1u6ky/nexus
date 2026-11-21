@@ -147,6 +147,18 @@ public sealed class DesktopController : IDisposable
         return true;
     }
 
+    /// Lets go of a viewer that is no longer trusted. See `DesktopHost.KeepViewers`.
+    public void KeepViewers(IReadOnlyCollection<Guid> trusted)
+    {
+        DesktopHost? session;
+        lock (gate)
+        {
+            session = host;
+        }
+
+        session?.KeepViewers(trusted);
+    }
+
     public void SetIdentity(byte[]? publicKey, Func<Guid, byte[], byte[]?>? agreeWith)
     {
         localPublic = publicKey is { Length: 65 } ? publicKey : null;

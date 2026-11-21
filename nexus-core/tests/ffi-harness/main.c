@@ -3,8 +3,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 static const uint32_t K[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -152,9 +158,37 @@ static int check(NexusResult result, const char *step) {
 
 static void wipe(const char *path) {
     char cmd[512];
+#ifdef _WIN32
+    snprintf(cmd, sizeof cmd, "rmdir /s /q \"%s\"", path);
+#else
     snprintf(cmd, sizeof cmd, "rm -rf \"%s\"", path);
+#endif
     int rc = system(cmd);
     (void)rc;
+}
+
+/* A new empty folder for one device, under the system's temporary folder. */
+static int make_dir(char *out, size_t size, const char *tag) {
+#ifdef _WIN32
+    char base[MAX_PATH];
+    DWORD len = GetTempPathA(sizeof base, base);
+    if (len == 0 || len >= sizeof base) {
+        return 0;
+    }
+    snprintf(out, size, "%snexus-harness-%s-%lu-%lu", base, tag, (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
+    return _mkdir(out) == 0;
+#else
+    snprintf(out, size, "/tmp/nexus-harness-%s-XXXXXX", tag);
+    return mkdtemp(out) != NULL;
+#endif
+}
+
+static void make_subdir(const char *path) {
+#ifdef _WIN32
+    _mkdir(path);
+#else
+    mkdir(path, 0700);
+#endif
 }
 
 int main(void) {
@@ -165,17 +199,16 @@ int main(void) {
         return 1;
     }
 
-    char dir_a[] = "/tmp/nexus-harness-a-XXXXXX";
-    char dir_b[] = "/tmp/nexus-harness-b-XXXXXX";
-    if (!mkdtemp(dir_a) || !mkdtemp(dir_b)) {
-        perror("mkdtemp");
+    char dir_a[400], dir_b[400];
+    if (!make_dir(dir_a, sizeof dir_a, "a") || !make_dir(dir_b, sizeof dir_b, "b")) {
+        perror("temporary folder");
         return 1;
     }
-    char save_a[256], save_b[256], src_path[256], dst_path[256];
+    char save_a[512], save_b[512], src_path[512], dst_path[512];
     snprintf(save_a, sizeof save_a, "%s/in", dir_a);
     snprintf(save_b, sizeof save_b, "%s/in", dir_b);
-    mkdir(save_a, 0700);
-    mkdir(save_b, 0700);
+    make_subdir(save_a);
+    make_subdir(save_b);
     snprintf(src_path, sizeof src_path, "%s/payload.bin", dir_a);
     const char payload[] = "nexus-harness-payload";
     FILE *src = fopen(src_path, "wb");

@@ -216,6 +216,12 @@ public sealed partial class MainWindow : Window
         pointer.SendFiles = (id, paths) => DispatcherQueue.TryEnqueue(() => model.SendDrag(id, paths));
         pointer.SaveDropped = paths => DispatcherQueue.TryEnqueue(() => model.KeepDropped(paths));
         model.DragFilesArrived += (id, paths) => pointer.FilesReady(id, paths);
+        // A device removed or blocked here, or one that forgot this PC, loses the screen and the virtual display.
+        model.TrustedChanged += trusted =>
+        {
+            desktop.KeepViewers(trusted);
+            display.Desktop.KeepViewers(trusted);
+        };
         windowReady = true;
         clipboard.SetWatching(ClipboardEnabled.IsOn);
         clipboard.LocalCopy += SendLocalClipboard;

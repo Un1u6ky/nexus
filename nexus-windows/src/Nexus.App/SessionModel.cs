@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using Nexus.Battery;
 using Nexus.DeviceContext;
@@ -44,6 +43,9 @@ public sealed class SessionModel : IDisposable
     public event Action<string>? ClipboardImageArrived;
     /// Files dragged over with Shared pointer are stored: the computer and the dragged items.
     public event Action<Guid, string[]>? DragFilesArrived;
+    /// The devices trusted now, after the trust list changed (a pairing, Remove, Block, or another device
+    /// forgetting this one). The screen host lets go of any viewer that is no longer among them.
+    public event Action<IReadOnlyCollection<Guid>>? TrustedChanged;
 
     string? dataDirectory;
     readonly HashSet<Guid> cancelRequested = new();
@@ -94,34 +96,13 @@ public sealed class SessionModel : IDisposable
             return null;
         }
 
-        // A rotating announcement carries no key: the core uses the one it stored for the trusted device.
-        if (peerPublic.All(value => value == 0))
-        {
-            if (!Trusted.Any(item => item.DeviceId == id))
-            {
-                return null;
-            }
-
-            try
-            {
-                return client.AgreeDevice(id);
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-        }
-
-        var hash = SHA256.HashData(peerPublic);
-        var record = Trusted.FirstOrDefault(item => item.DeviceId == id && item.PublicKeyFingerprint.Length > 0 && item.PublicKeyFingerprint.AsSpan().SequenceEqual(hash));
-        if (record is null)
-        {
-            return null;
-        }
-
+        // The core decides, from its own trust store: only a trusted device, with the key it paired with.
+        // This used to read the window's Trusted list, which also holds blocked devices, from the screen and
+        // pointer threads while the window rebuilt it. A blocked laptop kept getting the key.
         try
         {
-            return client.Agree(peerPublic);
+            // A rotating announcement carries no key: the core uses the one it stored for the trusted device.
+            return peerPublic.All(value => value == 0) ? client.AgreeDevice(id) : client.AgreeTrusted(id, peerPublic);
         }
         catch (Exception)
         {
@@ -1048,6 +1029,7 @@ public sealed class SessionModel : IDisposable
 
             if (!trustedSame)
             {
+                TrustedChanged?.Invoke(trusted.Where(record => record.Trust == NexusTrust.Trusted).Select(record => record.Id).ToArray());
                 Trusted.Clear();
                 foreach (var record in trusted)
                 {

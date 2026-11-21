@@ -525,6 +525,7 @@ dependencies = [
 name = "nexus-ffi"
 version = "1.0.0"
 dependencies = [
+ "cc",
  "nexus-core",
  "uuid",
 ]

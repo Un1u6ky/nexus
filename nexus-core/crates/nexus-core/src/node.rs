@@ -1019,6 +1019,17 @@ impl NexusNode {
         self.inner.identity.agree(peer)
     }
 
+    /// The screen and pointer key with `device_id`, only while it is trusted here and `peer` is the key it paired
+    /// with. A blocked or removed device gets nothing, whatever the app's own list says.
+    pub fn agree_trusted(&self, device_id: Uuid, peer: &[u8]) -> Result<[u8; 32], NexusError> {
+        let fingerprint = hex::encode(nexus_protocol::fingerprint(peer));
+        let decision = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(device_id, &fingerprint);
+        if decision != TrustDecision::Trusted {
+            return Err(NexusError::InvalidArgument("That device is not trusted here.".into()));
+        }
+        self.inner.identity.agree(peer)
+    }
+
     /// The screen and pointer key with a trusted device, from the public key stored when it last connected.
     /// Its announcement then carries no key, which would otherwise name the device on any network.
     pub fn agree_device(&self, device_id: Uuid) -> Result<[u8; 32], NexusError> {
@@ -1809,6 +1820,31 @@ mod tests {
         config.auto_accept_files = auto;
         config.save_dir = dir.join("in");
         NexusNode::open(config).unwrap()
+    }
+
+    #[test]
+    fn the_screen_key_goes_only_to_a_trusted_device_with_its_own_key() {
+        let host = temp_node("udp-host", false);
+        let viewer = temp_node("udp-viewer", false);
+        let stranger = temp_node("udp-stranger", false);
+        let id = viewer.identity();
+        let key = viewer.public_key_bytes();
+        assert!(host.agree_trusted(id.device_id, &key).is_err(), "an unknown device gets no key");
+        {
+            let mut trust = host.inner.trust.lock().expect("trust");
+            trust.trust_key(id.device_id, id.public_key_fingerprint.clone(), id.device_name.clone(), "macos", Some(&key));
+        }
+        assert_eq!(host.agree_trusted(id.device_id, &key).unwrap(), viewer.agree(&host.public_key_bytes()).unwrap());
+        assert!(host.agree_trusted(id.device_id, &stranger.public_key_bytes()).is_err(), "another key under that id gets nothing");
+        {
+            let mut trust = host.inner.trust.lock().expect("trust");
+            trust.block(id.device_id, id.public_key_fingerprint.clone(), id.device_name.clone(), "macos");
+        }
+        assert!(host.agree_trusted(id.device_id, &key).is_err(), "a blocked device gets no key");
+        assert!(host.agree_device(id.device_id).is_err(), "nor through its stored key");
+        for node in [&host, &viewer, &stranger] {
+            let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+        }
     }
 
     #[test]

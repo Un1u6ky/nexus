@@ -9,10 +9,12 @@ public sealed class DesktopHost : IDisposable
 {
     readonly object gate = new();
     readonly DesktopSocket socket = new();
-    readonly DesktopAllow allowed = new();
+    readonly DesktopAllow allowed;
     readonly HashSet<uint> applied = new();
     DesktopCapture? capture;
     IPEndPoint? destination;
+    /// The device that holds the screen now.
+    Guid? viewer;
     IPEndPoint? pending;
     Guid? pendingId;
     string pendingName = "A computer";
@@ -53,6 +55,62 @@ public sealed class DesktopHost : IDisposable
     int hostRate = 60;
     int preparing;
     readonly List<DesktopCapture> retired = new();
+
+    public DesktopHost()
+        : this(new DesktopAllow())
+    {
+    }
+
+    internal DesktopHost(DesktopAllow allow)
+    {
+        allowed = allow;
+    }
+
+    /// Called whenever the trust list changes. A viewer that is no longer trusted (removed or blocked) loses the
+    /// screen at once and is no longer let in without a question. Its next hello is refused: the core gives no
+    /// key to a device it does not trust.
+    public void KeepViewers(IReadOnlyCollection<Guid> trusted)
+    {
+        allowed.KeepOnly(trusted);
+        IPEndPoint? gone = null;
+        uint session;
+        lock (gate)
+        {
+            session = sessionId;
+            if (pendingId is Guid asking && !trusted.Contains(asking))
+            {
+                pending = null;
+                pendingId = null;
+            }
+
+            if (viewer is Guid holding && !trusted.Contains(holding))
+            {
+                gone = destination;
+                destination = null;
+                viewer = null;
+                sessionKey = null;
+            }
+        }
+
+        if (gone is null)
+        {
+            return;
+        }
+
+        try
+        {
+            socket.Send(new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = session }, gone);
+        }
+        catch (Exception)
+        {
+        }
+
+        if (DisplayRequested is not null)
+        {
+            RetireCapture();
+            ViewerLeft?.Invoke();
+        }
+    }
 
     public ushort Start(int framesPerSecond = 60, DesktopDisplay? display = null, int outputWidth = 0, int outputHeight = 0)
     {
@@ -206,6 +264,7 @@ public sealed class DesktopHost : IDisposable
             address = pending;
             id = pendingId ?? PeerId(pending);
             destination = pending;
+            viewer = id;
             pending = null;
             pendingId = null;
             session = sessionId;
@@ -215,7 +274,7 @@ public sealed class DesktopHost : IDisposable
 
         if (address is not null)
         {
-            allowed.Remember(id, address.Address);
+            allowed.Remember(id);
         }
 
         capture?.RequestKeyframe();
@@ -256,6 +315,7 @@ public sealed class DesktopHost : IDisposable
             endingSession = sessionId;
             destination = null;
             pending = null;
+            viewer = null;
         }
 
         if (ending is not null)
@@ -453,9 +513,18 @@ public sealed class DesktopHost : IDisposable
 
                 Receive(opened, remote);
             }
-            catch (Exception)
+            catch (ObjectDisposedException)
             {
                 break;
+            }
+            catch (Exception)
+            {
+                // One bad packet, or a list that changed under it, used to end this loop: the host then stopped
+                // taking input and hellos until sharing was started again.
+                if (!running)
+                {
+                    break;
+                }
             }
         }
     }
@@ -523,7 +592,7 @@ public sealed class DesktopHost : IDisposable
                     var peer = peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
                     name = peer?.Name ?? pendingName;
                     pendingId = caller ?? peer?.Id;
-                    known = allowed.Known(pendingId, remote.Address);
+                    known = allowed.Known(pendingId);
                     if (!same && !(busy && !known))
                     {
                         pending = remote;
@@ -563,6 +632,7 @@ public sealed class DesktopHost : IDisposable
                 lock (gate)
                 {
                     destination = null;
+                    viewer = null;
                 }
 
                 if (DisplayRequested is not null)

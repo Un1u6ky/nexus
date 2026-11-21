@@ -163,31 +163,75 @@ pub fn bundle_hash(parts: &[String]) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// The path inside `directory` where a received file or folder named `name` goes. `name` uses `/` or `\\` between
+/// folders. A part is cleaned for this system (`clean_part`), and the result always stays inside `directory`.
 pub fn sanitize_relative(name: &str, directory: &Path) -> Result<PathBuf, TransferError> {
+    sanitize_relative_for(name, directory, cfg!(windows))
+}
+
+fn sanitize_relative_for(name: &str, directory: &Path, windows: bool) -> Result<PathBuf, TransferError> {
     if name.is_empty() || name.len() > 1024 || name.chars().any(|c| c.is_control() || c == '\0') {
         return Err(TransferError::BadName);
     }
     let mut dest = directory.to_path_buf();
     let mut parts = 0u32;
     for raw in name.split(['/', '\\']) {
-        if raw.is_empty() || raw == "." {
+        let Some(part) = clean_part(raw, windows)? else {
             continue;
-        }
-        if raw == ".." {
+        };
+        // One plain name, nothing else: a drive (`C:`), a root, or `\\?\` would replace the whole path on push.
+        let mut components = Path::new(&part).components();
+        if !matches!((components.next(), components.next()), (Some(Component::Normal(_)), None)) {
             return Err(TransferError::BadName);
         }
-        let stem = Path::new(raw).file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "LPT1", "LPT2"];
-        if reserved.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
-            return Err(TransferError::BadName);
-        }
-        dest.push(raw);
+        dest.push(&part);
         parts += 1;
     }
-    if parts == 0 {
+    if parts == 0 || !dest.starts_with(directory) {
         return Err(TransferError::BadName);
     }
     Ok(dest)
+}
+
+/// One part of a received name, made safe for this system. `None` skips an empty part or `.`; `..` is refused.
+/// On Windows a name from a Mac or a phone may hold what Windows reads as something else: `C:` names a drive and
+/// replaced the whole save path, `a.txt:x` writes into a hidden stream of `a.txt`, `COM3` opens a port, and a
+/// trailing dot or space is dropped, so `name.` lands on `name`. Those characters become `_`, the trailing dots
+/// and spaces go, and a device name gets a `_` in front. Elsewhere such names are ordinary and stay as they are.
+pub fn clean_part(raw: &str, windows: bool) -> Result<Option<String>, TransferError> {
+    if raw.is_empty() || raw == "." {
+        return Ok(None);
+    }
+    if raw == ".." {
+        return Err(TransferError::BadName);
+    }
+    if !windows {
+        return Ok(Some(raw.to_string()));
+    }
+    let mut part: String = raw.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c }).collect();
+    while part.ends_with('.') || part.ends_with(' ') {
+        part.pop();
+    }
+    if part.is_empty() {
+        part.push('_');
+    }
+    if windows_device(&part) {
+        part.insert(0, '_');
+    }
+    Ok(Some(part))
+}
+
+/// Whether Windows opens a device for this name: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0`–`COM9`,
+/// `LPT0`–`LPT9` (with the superscript digits too), with or without an extension.
+fn windows_device(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    let (Some(prefix), Some(last)) = (stem.get(..3), stem.chars().nth(3)) else {
+        return false;
+    };
+    stem.chars().count() == 4 && matches!(prefix, "COM" | "LPT") && (last.is_ascii_digit() || matches!(last, '\u{b9}' | '\u{b2}' | '\u{b3}'))
 }
 
 pub fn sanitize_filename(name: &str, directory: &Path) -> Result<PathBuf, TransferError> {
@@ -201,9 +245,7 @@ pub fn sanitize_filename(name: &str, directory: &Path) -> Result<PathBuf, Transf
     if path.components().any(|c| !matches!(c, Component::Normal(_))) {
         return Err(TransferError::BadName);
     }
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "LPT1", "LPT2"];
-    if reserved.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
+    if windows_device(name) {
         return Err(TransferError::BadName);
     }
     let dest = directory.join(path);
@@ -325,10 +367,55 @@ mod tests {
         assert!(sanitize_filename("../../some/file", dir).is_err());
         assert!(sanitize_filename("..\\file", dir).is_err());
         assert!(sanitize_filename("CON", dir).is_err());
+        assert!(sanitize_filename("COM3.txt", dir).is_err());
         assert!(sanitize_filename("ok.txt", dir).is_ok());
         assert!(sanitize_relative("../secret", dir).is_err());
         assert!(sanitize_relative("Album/../secret", dir).is_err());
         assert_eq!(sanitize_relative("Album/a.txt", dir).unwrap(), dir.join("Album").join("a.txt"));
+    }
+
+    #[test]
+    fn names_windows_reads_as_something_else_are_cleaned_for_windows() {
+        let clean = |raw: &str| clean_part(raw, true).unwrap().unwrap();
+        assert_eq!(clean("C:"), "C_", "a drive");
+        assert_eq!(clean("C:evil.exe"), "C_evil.exe");
+        assert_eq!(clean("a.txt:hidden"), "a.txt_hidden", "an NTFS stream");
+        assert_eq!(clean("what?.txt"), "what_.txt");
+        assert_eq!(clean("name."), "name", "a trailing dot");
+        assert_eq!(clean("name . "), "name");
+        assert_eq!(clean("..."), "_");
+        for device in ["COM3", "com9.txt", "LPT3", "LPT9.log", "CONIN$", "conout$", "NUL", "aux.tar.gz", "COM\u{b9}"] {
+            assert!(clean(device).starts_with('_'), "{device} opens a device");
+        }
+        for plain in ["COM10", "Console.txt", "LPT", "report.pdf", "Фото 😀.jpg"] {
+            assert_eq!(clean(plain), plain);
+        }
+        assert!(clean_part("..", true).is_err());
+        assert_eq!(clean_part("a:b", false).unwrap().as_deref(), Some("a:b"), "a Mac keeps its own names");
+    }
+
+    #[test]
+    fn a_windows_path_in_a_name_stays_inside_the_folder() {
+        let dir = Path::new("/tmp/nexus-in");
+        for name in ["C:x", "C:/Windows/x", "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "a:b", "x.", "COM3", "Album/COM3/a.txt"] {
+            let path = sanitize_relative_for(name, dir, true).unwrap();
+            assert!(path.starts_with(dir), "{name} -> {}", path.display());
+            assert!(!path.to_string_lossy()[dir.as_os_str().len()..].contains(':'), "{name} -> {}", path.display());
+        }
+        assert!(sanitize_relative_for("../x", dir, true).is_err());
+        assert!(sanitize_relative_for("a/../../x", dir, false).is_err());
+    }
+
+    /// On Windows itself: `C:` used to replace the whole save path.
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_name_on_windows_lands_in_the_save_folder() {
+        let dir = std::env::temp_dir().join("nexus-in");
+        for name in ["C:test.txt", "C:\\Windows\\x.txt", "\\\\?\\C:\\x.txt", "a.txt:stream", "COM3", "name."] {
+            let path = sanitize_relative(name, &dir).unwrap();
+            assert!(path.starts_with(&dir), "{name} -> {}", path.display());
+            assert_eq!(path.components().filter(|c| matches!(c, Component::Prefix(_))).count(), dir.components().filter(|c| matches!(c, Component::Prefix(_))).count());
+        }
     }
 
     #[test]

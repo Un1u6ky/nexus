@@ -60,7 +60,7 @@ Nexus соединяет устройства одного человека. Ч�
 
 ### Кража или потеря устройства
 
-- **Кто разблокировал украденное доверенное устройство, получает все права этого устройства** (см. «Что может доверенное устройство»). Поэтому после потери удалите или заблокируйте его на всех остальных устройствах: «Удалить» забывает устройство, «Заблокировать» ещё и не пускает его снова. Это нужно сделать на каждом устройстве отдельно.
+- **Кто разблокировал украденное доверенное устройство, получает все права этого устройства** (см. «Что может доверенное устройство»). Поэтому после потери удалите или заблокируйте его на всех остальных устройствах: «Удалить» забывает устройство, «Заблокировать» ещё и не пускает его снова. Это нужно сделать на каждом устройстве отдельно. На Windows удалённое или заблокированное устройство к тому же сразу теряет экран, который смотрит, и общий курсор, и больше не получает ключ экрана и курсора. На Mac это будет в следующей пачке: пока там заблокированное устройство при включённом показе экрана ещё может войти к экрану и курсору.
 - **Где лежит ключ устройства:**
   - Mac и iPhone — в связке ключей. На iPhone ключ доступен после первой разблокировки с момента включения телефона: иначе система, запустив приложение в фоне на заблокированном телефоне, не дала бы ядру его ключ. Он по-прежнему переходит в зашифрованную резервную копию. При переносе ключа в группу приложения ключ сначала записывается в группу и читается обратно, и только потом старая копия удаляется: раньше старая удалялась первой, и неудачная запись теряла ключ вместе со всеми сопряжениями;
   - Windows — в `identity.json`, закрытый DPAPI учётной записи пользователя;
@@ -139,7 +139,7 @@ Anyone on the same Wi-Fi or the same Tailscale network:
 
 ### A stolen or lost device
 
-- **Whoever unlocks a stolen trusted device gets all of that device's rights** (see What a trusted device can do). So after a loss, remove or block it on every other device: Remove forgets the device, Block also keeps it from coming back. This has to be done on each device separately.
+- **Whoever unlocks a stolen trusted device gets all of that device's rights** (see What a trusted device can do). So after a loss, remove or block it on every other device: Remove forgets the device, Block also keeps it from coming back. This has to be done on each device separately. On Windows a removed or blocked device also loses the screen it is viewing and the shared pointer at once, and gets no screen or pointer key again. On the Mac this follows in the next batch: until then a blocked device there can still reach the screen and the pointer if sharing is on.
 - **Where the device key lives:**
   - Mac and iPhone — in the keychain. On the iPhone the key can be read after the first unlock since the phone started: otherwise the system, starting the app in the background on a locked phone, would not give the core its key. It still goes into the encrypted backup. When the key moves into the app group, it is first written to the group and read back, and only then is the old copy removed: the old one used to go first, and a failed write lost the key along with every pairing;
   - Windows — in `identity.json`, sealed with the user account's DPAPI;

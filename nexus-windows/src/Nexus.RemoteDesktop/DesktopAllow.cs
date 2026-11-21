@@ -1,50 +1,49 @@
-using System.Net;
-
 namespace Nexus.RemoteDesktop;
 
 sealed class DesktopAllow
 {
     readonly object gate = new();
     readonly HashSet<Guid> ids = new();
-    readonly HashSet<string> addresses = new();
     readonly string path;
 
     public DesktopAllow()
+        : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "desktop-allow.txt"))
     {
-        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus");
-        path = Path.Combine(directory, "desktop-allow.txt");
+    }
+
+    internal DesktopAllow(string file)
+    {
+        path = file;
         Load();
     }
 
-    public bool Known(Guid? id, IPAddress address)
+    /// A viewer the person allowed once, by its device id. An address alone is no longer enough: another device can
+    /// take that address on the network, and the old file kept addresses of devices removed long ago.
+    public bool Known(Guid? id)
     {
         lock (gate)
         {
-            if (id is Guid known && ids.Contains(known))
-            {
-                return true;
-            }
-
-            return addresses.Contains(address.ToString());
+            return id is Guid known && ids.Contains(known);
         }
     }
 
-    public void Remember(Guid? id, IPAddress address)
+    public void Remember(Guid? id)
     {
-        var changed = false;
         lock (gate)
         {
-            if (addresses.Add(address.ToString()))
-            {
-                changed = true;
-            }
-
             if (id is Guid known && ids.Add(known))
             {
-                changed = true;
+                Save();
             }
+        }
+    }
 
-            if (changed)
+    /// Forgets every viewer that is not in `trusted`: a removed or blocked device asks again, and is refused.
+    public void KeepOnly(IReadOnlyCollection<Guid> trusted)
+    {
+        lock (gate)
+        {
+            if (ids.RemoveWhere(id => !trusted.Contains(id)) > 0)
             {
                 Save();
             }
@@ -61,13 +60,10 @@ sealed class DesktopAllow
         foreach (var line in File.ReadAllLines(path))
         {
             var text = line.Trim();
+            // Lines "ip <address>" from older builds are ignored.
             if (text.StartsWith("id ", StringComparison.Ordinal) && Guid.TryParse(text[3..], out var id))
             {
                 ids.Add(id);
-            }
-            else if (text.StartsWith("ip ", StringComparison.Ordinal) && IPAddress.TryParse(text[3..], out var address))
-            {
-                addresses.Add(address.ToString());
             }
         }
     }
@@ -84,11 +80,6 @@ sealed class DesktopAllow
         foreach (var id in ids)
         {
             lines.Add($"id {id:D}");
-        }
-
-        foreach (var address in addresses)
-        {
-            lines.Add($"ip {address}");
         }
 
         File.WriteAllLines(path, lines);

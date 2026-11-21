@@ -308,6 +308,16 @@ public sealed class NexusClient : IDisposable
         return secret;
     }
 
+    /// The screen and pointer key with a device, only while the core trusts it with this public key.
+    /// A blocked or removed device gets an exception, whatever the window's list says.
+    public byte[] AgreeTrusted(Guid id, byte[] peerPublic)
+    {
+        var device = NexusNative.WriteUuid(id);
+        var secret = new byte[32];
+        Check(NexusNative.AgreeTrusted(Handle, ref device, peerPublic, (UIntPtr)peerPublic.Length, secret));
+        return secret;
+    }
+
     public Guid ConnectDevice(Guid id)
     {
         var device = NexusNative.WriteUuid(id);
@@ -676,11 +686,15 @@ static class NexusNative
             return IntPtr.Zero;
         }
 
+#if DEBUG
+        // Only a Debug build reads another core from this variable. In a release, any program of this user
+        // that set it would have Nexus load its own DLL.
         var env = Environment.GetEnvironmentVariable("NEXUS_FFI_PATH");
         if (!string.IsNullOrEmpty(env) && NativeLibrary.TryLoad(env, out var fromEnv))
         {
             return fromEnv;
         }
+#endif
 
         var file = OperatingSystem.IsWindows() ? "nexus_ffi.dll" : "libnexus_ffi.dylib";
         var beside = Path.Combine(AppContext.BaseDirectory, file);
@@ -814,6 +828,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_agree_device")]
     public static extern Result AgreeDevice(IntPtr core, ref Uuid device, byte[] key);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_agree_trusted")]
+    public static extern Result AgreeTrusted(IntPtr core, ref Uuid device, byte[] peer, UIntPtr peerLen, byte[] key);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_presence_id")]
     public static extern Result PresenceId(IntPtr core, ref Uuid id);

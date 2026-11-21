@@ -245,6 +245,10 @@ NexusResult nexus_agree(NexusCore *core, const uint8_t *peer, size_t peer_len, u
 /* The same 32-byte key with a trusted device, from the public key stored when it last connected.
    A pointer announcement carries no key; use this when its key bytes are all zero. */
 NexusResult nexus_agree_device(NexusCore *core, const NexusUuid *device, uint8_t *out_key);
+/* The same 32-byte key, only when `device` is trusted here (not blocked, not removed) and `peer` is the 65-byte
+   public key it paired with. The screen and pointer use this for a hello that carries a key: the app's own list
+   also holds blocked devices, and a blocked laptop kept getting the key. */
+NexusResult nexus_agree_trusted(NexusCore *core, const NexusUuid *device, const uint8_t *peer, size_t peer_len, uint8_t *out_key);
 int nexus_pointer_decode(
     const uint8_t *bytes,
     size_t len,

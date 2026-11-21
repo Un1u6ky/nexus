@@ -75,6 +75,48 @@ public class BridgeTests
         }
     }
 
+    /// The screen and pointer key goes only to a device the core trusts with the key it paired with (NX-004):
+    /// the window's list also held blocked devices, and a blocked laptop kept getting the key.
+    [Fact]
+    public void TheScreenKeyGoesOnlyToATrustedDevice()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nexus-bridge-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var host = Client(root, "host");
+        var viewer = Client(root, "viewer");
+        var stranger = Client(root, "stranger");
+        try
+        {
+            var port = host.Start();
+            viewer.Start();
+            var viewerId = viewer.Identity().Id;
+            Assert.Throws<NexusException>(() => host.AgreeTrusted(viewerId, viewer.PublicKey()));
+            viewer.Connect("127.0.0.1", port);
+            Wait(() => host.Trusted().Any(row => row.Id == viewerId && row.Trust == NexusTrust.Trusted));
+            var key = host.AgreeTrusted(viewerId, viewer.PublicKey());
+            Assert.Equal(viewer.Agree(host.PublicKey()), key);
+            Assert.Throws<NexusException>(() => host.AgreeTrusted(viewerId, stranger.PublicKey()));
+            host.Block(viewerId);
+            Assert.Throws<NexusException>(() => host.AgreeTrusted(viewerId, viewer.PublicKey()));
+            Assert.Throws<NexusException>(() => host.AgreeDevice(viewerId));
+            host.Stop();
+            viewer.Stop();
+        }
+        finally
+        {
+            stranger.Dispose();
+            viewer.Dispose();
+            host.Dispose();
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
     static NexusClient Client(string root, string name)
     {
         var data = Path.Combine(root, name);

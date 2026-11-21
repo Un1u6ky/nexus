@@ -4,7 +4,7 @@
 
 ## Русский
 
-`include/nexus.h` и крейт `nexus-ffi` — граница ядра. `nexus-macos` и `nexus-ios` вызывают её из Swift, `nexus-windows` из C#, `nexus-android` из Kotlin через JNI. Проверка самого ABI — Rust-тесты `nexus-ffi` и программа `tests/ffi-harness`, которую собирает `cc` и линкует со статической библиотекой.
+`include/nexus.h` и крейт `nexus-ffi` — граница ядра. `nexus-macos` и `nexus-ios` вызывают её из Swift, `nexus-windows` из C#, `nexus-android` из Kotlin через JNI. Проверка самого ABI — Rust-тесты `nexus-ffi` и программа `tests/ffi-harness`. На Mac и Linux её собирает `cc` и линкует со статической библиотекой, на Windows — `cl.exe` из Visual Studio с `nexus_ffi.dll` через библиотеку импорта, как приложение на C#.
 
 Два `NexusCore` в harness — разные устройства: у каждого свой временный каталог и свой `identity.json`. Общий trust store не используется. Путь: create, start, connect, HELLO, CAPABILITIES, pair, trust, отправка файла, приём, сверка SHA-256, события, stop, destroy. После `destroy` оба каталога удаляются.
 
@@ -77,6 +77,8 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 `NEXUS_EVENT_PAIRING_REQUESTED` (`5`): другое устройство просит сопряжение. `name`, `platform`, `fingerprint` — его имя, платформа и отпечаток ключа, `message` — шестизначный код `123 456`. Окно показывает код крупно. `NEXUS_EVENT_PAIRING_CODE` (`20`) приходит на просящее устройство, пока другое спрашивает человека: `device_id`, `name`, `platform` — то, у кого просят, `message` — тот же код. Его показывают, пока не придёт `NEXUS_EVENT_PAIRING_COMPLETED` (`11`) или `NEXUS_EVENT_PAIRING_REJECTED` (`21`) с тем же `device_id`. `21` приходит и на спрашивающее устройство, если вопрос закрылся без согласия, например по таймауту.
 
+`nexus_agree_trusted(core, device, peer, 65, out_key)` даёт тот же ключ экрана и курсора, что `nexus_agree`, но только устройству, которое ядро сейчас считает доверенным, и только с ключом из его записи; заблокированному, удалённому или чужому ключу — ошибку. Его зовут для `Hello` со своим ключом вместо `nexus_agree`: список доверенных в окне содержит и заблокированные устройства и меняется из другого потока.
+
 `nexus_presence_id(core, out_id)` даёт сменяемый идентификатор, который объявляется вместо `deviceId`: в Bluetooth, в записях `_nexusrd._udp` и `_nexusptr._udp`, в `NXSK`, в `_nexus._tcp` на iPhone. Он меняется каждые 15 минут и при смене адресов, поэтому приложение спрашивает его заново перед каждым объявлением и раз в полминуты сверяет. `nexus_resolve_presence(core, seen, out_id)` превращает услышанный идентификатор в `deviceId` доверенного устройства; свой идентификатор даёт свой `deviceId`, чужой возвращается без изменений. `nexus_note_nearby_at` делает это сам. `nexus_agree_device(core, device, out_key)` даёт тот же 32-байтный ключ экрана и курсора, что `nexus_agree`, но по открытому ключу, который ядро сохранило для доверенного устройства. Его зовут, когда в `NXSK` вместо ключа нули.
 
 ### Общий курсор
@@ -123,7 +125,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 ## English
 
-`include/nexus.h` and the `nexus-ffi` crate are the core's boundary. `nexus-macos` and `nexus-ios` call it from Swift, `nexus-windows` from C#, `nexus-android` from Kotlin through JNI. The ABI itself is checked by the `nexus-ffi` Rust tests and by the `tests/ffi-harness` program, which `cc` builds and links with the static library.
+`include/nexus.h` and the `nexus-ffi` crate are the core's boundary. `nexus-macos` and `nexus-ios` call it from Swift, `nexus-windows` from C#, `nexus-android` from Kotlin through JNI. The ABI itself is checked by the `nexus-ffi` Rust tests and by the `tests/ffi-harness` program. On the Mac and Linux `cc` builds it and links the static library; on Windows Visual Studio's `cl.exe` links it with `nexus_ffi.dll` through its import library, as the C# app uses it.
 
 The two `NexusCore`s in the harness are different devices: each has its own temporary folder and its own `identity.json`. No shared trust store is used. The path: create, start, connect, HELLO, CAPABILITIES, pair, trust, sending a file, receiving it, checking the SHA-256, events, stop, destroy. After `destroy` both folders are removed.
 
@@ -195,6 +197,8 @@ For `NEXUS_EVENT_TRANSFER_COMPLETED` (`3`), `message` holds the paths of the rec
 ### Pairing and the rotating identifier
 
 `NEXUS_EVENT_PAIRING_REQUESTED` (`5`): another device asks to pair. `name`, `platform`, `fingerprint` are its name, platform, and key fingerprint, `message` is the six-digit code `123 456`. The window shows the code in large type. `NEXUS_EVENT_PAIRING_CODE` (`20`) arrives on the asking device while the other one asks its person: `device_id`, `name`, `platform` are the device being asked, `message` is the same code. It stays on screen until `NEXUS_EVENT_PAIRING_COMPLETED` (`11`) or `NEXUS_EVENT_PAIRING_REJECTED` (`21`) with the same `device_id` arrives. `21` also arrives on the asked device when the question closed without consent, for example on a timeout.
+
+`nexus_agree_trusted(core, device, peer, 65, out_key)` gives the same screen and pointer key as `nexus_agree`, but only to a device the core trusts now and only with the key in its record; a blocked or removed device or another key gets an error. It is called for a `Hello` that carries its own key instead of `nexus_agree`: the window's trusted list also holds blocked devices and changes on another thread.
 
 `nexus_presence_id(core, out_id)` gives the rotating identifier announced in place of `deviceId`: over Bluetooth, in the `_nexusrd._udp` and `_nexusptr._udp` records, in `NXSK`, in `_nexus._tcp` on the iPhone. It changes every 15 minutes and when the addresses change, so the app asks for it again before each announcement and checks it every half minute. `nexus_resolve_presence(core, seen, out_id)` turns a heard identifier into a trusted device's `deviceId`; this device's own identifier gives its own `deviceId`, anyone else's comes back unchanged. `nexus_note_nearby_at` does this itself. `nexus_agree_device(core, device, out_key)` gives the same 32-byte screen and pointer key as `nexus_agree`, but from the public key the core stored for a trusted device. It is called when `NXSK` carries zeros in place of the key.
 

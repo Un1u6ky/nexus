@@ -216,6 +216,15 @@ public sealed class PointerEngine : IDisposable
                 target = null;
             }
 
+            // A removed or blocked computer keeps no pointer key here: its sealed packets no longer open.
+            lock (cipherGate)
+            {
+                foreach (var id in secrets.Keys.Where(item => !trusted.Contains(item)).ToArray())
+                {
+                    secrets.Remove(id);
+                }
+            }
+
             var dropped = neighbors.Keys.Where(item => !trusted.Contains(item)).ToArray();
             foreach (var id in dropped)
             {
