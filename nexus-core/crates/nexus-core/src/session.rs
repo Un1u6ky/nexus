@@ -1347,6 +1347,31 @@ fn absorb_clipboard_image(parts: &mut HashMap<Uuid, ClipboardImagePart>, device:
     None
 }
 
+/// The clipboard reassembly as a session runs it, for `fuzz/`: text and photo pieces from any number of devices.
+#[cfg(feature = "fuzz")]
+#[derive(Default)]
+pub struct ClipboardReassembly {
+    text: HashMap<Uuid, ClipboardTextPart>,
+    image: HashMap<Uuid, ClipboardImagePart>,
+}
+
+#[cfg(feature = "fuzz")]
+impl ClipboardReassembly {
+    pub fn text(&mut self, device: Uuid, body: ClipboardTextBody) -> Option<String> {
+        let whole = absorb_clipboard_text(&mut self.text, device, body);
+        assert!(whole.as_ref().is_none_or(|text| !text.is_empty() && text.len() <= MAX_CLIPBOARD_TEXT));
+        assert!(self.text.values().all(|part| part.data.len() as u64 <= part.total));
+        whole
+    }
+
+    pub fn image(&mut self, device: Uuid, chunk: ClipboardImageChunk) -> Option<Vec<u8>> {
+        let whole = absorb_clipboard_image(&mut self.image, device, chunk);
+        assert!(whole.as_ref().is_none_or(|bytes| !bytes.is_empty() && bytes.len() <= MAX_CLIPBOARD_IMAGE));
+        assert!(self.image.values().all(|part| part.data.len() as u64 <= part.total));
+        whole
+    }
+}
+
 /// The file extension that matches the photo's bytes. The apps send PNG; a `.jpg` name used to hide that.
 fn image_extension(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {

@@ -1,5 +1,4 @@
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
-use p256::EncodedPoint;
 use sha2::{Digest, Sha256};
 use signature::{Signer, Verifier};
 use uuid::Uuid;
@@ -76,19 +75,17 @@ pub fn sign_p256(key: &SigningKey, message: &[u8]) -> SignatureBytes {
 }
 
 pub fn verify_p256(public_key: &PublicKeyBytes, message: &[u8], signature: &SignatureBytes) -> Result<(), ProtocolError> {
-    let point = EncodedPoint::from_bytes(public_key).map_err(|_| ProtocolError::BadSignature)?;
-    if point.as_bytes().first() != Some(&0x04) {
+    if public_key[0] != 0x04 {
         return Err(ProtocolError::BadSignature);
     }
-    let key = VerifyingKey::from_encoded_point(&point).map_err(|_| ProtocolError::BadSignature)?;
+    let key = VerifyingKey::from_sec1_bytes(public_key).map_err(|_| ProtocolError::BadSignature)?;
     let sig = Signature::from_slice(signature).map_err(|_| ProtocolError::BadSignature)?;
     key.verify(message, &sig).map_err(|_| ProtocolError::BadSignature)
 }
 
 pub fn public_key_of(key: &SigningKey) -> Result<PublicKeyBytes, ProtocolError> {
-    let point = key.verifying_key().to_encoded_point(false);
-    let bytes = point.as_bytes();
-    bytes.try_into().map_err(|_| ProtocolError::Malformed)
+    let point = key.verifying_key().to_sec1_point(false);
+    point.as_bytes().try_into().map_err(|_| ProtocolError::Malformed)
 }
 
 #[cfg(test)]
@@ -97,7 +94,7 @@ mod tests {
 
     #[test]
     fn sign_verify_and_tamper() {
-        let key = SigningKey::random(&mut rand::thread_rng());
+        let key = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let public_key = public_key_of(&key).unwrap();
         assert_eq!(public_key[0], 0x04);
         let nonce = [7u8; 16];

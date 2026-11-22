@@ -7,6 +7,22 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(NEXUS_FFI "${CMAKE_SOURCE_DIR}/../target/release/libnexus_ffi.a")
 enable_testing()
 
+# NEXUS_SANITIZE: every target with AddressSanitizer and UndefinedBehaviorSanitizer; a report stops the test.
+# NEXUS_FUZZ: the packet fuzzers with libFuzzer (clang only). Without it they build with fuzz/FuzzDriver.cpp and
+# CTest runs them on seeded random input.
+# NEXUS_FEATURES_ONLY: the feature libraries and their tests, no window, so CI needs neither Qt nor the media packages.
+option(NEXUS_SANITIZE "Build with ASan and UBSan" OFF)
+option(NEXUS_FUZZ "Build the packet fuzzers with libFuzzer" OFF)
+option(NEXUS_FEATURES_ONLY "Build only the feature libraries and tests" OFF)
+if(NEXUS_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+if(NEXUS_FUZZ)
+    # Coverage for libFuzzer in the code the fuzzers reach, not only in the fuzzer itself.
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 # Each feature keeps its Qt-free logic in a small library with its own test,
 # so ctest runs without a screen, Qt, or the core.
 function(nexus_feature name dir)
@@ -93,6 +109,36 @@ nexus_feature(nexus_presence features/presence
 nexus_feature(nexus_quiet_mode features/quiet-mode
     SOURCES features/quiet-mode/QuietRules.cpp
     TESTS features/quiet-mode/Tests/main.cpp)
+
+# Packet fuzzers: bytes anyone on the LAN can send to the screen (47623) and pointer (47621) ports.
+function(nexus_fuzzer name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE ${ARGN})
+    if(NEXUS_FUZZ)
+        target_compile_options(${name} PRIVATE -fsanitize=fuzzer)
+        target_link_options(${name} PRIVATE -fsanitize=fuzzer)
+    else()
+        target_sources(${name} PRIVATE fuzz/FuzzDriver.cpp)
+        add_test(NAME fuzz/${name} COMMAND ${name})
+    endif()
+endfunction()
+nexus_fuzzer(nexus_fuzz_desktop features/remote-desktop/Tests/FuzzPacket.cpp nexus_remote_desktop)
+add_library(nexus_pointer_wire STATIC features/shared-pointer/PointerWire.cpp)
+target_include_directories(nexus_pointer_wire PUBLIC features/shared-pointer)
+target_link_libraries(nexus_pointer_wire PUBLIC nexus_remote_desktop)
+nexus_fuzzer(nexus_fuzz_pointer features/shared-pointer/Tests/FuzzPointer.cpp nexus_pointer_wire)
+
+# The shared-pointer test also checks the core's pointer step and packet, so it needs the core.
+if(EXISTS "${NEXUS_FFI}")
+    add_executable(nexus_shared_pointer_tests features/shared-pointer/Tests/main.cpp features/shared-pointer/DropPlan.cpp)
+    target_include_directories(nexus_shared_pointer_tests PRIVATE "${CMAKE_SOURCE_DIR}/../nexus-core/include")
+    target_link_libraries(nexus_shared_pointer_tests PRIVATE nexus_pointer_wire "${NEXUS_FFI}" pthread dl m gcc_s)
+    add_test(NAME features/shared-pointer COMMAND nexus_shared_pointer_tests)
+endif()
+
+if(NEXUS_FEATURES_ONLY)
+    return()
+endif()
 
 if(NOT EXISTS "${NEXUS_FFI}")
     add_custom_target(Nexus ALL
@@ -208,11 +254,6 @@ target_link_libraries(Nexus PRIVATE
     m
     gcc_s
 )
-# The shared-pointer test also checks the core's pointer step and packet, so it needs the core.
-add_executable(nexus_shared_pointer_tests features/shared-pointer/Tests/main.cpp features/shared-pointer/PointerWire.cpp features/shared-pointer/DropPlan.cpp)
-target_include_directories(nexus_shared_pointer_tests PRIVATE features/shared-pointer "${CMAKE_SOURCE_DIR}/../nexus-core/include")
-target_link_libraries(nexus_shared_pointer_tests PRIVATE nexus_remote_desktop "${NEXUS_FFI}" pthread dl m gcc_s)
-add_test(NAME features/shared-pointer COMMAND nexus_shared_pointer_tests)
 
 set_target_properties(Nexus PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/app"

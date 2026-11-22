@@ -337,4 +337,91 @@ do {
     try? FileManager.default.removeItem(at: allowFile)
 }
 
+// Random and damaged packets, as anyone on the LAN can send them: every reader of NXRD bytes gives up without
+// trapping, also on a Data slice that does not start at index 0. The seed is fixed, so a failure repeats.
+struct SplitMix {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+    mutating func below(_ bound: Int) -> Int { Int(next() % UInt64(max(bound, 1))) }
+    mutating func bytes(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8(truncatingIfNeeded: next()) } }
+}
+
+/// A valid packet with a few bytes changed, cut short, or grown; or plain noise.
+func damaged(_ seeds: [Data], _ random: inout SplitMix) -> Data {
+    if random.below(8) == 0 { return Data(random.bytes(random.below(1300))) }
+    var bytes = [UInt8](seeds[random.below(seeds.count)])
+    for _ in 0..<(1 + random.below(4)) where !bytes.isEmpty {
+        bytes[random.below(bytes.count)] = UInt8(truncatingIfNeeded: random.next())
+    }
+    switch random.below(4) {
+    case 0: bytes = Array(bytes.prefix(random.below(bytes.count + 1)))
+    case 1: bytes += random.bytes(random.below(64))
+    default: break
+    }
+    return Data(bytes)
+}
+
+/// The same bytes behind a prefix that is dropped again, so the Data starts past index 0.
+func sliced(_ data: Data, _ random: inout SplitMix) -> Data {
+    let lead = Data(random.bytes(1 + random.below(7)))
+    return (lead + data).dropFirst(lead.count)
+}
+
+do {
+    var random = SplitMix(state: 0x4E58_5244)
+    let key = Data(repeating: 5, count: 32)
+    let rotating = UUID()
+    var seeds: [Data] = DesktopPacket.protectedVideoPackets(session: 3, frameID: 1, timestamp: 1, width: 64, height: 64, keyframe: true, payload: Data(random.bytes(4000))).map { $0.encode() }
+    seeds.append(DesktopPacket(kind: .hello, payload: DesktopHandshake.hello(id: rotating, nonce: DesktopHandshake.nonce())).encode())
+    seeds.append(DesktopPacket(kind: .present, payload: DesktopProbeMessage.reply(id: rotating, mode: "display")).encode())
+    seeds.append(DesktopPacket(kind: .probe, payload: DesktopProbeMessage.request(id: rotating, publicKey: Data(random.bytes(65)))).encode())
+    seeds.append(DesktopGuard.protect(DesktopPacket(kind: .keepalive, session: 3), key: key).encode())
+    seeds.append(DesktopGuard.protect(DesktopPacket(kind: .mouseMove, session: 3, payload: Data(random.bytes(12))), key: key).encode())
+    let unit = VideoPayload.pack(parameterSets: [Data([0, 0, 0, 1, 0x40, 1, 2])], sample: Data([0, 0, 0, 1, 0x26, 1, 9, 9]))
+    var assembler = FrameAssembler()
+    var opened = 0
+    for round in 0..<60_000 {
+        var data = damaged(seeds, &random)
+        if round % 3 == 0 { data = sliced(data, &random) }
+        _ = UdpSeal.open(key: key, extra: Data(data.prefix(28)), sealed: data)
+        _ = DesktopHandshake.readHello(data)
+        _ = DesktopProbeMessage.answer(data)
+        _ = VideoPayload.unpack(round % 2 == 0 ? data : sliced(unit, &random))
+        _ = HevcAccessUnit.accessUnit(data)
+        guard let packet = DesktopPacket.decode(data) else { continue }
+        opened += 1
+        _ = DesktopGuard.reveal(packet, key: key)
+        _ = DesktopHandshake.readHello(packet.payload)
+        _ = DesktopProbeMessage.answer(packet.payload)
+        if let frame = assembler.ingest(packet) {
+            check(frame.payload.count <= Int(packet.fragmentCount) * DesktopPacket.maxDatagram, "an assembled frame is never larger than its fragments")
+        }
+    }
+    check(opened > 1000, "the damaged packets reach the readers behind the header")
+
+    // A host that shares takes the same noise from a stranger and lets nobody in.
+    let hostSocket = try DesktopSocket()
+    let hostPort = try hostSocket.bind()
+    let host = DesktopHost(socket: hostSocket)
+    host.resolve = { $0 }
+    host.setIdentity(publicKey: nil, agree: { _, _ in nil })
+    let stranger = try DesktopSocket()
+    let strangerPort = try stranger.bind()
+    let from = DesktopSocket.address(host: "127.0.0.1", port: strangerPort)!
+    for _ in 0..<5_000 {
+        if let packet = DesktopPacket.decode(damaged(seeds, &random)) { host.receive(packet, from: from) }
+    }
+    check(host.currentViewer == nil, "noise from a stranger never makes a viewer")
+    _ = hostPort
+    for socket in [hostSocket, stranger] { socket.close() }
+} catch {
+    check(false, "noise test sockets: \(error)")
+}
+
 print("remote desktop packet tests passed")

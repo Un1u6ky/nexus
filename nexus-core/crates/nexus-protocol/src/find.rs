@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn tamper_and_expiry_fail() {
-        let key = SigningKey::random(&mut rand::thread_rng());
+        let key = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let sender = Uuid::from_u128(7);
         let now = 1_700_000_000;
         let packet = seal_find(&key, sender, true, now + 30).unwrap();
@@ -86,7 +86,7 @@ mod tests {
         bad[5] = FIND_STOP;
         assert!(open_find(&bad, now).is_err());
         assert!(open_find(&packet, now + 80).is_err());
-        let other = SigningKey::random(&mut rand::thread_rng());
+        let other = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let stranger = seal_find(&other, sender, true, now + 30).unwrap();
         assert_ne!(open_find(&stranger, now).unwrap().fingerprint, opened.fingerprint);
     }

@@ -22,6 +22,8 @@ pub use identity::{Identity, IdentityStore, Platform};
 pub use node::{NodeConfig, NexusNode, PeerInfo, SightSource};
 pub use nexus_protocol::FIND_PACKET_LEN;
 pub use session::MediaNotice;
+#[cfg(feature = "fuzz")]
+pub use session::ClipboardReassembly;
 pub use permissions::{gate, PermissionRequirement};
 pub use secret::{set_key_store, set_keychain_group, KeyStore};
 #[doc(hidden)]

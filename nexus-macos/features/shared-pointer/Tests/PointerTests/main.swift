@@ -117,4 +117,44 @@ plan = PointerDropPlan()
 check(plan.ready(from: windows, paths: ["/s/a.txt"], now: 0) == nil, "files before the pointer wait")
 check(plan.held(by: windows, now: 1) == .start(["/s/a.txt"]), "a pointer right after the files starts the drag")
 
+// Random and damaged NXSK and NXSE packets, as anyone on the LAN can send them to UDP 47621: the readers give up
+// without trapping, also on a Data slice that does not start at index 0. The seed is fixed, so a failure repeats.
+do {
+    var state: UInt64 = 0x4E58_5345
+    func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+    func below(_ bound: Int) -> Int { Int(next() % UInt64(max(bound, 1))) }
+    func noise(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8(truncatingIfNeeded: next()) } }
+    let sender = UUID()
+    let key = Data(repeating: 3, count: 32)
+    var seeds = [
+        PointerAnnouncement.make(id: sender, width: 2560, height: 1440, nonce: Data(noise(16))),
+        PointerPacket(kind: .move, id: sender, x: 10, y: 20, width: 100, height: 100).encode(),
+    ]
+    for counter in 1...4 {
+        seeds.append(PointerPacket.seal(PointerPacket(kind: .move, id: sender, x: counter, y: 1, width: 10, height: 10), key: key, counter: UInt64(counter))!)
+    }
+    var replay = PointerReplay()
+    var taken = 0
+    for round in 0..<40_000 {
+        var bytes = below(8) == 0 ? noise(below(200)) : [UInt8](seeds[below(seeds.count)])
+        for _ in 0..<(below(3)) where !bytes.isEmpty { bytes[below(bytes.count)] = UInt8(truncatingIfNeeded: next()) }
+        if below(4) == 0 { bytes = Array(bytes.prefix(below(bytes.count + 1))) }
+        var data = Data(bytes)
+        if round % 3 == 0 {
+            let lead = Data(noise(1 + below(7)))
+            data = (lead + data).dropFirst(lead.count)
+        }
+        _ = PointerAnnouncement.read(data)
+        _ = PointerPacket.decode(data)
+        if PointerPacket.openMatching(data, keys: [sender: key], replay: &replay) != nil { taken += 1 }
+    }
+    check(taken <= 4, "a damaged or replayed sealed packet is never taken: \(taken)")
+}
+
 print("shared pointer tests passed")

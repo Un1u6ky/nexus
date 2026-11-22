@@ -6,3 +6,9 @@ nexus-macos/.build/
 nexus-windows/app/
 nexus-windows/dist/
 __pycache__/
+
+# cargo fuzz: its own build, the corpus it grows, and crash files
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/coverage/

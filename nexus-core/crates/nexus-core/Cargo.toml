@@ -3,6 +3,11 @@ name = "nexus-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
+
+[features]
+# Opens the clipboard reassembly to `fuzz/`. Never on in an app build.
+fuzz = []
 
 [dependencies]
 nexus-protocol.workspace = true

@@ -1,0 +1,74 @@
+[package]
+name = "nexus-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: libfuzzer-sys needs a nightly compiler, and the main workspace builds on stable.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+mdns-sd = "0.13"
+uuid = "1"
+nexus-protocol = { path = "../nexus-core/crates/nexus-protocol" }
+nexus-discovery = { path = "../nexus-core/crates/nexus-discovery", features = ["fuzz"] }
+nexus-core = { path = "../nexus-core/crates/nexus-core", features = ["fuzz"] }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "feature"
+path = "fuzz_targets/feature.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "find"
+path = "fuzz_targets/find.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "probe"
+path = "fuzz_targets/probe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mdns_txt"
+path = "fuzz_targets/mdns_txt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media"
+path = "fuzz_targets/media.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clipboard"
+path = "fuzz_targets/clipboard.rs"
+test = false
+doc = false
+bench = false

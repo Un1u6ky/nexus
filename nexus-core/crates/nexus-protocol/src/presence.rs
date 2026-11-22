@@ -1,6 +1,6 @@
 //! The short pairing code both screens show, and the rotating id a device announces instead of its device id.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::sign::PublicKeyBytes;
@@ -48,7 +48,7 @@ pub fn presence_key(secret: &[u8]) -> [u8; PRESENCE_KEY_LEN] {
 /// The presence key of one generation. A device moves to the next generation when it removes or blocks
 /// a device, so the removed one no longer recognizes its announcements. Generation 0 is `presence_key`.
 pub fn presence_key_at(secret: &[u8], generation: u32) -> [u8; PRESENCE_KEY_LEN] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret).expect("hmac key");
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(secret).expect("hmac key");
     mac.update(PRESENCE_KEY_TAG);
     if generation != 0 {
         mac.update(&generation.to_be_bytes());
@@ -57,7 +57,7 @@ pub fn presence_key_at(secret: &[u8], generation: u32) -> [u8; PRESENCE_KEY_LEN]
 }
 
 fn tag(key: &[u8; PRESENCE_KEY_LEN], salt: &[u8]) -> [u8; 8] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("hmac key");
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(key).expect("hmac key");
     mac.update(PRESENCE_TAG);
     mac.update(salt);
     let full = mac.finalize().into_bytes();

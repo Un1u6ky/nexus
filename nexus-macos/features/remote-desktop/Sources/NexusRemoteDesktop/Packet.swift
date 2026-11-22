@@ -532,6 +532,8 @@ public enum VideoPayload {
     }
 
     public static func unpack(_ data: Data) -> (sets: [Data], sample: Data)? {
+        // The offsets below count from 0: a slice of a larger Data starts further on and trapped in subdata.
+        let data = Data(data)
         guard let count = data.first else { return nil }
         var offset = 1
         var sets: [Data] = []

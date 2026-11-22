@@ -2429,7 +2429,7 @@ mod tests {
         let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let pkcs8 = pair.serialize_der();
         let signing = p256::ecdsa::SigningKey::from_pkcs8_der(&pkcs8).unwrap();
-        let public = signing.verifying_key().to_encoded_point(false);
+        let public = signing.verifying_key().to_sec1_point(false);
         let mut params = rcgen::CertificateParams::new(vec!["nexus".into()]).unwrap();
         params.distinguished_name.push(rcgen::DnType::CommonName, name);
         let cert = params.self_signed(&pair).unwrap();

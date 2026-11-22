@@ -3,6 +3,11 @@ name = "nexus-discovery"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
+
+[features]
+# Opens the packet readers to `fuzz/`. Never on in an app build.
+fuzz = []
 
 [dependencies]
 if-addrs = "0.13"

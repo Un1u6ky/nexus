@@ -1011,6 +1011,27 @@ fn decode_probe_kind(packet: &[u8], kind: u8) -> Option<ProbeReply> {
     })
 }
 
+/// The readers of bytes anyone on the network can send before any trust, for `fuzz/`.
+#[cfg(feature = "fuzz")]
+pub mod fuzz {
+    /// A presence probe packet (query or reply), as `handle_probe` reads it.
+    pub fn probe(packet: &[u8]) {
+        let _ = super::probe_is_query(packet);
+        for kind in [1, 2, packet.get(5).copied().unwrap_or(0)] {
+            if let Some(reply) = super::decode_probe_kind(packet, kind) {
+                assert_ne!(reply.port, 0);
+            }
+        }
+    }
+
+    /// An mDNS `_nexus._tcp` record with these TXT entries, as the browser reads it.
+    pub fn service(info: &mdns_sd::ServiceInfo) {
+        if let Some(peer) = super::peer_from_info(info) {
+            assert!(peer.capabilities.iter().all(|cap| !cap.is_empty() && !cap.contains(',')));
+        }
+    }
+}
+
 fn take_probe_string(rest: &mut &[u8]) -> Option<String> {
     let len = *rest.first()? as usize;
     *rest = &rest[1..];

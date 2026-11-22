@@ -84,6 +84,16 @@ cargo build -p nexus-cli --release
 
 `cargo test` не собирает статическую библиотеку. Её собирает `cargo build -p nexus-ffi --release`: Mac и Linux линкуют `target/release/libnexus_ffi.a`. iPhone и Android собирают ядро сами под свою платформу.
 
+Проверки, которые CI (GitHub Actions, `.github/workflows/ci.yml`) делает на каждый push, можно запустить и у себя:
+
+```bash
+cargo deny check
+cargo +nightly miri test -p nexus-ffi --lib miri_
+cd fuzz && cargo +nightly fuzz run frame -- -max_total_time=60
+```
+
+`cargo deny` и `cargo fuzz` ставятся через `cargo install cargo-deny cargo-fuzz`, Miri — `rustup component add miri --toolchain nightly`. Цели фаззинга: `frame`, `feature`, `find`, `probe`, `mdns_txt`, `media`, `clipboard`. Что именно они проверяют, описано в [security.md](nexus-core/docs/security.md).
+
 Команда `nexus` без окна. Слушать и принимать всё подряд:
 
 ```bash
@@ -180,6 +190,16 @@ cargo build -p nexus-cli --release
 ```
 
 `cargo test` does not build the static library. `cargo build -p nexus-ffi --release` does: the Mac and Linux apps link `target/release/libnexus_ffi.a`. The iPhone and Android builds compile the core for their own platform.
+
+The checks CI (GitHub Actions, `.github/workflows/ci.yml`) runs on every push can be run locally too:
+
+```bash
+cargo deny check
+cargo +nightly miri test -p nexus-ffi --lib miri_
+cd fuzz && cargo +nightly fuzz run frame -- -max_total_time=60
+```
+
+Install `cargo deny` and `cargo fuzz` with `cargo install cargo-deny cargo-fuzz`, and Miri with `rustup component add miri --toolchain nightly`. The fuzz targets are `frame`, `feature`, `find`, `probe`, `mdns_txt`, `media`, and `clipboard`. What each one checks is in [security.md](nexus-core/docs/security.md).
 
 The `nexus` command has no window. Listen and accept everything:
 

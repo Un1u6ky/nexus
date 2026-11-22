@@ -1,7 +1,7 @@
 //! Keys for the screen (NXRD) and pointer (NXSE) UDP channels. Those packets are sealed by the apps; the core only
 //! gives each session its own key, so nothing recorded in one session opens or replays in another.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -13,10 +13,10 @@ pub const UDP_CONTEXT_MAX: usize = 256;
 /// HKDF-SHA256 (RFC 5869) of the pair key of two devices, with `context` as the salt. The screen passes the
 /// viewer's and the host's nonces, the pointer the receiver's nonce. One 32-byte block, so expand is one HMAC.
 pub fn udp_session_key(pair_key: &[u8; 32], context: &[u8]) -> [u8; 32] {
-    let mut extract = <HmacSha256 as Mac>::new_from_slice(context).expect("hmac key");
+    let mut extract = <HmacSha256 as KeyInit>::new_from_slice(context).expect("hmac key");
     extract.update(pair_key);
     let prk = extract.finalize().into_bytes();
-    let mut expand = <HmacSha256 as Mac>::new_from_slice(&prk).expect("hmac key");
+    let mut expand = <HmacSha256 as KeyInit>::new_from_slice(&prk).expect("hmac key");
     expand.update(UDP_INFO);
     expand.update(&[1]);
     expand.finalize().into_bytes().into()

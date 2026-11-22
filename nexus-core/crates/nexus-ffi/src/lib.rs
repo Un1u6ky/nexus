@@ -289,6 +289,37 @@ fn into_c_list<T>(items: Vec<T>) -> (*mut T, usize) {
     (Box::into_raw(boxed) as *mut T, count)
 }
 
+/// The list `nexus_capabilities` hands out; `nexus_string_list_free` takes it back. Kept apart from the core so
+/// Miri can check the pair.
+fn string_list(names: Vec<String>) -> NexusStringList {
+    let items: Vec<*mut c_char> = names.iter().map(|name| cstring(name).into_raw()).collect();
+    let (items, count) = into_c_list(items);
+    NexusStringList { items, count }
+}
+
+/// The list `nexus_discover` hands out, one trust value per peer; `nexus_peer_list_free` takes it back.
+fn peer_list(peers: &[nexus_core::PeerInfo], trusts: &[c_int]) -> NexusPeerList {
+    let items: Vec<NexusPeer> = peers
+        .iter()
+        .zip(trusts.iter().copied())
+        .map(|(peer, trust)| NexusPeer {
+            device_id: uuid_of(peer.device_id),
+            name: cstring(&peer.name).into_raw(),
+            platform: cstring(&peer.platform).into_raw(),
+            host: cstring(&peer.host).into_raw(),
+            port: peer.port,
+            fingerprint: cstring(&peer.fingerprint).into_raw(),
+            capabilities: cstring(&peer.capabilities.join(",")).into_raw(),
+            trust,
+            online: 1,
+            bluetooth: c_int::from(peer.bluetooth),
+            lan: c_int::from(peer.lan),
+        })
+        .collect();
+    let (items, count) = into_c_list(items);
+    NexusPeerList { items, count }
+}
+
 fn event_kind(event: &NexusEvent) -> i32 {
     match event {
         NexusEvent::DeviceFound { .. } => NEXUS_EVENT_DEVICE_FOUND,
@@ -1368,9 +1399,7 @@ pub unsafe extern "C" fn nexus_capabilities(core: *mut NexusCore, out_list: *mut
         if core.is_null() || out_list.is_null() {
             return fail(NexusError::InvalidArgument("null argument".into()));
         }
-        let items: Vec<*mut c_char> = (*core).node.capabilities().into_iter().map(|name| cstring(&name).into_raw()).collect();
-        let (items, count) = into_c_list(items);
-        *out_list = NexusStringList { items, count };
+        *out_list = string_list((*core).node.capabilities());
         ok()
     })
 }
@@ -1470,29 +1499,15 @@ pub unsafe extern "C" fn nexus_discover(core: *mut NexusCore, out_list: *mut Nex
         }
         match (*core).node.discover() {
             Ok(peers) => {
-                let mut items = Vec::with_capacity(peers.len());
-                for peer in peers {
-                    let trust = match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
+                let trusts: Vec<c_int> = peers
+                    .iter()
+                    .map(|peer| match (*core).node.trust_label(peer.device_id, &peer.fingerprint).as_str() {
                         "trusted" => 1,
                         "blocked" => 2,
                         _ => 0,
-                    };
-                    items.push(NexusPeer {
-                        device_id: uuid_of(peer.device_id),
-                        name: cstring(&peer.name).into_raw(),
-                        platform: cstring(&peer.platform).into_raw(),
-                        host: cstring(&peer.host).into_raw(),
-                        port: peer.port,
-                        fingerprint: cstring(&peer.fingerprint).into_raw(),
-                        capabilities: cstring(&peer.capabilities.join(",")).into_raw(),
-                        trust,
-                        online: 1,
-                        bluetooth: if peer.bluetooth { 1 } else { 0 },
-                        lan: if peer.lan { 1 } else { 0 },
-                    });
-                }
-                let (items, count) = into_c_list(items);
-                *out_list = NexusPeerList { items, count };
+                    })
+                    .collect();
+                *out_list = peer_list(&peers, &trusts);
                 ok()
             }
             Err(err) => fail(err),
@@ -1750,6 +1765,78 @@ mod tests {
         let core = nexus_core_create(data.as_ptr(), device.as_ptr(), save.as_ptr(), 1, 1, 1);
         assert!(!core.is_null());
         (dir, core)
+    }
+
+    // The `miri_` tests touch no core, socket, or keychain, so `cargo +nightly miri test -p nexus-ffi miri_` runs
+    // them: Miri reports a use after free, a double free, a leak, or a read past the end of what C was given.
+    #[test]
+    fn miri_a_string_list_comes_back_whole() {
+        let names = vec!["file-transfer".to_string(), String::new(), "a\0b".to_string(), "буфер".to_string()];
+        let list = string_list(names);
+        assert_eq!(list.count, 4);
+        unsafe {
+            let items = std::slice::from_raw_parts(list.items, list.count);
+            let read: Vec<&str> = items.iter().map(|item| CStr::from_ptr(*item).to_str().unwrap()).collect();
+            assert_eq!(read, ["file-transfer", "", "ab", "буфер"]);
+            nexus_string_list_free(list);
+            nexus_string_list_free(string_list(Vec::new()));
+            nexus_string_list_free(NexusStringList { items: ptr::null_mut(), count: 0 });
+            nexus_string_free(ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn miri_a_peer_list_comes_back_whole() {
+        let peer = |index: u128, bluetooth: bool| nexus_core::PeerInfo {
+            device_id: Uuid::from_u128(index),
+            name: format!("Mac {index}"),
+            platform: "macos".into(),
+            fingerprint: "ab".repeat(32),
+            capabilities: vec!["file-transfer".into(), "clipboard-sync".into()],
+            common: Vec::new(),
+            host: "192.168.1.10".into(),
+            port: 47620,
+            endpoints: Vec::new(),
+            bluetooth,
+            lan: !bluetooth,
+        };
+        let peers = [peer(1, false), peer(2, true), peer(3, false)];
+        let list = peer_list(&peers, &[1, 0, 2]);
+        assert_eq!(list.count, 3);
+        unsafe {
+            let items = std::slice::from_raw_parts(list.items, list.count);
+            assert_eq!(CStr::from_ptr(items[1].name).to_str().unwrap(), "Mac 2");
+            assert_eq!(CStr::from_ptr(items[0].capabilities).to_str().unwrap(), "file-transfer,clipboard-sync");
+            assert_eq!((items[0].trust, items[1].trust, items[2].trust), (1, 0, 2));
+            assert_eq!((items[1].bluetooth, items[1].lan), (1, 0));
+            nexus_peer_list_free(list);
+            nexus_peer_list_free(peer_list(&[], &[]));
+            nexus_peer_list_free(NexusPeerList { items: ptr::null_mut(), count: 0 });
+        }
+    }
+
+    #[test]
+    fn miri_a_pointer_packet_goes_through_c_and_back() {
+        let id = [7u8; 16];
+        let mut packet = [0u8; 40];
+        unsafe {
+            assert_eq!(pointer::nexus_pointer_encode(3, id.as_ptr(), 10, 20, 1920, 1080, 1, 1, -120, packet.as_mut_ptr()), NEXUS_OK);
+            let (mut kind, mut x, mut y, mut width, mut height, mut down, mut scroll) = (0, 0, 0, 0, 0, 0, 0);
+            let mut out_id = [0u8; 16];
+            let mut button = 0u8;
+            let mut decode = |len: usize| {
+                pointer::nexus_pointer_decode(
+                    packet.as_ptr(), len, &mut kind, out_id.as_mut_ptr(), &mut x, &mut y, &mut width, &mut height, &mut button, &mut down, &mut scroll,
+                )
+            };
+            assert_eq!(decode(packet.len()), NEXUS_OK);
+            // A short packet is refused without reading past the bytes C handed in.
+            assert_eq!(decode(33), NEXUS_PROTOCOL);
+            assert_eq!(decode(0), NEXUS_PROTOCOL);
+            assert_eq!((kind, x, y, width, height, button, down, scroll), (3, 10, 20, 1920, 1080, 1, 1, -120));
+            assert_eq!(out_id, id);
+            assert_eq!(pointer::nexus_pointer_encode(3, ptr::null(), 0, 0, 0, 0, 0, 0, 0, packet.as_mut_ptr()), NEXUS_INVALID_ARGUMENT);
+        }
     }
 
     #[test]

@@ -78,7 +78,16 @@ cmake --build build
 ctest --test-dir build
 ```
 
-У каждой возможности свой тест в `features/<имя>/Tests`. Им не нужен ни экран, ни Qt. Тесту общего курсора нужно собранное ядро.
+У каждой возможности свой тест в `features/<имя>/Tests`. Им не нужен ни экран, ни Qt. Тесту общего курсора нужно собранное ядро. В CTest идут и два фаззера пакетов, экрана (`nexus_fuzz_desktop`) и курсора (`nexus_fuzz_pointer`), на случайных входах; `NEXUS_FUZZ_RUNS` задаёт число входов.
+
+Только тесты, без Qt и медиапакетов, под ASan и UBSan:
+
+```bash
+cmake -S . -B build-san -DNEXUS_FEATURES_ONLY=ON -DNEXUS_SANITIZE=ON
+cmake --build build-san && ctest --test-dir build-san
+```
+
+С clang и `-DNEXUS_FUZZ=ON` фаззеры собираются с libFuzzer: `build/nexus_fuzz_desktop -max_total_time=60`.
 
 ### Первый запуск
 
@@ -183,7 +192,16 @@ Settings has "Start with Linux": Nexus then starts in the tray when you sign in,
 ctest --test-dir build
 ```
 
-Each feature has its own test in `features/<name>/Tests`. They need neither a screen nor Qt. The shared-pointer test needs the built core.
+Each feature has its own test in `features/<name>/Tests`. They need neither a screen nor Qt. The shared-pointer test needs the built core. CTest also runs two packet fuzzers, for the screen (`nexus_fuzz_desktop`) and the pointer (`nexus_fuzz_pointer`), on random input; `NEXUS_FUZZ_RUNS` sets how many inputs.
+
+Only the tests, without Qt or the media packages, under ASan and UBSan:
+
+```bash
+cmake -S . -B build-san -DNEXUS_FEATURES_ONLY=ON -DNEXUS_SANITIZE=ON
+cmake --build build-san && ctest --test-dir build-san
+```
+
+With clang and `-DNEXUS_FUZZ=ON` the fuzzers build with libFuzzer: `build/nexus_fuzz_desktop -max_total_time=60`.
 
 ### First launch
 

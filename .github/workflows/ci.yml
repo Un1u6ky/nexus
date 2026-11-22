@@ -1,0 +1,230 @@
+# Every push and pull request: the Rust core on three systems, its dependencies, Miri, the fuzzers, and each app's
+# own tests. Once a day the same run checks Cargo.lock against new RustSec advisories and fuzzes for longer.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Short on a push, longer on the daily run.
+  FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || '30' }}
+
+jobs:
+  rust:
+    name: Rust core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Release library and CLI
+        run: |
+          cargo build -p nexus-ffi --release
+          cargo build -p nexus-cli --release
+
+  rust-mobile:
+    name: Rust core for iOS and Android
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy for iOS
+        run: |
+          cargo clippy -p nexus-ffi --target aarch64-apple-ios -- -D warnings
+          cargo clippy -p nexus-ffi --target aarch64-apple-ios-sim -- -D warnings
+
+  deny:
+    name: Dependencies (cargo deny)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources
+
+  miri:
+    name: Miri (C ABI lists and pointer packet)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+      - name: Miri
+        run: cargo miri test -p nexus-ffi --lib miri_
+
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [frame, feature, find, probe, mdns_txt, media, clipboard]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz
+        working-directory: fuzz
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ env.FUZZ_SECONDS }} -rss_limit_mb=2048
+      - name: Keep the crash
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+
+  macos:
+    name: Mac app tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Core
+        run: cargo build -p nexus-ffi --release
+      - name: Build
+        working-directory: nexus-macos
+        run: swift build
+      - name: Feature tests
+        working-directory: nexus-macos
+        run: |
+          failed=0
+          for test in $(grep -o '"nexus-[a-z-]*-tests"' Package.swift | tr -d '"' | sort -u); do
+            echo "::group::$test"
+            if ! ".build/debug/$test"; then echo "::error::$test failed"; failed=1; fi
+            echo "::endgroup::"
+          done
+          exit $failed
+
+  ios:
+    name: iPhone app (simulator, unsigned)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: >
+          xcodebuild -project nexus-ios/Nexus.xcodeproj -scheme Nexus
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build
+
+  linux:
+    name: Linux feature tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan and UBSan
+            cc: gcc
+            cxx: g++
+            flags: -DNEXUS_SANITIZE=ON
+          - name: libFuzzer
+            cc: clang
+            cxx: clang++
+            flags: -DNEXUS_FUZZ=ON -DNEXUS_SANITIZE=ON
+    runs-on: ubuntu-24.04
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y cmake libssl-dev clang
+      - name: Core
+        run: cargo build -p nexus-ffi --release
+      - name: Build
+        run: |
+          cmake -S nexus-linux -B build -DNEXUS_FEATURES_ONLY=ON ${{ matrix.flags }}
+          cmake --build build -j 4
+      - name: CTest
+        if: matrix.name != 'libFuzzer'
+        run: ctest --test-dir build --output-on-failure
+      - name: Fuzz the screen and pointer packets
+        if: matrix.name == 'libFuzzer'
+        run: |
+          build/nexus_fuzz_desktop -max_total_time=${{ env.FUZZ_SECONDS }}
+          build/nexus_fuzz_pointer -max_total_time=${{ env.FUZZ_SECONDS }}
+
+  windows:
+    name: Windows app tests
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: nexus-windows/global.json
+      - name: Core
+        run: cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
+      - name: Tests
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($project in Get-ChildItem nexus-windows/tests -Filter *.csproj -Recurse) {
+            Write-Host "::group::$($project.BaseName)"
+            dotnet test $project.FullName --nologo
+            if ($LASTEXITCODE -ne 0) { $failed += $project.BaseName }
+            Write-Host "::endgroup::"
+          }
+          if ($failed.Count -gt 0) { Write-Host "::error::Failed: $($failed -join ', ')"; exit 1 }
+
+  android:
+    name: Android unit tests and release build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - name: Unit tests and builds
+        working-directory: nexus-android
+        # No release key in CI: assembleRelease then builds without a signature, as the README says.
+        run: gradle testDebugUnitTest assembleDebug assembleRelease
