@@ -76,7 +76,7 @@ nexus-ios/Scripts/build-ipa.sh
 
 ### Тесты
 
-Тесты лежат в `NexusDeviceTests`. В Xcode: Product → Test (⌘U), на подключённом iPhone или в симуляторе.
+Тесты лежат в `NexusDeviceTests`. В Xcode: Product → Test (⌘U), на подключённом iPhone или в симуляторе. Тесты запускаются внутри приложения Nexus и на английском, какой бы язык ни стоял на телефоне: они сверяют английский текст.
 
 ### Первый запуск
 
@@ -166,7 +166,7 @@ It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" w
 
 ### Tests
 
-The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a connected iPhone or in the simulator.
+The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a connected iPhone or in the simulator. They run inside the Nexus app and in English, whatever the phone's language: they compare the English text.
 
 ### First launch
 

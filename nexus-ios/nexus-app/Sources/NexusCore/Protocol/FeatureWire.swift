@@ -479,3 +479,40 @@ public struct FeaturePeer: Identifiable, Equatable, Hashable, Sendable {
 
     public var isPhone: Bool { platform == .ios || platform == .android }
 }
+
+// MARK: Find device over Bluetooth
+
+/// Find packets that centrals nearby write, put together from their pieces: at most one packet's bytes per central
+/// and a few centrals, since anyone in range can write before any pairing.
+public enum FindWrites {
+    public enum Outcome: Equatable, Sendable {
+        /// Past the packet, or a gap before it: the write is refused and the central starts again.
+        case refused
+        case waiting
+        case packet(Data)
+    }
+
+    public static let senders = 8
+
+    public static func write(_ parts: inout [UUID: Data], central: UUID, offset: Int, value: Data, size: Int) -> Outcome {
+        var packet = offset == 0 ? Data() : (parts[central] ?? Data())
+        let end = offset + value.count
+        guard offset >= 0, offset <= packet.count, end <= size else {
+            parts[central] = nil
+            return .refused
+        }
+        if packet.count < end {
+            packet.append(Data(repeating: 0, count: end - packet.count))
+        }
+        packet.replaceSubrange(offset..<end, with: value)
+        if packet.count == size {
+            parts[central] = nil
+            return .packet(packet)
+        }
+        parts[central] = packet
+        if parts.count > senders, let other = parts.keys.first(where: { $0 != central }) {
+            parts[other] = nil
+        }
+        return .waiting
+    }
+}

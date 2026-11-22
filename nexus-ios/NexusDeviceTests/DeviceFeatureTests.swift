@@ -279,9 +279,46 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertEqual(PhoneSoundShare.groups(inProfile: Data("no plist".utf8)), [])
     }
 
+    func testIncomingLinksOnlyOpenTheWebMailAndPhone() {
+        XCTAssertNotNil(HandoffOpen.link(from: "https://example.com/a"))
+        XCTAssertNotNil(HandoffOpen.link(from: "tel:+123"))
+        XCTAssertNil(HandoffOpen.link(from: "itms-apps://apps.apple.com/app/id1"), "an app's own scheme lands on the clipboard instead")
+        XCTAssertNil(HandoffOpen.link(from: "shortcuts://run-shortcut?name=x"))
+    }
+
+    func testFindWritesStayWithinAPacket() {
+        var parts: [UUID: Data] = [:]
+        let central = UUID()
+        let packet = Data((0..<155).map { UInt8($0) })
+        XCTAssertEqual(FindWrites.write(&parts, central: central, offset: 0, value: packet.prefix(100), size: 155), .waiting)
+        XCTAssertEqual(FindWrites.write(&parts, central: central, offset: 100, value: packet.suffix(55), size: 155), .packet(packet))
+        XCTAssertTrue(parts.isEmpty)
+        XCTAssertEqual(FindWrites.write(&parts, central: central, offset: 60_000, value: Data(count: 20), size: 155), .refused)
+        XCTAssertEqual(FindWrites.write(&parts, central: central, offset: 0, value: Data(count: 400), size: 155), .refused)
+        for _ in 0..<1000 { _ = FindWrites.write(&parts, central: UUID(), offset: 0, value: Data(count: 10), size: 155) }
+        XCTAssertEqual(parts.count, FindWrites.senders, "a stream of new centrals keeps only a few")
+    }
+
+    func testSameNamedPhotosGetACopyName() {
+        var taken = Set<String>()
+        func next(_ name: String, _ id: String) -> String {
+            let picked = PhotoSharing.fileName(name, id: id, taken: taken)
+            taken.insert(picked)
+            return picked
+        }
+        XCTAssertEqual(next("IMG_0001.HEIC", "a"), "IMG_0001.HEIC")
+        XCTAssertEqual(next("IMG_0001.HEIC", "b"), "IMG_0001-copy.HEIC")
+        XCTAssertEqual(next("IMG_0001.HEIC", "c"), "IMG_0001-copy-2.HEIC")
+        XCTAssertEqual(next("a/b.png", "d"), "a_b.png")
+        XCTAssertEqual(next("..", "E/1"), "photo-E1")
+    }
+
     func testPhotoThumbnailFitsFrame() {
         let size = CGSize(width: 1200, height: 1200)
-        let noisy = UIGraphicsImageRenderer(size: size).image { context in
+        // Photos hands over thumbnails at one pixel per point.
+        let photo = UIGraphicsImageRendererFormat()
+        photo.scale = 1
+        let noisy = UIGraphicsImageRenderer(size: size, format: photo).image { context in
             for x in stride(from: 0, to: 1200, by: 6) {
                 for y in stride(from: 0, to: 1200, by: 6) {
                     UIColor(hue: CGFloat((x * 7 + y * 13) % 360) / 360, saturation: 1, brightness: 1, alpha: 1).setFill()
@@ -292,6 +329,9 @@ final class FeatureMessageTests: XCTestCase {
         let jpeg = PhotoSharing.jpeg(noisy)
         XCTAssertNotNil(jpeg)
         XCTAssertLessThanOrEqual(jpeg?.count ?? .max, PhotoThumb.maxBytes)
+        // A smaller copy is smaller in pixels too, not three times wider at the screen's scale.
+        let shrunk = jpeg.flatMap { UIImage(data: $0) }
+        XCTAssertLessThan((shrunk?.size.width ?? .infinity) * (shrunk?.scale ?? 1), 1200)
     }
 
     func testContactItem() {

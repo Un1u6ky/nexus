@@ -240,7 +240,10 @@ final class FeatureHub: ObservableObject {
         switch feature {
         case FeatureName.handoff:
             guard let open = FeatureWire.decode(HandoffOpen.self, json) else { return }
-            if let raw = open.url, let url = URL(string: raw) {
+            // The same links the iPhone sends: the web, mail, a number to call or text. Any other scheme would open
+            // straight into another app, so such a "link" lands on the clipboard as text instead.
+            let link = open.url.flatMap { HandoffOpen.link(from: $0) }
+            if let raw = open.url, let url = link {
                 // A link is listed under Share › Links, not in the history of its device.
                 remember(HandoffRecord(peerName: sender, incoming: true, shown: raw))
                 if isActive() {
@@ -248,7 +251,7 @@ final class FeatureHub: ObservableObject {
                 } else {
                     LocalAlerts.shared.post(link: url, subtitle: String(localized: "From \(sender) · tap to open"))
                 }
-            } else if let text = open.text {
+            } else if let text = open.url ?? open.text {
                 remember(HandoffRecord(peerName: sender, incoming: true, shown: text))
                 UIPasteboard.general.string = text
                 inbox.add(InboxItem(peerId: id, peerName: sender, kind: .text(text), done: true))

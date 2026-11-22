@@ -219,27 +219,33 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         seen[peripheral.identifier] = nil
     }
 
+    /// Anyone in range can write the Find characteristic before any pairing, and the core checks a packet only
+    /// once it is whole. So nothing here grows past one packet per central or past a few centrals: before, an
+    /// offset far past the packet, or a stream of new centrals, grew `findParts` without end.
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        // iOS takes one answer for the whole batch, given with its first request.
+        guard let first = requests.first else { return }
+        var result = CBATTError.Code.success
+        var whole: [Data] = []
         for request in requests {
             guard request.characteristic.uuid == Self.find, let value = request.value else {
-                peripheral.respond(to: request, withResult: .attributeNotFound)
-                continue
+                result = .attributeNotFound
+                break
             }
-            let centralID = request.central.identifier
-            var packet = request.offset == 0 ? Data() : (findParts[centralID] ?? Data())
-            let end = request.offset + value.count
-            if packet.count < end {
-                packet.append(Data(repeating: 0, count: end - packet.count))
+            switch FindWrites.write(&findParts, central: request.central.identifier, offset: request.offset, value: value, size: Self.findPacket) {
+            case .refused:
+                result = .invalidOffset
+            case .waiting:
+                break
+            case .packet(let packet):
+                whole.append(packet)
             }
-            packet.replaceSubrange(request.offset..<end, with: value)
-            peripheral.respond(to: request, withResult: .success)
-            if packet.count >= Self.findPacket {
-                findParts[centralID] = nil
-                let whole = Data(packet.prefix(Self.findPacket))
-                DispatchQueue.main.async { self.onFind?(whole) }
-            } else {
-                findParts[centralID] = packet
-            }
+            if result != .success { break }
+        }
+        peripheral.respond(to: first, withResult: result)
+        guard result == .success else { return }
+        for packet in whole {
+            DispatchQueue.main.async { self.onFind?(packet) }
         }
     }
 

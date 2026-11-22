@@ -87,6 +87,9 @@ CI (`.github/workflows/ci.yml`) запускается на каждый push, p
 - **Микрофон телефона.** Nexus отдаёт звук драйверу Nexus Microphone через два файла в `/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources`. Установщик делает их файлами того пользователя, который ставил драйвер, с группой `_coreaudiod` и правами `640`: пишет только Nexus этого пользователя, читает только coreaudiod. Другой пользователь Mac не слышит телефон и не подменяет звук. Файлов в `/tmp` больше нет. Драйвер, поставленный до этой версии, держит файлы открытыми для всех (`666`), пока страница «Микрофон телефона» не обновит его.
 - **Камера телефона.** Кадры для плагинов камеры и OBS лежат в `/tmp/nexus-camera`. Nexus открывает этот файл, только если это обычный файл этого пользователя, никогда не идёт по ссылке, оставленной там кем-то другим, и делает его доступным только себе (`600`).
 - **Ссылка `nexus-send://`.** Её может открыть любой сайт или программа. Окно отправки с путями из ссылки открывается, только если ссылку прислал процесс из бандла Nexus, то есть расширение Finder; остальные ссылки Nexus пропускает.
+- **Ссылки с компьютера на телефоне.** iPhone открывает пришедшую с компьютера ссылку, только если это `http`, `https`, `mailto`, `tel` или `sms`, те же, что он отправляет сам. Ссылка с другой схемой (схема приложения, `intent:`, `content:`, `file:`) открыла бы другое приложение сразу, поэтому она ложится в буфер как текст.
+- **Find device по Bluetooth.** Записать характеристику Find может любое устройство рядом, ещё до создания пары; пакет проверяет ядро, когда он собран целиком. Поэтому Mac и iPhone держат не больше одного пакета (155 байт) на отправителя и не больше восьми отправителей, а запись за пределы пакета отклоняют.
+- **Фото по запросу компьютера.** Номер запроса попадает в путь папки только буквами и цифрами.
 
 ### Чего Nexus не защищает
 
@@ -183,6 +186,9 @@ CI (`.github/workflows/ci.yml`) runs on every push, pull request, and once a day
 - **The phone microphone.** Nexus hands sound to the Nexus Microphone driver through two files in `/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources`. The installer makes them the files of the user who installed the driver, with the `_coreaudiod` group and mode `640`: only that user's Nexus writes them and only coreaudiod reads them. Another user of the Mac cannot hear the phone or replace its sound. There are no files in `/tmp` any more. A driver installed before this version keeps the files open to everyone (`666`) until the Remote audio page updates it.
 - **The phone camera.** Frames for the camera plug-ins and OBS are in `/tmp/nexus-camera`. Nexus opens that file only if it is a plain file of this user, never follows a link someone else left there, and makes it readable by this user alone (`600`).
 - **The `nexus-send://` link.** Any web page or app can open it. The Send window takes the paths from a link only when a process inside the Nexus bundle sent it, that is the Finder extension; Nexus ignores any other link.
+- **Links from a computer on the phone.** The iPhone opens a link from a computer only when it is `http`, `https`, `mailto`, `tel`, or `sms`, the same ones it sends itself. A link with another scheme (an app's own scheme, `intent:`, `content:`, `file:`) would open another app at once, so it lands on the clipboard as text.
+- **Find device over Bluetooth.** Any device in range can write the Find characteristic, before any pairing; the core checks the packet once it is whole. So the Mac and the iPhone keep at most one packet (155 bytes) per sender and at most eight senders, and refuse a write past the packet.
+- **Photos a computer asks for.** The request id goes into the folder path with its letters and digits only.
 
 ### What Nexus does not protect against
 

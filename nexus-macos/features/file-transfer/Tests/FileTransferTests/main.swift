@@ -118,4 +118,33 @@ check(ByteFormat.format(129_000_000) == "129.0 MB", "a megabyte is a million byt
 check(SendOfferText.sizeLabel(129_000_000) == "129.0 MB", "the send window shows the same size text")
 check(SendOfferText.sizeLabel(1_500) == "1.5 KB" && SendOfferText.sizeLabel(2_500_000_000) == "2.50 GB", "kilobytes and gigabytes match too")
 
+do {
+    let first = PairingPrompt(deviceId: UUID(), deviceName: "iPhone", platform: "ios", fingerprintHex: "aa")
+    let second = PairingPrompt(deviceId: UUID(), deviceName: "Pixel", platform: "android", fingerprintHex: "bb")
+    var line = PairingLine()
+    line.add(first)
+    line.add(second)
+    check(line.shown == first && line.waiting == [second], "a second pairing request waits instead of replacing the first")
+    var again = second
+    again.code = "123 456"
+    line.add(again)
+    check(line.waiting == [again], "a repeat from the same device keeps its place")
+    line.drop(second.deviceId)
+    check(line.shown == first && line.waiting.isEmpty, "a withdrawn request leaves the line")
+    line.drop(first.deviceId)
+    check(line.shown == nil, "nothing shows once every request is answered")
+}
+
+do {
+    var parts: [UUID: Data] = [:]
+    let central = UUID()
+    let packet = Data((0..<155).map { UInt8($0) })
+    check(FindWrites.write(&parts, central: central, offset: 0, value: packet.prefix(100), size: 155) == .waiting, "the first piece of a Find packet waits")
+    check(FindWrites.write(&parts, central: central, offset: 100, value: packet.suffix(55), size: 155) == .packet(packet), "the pieces make the packet")
+    check(FindWrites.write(&parts, central: central, offset: 60_000, value: Data(count: 20), size: 155) == .refused, "a write far past the packet is refused")
+    check(FindWrites.write(&parts, central: central, offset: 0, value: Data(count: 400), size: 155) == .refused, "a write longer than the packet is refused")
+    for _ in 0..<1000 { _ = FindWrites.write(&parts, central: UUID(), offset: 0, value: Data(count: 10), size: 155) }
+    check(parts.count == FindWrites.senders, "a stream of new centrals keeps only a few")
+}
+
 print("file transfer tests passed")

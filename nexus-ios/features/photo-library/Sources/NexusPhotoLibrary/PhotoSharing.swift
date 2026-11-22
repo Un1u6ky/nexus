@@ -115,24 +115,55 @@ final class PhotoSharing {
     /// A JPEG that fits the frame: lower quality first, then a smaller picture.
     nonisolated static func jpeg(_ image: UIImage) -> Data? {
         var picture = image
-        for _ in 0..<4 {
+        // One point is one pixel: the screen's scale (3 on most iPhones) made each smaller copy three times wider in
+        // pixels, so a picture that needed shrinking grew instead and its thumbnail never fit.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // Shrink until it fits: four rounds stopped at about 400 pixels, where a detailed photo still weighs more
+        // than the frame, and that photo got no thumbnail at all.
+        while true {
             for quality in [0.7, 0.5, 0.35] {
                 if let data = picture.jpegData(compressionQuality: quality), data.count <= PhotoThumb.maxBytes { return data }
             }
-            let size = CGSize(width: picture.size.width * 0.7, height: picture.size.height * 0.7)
-            picture = UIGraphicsImageRenderer(size: size).image { _ in picture.draw(in: CGRect(origin: .zero, size: size)) }
+            let size = CGSize(width: picture.size.width * picture.scale * 0.7, height: picture.size.height * picture.scale * 0.7)
+            guard min(size.width, size.height) >= 48 else { return nil }
+            picture = UIGraphicsImageRenderer(size: size, format: format).image { _ in picture.draw(in: CGRect(origin: .zero, size: size)) }
         }
-        return nil
+    }
+
+    /// The name a fetched photo goes out under. Two photos of one request often share a name (IMG_0001.HEIC after
+    /// the camera's count wrapped, image.jpg from a messenger): the second used to overwrite the first while it was
+    /// still being sent, and the computer got the wrong photo. A name already taken becomes IMG_0001-copy.HEIC,
+    /// then IMG_0001-copy-2.HEIC.
+    nonisolated static func fileName(_ name: String, id: String, taken: Set<String>) -> String {
+        let cleaned = name.replacingOccurrences(of: "/", with: "_").trimmingCharacters(in: .whitespaces)
+        let base = cleaned.isEmpty || cleaned == "." || cleaned == ".."
+            ? "photo-" + id.filter { $0.isLetter || $0.isNumber }
+            : cleaned
+        guard taken.contains(base) else { return base }
+        let ext = (base as NSString).pathExtension
+        let stem = ext.isEmpty ? base : (base as NSString).deletingPathExtension
+        let dotted = ext.isEmpty ? "" : "." + ext
+        var copy = 1
+        while true {
+            let candidate = copy == 1 ? "\(stem)-copy\(dotted)" : "\(stem)-copy-\(copy)\(dotted)"
+            if !taken.contains(candidate) { return candidate }
+            copy += 1
+        }
     }
 
     private func fetch(_ request: PhotoIdsRequest, to peer: UUID) {
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: request.ids, options: nil)
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-photos-\(request.requestId)", isDirectory: true)
+        // The request id comes from the computer: only its letters and digits go into the path, as on Android.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-photos-\(String(request.requestId.filter { $0.isLetter || $0.isNumber }))", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var taken = Set<String>()
         assets.enumerateObjects { asset, _, _ in
             let resources = PHAssetResource.assetResources(for: asset)
             guard let resource = resources.first(where: { $0.type == .photo || $0.type == .video || $0.type == .fullSizePhoto }) ?? resources.first else { return }
-            let target = folder.appendingPathComponent(resource.originalFilename)
+            let name = Self.fileName(resource.originalFilename, id: asset.localIdentifier, taken: taken)
+            taken.insert(name)
+            let target = folder.appendingPathComponent(name)
             try? FileManager.default.removeItem(at: target)
             let options = PHAssetResourceRequestOptions()
             options.isNetworkAccessAllowed = true

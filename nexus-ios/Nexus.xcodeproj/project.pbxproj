@@ -88,6 +88,13 @@
 			remoteGlobalIDString = BD0000000000000000000001;
 			remoteInfo = NexusBroadcast;
 		};
+		BF0000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BB000000000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BB0000000000000000000006;
+			remoteInfo = Nexus;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -577,6 +584,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				BF0000000000000000000002 /* PBXTargetDependency */,
 			);
 			name = NexusDeviceTests;
 			productName = NexusDeviceTests;
@@ -622,6 +630,9 @@
 				TargetAttributes = {
 					BB0000000000000000000006 = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					BB0000000000000000000509 = {
+						TestTargetID = BB0000000000000000000006;
 					};
 				};
 			};
@@ -804,6 +815,11 @@
 			target = BD0000000000000000000001 /* NexusBroadcast */;
 			targetProxy = BD000000000000000000000B /* PBXContainerItemProxy */;
 		};
+		BF0000000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BB0000000000000000000006 /* Nexus */;
+			targetProxy = BF0000000000000000000001 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -952,6 +968,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.nexus.ios.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
@@ -969,6 +986,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.nexus.ios.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;

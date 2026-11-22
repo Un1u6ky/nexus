@@ -44,7 +44,15 @@ final class AppModel: ObservableObject {
     @Published var devices: [NearbyDevice] = []
     @Published var selectedID: UUID?
     @Published var transfers: [UUID: TransferSnapshot] = [:]
-    @Published var pairingPrompt: PairingPrompt?
+    @Published var pairingPrompt: PairingPrompt? {
+        didSet {
+            // The sheet closed, by Allow, Reject, or a swipe: the next waiting request comes up.
+            guard let closed = oldValue, pairingPrompt == nil, pairings.shown?.deviceId == closed.deviceId else { return }
+            pairings.drop(closed.deviceId)
+            presentNextPairing()
+        }
+    }
+    private var pairings = PairingLine()
     /// The code this device shows while the device it asked decides.
     @Published var pairingCode: PairingCodeNotice?
     @Published var incomingOffer: IncomingOffer? {
@@ -1223,7 +1231,10 @@ final class AppModel: ObservableObject {
                 self.statusMessage = message
             }
             guard ok else { return }
-            self.pairingPrompt = nil
+            // The request may have been withdrawn, and the next one shown, while the person confirmed.
+            if self.pairingPrompt?.deviceId == id {
+                self.pairingPrompt = nil
+            }
             self.statusMessage = nil
             try? self.client?.decidePairing(device: id, accept: true)
         }
@@ -1238,6 +1249,15 @@ final class AppModel: ObservableObject {
         guard let id = pairingPrompt?.deviceId else { return }
         pairingPrompt = nil
         try? client?.decidePairing(device: id, accept: false)
+    }
+
+    /// Shows the next pairing request once the sheet of the last one has gone.
+    private func presentNextPairing() {
+        guard let next = pairings.shown else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pairingPrompt == nil, self.pairings.shown == next else { return }
+            self.pairingPrompt = next
+        }
     }
 
     /// Shows the next offer once the sheet of the last one has gone.
@@ -1450,13 +1470,18 @@ final class AppModel: ObservableObject {
             }
             if pairingPrompt?.deviceId == id {
                 pairingPrompt = nil
+            } else {
+                pairings.drop(id)
             }
         case .trustChanged(let id, let state):
             record("[PAIRING] \(peerNames[id] ?? "Device") is \(state)")
             refresh()
         case .pairingRequested(let id, let name, let platform, let fingerprint, let code):
             record("[PAIRING] \(name) wants to connect")
-            pairingPrompt = PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint, code: code)
+            pairings.add(PairingPrompt(deviceId: id, deviceName: name, platform: platform, fingerprintHex: fingerprint, code: code))
+            if pairingPrompt == nil || pairingPrompt?.deviceId == id, pairings.shown?.deviceId == id {
+                pairingPrompt = pairings.shown
+            }
         case .transferRequested(let peer, let transfer, let fileName, let bytes):
             fileNames[transfer] = fileName
             if features.takesTransfer(from: peer) {
