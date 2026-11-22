@@ -659,6 +659,65 @@ public struct FrameAssembler
     public static bool Newer(uint incoming, uint current) => (int)(incoming - current) > 0;
 }
 
+/// <summary>
+/// Input numbers a host already applied: the newest one and the 128 before it. An older number is refused,
+/// so a sealed click or key recorded on the LAN cannot be sent again later in the same session.
+/// </summary>
+public sealed class InputWindow
+{
+    public const uint Size = 128;
+    readonly bool[] seen = new bool[Size];
+    bool started;
+    uint top;
+
+    public bool Accept(uint sequence)
+    {
+        if (!started)
+        {
+            started = true;
+            top = sequence;
+            Array.Clear(seen);
+            seen[sequence % Size] = true;
+            return true;
+        }
+
+        if (FrameAssembler.Newer(sequence, top))
+        {
+            var step = unchecked(sequence - top);
+            if (step >= Size)
+            {
+                Array.Clear(seen);
+            }
+            else
+            {
+                for (var next = unchecked(top + 1); next != sequence; next = unchecked(next + 1))
+                {
+                    seen[next % Size] = false;
+                }
+            }
+
+            top = sequence;
+            seen[sequence % Size] = true;
+            return true;
+        }
+
+        if (unchecked(top - sequence) >= Size || seen[sequence % Size])
+        {
+            return false;
+        }
+
+        seen[sequence % Size] = true;
+        return true;
+    }
+
+    public void Reset()
+    {
+        started = false;
+        top = 0;
+        Array.Clear(seen);
+    }
+}
+
 public static class VideoPayload
 {
     public static byte[] Pack(IReadOnlyList<byte[]> parameterSets, byte[] sample)

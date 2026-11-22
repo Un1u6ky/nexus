@@ -44,8 +44,32 @@ let transfer = UUID()
 let offer = IncomingOffer(transferId: transfer, peerName: "Mac", peerId: UUID(), files: [file])
 check(offer.id == transfer && offer.files == [file], "an incoming offer is the transfer and its files")
 
+// Two devices offer files at once: both are asked about, one after the other.
+do {
+    let first = IncomingOffer(transferId: UUID(), peerName: "A", peerId: UUID(), files: [])
+    let second = IncomingOffer(transferId: UUID(), peerName: "B", peerId: UUID(), files: [])
+    let third = IncomingOffer(transferId: UUID(), peerName: "C", peerId: UUID(), files: [])
+    var line = OfferLine()
+    line.add(first)
+    line.add(second)
+    line.add(second)
+    check(line.shown == first && line.waiting == [second], "a second offer waits instead of replacing the first")
+    line.drop(first.transferId)
+    check(line.shown == second && line.waiting.isEmpty, "the next offer shows once the first is answered")
+    line.add(third)
+    line.drop(third.transferId)
+    check(line.shown == second && !line.holds(third.transferId), "an offer the sender withdrew leaves the line")
+    line.drop(second.transferId)
+    check(line.shown == nil, "nothing shows once every offer is answered")
+}
 let sendURL = URL(string: "nexus-send://send?path=/tmp/a.txt&path=/tmp/b")!
 check(SendOfferText.paths(from: sendURL) == ["/tmp/a.txt", "/tmp/b"], "a send link lists each file")
+let app = "/Applications/Nexus.app"
+check(SendOfferText.trustedSender("/Applications/Nexus.app/Contents/PlugIns/NexusFinderSync.appex/Contents/MacOS/NexusFinderSync", app: app), "the Finder extension may open the Send window")
+check(!SendOfferText.trustedSender("/usr/bin/open", app: app), "a link from another program is ignored")
+check(!SendOfferText.trustedSender("/Applications/Safari.app/Contents/MacOS/Safari", app: app), "a link from a web page is ignored")
+check(!SendOfferText.trustedSender("/Applications/Nexus.app.evil/Contents/MacOS/x", app: app), "a look-alike folder is not this app")
+check(!SendOfferText.trustedSender(nil, app: app), "an event without a sender is ignored")
 check(SendOfferText.paths(from: URL(string: "https://example.com")!).isEmpty, "other links are not a file send")
 check(SendOfferText.title(paths: ["/tmp/a.txt"]) == "a.txt", "one file is shown by its name")
 check(SendOfferText.title(paths: ["a", "b"]) == "2 items", "several files are shown as a count")

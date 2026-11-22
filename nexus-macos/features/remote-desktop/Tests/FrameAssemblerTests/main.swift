@@ -4,6 +4,16 @@ import Foundation
 import CryptoKit
 @testable import NexusRemoteDesktop
 
+/// The test's pump thread reads this while the main thread clears it.
+final class PumpFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+    var on: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); value = newValue; lock.unlock() }
+    }
+}
+
 func check(_ condition: Bool, _ message: String) {
     if !condition {
         fputs(message + "\n", stderr)
@@ -313,9 +323,9 @@ do {
     let allowFile = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-allow-\(UUID()).txt")
     host.allowed = DesktopAllow(url: allowFile)
     host.allowed.remember(viewerDevice)
-    var pumping = true
+    let pumping = PumpFlag()
     let pump = Thread {
-        while pumping {
+        while pumping.on {
             if let (packet, from) = hostSocket.receive() { host.receive(packet, from: from) }
         }
     }
@@ -333,8 +343,31 @@ do {
     Thread.sleep(forTimeInterval: 2.5)
     check(viewer.hasRecentTraffic(within: 2000), "the keepalive is answered")
     viewer.close()
-    pumping = false
+    pumping.on = false
     try? FileManager.default.removeItem(at: allowFile)
+}
+
+// A sealed click or key recorded on the LAN is refused when sent again, however much later it comes.
+do {
+    var window = InputWindow()
+    check(window.accept(1), "the first input is applied")
+    check(!window.accept(1), "the same input again is refused")
+    for sequence in UInt32(2)...UInt32(200) { _ = window.accept(sequence) }
+    check(!window.accept(1), "an input older than the window is refused")
+    check(!window.accept(50), "an input from before the last 128 is refused")
+    check(!window.accept(150), "a repeat inside the window is refused")
+    check(window.accept(201), "the next input is applied")
+    var gaps = InputWindow()
+    check(gaps.accept(10), "the first input of a session is applied")
+    check(gaps.accept(14), "a later input is applied")
+    check(gaps.accept(12), "an input that arrived out of order is applied once")
+    check(!gaps.accept(12), "and only once")
+    var wrap = InputWindow()
+    check(wrap.accept(UInt32.max - 1), "an input near the top of the counter is applied")
+    check(wrap.accept(3), "the counter wraps")
+    check(!wrap.accept(UInt32.max - 1), "a repeat across the wrap is refused")
+    wrap.reset()
+    check(wrap.accept(UInt32.max - 1), "a new session starts a new window")
 }
 
 // Random and damaged packets, as anyone on the LAN can send them: every reader of NXRD bytes gives up without

@@ -77,7 +77,7 @@ clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
 cp "$MIC_SOURCE/Info.plist" "$MIC/Info.plist"
 : > "$MIC/Resources/nexus-microphone"
 : > "$MIC/Resources/nexus-microphone-live"
-chmod 666 "$MIC/Resources/nexus-microphone" "$MIC/Resources/nexus-microphone-live"
+chmod 640 "$MIC/Resources/nexus-microphone" "$MIC/Resources/nexus-microphone-live"
 printf '%s\n' "$MIC_HASH" > "$MIC/Resources/source-hash"
 # Signed here as the user. Root cannot use a keychain identity, and copying keeps the signature.
 codesign --force --sign "$SIGN" "$MIC_BUNDLED"
@@ -114,7 +114,7 @@ else
     INSTALLED=0
     if [ -d "$MIC_SYSTEM" ] || [ ! -w "/Library/Audio/Plug-Ins/HAL" ]; then
         # rm before cp: copying over the loaded binary keeps its inode and coreaudiod kills the helper for an invalid signature.
-        if osascript -e "do shell script \"rm -rf '$MIC_SYSTEM' && cp -R '$STAGE/NexusMicrophone.driver' '$MIC_SYSTEM' && chmod 666 '$MIC_SYSTEM/Contents/Resources/nexus-microphone' '$MIC_SYSTEM/Contents/Resources/nexus-microphone-live' && killall coreaudiod\" with administrator privileges"; then
+        if osascript -e "do shell script \"rm -rf '$MIC_SYSTEM' && cp -R '$STAGE/NexusMicrophone.driver' '$MIC_SYSTEM' && chown '$(id -un):_coreaudiod' '$MIC_SYSTEM/Contents/Resources/nexus-microphone' '$MIC_SYSTEM/Contents/Resources/nexus-microphone-live' && chmod 640 '$MIC_SYSTEM/Contents/Resources/nexus-microphone' '$MIC_SYSTEM/Contents/Resources/nexus-microphone-live' && killall coreaudiod\" with administrator privileges"; then
             INSTALLED=1
             rm -rf "$MIC_HOME"
         fi

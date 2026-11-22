@@ -29,3 +29,33 @@ public struct IncomingOffer: Identifiable, Sendable, Equatable {
         self.files = files
     }
 }
+
+/// Offers that wait for Accept or Decline. One shows at a time; the next comes up once it is answered, closed,
+/// or withdrawn. Before, a second offer took the place of the first, which then waited forever.
+public struct OfferLine: Sendable, Equatable {
+    public private(set) var shown: IncomingOffer?
+    public private(set) var waiting: [IncomingOffer] = []
+
+    public init() {}
+
+    public mutating func add(_ offer: IncomingOffer) {
+        guard shown?.transferId != offer.transferId, !waiting.contains(where: { $0.transferId == offer.transferId }) else { return }
+        if shown == nil {
+            shown = offer
+        } else {
+            waiting.append(offer)
+        }
+    }
+
+    /// The offer is answered, closed, or withdrawn by the sender. If it was the one on screen, the next one shows.
+    public mutating func drop(_ transferId: UUID) {
+        waiting.removeAll { $0.transferId == transferId }
+        if shown?.transferId == transferId {
+            shown = waiting.isEmpty ? nil : waiting.removeFirst()
+        }
+    }
+
+    public func holds(_ transferId: UUID) -> Bool {
+        shown?.transferId == transferId || waiting.contains { $0.transferId == transferId }
+    }
+}

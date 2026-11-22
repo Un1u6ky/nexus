@@ -144,7 +144,7 @@ public enum TransferProgressText {
         if seconds < 60 { return String(localized: "\(Int(seconds.rounded())) s left") }
         let minutes = Int(seconds / 60)
         if minutes < 60 { return String(localized: "\(minutes) min left") }
-        return "\(minutes / 60) h \(minutes % 60) min left"
+        return String(localized: "\(minutes / 60) h \(minutes % 60) min left")
     }
 }
 
@@ -153,6 +153,14 @@ public enum SendOfferText {
         guard url.scheme == "nexus-send" else { return [] }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         return items.filter { $0.name == "path" }.compactMap(\.value)
+    }
+
+    /// A nexus-send link is taken only from a process inside this app's own bundle: the Finder extension.
+    public static func trustedSender(_ sender: String?, app: String) -> Bool {
+        guard let sender, !app.isEmpty else { return false }
+        let bundle = URL(fileURLWithPath: app).standardizedFileURL.resolvingSymlinksInPath().path
+        let process = URL(fileURLWithPath: sender).standardizedFileURL.resolvingSymlinksInPath().path
+        return process.hasPrefix(bundle.hasSuffix("/") ? bundle : bundle + "/")
     }
 
     public static func keepMain(userRequested: Bool, mainVisible: Bool) -> Bool {

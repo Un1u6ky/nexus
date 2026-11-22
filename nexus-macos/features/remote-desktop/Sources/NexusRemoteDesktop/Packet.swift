@@ -554,6 +554,48 @@ func newer(_ incoming: UInt32, than current: UInt32) -> Bool {
     Int32(bitPattern: incoming &- current) > 0
 }
 
+/// Input numbers a host already applied: the newest one and the 128 before it. A number older than that window
+/// is refused, so a sealed click or key recorded on the LAN cannot be sent again later in the same session.
+struct InputWindow {
+    static let size: UInt32 = 128
+    private var top: UInt32?
+    private var seen: [Bool] = Array(repeating: false, count: Int(InputWindow.size))
+
+    /// True the first time a number inside the window arrives, false for a repeat or anything older.
+    mutating func accept(_ sequence: UInt32) -> Bool {
+        guard let current = top else {
+            top = sequence
+            seen[Int(sequence % Self.size)] = true
+            return true
+        }
+        if newer(sequence, than: current) {
+            let step = sequence &- current
+            if step >= Self.size {
+                seen = Array(repeating: false, count: Int(Self.size))
+            } else {
+                var next = current &+ 1
+                while next != sequence {
+                    seen[Int(next % Self.size)] = false
+                    next = next &+ 1
+                }
+            }
+            top = sequence
+            seen[Int(sequence % Self.size)] = true
+            return true
+        }
+        guard current &- sequence < Self.size else { return false }
+        let slot = Int(sequence % Self.size)
+        if seen[slot] { return false }
+        seen[slot] = true
+        return true
+    }
+
+    mutating func reset() {
+        top = nil
+        seen = Array(repeating: false, count: Int(Self.size))
+    }
+}
+
 private func write<T: FixedWidthInteger>(_ value: T, at offset: Int, into bytes: inout [UInt8]) {
     var big = value.bigEndian
     withUnsafeBytes(of: &big) { raw in

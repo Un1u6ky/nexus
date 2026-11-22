@@ -169,7 +169,7 @@ private:
     std::int64_t cursorShapeSentMs_ = 0;
 
     std::uint32_t lastMouse_ = 0;
-    std::set<std::uint32_t> seen_;
+    InputWindow seen_;
     std::set<int> held_;
     // A Control-click from a Mac went out as a right click; its release goes out the same way.
     bool controlClick_ = false;

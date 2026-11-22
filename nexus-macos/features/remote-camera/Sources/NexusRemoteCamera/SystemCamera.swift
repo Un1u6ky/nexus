@@ -59,8 +59,7 @@ public enum SystemCamera {
     private static func openMap() -> UnsafeMutableRawPointer? {
         if let map { return map }
         let bytes = header + width * height * 4
-        let fd = Darwin.open(path, O_RDWR | O_CREAT, 0o666)
-        guard fd >= 0 else { return nil }
+        guard let fd = ownFile(path) else { return nil }
         if ftruncate(fd, off_t(bytes)) != 0 {
             Darwin.close(fd)
             return nil
@@ -75,6 +74,24 @@ public enum SystemCamera {
         pointer.advanced(by: 8).storeBytes(of: UInt32(height), as: UInt32.self)
         map = pointer
         return pointer
+    }
+
+    /// /tmp is open to every user of this Mac. The frames file is opened only if it is a plain file of this user,
+    /// never through a link someone else left there, and only this user can read it: the camera plug-ins and OBS
+    /// run as this user.
+    static func ownFile(_ path: String) -> Int32? {
+        var fd = Darwin.open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0, errno == ENOENT {
+            fd = Darwin.open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        }
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == getuid(),
+              fchmod(fd, 0o600) == 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        return fd
     }
 
     private static func blackBuffer() -> CVPixelBuffer? {

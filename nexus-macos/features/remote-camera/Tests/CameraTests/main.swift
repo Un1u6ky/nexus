@@ -1,5 +1,5 @@
 import Foundation
-import NexusRemoteCamera
+@testable import NexusRemoteCamera
 
 func check(_ condition: Bool, _ message: String) {
     if !condition {
@@ -27,5 +27,25 @@ let shortCode = Data([0x00, 0x00, 0x01, 0x41, 0x9A, 0x00, 0x00, 0x01, 0x41, 0x11
 let slices = AnnexB.units(shortCode)
 check(slices.count == 2, "three-byte start codes separate two slices")
 check(AnnexB.kind(slices[0]) == 1 && AnnexB.kind(slices[1]) == 1, "both units are non-IDR slices")
+
+// The frames file lives in /tmp. A link planted there is never followed, and the file is this user's alone.
+do {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-camera-test-\(UUID())")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let target = folder.appendingPathComponent("victim").path
+    FileManager.default.createFile(atPath: target, contents: Data("keep".utf8))
+    let link = folder.appendingPathComponent("link").path
+    try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
+    check(SystemCamera.ownFile(link) == nil, "a link in place of the frames file is refused")
+    check((try? String(contentsOfFile: target, encoding: .utf8)) == "keep", "the file behind the link is left alone")
+    let fresh = folder.appendingPathComponent("frames").path
+    if let fd = SystemCamera.ownFile(fresh) { close(fd) } else { check(false, "a new frames file is created") }
+    var info = stat()
+    check(stat(fresh, &info) == 0 && info.st_mode & 0o777 == 0o600, "only this user can read the frames")
+    chmod(fresh, 0o644)
+    if let fd = SystemCamera.ownFile(fresh) { close(fd) }
+    check(stat(fresh, &info) == 0 && info.st_mode & 0o777 == 0o600, "an older readable file is closed to others")
+    try? FileManager.default.removeItem(atPath: folder.path)
+}
 
 print("remote camera tests passed")

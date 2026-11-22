@@ -665,7 +665,7 @@ void DesktopHost::answer(const DesktopPacket& packet, sockaddr_in from) {
         lastViewerMs_ = nowMs();
         keyframeWanted_ = true;
         lastMouse_ = 0;
-        seen_.clear();
+        seen_.reset();
         DesktopPacket accept;
         accept.kind = DesktopKind::Accept;
         accept.session = challenge.session;
@@ -718,7 +718,7 @@ void DesktopHost::allow() {
     lastViewerMs_ = nowMs();
     keyframeWanted_ = true;
     lastMouse_ = 0;
-    seen_.clear();
+    seen_.reset();
     status_ = L::f(display_ ? "%@ is this PC's display." : "%@ is viewing this screen.", pendingName_);
     QMetaObject::invokeMethod(this, [this] { emit changed(); }, Qt::QueuedConnection);
 }
@@ -896,12 +896,8 @@ void DesktopHost::input(DesktopPacket packet) {
         }
         lastMouse_ = packet.frameId;
     } else {
-        if (seen_.count(packet.frameId) != 0) {
+        if (!seen_.accept(packet.frameId)) {
             return;
-        }
-        seen_.insert(packet.frameId);
-        if (seen_.size() > 128) {
-            seen_.erase(seen_.begin());
         }
     }
     const QRect area = portal_->streamRect();

@@ -115,7 +115,7 @@ enum TransferProgressText {
         if seconds < 60 { return String(localized: "\(Int(seconds.rounded())) s left") }
         let minutes = Int(seconds / 60)
         if minutes < 60 { return String(localized: "\(minutes) min left") }
-        return "\(minutes / 60) h \(minutes % 60) min left"
+        return String(localized: "\(minutes / 60) h \(minutes % 60) min left")
     }
 }
 

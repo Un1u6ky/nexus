@@ -20,6 +20,17 @@ public enum TransferPhase: String, Codable, Equatable, Sendable {
             return false
         }
     }
+
+    /// A transfer that moves bytes now. Nexus asks iOS for a little more time off screen while one runs; one that
+    /// still waits for a tap on Accept does not need it.
+    public var keepsAppAwake: Bool {
+        switch self {
+        case .requested, .accepted, .transferring, .verifying:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 public enum TransferDirection: String, Codable, Sendable {

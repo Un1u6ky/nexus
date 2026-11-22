@@ -10,7 +10,7 @@ public sealed class DesktopHost : IDisposable
     readonly object gate = new();
     readonly DesktopSocket socket;
     readonly DesktopAllow allowed;
-    readonly HashSet<uint> applied = new();
+    readonly InputWindow applied = new();
     DesktopCapture? capture;
     IPEndPoint? destination;
     /// The device that holds the screen now.
@@ -315,7 +315,7 @@ public sealed class DesktopHost : IDisposable
             session = sessionId;
             lastViewer = Environment.TickCount64;
             lastMouse = 0;
-            applied.Clear();
+            applied.Reset();
             pending = null;
             pendingId = null;
             pendingKey = null;
@@ -765,7 +765,7 @@ public sealed class DesktopHost : IDisposable
                 sessionId = challenge.Session;
                 lastViewer = Environment.TickCount64;
                 lastMouse = 0;
-                applied.Clear();
+                applied.Reset();
                 outcome = AnswerOutcome.Again;
             }
             else if (destination is not null && !allowed.Known(challenge.Device))
@@ -895,17 +895,7 @@ public sealed class DesktopHost : IDisposable
     {
         lock (gate)
         {
-            if (!applied.Add(sequence))
-            {
-                return false;
-            }
-
-            if (applied.Count > 128)
-            {
-                applied.RemoveWhere(item => FrameAssembler.Newer(sequence, unchecked(item + 64)) && sequence - item >= 128);
-            }
-
-            return true;
+            return applied.Accept(sequence);
         }
     }
 

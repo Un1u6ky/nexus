@@ -6,14 +6,13 @@ public enum SystemMicrophone {
     static let magic: UInt32 = 0x4E584D49
     static let capacity = 48_000
     /// coreaudiod can read the HAL plug-in directory. It cannot read /tmp, so a
-    /// marker there never made the device appear.
+    /// marker there never made the device appear, and a file there was open to every user of this Mac.
+    /// The installer makes both files this user's, readable by coreaudiod's group and by no one else.
     private static let sharePaths = [
         "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources/nexus-microphone",
-        "/tmp/nexus-microphone",
     ]
     private static let livePaths = [
         "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources/nexus-microphone-live",
-        "/tmp/nexus-microphone-live",
     ]
     private static let lock = NSLock()
     private static var maps: [UnsafeMutableRawPointer] = []
@@ -80,19 +79,14 @@ public enum SystemMicrophone {
     }
 
     private static func writeLive(_ path: String, _ data: Data) {
-        if FileManager.default.fileExists(atPath: path), let handle = FileHandle(forWritingAtPath: path) {
-            do {
-                try handle.truncate(atOffset: 0)
-                if !data.isEmpty { try handle.write(contentsOf: data) }
-                try handle.close()
-            } catch {
-                try? handle.close()
-            }
-            return
+        let fd = Darwin.open(path, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
+        data.withUnsafeBytes { raw in
+            if let base = raw.baseAddress { _ = Darwin.write(fd, base, raw.count) }
         }
-        guard !data.isEmpty else { return }
-        try? data.write(to: URL(fileURLWithPath: path))
-        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
     }
 
     /// Maps the share files, and once a second checks that each path still names the
@@ -118,10 +112,11 @@ public enum SystemMicrophone {
     }
 
     private static func mapFile(_ path: String, bytes: Int) -> SharedMap? {
-        let fd = Darwin.open(path, O_RDWR | O_CREAT, 0o666)
+        // The installer creates the file. Never through a link, and never anything but a plain file.
+        let fd = Darwin.open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         var info = stat()
-        guard fstat(fd, &info) == 0 else {
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
             Darwin.close(fd)
             return nil
         }

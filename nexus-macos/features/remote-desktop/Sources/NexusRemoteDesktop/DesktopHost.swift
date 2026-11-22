@@ -62,7 +62,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastPicture: TimeInterval = 0
     private var paceArmed = false
     private var lastMouse: UInt32 = 0
-    private var appliedInput: Set<UInt32> = []
+    private var appliedInput = InputWindow()
     private var knownPeers: [DesktopPeer] = []
     private var localPublic: Data?
     private var sessionKey: Data?
@@ -238,7 +238,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
         sessionID = pendingSession
         lastViewer = Date()
         lastMouse = 0
-        appliedInput.removeAll()
+        appliedInput.reset()
         pending = nil
         pendingID = nil
         pendingKey = nil
@@ -875,7 +875,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             sessionID = challenge.session
             lastViewer = Date()
             lastMouse = 0
-            appliedInput.removeAll()
+            appliedInput.reset()
             forceKeyframe = true
             pendingEncode = true
             lock.unlock()
@@ -943,12 +943,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private func remember(_ sequence: UInt32) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if appliedInput.contains(sequence) { return false }
-        appliedInput.insert(sequence)
-        if appliedInput.count > 128 {
-            appliedInput = Set(appliedInput.filter { newer(sequence, than: $0 &+ 64) == false || sequence &- $0 < 128 })
-        }
-        return true
+        return appliedInput.accept(sequence)
     }
 
     private func pointer(of packet: DesktopPacket) -> CGPoint {

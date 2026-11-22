@@ -6,6 +6,36 @@ namespace Nexus.RemoteDesktop.Tests;
 public class PacketTests
 {
     [Fact]
+    public void RecordedInputIsRefusedWhenSentAgainLater()
+    {
+        var window = new InputWindow();
+        Assert.True(window.Accept(1));
+        Assert.False(window.Accept(1));
+        for (uint sequence = 2; sequence <= 200; sequence++)
+        {
+            window.Accept(sequence);
+        }
+
+        Assert.False(window.Accept(1));
+        Assert.False(window.Accept(50));
+        Assert.False(window.Accept(150));
+        Assert.True(window.Accept(201));
+
+        var gaps = new InputWindow();
+        Assert.True(gaps.Accept(10));
+        Assert.True(gaps.Accept(14));
+        Assert.True(gaps.Accept(12));
+        Assert.False(gaps.Accept(12));
+
+        var wrap = new InputWindow();
+        Assert.True(wrap.Accept(uint.MaxValue - 1));
+        Assert.True(wrap.Accept(3));
+        Assert.False(wrap.Accept(uint.MaxValue - 1));
+        wrap.Reset();
+        Assert.True(wrap.Accept(uint.MaxValue - 1));
+    }
+
+    [Fact]
     public void NewerCompleteFrameReplacesUnfinishedOne()
     {
         var replaced = new FrameAssembler();

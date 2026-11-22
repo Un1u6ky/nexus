@@ -137,10 +137,9 @@ static struct MicShare* mapShare(int fd) {
 static void openShare(void) {
     if (gShare) return;
     const char* files[] = {
-        "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources/nexus-microphone",
-        "/tmp/nexus-microphone"
+        "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources/nexus-microphone"
     };
-    for (size_t index = 0; index < 2; index++) {
+    for (size_t index = 0; index < sizeof(files) / sizeof(files[0]); index++) {
         struct MicShare* share = mapShare(open(files[index], O_RDONLY));
         if (!share) continue;
         gShare = share;

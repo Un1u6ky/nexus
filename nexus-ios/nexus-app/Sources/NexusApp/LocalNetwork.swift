@@ -79,7 +79,9 @@ final class LanBridge {
         let key = ObjectIdentifier(link)
         links[key] = link
         link.onDone = { [weak self] in
-            self?.links[key] = nil
+            DispatchQueue.main.async {
+                self?.links[key] = nil
+            }
         }
         link.start()
     }
@@ -87,6 +89,9 @@ final class LanBridge {
 
 private final class LanLink {
     var onDone: (() -> Void)?
+    /// The bytes of a transfer pass through here. Off the main queue: off screen iOS runs the main thread of a
+    /// background app slowly, and a file crawled while Nexus was away.
+    private static let queue = DispatchQueue(label: "nexus.lan.bridge", qos: .userInitiated)
 
     private let incoming: NWConnection
     private let outgoing: NWConnection
@@ -112,8 +117,8 @@ private final class LanLink {
                 break
             }
         }
-        incoming.start(queue: .main)
-        outgoing.start(queue: .main)
+        incoming.start(queue: Self.queue)
+        outgoing.start(queue: Self.queue)
     }
 
     private func pump() {
@@ -146,7 +151,9 @@ private final class LanLink {
     }
 
     func stop() {
-        close()
+        Self.queue.async { [self] in
+            close()
+        }
     }
 
     private func close() {

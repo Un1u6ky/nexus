@@ -192,6 +192,25 @@ int main() {
         expect(!DesktopPacket::decode(unknown.data(), unknown.size()), "an unknown kind is dropped");
         expect(static_cast<int>(nexus::DesktopKind::Challenge) == 16 && static_cast<int>(nexus::DesktopKind::Keepalive) == 18, "handshake kinds match Mac and Windows");
     }
+    {
+        // A sealed click or key recorded on the LAN is refused when sent again, however much later it comes.
+        nexus::InputWindow window;
+        expect(window.accept(1), "the first input is applied");
+        expect(!window.accept(1), "the same input again is refused");
+        for (std::uint32_t sequence = 2; sequence <= 200; ++sequence) window.accept(sequence);
+        expect(!window.accept(1), "an input older than the window is refused");
+        expect(!window.accept(50), "an input from before the last 128 is refused");
+        expect(!window.accept(150), "a repeat inside the window is refused");
+        expect(window.accept(201), "the next input is applied");
+        nexus::InputWindow gaps;
+        expect(gaps.accept(10) && gaps.accept(14), "inputs are applied in order");
+        expect(gaps.accept(12) && !gaps.accept(12), "an input out of order is applied once");
+        nexus::InputWindow wrap;
+        expect(wrap.accept(0xFFFFFFFEu) && wrap.accept(3), "the counter wraps");
+        expect(!wrap.accept(0xFFFFFFFEu), "a repeat across the wrap is refused");
+        wrap.reset();
+        expect(wrap.accept(0xFFFFFFFEu), "a new session starts a new window");
+    }
     std::cout << checks << " checks passed\n";
     return 0;
 }

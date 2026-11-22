@@ -368,3 +368,36 @@ struct IncomingSheet: View {
         .presentationDetents([.medium])
     }
 }
+
+/// Asked once, while no folder was chosen: received files go straight to the Downloads folder of Files when the
+/// person picks it. iOS lets an app write there only into a folder the person chose.
+struct SaveFolderSheet: View {
+    let choose: (URL) -> Void
+    let keep: () -> Void
+    @State private var choosing = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Where should received files go?")
+                    .font(.title3)
+                Text("Pick Downloads in On My iPhone, and every file you receive shows up there in Files. Without it, files go to the Nexus folder.")
+                    .foregroundStyle(.secondary)
+                Button("Choose Downloads") { choosing = true }
+                    .buttonStyle(.borderedProminent)
+                Button("Keep the Nexus folder", action: keep)
+                Spacer()
+            }
+            .padding(24)
+            .navigationTitle("Received files")
+            .navigationBarTitleDisplayMode(.inline)
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result {
+                    choose(url)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled()
+    }
+}

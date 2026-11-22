@@ -35,14 +35,16 @@ public enum MicrophoneDriver {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The administrator command. rm before cp: copying over the loaded binary keeps its inode, and coreaudiod then
+    /// The administrator command. The two shared files belong to this user, who writes them, and to coreaudiod's group,
+    /// which reads them; no other user of this Mac can read or write the phone's microphone. rm before cp: copying over the loaded binary keeps its inode, and coreaudiod then
     /// kills the driver's helper for an invalid signature. coreaudiod restarts to load the new driver.
     public static let installScript = """
     on run argv
         set source to item 1 of argv
         set target to item 2 of argv
         set share to target & "/Contents/Resources/"
-        do shell script "mkdir -p /Library/Audio/Plug-Ins/HAL && rm -rf " & quoted form of target & " && cp -R " & quoted form of source & " " & quoted form of target & " && chmod 666 " & quoted form of (share & "nexus-microphone") & " " & quoted form of (share & "nexus-microphone-live") & " && (killall coreaudiod || true)" with prompt (item 3 of argv) with administrator privileges
+        set files to quoted form of (share & "nexus-microphone") & " " & quoted form of (share & "nexus-microphone-live")
+        do shell script "mkdir -p /Library/Audio/Plug-Ins/HAL && rm -rf " & quoted form of target & " && cp -R " & quoted form of source & " " & quoted form of target & " && chown " & quoted form of ((item 4 of argv) & ":_coreaudiod") & " " & files & " && chmod 640 " & files & " && (killall coreaudiod || true)" with prompt (item 3 of argv) with administrator privileges
     end run
     """
 
@@ -53,7 +55,7 @@ public enum MicrophoneDriver {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         let prompt = String(localized: "Nexus wants to install Nexus Microphone, so other apps can use the phone microphone.")
-        process.arguments = ["-e", installScript, source, installedPath, prompt]
+        process.arguments = ["-e", installScript, source, installedPath, prompt, NSUserName()]
         let errors = Pipe()
         process.standardError = errors
         process.standardOutput = FileHandle.nullDevice

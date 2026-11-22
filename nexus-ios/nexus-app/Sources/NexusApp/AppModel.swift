@@ -39,7 +39,15 @@ final class AppModel: ObservableObject {
     @Published var pairingPrompt: PairingPrompt?
     /// The code this device shows while the device it asked decides.
     @Published var pairingCode: PairingCodeNotice?
-    @Published var incomingOffer: IncomingOffer?
+    @Published var incomingOffer: IncomingOffer? {
+        didSet {
+            // The sheet closed, by Accept, Decline, or a swipe: the next waiting offer comes up.
+            guard incomingOffer == nil, let closed = offers.shown else { return }
+            offers.drop(closed.transferId)
+            presentNextOffer()
+        }
+    }
+    private var offers = OfferLine()
     @Published var trusted: [TrustedDeviceRecord] = []
     @Published var logs: [String] = []
     @Published var startupError: String?
@@ -48,6 +56,8 @@ final class AppModel: ObservableObject {
     @Published var choosingShareTarget = false
     @Published var verboseLogs = false
     @Published var saveDirectory: URL
+    /// No folder was chosen yet and the person was not asked: offer the Downloads folder of Files once.
+    @Published var askSaveFolder = false
     @Published var deviceName = ""
     @Published var nameDraft = ""
     @Published var section: SidebarSection = .nearby
@@ -106,6 +116,8 @@ final class AppModel: ObservableObject {
 
     init() {
         saveDirectory = Self.restoredSaveDirectory()
+        askSaveFolder = UserDefaults.standard.data(forKey: "Nexus.saveBookmark") == nil
+            && !UserDefaults.standard.bool(forKey: "Nexus.saveFolderAsked")
         if UserDefaults.standard.object(forKey: "Nexus.clipboardEnabled") != nil {
             clipboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.clipboardEnabled")
         }
@@ -161,13 +173,15 @@ final class AppModel: ObservableObject {
     private func beginFind() {
         // A Bluetooth write wakes the app in the background for a few seconds. Start the sound right then;
         // the audio background mode keeps it playing. If iOS still refuses, play it when Nexus opens.
-        let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
+        // iOS ends the process when a background task outlives its time, so it ends when iOS says time is up,
+        // or after the 21 seconds the alarm needs to get going, whichever comes first.
+        findHold.end()
+        findHold.begin("Nexus find device")
         findPlaying = findAlarm.play()
         pendingFind = !findPlaying && !active
-        if task != .invalid {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 21) {
-                UIApplication.shared.endBackgroundTask(task)
-            }
+        let hold = findHold
+        DispatchQueue.main.asyncAfter(deadline: .now() + 21) {
+            hold.end()
         }
     }
 
@@ -312,6 +326,15 @@ final class AppModel: ObservableObject {
     /// .background too, so a short look at it must not end the capture.
     private var pendingBackground: DispatchWorkItem?
     private static let captureGrace: TimeInterval = 20
+    /// The time iOS gives off screen to a file transfer that is still running, about half a minute. When it runs
+    /// out, Nexus goes quiet the way it does with nothing running.
+    private let transferHold = BackgroundHold()
+    /// The few seconds a Find device alarm gets after a Bluetooth write wakes the app.
+    private let findHold = BackgroundHold()
+
+    private var transfersRunning: Bool {
+        transfers.values.contains { $0.phase.keepsAppAwake }
+    }
 
     func sceneChanged(to phase: ScenePhase) {
         features.presenceChanged(PhonePresence.state(phase: phase, protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable))
@@ -327,10 +350,16 @@ final class AppModel: ObservableObject {
                 self.advertiser?.stop()
                 self.bridge?.suspend()
             }
-            if features.sound.playing || audioCapture != nil {
+            if features.sound.playing || audioCapture != nil || transfersRunning {
                 // A computer's sound keeps playing, and the microphone keeps going to the computer, under the
                 // audio background mode. Their connections must stay open, so Nexus goes quiet only when both ended.
+                // A file transfer keeps its connection too, for as long as iOS lets the app finish it.
                 pendingBackground = goBackground
+                if transfersRunning {
+                    transferHold.begin("Nexus file transfer") { [weak self] in
+                        self?.settleBackground(ignoringTransfers: true)
+                    }
+                }
                 if cameraCapture != nil {
                     // iOS pauses the camera of an app that is off screen. A short look away keeps it; a longer
                     // one stops the camera alone and leaves the microphone running.
@@ -338,6 +367,7 @@ final class AppModel: ObservableObject {
                         guard let self, self.pendingBackground === goBackground, self.cameraCapture != nil,
                               UIApplication.shared.applicationState == .background else { return }
                         self.stopCamera(detail: String(localized: "Stopped: iOS pauses the camera while Nexus is off screen."))
+                        self.settleBackground()
                     }
                 }
             } else if cameraCapture != nil {
@@ -356,6 +386,7 @@ final class AppModel: ObservableObject {
                 // Back before the grace ran out: nothing was stopped. The camera encoder may be gone, though.
                 pending.cancel()
                 pendingBackground = nil
+                transferHold.end()
                 cameraCapture?.restartEncoder()
                 return
             }
@@ -542,9 +573,15 @@ final class AppModel: ObservableObject {
 
     /// Off screen, Nexus stays awake only for a computer's sound or the microphone. Once neither runs, it goes
     /// quiet the way it does when it leaves the screen with nothing on.
-    private func settleBackground() {
+    private func settleBackground(ignoringTransfers: Bool = false) {
+        defer {
+            if ignoringTransfers || !transfersRunning {
+                transferHold.end()
+            }
+        }
         guard let pending = pendingBackground, !active || UIApplication.shared.applicationState == .background else { return }
-        guard !features.sound.playing, audioCapture == nil else { return }
+        guard !features.sound.playing, audioCapture == nil, cameraCapture == nil || ignoringTransfers else { return }
+        guard ignoringTransfers || !transfersRunning else { return }
         pendingBackground = nil
         pending.perform()
         pending.cancel()
@@ -857,8 +894,8 @@ final class AppModel: ObservableObject {
     func cancel(_ transferId: UUID) {
         stoppedTransfers.insert(transferId)
         client?.cancelTransfer(transferId)
-        if incomingOffer?.transferId == transferId {
-            incomingOffer = nil
+        if offers.holds(transferId) {
+            withdrawOffer(transferId)
             try? client?.decideTransfer(id: transferId, accept: false)
         }
         update(transferId, phase: .cancelled, status: String(localized: "Cancelled"))
@@ -914,6 +951,24 @@ final class AppModel: ObservableObject {
         try? client?.decidePairing(device: id, accept: false)
     }
 
+    /// Shows the next offer once the sheet of the last one has gone.
+    private func presentNextOffer() {
+        guard let next = offers.shown else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.incomingOffer == nil, self.offers.shown == next else { return }
+            self.incomingOffer = next
+        }
+    }
+
+    /// The offer is no longer wanted: off the screen if it is there, out of the line if it waits.
+    private func withdrawOffer(_ transferId: UUID) {
+        if incomingOffer?.transferId == transferId {
+            incomingOffer = nil
+        } else {
+            offers.drop(transferId)
+        }
+    }
+
     func acceptIncoming() {
         guard let id = incomingOffer?.transferId else { return }
         try? client?.setSaveDirectory(saveDirectory)
@@ -934,6 +989,13 @@ final class AppModel: ObservableObject {
         }
         saveDirectory = url
         try? client?.setSaveDirectory(url)
+        keepSaveFolder()
+    }
+
+    /// The question about the folder is answered: it is not asked again.
+    func keepSaveFolder() {
+        UserDefaults.standard.set(true, forKey: "Nexus.saveFolderAsked")
+        askSaveFolder = false
     }
 
     func removeTrusted(_ id: UUID) {
@@ -1238,12 +1300,15 @@ final class AppModel: ObservableObject {
             peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? String(localized: "Device")
             record("[TRANSFER] incoming \(fileName)")
             TransferChime.receiving()
-            incomingOffer = IncomingOffer(
+            offers.add(IncomingOffer(
                 transferId: transfer,
                 peerName: peerNames[peer] ?? String(localized: "Device"),
                 peerId: peer,
                 files: [IncomingFile(index: 0, filename: fileName, size: Int64(bytes), mimeType: "application/octet-stream")]
-            )
+            ))
+            if incomingOffer == nil, offers.shown?.transferId == transfer {
+                incomingOffer = offers.shown
+            }
             transfers[transfer] = snapshot(id: transfer, peer: peerNames[peer] ?? "", file: fileName, done: 0, total: bytes, speed: 0, eta: nil, phase: .waitingForAcceptance, status: String(localized: "Waiting"), direction: .incoming)
         case .transferProgress(let progress):
             if stoppedTransfers.contains(progress.id) || transfers[progress.id]?.phase.isTerminal == true {
@@ -1299,18 +1364,24 @@ final class AppModel: ObservableObject {
                 TransferChime.sent()
             }
             refresh()
+            settleBackground()
         case .transferFailed(let id, let message):
+            withdrawOffer(id)
             if stoppedTransfers.contains(id) {
                 update(id, phase: .cancelled, status: String(localized: "Cancelled"))
+                settleBackground()
                 return
             }
             record("[ERROR] \(message)")
             update(id, phase: .failed, status: message)
             statusMessage = message
+            settleBackground()
         case .transferCancelled(let id):
+            withdrawOffer(id)
             stoppedTransfers.insert(id)
             record("[TRANSFER] cancelled \(fileNames[id] ?? "file")")
             update(id, phase: .cancelled, status: String(localized: "Cancelled"))
+            settleBackground()
         case .error(let message):
             if !message.isEmpty {
                 record("[ERROR] \(message)")
@@ -1415,4 +1486,27 @@ private func hexData(_ hex: String) -> Data {
         index = next
     }
     return data
+}
+
+/// One background task that ends exactly once: when its work is done, or when iOS says the time is up. A task
+/// that outlives its time makes iOS end the whole process.
+@MainActor
+final class BackgroundHold {
+    private var task: UIBackgroundTaskIdentifier = .invalid
+
+    func begin(_ name: String, expired: @escaping @MainActor () -> Void = {}) {
+        guard task == .invalid else { return }
+        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated {
+                expired()
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
 }

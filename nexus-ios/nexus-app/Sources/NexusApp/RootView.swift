@@ -113,6 +113,9 @@ struct RootView: View {
         .sheet(item: $model.pairingCode) { notice in
             PairingCodeSheet(notice: notice, close: model.dismissPairingCode)
         }
+        .sheet(isPresented: $model.askSaveFolder) {
+            SaveFolderSheet(choose: model.chooseSaveDirectory, keep: model.keepSaveFolder)
+        }
         .sheet(item: $model.incomingOffer) { offer in
             IncomingSheet(offer: offer, directory: model.saveDirectory, accept: model.acceptIncoming, decline: model.declineIncoming, chooseDirectory: model.chooseSaveDirectory)
         }

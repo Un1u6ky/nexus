@@ -162,6 +162,7 @@ RU = {
     "Nexus could not read the selected files.": "Nexus не смог прочитать выбранные файлы.",
     "%@ left": "Осталось %@",
     "%lld min left": "Осталось %lld мин",
+    "%lld h %lld min left": "Осталось %lld ч %lld мин",
     "%lld s left": "Осталось %lld с",
     "%lld items": "Элементов: %lld",
     "File": "Файл",
@@ -473,4 +474,23 @@ RU = {
     "macOS did not allow the install.": "macOS не разрешила установку.",
     "This copy of Nexus has no Nexus Microphone driver.": "В этой версии Nexus нет драйвера Nexus Microphone.",
     "Nexus Microphone could not be installed.": "Не удалось установить Nexus Microphone.",
+
+    # iPhone sound broadcast (the extension reads the app's table)
+    "Nexus could not open its shared data. The app group may need a paid Apple Developer Program membership.": "Nexus не открыл общие данные. Для группы приложений может понадобиться платное членство в Apple Developer Program.",
+    "Choose a computer on the Media tab in Nexus first.": "Сначала выберите компьютер на вкладке «Медиа» в Nexus.",
+    "Open Nexus once before sending the iPhone's sound.": "Откройте Nexus хотя бы раз, прежде чем передавать звук iPhone.",
+    "%@ stopped the sound.": "%@ остановил звук.",
+    "Nexus could not start: %@": "Nexus не запустился: %@",
+    "%@ could not be reached: %@": "%@ недоступен: %@",
+
+    # Remote control on Mac
+    "macOS did not put this Mac to sleep.": "macOS не перевела этот Mac в режим сна.",
+    "macOS did not turn off the display.": "macOS не выключила экран.",
+
+    # iPhone: where received files go
+    "Where should received files go?": "Куда сохранять полученные файлы?",
+    "Pick Downloads in On My iPhone, and every file you receive shows up there in Files. Without it, files go to the Nexus folder.": "Выберите «Загрузки» в разделе «На iPhone», и каждый полученный файл появится там в «Файлах». Иначе файлы попадут в папку Nexus.",
+    "Choose Downloads": "Выбрать «Загрузки»",
+    "Keep the Nexus folder": "Оставить папку Nexus",
+    "Received files": "Полученные файлы",
 }

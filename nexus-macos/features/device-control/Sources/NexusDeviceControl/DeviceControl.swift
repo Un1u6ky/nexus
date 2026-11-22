@@ -95,9 +95,9 @@ public enum MacControl {
         case "lock":
             return lock()
         case "sleep":
-            return pmset("sleepnow")
+            return pmset("sleepnow", failure: String(localized: "macOS did not put this Mac to sleep."))
         case "display-sleep":
-            return pmset("displaysleepnow")
+            return pmset("displaysleepnow", failure: String(localized: "macOS did not turn off the display."))
         case "volume-up", "volume-down":
             let now = SystemVolume.volume ?? 0.5
             return SystemVolume.setVolume(VolumeStep.next(now, up: command.action == "volume-up")) ? nil : String(localized: "These speakers have no volume of their own.")
@@ -136,7 +136,7 @@ public enum MacControl {
         )
     }
 
-    private static func pmset(_ verb: String) -> String? {
+    private static func pmset(_ verb: String, failure: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
         process.arguments = [verb]
@@ -144,7 +144,7 @@ public enum MacControl {
             try process.run()
             return nil
         } catch {
-            return "macOS did not accept \(verb)."
+            return failure
         }
     }
 

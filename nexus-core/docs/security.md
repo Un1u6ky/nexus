@@ -82,6 +82,12 @@ CI (`.github/workflows/ci.yml`) запускается на каждый push, p
 - **Зависимости.** `cargo deny` (`deny.toml`) проверяет `Cargo.lock` по базе RustSec, лицензии (всё совместимо с GPL-3.0-or-later), источники и дубликаты; уязвимость или unsound в зависимости роняет CI. Dependabot раз в неделю предлагает обновления Rust, GitHub Actions, Gradle и NuGet, а исправления безопасности — сразу.
 - **Linux CTest под ASan и UBSan** (`-DNEXUS_SANITIZE=ON`): все тесты фич без Qt.
 
+### Другие пользователи этого Mac
+
+- **Микрофон телефона.** Nexus отдаёт звук драйверу Nexus Microphone через два файла в `/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources`. Установщик делает их файлами того пользователя, который ставил драйвер, с группой `_coreaudiod` и правами `640`: пишет только Nexus этого пользователя, читает только coreaudiod. Другой пользователь Mac не слышит телефон и не подменяет звук. Файлов в `/tmp` больше нет. Драйвер, поставленный до этой версии, держит файлы открытыми для всех (`666`), пока страница «Микрофон телефона» не обновит его.
+- **Камера телефона.** Кадры для плагинов камеры и OBS лежат в `/tmp/nexus-camera`. Nexus открывает этот файл, только если это обычный файл этого пользователя, никогда не идёт по ссылке, оставленной там кем-то другим, и делает его доступным только себе (`600`).
+- **Ссылка `nexus-send://`.** Её может открыть любой сайт или программа. Окно отправки с путями из ссылки открывается, только если ссылку прислал процесс из бандла Nexus, то есть расширение Finder; остальные ссылки Nexus пропускает.
+
 ### Чего Nexus не защищает
 
 - **От вредоносной программы под той же учётной записью**, на любом из доверенных устройств. Она может читать папку данных и управлять Nexus.
@@ -171,6 +177,12 @@ CI (`.github/workflows/ci.yml`) runs on every push, pull request, and once a day
 - **Miri** checks the lists the core hands out through the C ABI (`nexus_capabilities`, `nexus_discover`, and their `*_free`) and the pointer packet through `nexus_pointer_encode`/`nexus_pointer_decode`: no use after free, double free, leak, or read past the end.
 - **Dependencies.** `cargo deny` (`deny.toml`) checks `Cargo.lock` against the RustSec database, licenses (everything compatible with GPL-3.0-or-later), sources, and duplicates; a vulnerable or unsound dependency fails CI. Dependabot proposes Rust, GitHub Actions, Gradle, and NuGet updates weekly, and security fixes at once.
 - **Linux CTest under ASan and UBSan** (`-DNEXUS_SANITIZE=ON`): every feature test that needs no Qt.
+
+### Other users of this Mac
+
+- **The phone microphone.** Nexus hands sound to the Nexus Microphone driver through two files in `/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver/Contents/Resources`. The installer makes them the files of the user who installed the driver, with the `_coreaudiod` group and mode `640`: only that user's Nexus writes them and only coreaudiod reads them. Another user of the Mac cannot hear the phone or replace its sound. There are no files in `/tmp` any more. A driver installed before this version keeps the files open to everyone (`666`) until the Remote audio page updates it.
+- **The phone camera.** Frames for the camera plug-ins and OBS are in `/tmp/nexus-camera`. Nexus opens that file only if it is a plain file of this user, never follows a link someone else left there, and makes it readable by this user alone (`600`).
+- **The `nexus-send://` link.** Any web page or app can open it. The Send window takes the paths from a link only when a process inside the Nexus bundle sent it, that is the Finder extension; Nexus ignores any other link.
 
 ### What Nexus does not protect against
 

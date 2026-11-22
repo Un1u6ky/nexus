@@ -39,6 +39,7 @@ let copy = install.range(of: "cp -R ")
 check(remove != nil && copy != nil && remove!.lowerBound < copy!.lowerBound, "install removes the old driver before copying the new one")
 check(install.contains("quoted form of source") && install.contains("quoted form of target"), "install quotes both paths")
 check(install.contains("with administrator privileges"), "install asks for an administrator once")
+check(install.contains(":_coreaudiod") && install.contains("chmod 640") && !install.contains("chmod 666"), "only this user and coreaudiod can reach the microphone files")
 check(MicrophoneDriver.installedPath == "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver", "the driver goes where coreaudiod and SystemMicrophone look")
 
 print("remote audio tests passed")

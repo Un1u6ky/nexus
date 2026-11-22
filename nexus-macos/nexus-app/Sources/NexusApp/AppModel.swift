@@ -47,7 +47,15 @@ final class AppModel: ObservableObject {
     @Published var pairingPrompt: PairingPrompt?
     /// The code this device shows while the device it asked decides.
     @Published var pairingCode: PairingCodeNotice?
-    @Published var incomingOffer: IncomingOffer?
+    @Published var incomingOffer: IncomingOffer? {
+        didSet {
+            // The sheet closed, by Accept, Decline, or a swipe: the next waiting offer comes up.
+            guard incomingOffer == nil, let closed = offers.shown else { return }
+            offers.drop(closed.transferId)
+            presentNextOffer()
+        }
+    }
+    private var offers = OfferLine()
     @Published var trusted: [TrustedDeviceRecord] = []
     @Published var logs: [String] = []
     private var stoppedTransfers: Set<UUID> = []
@@ -1175,8 +1183,8 @@ final class AppModel: ObservableObject {
     func cancel(_ transferId: UUID) {
         stoppedTransfers.insert(transferId)
         client?.cancelTransfer(transferId)
-        if incomingOffer?.transferId == transferId {
-            incomingOffer = nil
+        if offers.holds(transferId) {
+            withdrawOffer(transferId)
             try? client?.decideTransfer(id: transferId, accept: false)
         }
         update(transferId, phase: .cancelled, status: String(localized: "Cancelled"))
@@ -1230,6 +1238,24 @@ final class AppModel: ObservableObject {
         guard let id = pairingPrompt?.deviceId else { return }
         pairingPrompt = nil
         try? client?.decidePairing(device: id, accept: false)
+    }
+
+    /// Shows the next offer once the sheet of the last one has gone.
+    private func presentNextOffer() {
+        guard let next = offers.shown else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.incomingOffer == nil, self.offers.shown == next else { return }
+            self.incomingOffer = next
+        }
+    }
+
+    /// The offer is no longer wanted: off the screen if it is there, out of the line if it waits.
+    private func withdrawOffer(_ transferId: UUID) {
+        if incomingOffer?.transferId == transferId {
+            incomingOffer = nil
+        } else {
+            offers.drop(transferId)
+        }
     }
 
     func acceptIncoming() {
@@ -1444,12 +1470,15 @@ final class AppModel: ObservableObject {
             peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? String(localized: "Device")
             record("[TRANSFER] incoming \(fileName)")
             TransferChime.receiving()
-            incomingOffer = IncomingOffer(
+            offers.add(IncomingOffer(
                 transferId: transfer,
                 peerName: peerNames[peer] ?? String(localized: "Device"),
                 peerId: peer,
                 files: [IncomingFile(index: 0, filename: fileName, size: Int64(bytes), mimeType: "application/octet-stream")]
-            )
+            ))
+            if incomingOffer == nil, offers.shown?.transferId == transfer {
+                incomingOffer = offers.shown
+            }
             transfers[transfer] = snapshot(id: transfer, peer: peerNames[peer] ?? "", file: fileName, done: 0, total: bytes, speed: 0, eta: nil, phase: .waitingForAcceptance, status: String(localized: "Waiting"), direction: .incoming)
         case .transferProgress(let progress):
             if stoppedTransfers.contains(progress.id) || transfers[progress.id]?.phase.isTerminal == true {
@@ -1507,6 +1536,7 @@ final class AppModel: ObservableObject {
             }
             refresh()
         case .transferFailed(let id, let message):
+            withdrawOffer(id)
             if stoppedTransfers.contains(id) {
                 update(id, phase: .cancelled, status: String(localized: "Cancelled"))
                 return
@@ -1515,6 +1545,7 @@ final class AppModel: ObservableObject {
             update(id, phase: .failed, status: message)
             statusMessage = message
         case .transferCancelled(let id):
+            withdrawOffer(id)
             stoppedTransfers.insert(id)
             record("[TRANSFER] cancelled \(fileNames[id] ?? "file")")
             update(id, phase: .cancelled, status: String(localized: "Cancelled"))

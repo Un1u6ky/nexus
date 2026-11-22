@@ -108,6 +108,30 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(offer.files, [file])
     }
 
+    func testRunningTransferKeepsTheAppAwake() {
+        XCTAssertTrue(TransferPhase.transferring.keepsAppAwake)
+        XCTAssertTrue(TransferPhase.verifying.keepsAppAwake)
+        XCTAssertTrue(TransferPhase.requested.keepsAppAwake)
+        XCTAssertFalse(TransferPhase.waitingForAcceptance.keepsAppAwake, "an offer that waits for a tap does not hold iOS")
+        for phase in [TransferPhase.completed, .failed, .cancelled, .rejected, .idle] {
+            XCTAssertFalse(phase.keepsAppAwake, "\(phase) is over")
+        }
+    }
+
+    func testSecondOfferWaitsForTheFirst() {
+        let first = IncomingOffer(transferId: UUID(), peerName: "A", peerId: UUID(), files: [])
+        let second = IncomingOffer(transferId: UUID(), peerName: "B", peerId: UUID(), files: [])
+        var line = OfferLine()
+        line.add(first)
+        line.add(second)
+        XCTAssertEqual(line.shown, first)
+        XCTAssertEqual(line.waiting, [second])
+        line.drop(first.transferId)
+        XCTAssertEqual(line.shown, second)
+        line.drop(second.transferId)
+        XCTAssertNil(line.shown)
+    }
+
     func testClipboardThumbnailRejectsEmptyData() {
         XCTAssertNil(PasteboardAccess.thumbnail(Data()))
         XCTAssertEqual(PasteboardAccess.explanation(enabled: false, peerNames: ["Mac"]), "Clipboard sync is off. Copies stay on this iPhone.")

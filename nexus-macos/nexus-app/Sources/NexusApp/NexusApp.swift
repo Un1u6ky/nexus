@@ -180,7 +180,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // Any web page or app can open a nexus-send link. Only Nexus's own Finder extension may fill the Send
+        // window with paths; from anywhere else a link could put a private folder one click from a phone.
+        guard SendOfferText.trustedSender(Self.senderPath(event), app: Bundle.main.bundlePath) else {
+            NSLog("Nexus ignored a nexus-send link that did not come from its Finder extension")
+            return
+        }
         offerSend(SendOfferText.paths(from: url))
+    }
+
+    /// The executable of the process that sent this Apple event, or nil when the event does not say.
+    private static func senderPath(_ event: NSAppleEventDescriptor) -> String? {
+        guard let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value, pid > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
     }
 
     private func offerSend(_ paths: [String]) {

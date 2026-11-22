@@ -96,6 +96,49 @@ struct AssembledFrame {
     Bytes payload;
 };
 
+// Input numbers a host already applied: the newest one and the 128 before it. An older number is refused,
+// so a sealed click or key recorded on the LAN cannot be sent again later in the same session.
+class InputWindow {
+public:
+    static constexpr std::uint32_t kSize = 128;
+
+    bool accept(std::uint32_t sequence) {
+        if (!started_) {
+            started_ = true;
+            top_ = sequence;
+            seen_.assign(kSize, false);
+            seen_[sequence % kSize] = true;
+            return true;
+        }
+        if (static_cast<std::int32_t>(sequence - top_) > 0) {
+            const std::uint32_t step = sequence - top_;
+            if (step >= kSize) {
+                seen_.assign(kSize, false);
+            } else {
+                for (std::uint32_t next = top_ + 1; next != sequence; ++next) seen_[next % kSize] = false;
+            }
+            top_ = sequence;
+            seen_[sequence % kSize] = true;
+            return true;
+        }
+        if (top_ - sequence >= kSize) return false;
+        if (seen_[sequence % kSize]) return false;
+        seen_[sequence % kSize] = true;
+        return true;
+    }
+
+    void reset() {
+        started_ = false;
+        top_ = 0;
+        seen_.assign(kSize, false);
+    }
+
+private:
+    bool started_ = false;
+    std::uint32_t top_ = 0;
+    std::vector<bool> seen_ = std::vector<bool>(kSize, false);
+};
+
 // Puts a frame back together, rebuilding up to two lost shards per group.
 class FrameAssembler {
 public:
