@@ -22,7 +22,7 @@ kotlin {
 
 dependencies {
     api(project(":core"))
-    api(platform("androidx.compose:compose-bom:2026.09.00"))
+    api(platform("androidx.compose:compose-bom:2026.11.01"))
     api("androidx.compose.material3:material3:1.5.0")
     api("androidx.compose.material:material-icons-extended")
     api("androidx.compose.ui:ui")
