@@ -31,6 +31,9 @@ updates:
       actions:
         patterns: ["*"]
 
+  # Dependabot offers alpha, beta, and rc versions only for a library already on one. Keep material3 and the
+  # Compose BOM on stable versions so it offers stable ones only. Compose 1.13 and material3 1.6 need
+  # compileSdk 37.1: their pull requests fail the Android build until compileSdk is raised.
   - package-ecosystem: gradle
     directory: /nexus-android
     schedule:
