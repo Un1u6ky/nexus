@@ -2878,6 +2878,9 @@ mod tests {
         release_tx.send(()).unwrap();
         photo_thread.join().unwrap().unwrap();
         file_thread.join().unwrap().unwrap();
+        // Sending returns once the bytes are out; the receiver may still be turning them into events.
+        client.wait_for(Duration::from_secs(10), |event| matches!(event, NexusEvent::ClipboardImageReceived { .. })).unwrap();
+        client.wait_for(Duration::from_secs(10), |event| matches!(event, NexusEvent::TransferCompleted { .. })).unwrap();
         let events = client.events();
         let photo_at = events.iter().position(|event| matches!(event, NexusEvent::ClipboardImageReceived { .. }));
         let done_at = events.iter().position(|event| matches!(event, NexusEvent::TransferCompleted { .. }));

@@ -27,22 +27,33 @@ fn c_harness_links_the_static_library_and_checks_sha256() {
     let _ = std::fs::remove_dir_all(work);
 }
 
-/// `target/debug` (or `release`), where cargo puts the library. Test programs used to sit in its `deps`; since
-/// Rust 1.100 they sit deeper, in `build/<crate>/<hash>/out`, so walk up until the folder that holds the library.
+/// `target/debug` (or `release`): the folder above the test program's `deps` (before Rust 1.100) or `build`.
 fn profile_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
-    let names: &[&str] = if cfg!(windows) { &["nexus_ffi.dll", "deps/nexus_ffi.dll"] } else { &["libnexus_ffi.a"] };
     exe.ancestors()
-        .skip(1)
-        .find(|dir| names.iter().any(|name| dir.join(name).exists()))
-        .unwrap_or_else(|| panic!("no folder above {} holds the core library", exe.display()))
+        .find(|dir| matches!(dir.file_name().and_then(|name| name.to_str()), Some("deps" | "build")))
+        .and_then(Path::parent)
+        .unwrap_or_else(|| panic!("no target folder above {}", exe.display()))
         .to_path_buf()
+}
+
+/// The newest `name` cargo made for nexus-ffi: beside the profile, in `deps`, or, since Rust 1.100, in the
+/// library's own `build/nexus-ffi/<hash>/out`. The newest one, so an old copy left by an earlier build never wins.
+fn core_file(target: &Path, name: &str) -> PathBuf {
+    let mut places = vec![target.join(name), target.join("deps").join(name)];
+    if let Ok(entries) = std::fs::read_dir(target.join("build").join("nexus-ffi")) {
+        places.extend(entries.flatten().map(|entry| entry.path().join("out").join(name)));
+    }
+    places
+        .into_iter()
+        .filter(|path| path.exists())
+        .max_by_key(|path| path.metadata().and_then(|meta| meta.modified()).ok())
+        .unwrap_or_else(|| panic!("{name} not found under {}", target.display()))
 }
 
 #[cfg(not(windows))]
 fn build(target: &Path, source: &Path, include: &Path, work: &Path) -> PathBuf {
-    let lib = target.join("libnexus_ffi.a");
-    assert!(lib.exists(), "static library not found at {}", lib.display());
+    let lib = core_file(target, "libnexus_ffi.a");
     let out = work.join("harness");
     // On a Mac the core keeps its device key in the keychain and reads the network setup, so the
     // static library needs these system frameworks, as the Mac and iPhone apps link them.
@@ -73,13 +84,10 @@ fn build(target: &Path, source: &Path, include: &Path, work: &Path) -> PathBuf {
 
 #[cfg(windows)]
 fn build(target: &Path, source: &Path, include: &Path, work: &Path) -> PathBuf {
-    // A test build leaves the DLL in `deps`; a plain build copies it up beside.
-    let folder = [target.to_path_buf(), target.join("deps")]
-        .into_iter()
-        .find(|folder| folder.join("nexus_ffi.dll").exists() && folder.join("nexus_ffi.dll.lib").exists())
-        .unwrap_or_else(|| panic!("nexus_ffi.dll and its import library not found in {}", target.display()));
-    let import = folder.join("nexus_ffi.dll.lib");
-    let dll = folder.join("nexus_ffi.dll");
+    // The import library sits beside the DLL cargo made with it.
+    let import = core_file(target, "nexus_ffi.dll.lib");
+    let dll = import.with_file_name("nexus_ffi.dll");
+    assert!(dll.exists(), "nexus_ffi.dll not found beside {}", import.display());
     let triple = if cfg!(target_arch = "aarch64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" };
     let mut cl = cc::windows_registry::find(triple, "cl.exe").expect("Visual Studio's C compiler (cl.exe) was not found");
     let out = work.join("harness.exe");

@@ -31,7 +31,8 @@ public class FileTransferTests
     {
         using var pair = Pair.Open();
         var blob = Path.Combine(pair.Root, "blob.bin");
-        File.WriteAllBytes(blob, new byte[1024 * 1024]);
+        // Large enough that a fast machine is still sending when the first progress event cancels it.
+        File.WriteAllBytes(blob, new byte[64 * 1024 * 1024]);
         pair.Client.Event += ev =>
         {
             if (ev is NexusEvent.Progress)
