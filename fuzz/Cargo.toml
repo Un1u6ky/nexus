@@ -15,7 +15,7 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
-mdns-sd = "0.13"
+mdns-sd = "0.22"
 uuid = "1"
 nexus-protocol = { path = "../nexus-core/crates/nexus-protocol" }
 nexus-discovery = { path = "../nexus-core/crates/nexus-discovery", features = ["fuzz"] }
