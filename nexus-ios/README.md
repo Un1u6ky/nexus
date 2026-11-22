@@ -64,7 +64,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 2. Подключите iPhone и откройте в программе скачанный `Nexus-<версия>.ipa`.
 3. На iPhone: «Настройки → Основные → VPN и управление устройством» → доверить своей Apple ID. На iOS 16 и новее ещё включите «Настройки → Конфиденциальность и безопасность → Режим разработчика».
 
-С бесплатной Apple ID подпись живёт 7 дней: AltStore продлевает её сам, пока компьютер с AltStore в той же сети; в Sideloadly поставьте .ipa заново. Программа переподписывает и App Group, поэтому звук iPhone на компьютер работает, если она её выдала.
+С бесплатной Apple ID подпись живёт 7 дней: AltStore продлевает её сам, пока компьютер с AltStore в той же сети; в Sideloadly поставьте .ipa заново. Программа переподписывает и App Group, обычно под новым именем вместе с новым идентификатором приложения (например `group.local.nexus.ios.<команда>`). Nexus берёт имя группы из профиля подписи, поэтому звук iPhone на компьютер работает, если она её выдала.
 
 Собрать такой .ipa самому (нужны Xcode и Rust):
 
@@ -153,7 +153,7 @@ Each GitHub release has `Nexus-<version>.ipa`. Apple has not signed it: people i
 2. Connect the iPhone and open the downloaded `Nexus-<version>.ipa` in that program.
 3. On the iPhone: Settings → General → VPN & Device Management → trust your Apple ID. On iOS 16 and later also turn on Settings → Privacy & Security → Developer Mode.
 
-With a free Apple ID the signature lasts 7 days: AltStore renews it on its own while the computer running AltStore is on the same network; with Sideloadly install the .ipa again. The program signs the app group again too, so the iPhone's sound reaches a computer when it grants one.
+With a free Apple ID the signature lasts 7 days: AltStore renews it on its own while the computer running AltStore is on the same network; with Sideloadly install the .ipa again. The program signs the app group again too, usually under a new name that follows the new bundle id (for example `group.local.nexus.ios.<team>`). Nexus reads the group name from the signing profile, so the iPhone's sound reaches a computer when it grants one.
 
 To build such an .ipa yourself (Xcode and Rust needed):
 

@@ -5,9 +5,49 @@ import Foundation
 /// What the app and its broadcast extension share through the app group: the Nexus data folder (identity
 /// and trusted devices) and which computer the phone's sound goes to.
 enum PhoneSoundShare {
-    /// group.<app bundle id>, written into Info.plist from the NEXUS_BUNDLE_ID build setting.
-    static var group: String? {
-        (Bundle.main.object(forInfoDictionaryKey: "NexusAppGroup") as? String).flatMap { $0.isEmpty || $0.contains("$(") ? nil : $0 }
+    /// The app group this copy was signed with. Info.plist names group.<app bundle id> from the NEXUS_BUNDLE_ID
+    /// build setting, but AltStore and Sideloadly sign the .ipa again under a new bundle id
+    /// (local.nexus.ios.<team>) and rename the group with it. So the groups in the provisioning profile come
+    /// first, and the one that iOS actually opens wins.
+    static let group: String? = {
+        let named = (Bundle.main.object(forInfoDictionaryKey: "NexusAppGroup") as? String).flatMap { $0.isEmpty || $0.contains("$(") ? nil : $0 }
+        let candidates = groupCandidates(named: named, provisioned: provisionedGroups(), bundleID: Bundle.main.bundleIdentifier)
+        return candidates.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil }
+    }()
+
+    /// The groups to try, best first: those in the profile that start with the Info.plist name, then the
+    /// others in the profile, then group.<app bundle id> (the extension's id without ".broadcast"), then the Info.plist name.
+    static func groupCandidates(named: String?, provisioned: [String], bundleID: String?) -> [String] {
+        var list: [String] = []
+        func add(_ value: String?) {
+            if let value, value.hasPrefix("group."), !value.contains("*"), !list.contains(value) { list.append(value) }
+        }
+        if let named {
+            provisioned.filter { $0.hasPrefix(named) }.sorted { $0.count < $1.count }.forEach(add)
+        }
+        provisioned.forEach(add)
+        if let bundleID {
+            add("group." + (bundleID.hasSuffix(".broadcast") ? String(bundleID.dropLast(".broadcast".count)) : bundleID))
+        }
+        add(named)
+        return list
+    }
+
+    /// The app groups in this bundle's embedded.mobileprovision, or none when there is no profile.
+    static func provisionedGroups(_ bundle: Bundle = .main) -> [String] {
+        guard let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url) else { return [] }
+        return groups(inProfile: data)
+    }
+
+    /// Reads the application-groups entitlement out of a provisioning profile. The profile is a signed
+    /// CMS blob with the plist inside it as plain text.
+    static func groups(inProfile data: Data) -> [String] {
+        guard let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any] else { return [] }
+        return entitlements["com.apple.security.application-groups"] as? [String] ?? []
     }
 
     static var container: URL? {

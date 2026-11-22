@@ -235,6 +235,26 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertTrue(JitterRule().shouldDrop(queued: 1))
     }
 
+    func testAppGroupFollowsTheSideloadedSignature() {
+        let profile = Data("""
+        garbage<?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>Entitlements</key><dict>
+        <key>com.apple.security.application-groups</key><array><string>group.local.nexus.ios.ABCDE12345</string></array>
+        </dict></dict></plist>more
+        """.utf8)
+        let provisioned = PhoneSoundShare.groups(inProfile: profile)
+        XCTAssertEqual(provisioned, ["group.local.nexus.ios.ABCDE12345"])
+        XCTAssertEqual(
+            PhoneSoundShare.groupCandidates(named: "group.local.nexus.ios", provisioned: provisioned, bundleID: "local.nexus.ios.ABCDE12345.broadcast"),
+            ["group.local.nexus.ios.ABCDE12345", "group.local.nexus.ios"]
+        )
+        XCTAssertEqual(
+            PhoneSoundShare.groupCandidates(named: "group.local.nexus.ios", provisioned: [], bundleID: "local.nexus.ios"),
+            ["group.local.nexus.ios"]
+        )
+        XCTAssertEqual(PhoneSoundShare.groups(inProfile: Data("no plist".utf8)), [])
+    }
+
     func testPhotoThumbnailFitsFrame() {
         let size = CGSize(width: 1200, height: 1200)
         let noisy = UIGraphicsImageRenderer(size: size).image { context in

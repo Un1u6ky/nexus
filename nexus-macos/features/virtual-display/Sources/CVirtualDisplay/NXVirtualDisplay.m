@@ -64,7 +64,10 @@
     descriptor.sizeInMillimeters = size;
     descriptor.vendorID = 0x4E58; // "NX"
     descriptor.productID = 0x5644; // "VD"
-    descriptor.serialNum = (unsigned int)arc4random();
+    // macOS knows a display by vendor, product, and serial, and keeps a ColorSync profile and an arrangement
+    // for each one it saw. A fixed serial makes every Nexus Display the same monitor to macOS, so showing it
+    // again does not add one more "Nexus Display" profile to Displays settings.
+    descriptor.serialNum = 0x4E584431; // "NXD1"
     descriptor.terminationHandler = ^(id sender, CGVirtualDisplay *display) {};
 
     CGVirtualDisplay *display = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:descriptor];

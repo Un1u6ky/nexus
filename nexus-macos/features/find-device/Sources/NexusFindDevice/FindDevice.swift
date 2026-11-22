@@ -156,8 +156,42 @@ public enum FindTone {
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &devices) == noErr else {
             return defaultOutput()
         }
-        let speakers = devices.filter { hasOutput($0) && !name($0).localizedCaseInsensitiveContains("Nexus Microphone") }
-        return speakers.first ?? defaultOutput()
+        let outputs = devices.filter(hasOutput).map { Output(id: $0, transport: transport($0), name: name($0)) }
+        return pick(outputs, defaultOutput: defaultOutput())
+    }
+
+    public struct Output: Equatable {
+        public var id: AudioDeviceID
+        public var transport: UInt32
+        public var name: String
+
+        public init(id: AudioDeviceID, transport: UInt32, name: String) {
+            self.id = id
+            self.transport = transport
+            self.name = name
+        }
+    }
+
+    /// The Mac's own speakers first, so the sound is heard where the Mac is even when the output goes to
+    /// a monitor or headphones. Then the default output, then any output that is not virtual. The first
+    /// output in the system list is often an HDMI monitor without speakers.
+    public static func pick(_ outputs: [Output], defaultOutput: AudioDeviceID) -> AudioDeviceID {
+        let real = outputs.filter { $0.transport != kAudioDeviceTransportTypeVirtual && !$0.name.localizedCaseInsensitiveContains("Nexus") }
+        if let builtIn = real.first(where: { $0.transport == kAudioDeviceTransportTypeBuiltIn }) { return builtIn.id }
+        if real.contains(where: { $0.id == defaultOutput }) || real.isEmpty { return defaultOutput }
+        return real[0].id
+    }
+
+    private static func transport(_ device: AudioDeviceID) -> UInt32 {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value)
+        return value
     }
 
     private static func defaultOutput() -> AudioDeviceID {

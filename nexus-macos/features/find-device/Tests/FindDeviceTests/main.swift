@@ -1,3 +1,4 @@
+import CoreAudio
 import Foundation
 import NexusFindDevice
 
@@ -15,5 +16,13 @@ check(pulse != 0 && abs(pulse) <= 1, "each chirp is an audible tone inside the s
 check(samples[48_000 * 4 / 10] == 0, "the gaps between chirps are silent")
 let peer = FindPeer(id: UUID(), name: "iPhone")
 check(peer.name == "iPhone", "a device to find keeps the name shown on screen")
+
+let monitor = FindTone.Output(id: 91, transport: kAudioDeviceTransportTypeHDMI, name: "Mi Monitor")
+let speakers = FindTone.Output(id: 79, transport: kAudioDeviceTransportTypeBuiltIn, name: "MacBook Pro Speakers")
+let virtual = FindTone.Output(id: 5, transport: kAudioDeviceTransportTypeVirtual, name: "BlackHole")
+check(FindTone.pick([monitor, speakers], defaultOutput: 91) == 79, "the Mac's own speakers win over an HDMI monitor listed first")
+check(FindTone.pick([virtual, monitor], defaultOutput: 91) == 91, "without speakers the default output plays")
+check(FindTone.pick([virtual, monitor], defaultOutput: 5) == 91, "a virtual output is passed over")
+check(FindTone.pick([], defaultOutput: 7) == 7, "with no outputs listed the default output is used")
 
 print("find device tests passed")
