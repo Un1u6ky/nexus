@@ -7,8 +7,7 @@ use std::process::Command;
 /// does: the static library there also needs import libraries from the cargo registry.
 #[test]
 fn c_harness_links_the_static_library_and_checks_sha256() {
-    let exe = std::env::current_exe().unwrap();
-    let target = exe.parent().unwrap().parent().unwrap().to_path_buf();
+    let target = profile_dir();
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let source = manifest.join("../../tests/ffi-harness/main.c");
     let include = manifest.join("../../include");
@@ -26,6 +25,18 @@ fn c_harness_links_the_static_library_and_checks_sha256() {
     assert!(stdout.contains("event TransferProgress"), "{stdout}");
     assert!(stdout.contains("sha256 match"), "{stdout}");
     let _ = std::fs::remove_dir_all(work);
+}
+
+/// `target/debug` (or `release`), where cargo puts the library. Test programs used to sit in its `deps`; since
+/// Rust 1.100 they sit deeper, in `build/<crate>/<hash>/out`, so walk up until the folder that holds the library.
+fn profile_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let names: &[&str] = if cfg!(windows) { &["nexus_ffi.dll", "deps/nexus_ffi.dll"] } else { &["libnexus_ffi.a"] };
+    exe.ancestors()
+        .skip(1)
+        .find(|dir| names.iter().any(|name| dir.join(name).exists()))
+        .unwrap_or_else(|| panic!("no folder above {} holds the core library", exe.display()))
+        .to_path_buf()
 }
 
 #[cfg(not(windows))]

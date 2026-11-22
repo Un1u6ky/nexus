@@ -570,7 +570,6 @@ dependencies = [
 name = "nexus-protocol"
 version = "1.0.0"
 dependencies = [
- "base64",
  "hex",
  "hmac",
  "p256",

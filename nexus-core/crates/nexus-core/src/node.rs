@@ -3054,7 +3054,8 @@ mod tests {
         client.set_capabilities(caps);
         let id = client.connect("127.0.0.1", port).unwrap();
         server.remove_trust(client.identity().device_id).unwrap();
-        client.send_feature(id, r#"{"feature":"device-control","kind":"command","action":"lock"}"#).unwrap();
+        // Removing trust closes the session, so the send may already find it gone; either way nothing may arrive.
+        let _ = client.send_feature(id, r#"{"feature":"device-control","kind":"command","action":"lock"}"#);
         let err = server.wait_for(Duration::from_millis(500), |event| matches!(event, NexusEvent::FeatureReceived { .. }));
         assert!(matches!(err, Err(NexusError::Timeout)));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);

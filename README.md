@@ -70,7 +70,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 
 Готовые сборки Mac и Windows не подписаны Apple и Microsoft. На Mac при первом запуске откройте «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть» (или `xattr -dr com.apple.quarantine /Applications/Nexus.app`), на Windows в окне SmartScreen — «Подробнее → Выполнить в любом случае». Подробно — в README каждой системы.
 
-С одного Mac собираются три приложения: macOS, iPhone и Android. На Windows собираются приложение Windows и тот же Android APK. APK и на Mac, и на Windows собирается одной командой Gradle без Android Studio: хватает JDK 17, Android SDK с NDK, Rust и Gradle. Приложение Windows собирается только на Windows.
+С одного Mac собираются три приложения: macOS, iPhone и Android. На Windows собираются приложение Windows и тот же Android APK. APK и на Mac, и на Windows собирается одной командой Gradle без Android Studio: хватает JDK 17, Android SDK с NDK, Rust и Gradle. Приложение Windows собирается только на Windows. Для iPhone в релизе лежит неподписанный `.ipa`: его ставят своей Apple ID через AltStore или Sideloadly, см. [nexus-ios/README.md](nexus-ios/README.md).
 
 ### Ядро и CLI
 
@@ -177,7 +177,7 @@ Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus
 
 The ready-made Mac and Windows builds are not signed by Apple or Microsoft. On the Mac, at first launch open System Settings → Privacy & Security → Open Anyway (or run `xattr -dr com.apple.quarantine /Applications/Nexus.app`); on Windows, in the SmartScreen window choose More info → Run anyway. Details are in each system's README.
 
-One Mac builds three apps: macOS, iPhone, and Android. Windows builds the Windows app and the same Android APK. On both a Mac and Windows the APK is one Gradle command without Android Studio: JDK 17, the Android SDK with the NDK, Rust, and Gradle are enough. The Windows app builds only on Windows.
+One Mac builds three apps: macOS, iPhone, and Android. Windows builds the Windows app and the same Android APK. On both a Mac and Windows the APK is one Gradle command without Android Studio: JDK 17, the Android SDK with the NDK, Rust, and Gradle are enough. The Windows app builds only on Windows. For the iPhone a release carries an unsigned `.ipa`, installed with your own Apple ID through AltStore or Sideloadly; see [nexus-ios/README.md](nexus-ios/README.md).
 
 ### Core and CLI
 

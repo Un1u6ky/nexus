@@ -196,17 +196,8 @@ fn physical_nic(name: &str) -> bool {
         return true;
     }
     let lower = name.to_ascii_lowercase();
-    if lower.starts_with("ethernet") || lower.starts_with("wi-fi") || lower.starts_with("wifi") || lower.starts_with("wlan") {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        true
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    // Windows names its adapters freely ("Ethernet 2", a brand name): any adapter that is not virtual counts there.
+    lower.starts_with("ethernet") || lower.starts_with("wi-fi") || lower.starts_with("wifi") || lower.starts_with("wlan") || cfg!(windows)
 }
 
 #[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]

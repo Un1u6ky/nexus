@@ -54,9 +54,25 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 4. Цели Nexus и NexusBroadcast → Signing & Capabilities: включите Automatically manage signing и выберите свою Apple ID в Team у обеих. Чтобы Team не попал в файл проекта и в git, вместо этого создайте `nexus-ios/Local.xcconfig` со строкой `DEVELOPMENT_TEAM = ваш Team ID`: git этот файл не отслеживает. Если Xcode скажет, что bundle id `local.nexus.ios` занят, поменяйте настройку `NEXUS_BUNDLE_ID` на уровне проекта (Build Settings → User-Defined), например на `local.nexus.ios.123`: из неё берутся id приложения, расширения (`.broadcast`) и App Group (`group.…`). Если Xcode не даёт App Group для бесплатной Apple ID, всё остальное работает, а вкладка Media пишет, что звук iPhone на компьютер не уходит.
 5. Нажмите Run. Если iPhone пишет, что разработчик не доверенный: «Настройки → Основные → VPN и управление устройством» → доверить своей Apple ID.
 
-С бесплатной Apple ID установка живёт около 7 дней, потом нажмите Run снова. Отдельный IPA для своего iPhone не нужен.
+С бесплатной Apple ID установка живёт около 7 дней, потом нажмите Run снова.
 
-IPA для установки без кнопки Run: Product → Archive, затем Distribute App → Debugging или Release Testing. Для телефона, не подключённого к этому Xcode, и для TestFlight нужен платный Apple Developer Program.
+### Готовый .ipa без Xcode
+
+У каждого релиза на GitHub есть `Nexus-<версия>.ipa`. Он не подписан Apple: на iPhone его ставят своей Apple ID через [AltStore](https://altstore.io) или [Sideloadly](https://sideloadly.io) на Mac или Windows.
+
+1. Поставьте AltStore или Sideloadly на компьютер и войдите своей Apple ID (бесплатной достаточно).
+2. Подключите iPhone и откройте в программе скачанный `Nexus-<версия>.ipa`.
+3. На iPhone: «Настройки → Основные → VPN и управление устройством» → доверить своей Apple ID. На iOS 16 и новее ещё включите «Настройки → Конфиденциальность и безопасность → Режим разработчика».
+
+С бесплатной Apple ID подпись живёт 7 дней: AltStore продлевает её сам, пока компьютер с AltStore в той же сети; в Sideloadly поставьте .ipa заново. Программа переподписывает и App Group, поэтому звук iPhone на компьютер работает, если она её выдала.
+
+Собрать такой .ipa самому (нужны Xcode и Rust):
+
+```bash
+nexus-ios/Scripts/build-ipa.sh
+```
+
+Файл появится в `nexus-ios/build/Nexus-<версия>.ipa`. На GitHub его собирает workflow «iPhone .ipa» при теге `v*` и кладёт в релиз.
 
 ### Тесты
 
@@ -127,9 +143,25 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 4. Nexus and NexusBroadcast targets → Signing & Capabilities: turn on Automatically manage signing and pick your Apple ID as the Team on both. To keep the team out of the project file and out of git, create `nexus-ios/Local.xcconfig` with the line `DEVELOPMENT_TEAM = your team ID` instead: git ignores that file. If Xcode says the bundle id `local.nexus.ios` is taken, change the project-level `NEXUS_BUNDLE_ID` setting (Build Settings → User-Defined), for example to `local.nexus.ios.123`: the app id, the extension id (`.broadcast`), and the app group (`group.…`) all come from it. If Xcode gives no app group to a free Apple ID, everything else works, and the Media tab says that the iPhone's sound does not go to a computer.
 5. Press Run. If the iPhone says the developer is not trusted: Settings → General → VPN & Device Management → trust your Apple ID.
 
-With a free Apple ID the install lasts about 7 days; then press Run again. A separate IPA is not needed for your own iPhone.
+With a free Apple ID the install lasts about 7 days; then press Run again.
 
-An IPA to install without Run: Product → Archive, then Distribute App → Debugging or Release Testing. A phone that is not connected to this Xcode, and TestFlight, need a paid Apple Developer Program membership.
+### A ready .ipa without Xcode
+
+Each GitHub release has `Nexus-<version>.ipa`. Apple has not signed it: people install it on an iPhone with their own Apple ID through [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) on a Mac or a Windows PC.
+
+1. Install AltStore or Sideloadly on the computer and sign in with your Apple ID (a free one is enough).
+2. Connect the iPhone and open the downloaded `Nexus-<version>.ipa` in that program.
+3. On the iPhone: Settings → General → VPN & Device Management → trust your Apple ID. On iOS 16 and later also turn on Settings → Privacy & Security → Developer Mode.
+
+With a free Apple ID the signature lasts 7 days: AltStore renews it on its own while the computer running AltStore is on the same network; with Sideloadly install the .ipa again. The program signs the app group again too, so the iPhone's sound reaches a computer when it grants one.
+
+To build such an .ipa yourself (Xcode and Rust needed):
+
+```bash
+nexus-ios/Scripts/build-ipa.sh
+```
+
+It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" workflow builds it for a `v*` tag and attaches it to the release.
 
 ### Tests
 

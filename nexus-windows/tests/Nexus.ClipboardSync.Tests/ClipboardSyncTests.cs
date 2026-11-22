@@ -15,7 +15,13 @@ public class ClipboardSyncTests
         codes.Copy("482913", putBackLater: true);
         Assert.Equal("482913", ClipboardBoard.Read());
         Assert.True(ClipboardBoard.HoldsHidden());
-        Thread.Sleep(900);
+        // The timer runs late on a busy machine (a CI runner): wait for the old text up to 5 seconds.
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (ClipboardBoard.Read() != "copied before" && waited.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            Thread.Sleep(50);
+        }
+
         Assert.Equal("copied before", ClipboardBoard.Read());
 
         // Something copied in the meantime is left alone.
