@@ -2,6 +2,7 @@ import CoreBluetooth
 import Darwin
 import Foundation
 import NexusCore
+import NexusFindDevice
 
 struct NearbyAdvertisement {
     var id: UUID
@@ -82,8 +83,8 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     /// waited until it was pressed again. After a few seconds without a link, look for the device anew; the
     /// scan connects to it as soon as it is heard, with the ring still pending.
     private func watchRing(_ device: UUID, _ peripheral: CBPeripheral) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, self.pending[device] != nil, peripheral.state != .connected else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + RadioTiming.ringLinkSeconds) { [weak self] in
+            guard let self, RadioTiming.ringLooksAgain(pending: self.pending[device] != nil, connected: peripheral.state == .connected) else { return }
             self.central?.cancelPeripheralConnection(peripheral)
             self.connectingSince[device] = nil
             if self.peripheralOf[device] === peripheral {
@@ -107,9 +108,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private func watchScan() {
         guard rescan == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
-        timer.schedule(deadline: .now() + 20, repeating: 20)
+        timer.schedule(deadline: .now() + RadioTiming.rescanSeconds, repeating: RadioTiming.rescanSeconds)
         timer.setEventHandler { [weak self] in
-            guard let self, !self.watchSignal, let central = self.central, central.state == .poweredOn else { return }
+            guard let self, RadioTiming.rescans(watchingSignal: self.watchSignal), let central = self.central, central.state == .poweredOn else { return }
             central.stopScan()
             central.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         }

@@ -25,4 +25,13 @@ check(FindTone.pick([virtual, monitor], defaultOutput: 91) == 91, "without speak
 check(FindTone.pick([virtual, monitor], defaultOutput: 5) == 91, "a virtual output is passed over")
 check(FindTone.pick([], defaultOutput: 7) == 7, "with no outputs listed the default output is used")
 
+check(RadioTiming.rescanSeconds <= 20, "the scan starts over at least as often as devices are read")
+check(RadioTiming.rescanSeconds * 2 < RadioTiming.sightingSeconds, "a device heard by every other scan still stays listed")
+check(RadioTiming.rescans(watchingSignal: false), "without the signal followed the scan starts over")
+check(!RadioTiming.rescans(watchingSignal: true), "while the signal is followed every advertisement already arrives")
+check(RadioTiming.ringLinkSeconds <= 3, "a ring looks again within seconds, not on the next press")
+check(RadioTiming.ringLooksAgain(pending: true, connected: false), "a ring still waiting for its link looks for the device anew")
+check(!RadioTiming.ringLooksAgain(pending: true, connected: true), "a linked ring is left to finish")
+check(!RadioTiming.ringLooksAgain(pending: false, connected: false), "a delivered ring does not scan again")
+
 print("find device tests passed")
