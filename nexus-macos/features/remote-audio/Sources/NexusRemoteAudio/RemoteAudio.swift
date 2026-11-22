@@ -24,6 +24,10 @@ public struct RemoteAudioView: View {
     public var select: (UUID) -> Void
     public var start: () -> Void
     public var stop: () -> Void
+    public var driver: MicrophoneDriver.Status
+    public var installingDriver: Bool
+    public var driverError: String?
+    public var installDriver: () -> Void
 
     public init(
         phones: [AudioPhone],
@@ -35,7 +39,11 @@ public struct RemoteAudioView: View {
         canStop: Bool,
         select: @escaping (UUID) -> Void,
         start: @escaping () -> Void,
-        stop: @escaping () -> Void
+        stop: @escaping () -> Void,
+        driver: MicrophoneDriver.Status = .notBundled,
+        installingDriver: Bool = false,
+        driverError: String? = nil,
+        installDriver: @escaping () -> Void = {}
     ) {
         self.phones = phones
         self.selection = selection
@@ -47,6 +55,10 @@ public struct RemoteAudioView: View {
         self.select = select
         self.start = start
         self.stop = stop
+        self.driver = driver
+        self.installingDriver = installingDriver
+        self.driverError = driverError
+        self.installDriver = installDriver
     }
 
     public var body: some View {
@@ -62,6 +74,37 @@ public struct RemoteAudioView: View {
                 }
             } header: {
                 Text("Phone")
+            }
+
+            if driver == .missing || driver == .outdated {
+                Section {
+                    Label(
+                        driver == .missing
+                            ? LocalizedStringKey("Nexus Microphone is not installed. Other apps cannot pick the phone until it is.")
+                            : LocalizedStringKey("This copy of Nexus has a newer Nexus Microphone."),
+                        systemImage: "mic.badge.plus"
+                    )
+                    if let driverError {
+                        Text(driverError)
+                            .foregroundStyle(.red)
+                    }
+                    HStack {
+                        Spacer()
+                        if installingDriver {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Button(driver == .missing ? LocalizedStringKey("Install Nexus Microphone") : LocalizedStringKey("Update Nexus Microphone"), action: installDriver)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(installingDriver)
+                    }
+                } header: {
+                    Text("Driver")
+                } footer: {
+                    Text("macOS asks for an administrator password once. Sound on this Mac stops for a moment while the driver loads.")
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
 
             Section {

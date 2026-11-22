@@ -54,7 +54,7 @@ cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-Программа появляется в `nexus-windows\app\`, драйвер монитора — в `app\NexusDisplay\`. Его собирает и подписывает `Scripts\build-display-driver.ps1`: при первом запуске скрипт создаёт в хранилище текущего пользователя самоподписанный сертификат «Nexus Display Driver», и пакет работает на тех ПК, которые доверяют этому сертификату. Пока исходники драйвера не менялись, уже подписанный пакет не перезаписывается, поэтому установленный адаптер не останавливает сборку. Пока Nexus запущен, сборка не может заменить файлы программы: сначала закройте его.
+Программа появляется в `nexus-windows\app\`, драйвер монитора — в `app\NexusDisplay\`. Его собирает `Scripts\build-display-driver.ps1` (нужны заголовки Windows Driver Kit). Пакет не подписывается при сборке и не несёт сертификата: его подписывает `NexusDisplaySetup.exe` на том ПК, куда ставится драйвер (см. «Первый запуск»). Пока исходники драйвера не менялись, собранный пакет не перезаписывается, поэтому установленный адаптер не останавливает сборку. Пока Nexus запущен, сборка не может заменить файлы программы: сначала закройте его.
 
 На Mac приложение Windows не собирается: там нет .NET SDK и инструментов Windows.
 
@@ -72,6 +72,8 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 
 Скрипт пишет `dist\Nexus.App.exe` и печатает его размер. Если этот файл сейчас запущен, он остаётся на месте, а новый файл — `dist\Nexus.App.updated.exe`.
 
+Сборка не подписана, поэтому при первом запуске скачанного файла SmartScreen покажет «Система Windows защитила ваш компьютер»: нажмите «Подробнее», затем «Выполнить в любом случае». Это нужно один раз.
+
 ### Тесты
 
 ```powershell
@@ -83,7 +85,7 @@ dotnet test Nexus.sln
 ### Первый запуск
 
 - Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
-- Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка драйвера Nexus Display для виртуального монитора: Windows один раз спросит администратора. Установка добавляет самоподписанный сертификат драйвера в доверенные (`Root` и `TrustedPublisher` компьютера); антивирус может об этом предупредить. Удалить: `NexusDisplay\NexusDisplaySetup.exe uninstall <папка NexusDisplay>` от администратора.
+- Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка драйвера Nexus Display для виртуального монитора: Windows один раз спросит администратора. Установка подписывает драйвер прямо на этом ПК: создаёт свой самоподписанный сертификат «Nexus Display Driver (this PC)», подписывает им драйвер, добавляет только открытую часть сертификата в доверенные (`Root` и `TrustedPublisher` компьютера) и сразу удаляет закрытый ключ. Подписать этим сертификатом что-то ещё после установки нельзя — ни вам, ни тому, кто собрал Nexus. Сертификат сборочного компьютера, который ставили прежние версии, установка убирает. Антивирус может предупредить о новом доверенном сертификате. Удалить: `NexusDisplay\NexusDisplaySetup.exe uninstall <папка NexusDisplay>` от администратора — уберёт устройство, все пакеты драйвера Nexus Display и сертификат.
 - Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
 - Пульт, звонки, фото, контакты, календарь и звук не просят у Windows разрешений. На телефоне нужен работающий Nexus и включённые разделы в Settings › Share from this iPhone (на Android — Share from this phone).
 - Чтобы номер или ссылка `sms:` в других программах открывали Calls & Messages, выберите Nexus для `tel:` и `sms:` в «Параметры › Приложения › Приложения по умолчанию».
@@ -165,7 +167,7 @@ Then the app, from `nexus-windows`. The build copies `nexus_ffi.dll` next to the
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-The program lands in `nexus-windows\app\`, the display driver in `app\NexusDisplay\`. `Scripts\build-display-driver.ps1` builds and signs it: on its first run the script makes a self-signed "Nexus Display Driver" certificate in the current user's store, and the package works on PCs that trust that certificate. Until the driver sources change, the signed package is left in place, so an installed adapter does not stop the build. While Nexus runs, the build cannot replace the program files: quit it first.
+The program lands in `nexus-windows\app\`, the display driver in `app\NexusDisplay\`. `Scripts\build-display-driver.ps1` builds it (the Windows Driver Kit headers are needed). The package is not signed at build time and carries no certificate: `NexusDisplaySetup.exe` signs it on the PC the driver is installed on (see First launch). Until the driver sources change, the built package is left in place, so an installed adapter does not stop the build. While Nexus runs, the build cannot replace the program files: quit it first.
 
 The Windows app does not build on a Mac: there is no .NET SDK or Windows toolchain there.
 
@@ -183,6 +185,8 @@ One file to hand to another PC, together with the Explorer menu item:
 
 The script writes `dist\Nexus.App.exe` and prints its size. When that file is running, it is left in place and the new file is `dist\Nexus.App.updated.exe`.
 
+The build is not signed, so the first time a downloaded copy runs, SmartScreen shows "Windows protected your PC": click More info, then Run anyway. This is needed once.
+
 ### Tests
 
 ```powershell
@@ -194,7 +198,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 ### First launch
 
 - Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
-- Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing the Nexus Display driver for the virtual display: Windows asks for an administrator once. The install trusts the driver's self-signed certificate (the machine's `Root` and `TrustedPublisher` stores); an antivirus may warn about it. To remove it, run `NexusDisplay\NexusDisplaySetup.exe uninstall <NexusDisplay folder>` as an administrator.
+- Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing the Nexus Display driver for the virtual display: Windows asks for an administrator once. The install signs the driver on this PC itself: it makes its own self-signed certificate "Nexus Display Driver (this PC)", signs the driver with it, trusts only the public half (the machine's `Root` and `TrustedPublisher` stores), and deletes the private key at once. Nothing else can be signed with that certificate afterwards, not by you and not by whoever built Nexus. The build computer's certificate that older versions trusted is removed. An antivirus may warn about the new trusted certificate. To remove it, run `NexusDisplay\NexusDisplaySetup.exe uninstall <NexusDisplay folder>` as an administrator: it removes the device, every Nexus Display driver package, and the certificate.
 - Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
 - Remote control, calls, photos, contacts, calendar, and sound ask Windows for no permission. The phone needs Nexus running and the matching switches on under Settings › Share from this iPhone (Share from this phone on Android).
 - For numbers and `sms:` links in other apps to open Calls & Messages, pick Nexus for `tel:` and `sms:` in Settings › Apps › Default apps.

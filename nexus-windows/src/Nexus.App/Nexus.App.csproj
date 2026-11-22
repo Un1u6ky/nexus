@@ -96,20 +96,23 @@
       </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
-  <!-- The signed Nexus Display driver package goes next to Nexus.App.exe in NexusDisplay\.
+  <!-- The Nexus Display driver package goes next to Nexus.App.exe in NexusDisplay\. It is unsigned and carries no
+       certificate: NexusDisplaySetup signs it on the PC it installs on.
        The items are listed inside the targets because the package is built during this build. -->
   <PropertyGroup>
     <NexusDisplayDir>$(MSBuildThisFileDirectory)..\Nexus.VirtualDisplay\native\NexusDisplay\</NexusDisplayDir>
   </PropertyGroup>
   <Target Name="CopyNexusDisplay" AfterTargets="Build">
     <ItemGroup>
-      <_NexusDisplayFile Include="$(NexusDisplayDir)*.dll;$(NexusDisplayDir)*.inf;$(NexusDisplayDir)*.cat;$(NexusDisplayDir)*.cer;$(NexusDisplayDir)*.exe" />
+      <_NexusDisplayFile Include="$(NexusDisplayDir)*.dll;$(NexusDisplayDir)*.inf;$(NexusDisplayDir)*.exe" />
     </ItemGroup>
     <Copy SourceFiles="@(_NexusDisplayFile)" DestinationFolder="$(OutputPath)NexusDisplay" SkipUnchangedFiles="true" />
+    <!-- The build computer's certificate that older builds shipped. -->
+    <Delete Files="$(OutputPath)NexusDisplay\NexusDisplay.cer" />
   </Target>
   <Target Name="BundleNexusDisplay" BeforeTargets="_ComputeFilesToBundle">
     <ItemGroup>
-      <_NexusDisplayBundled Include="$(NexusDisplayDir)*.dll;$(NexusDisplayDir)*.inf;$(NexusDisplayDir)*.cat;$(NexusDisplayDir)*.cer;$(NexusDisplayDir)*.exe" />
+      <_NexusDisplayBundled Include="$(NexusDisplayDir)*.dll;$(NexusDisplayDir)*.inf;$(NexusDisplayDir)*.exe" />
       <ResolvedFileToPublish Include="@(_NexusDisplayBundled)">
         <RelativePath>NexusDisplay\%(Filename)%(Extension)</RelativePath>
         <ExcludeFromSingleFile>false</ExcludeFromSingleFile>

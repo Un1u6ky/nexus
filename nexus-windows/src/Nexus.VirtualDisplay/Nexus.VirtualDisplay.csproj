@@ -17,7 +17,7 @@
     <Compile Remove="native\**;Driver\**" />
     <None Remove="native\**" />
   </ItemGroup>
-  <!-- The Nexus Display driver package: built and signed by Scripts\build-display-driver.ps1 into native\NexusDisplay.
+  <!-- The Nexus Display driver package: built, unsigned, by Scripts\build-display-driver.ps1 into native\NexusDisplay; NexusDisplaySetup signs it on the PC it installs on.
        Skipped with a warning on a PC without the Windows Driver Kit; Nexus then shows that the package is missing. -->
   <PropertyGroup>
     <NexusWdkHeader>$(MSBuildProgramFiles32)\Windows Kits\10\Include\wdf\umdf\2.25\wdf.h</NexusWdkHeader>

@@ -84,7 +84,7 @@ gradle :nexus-app:assembleDebug
 
 **Android Studio.** File → Open, выберите папку `nexus-android` (не весь репозиторий), дождитесь Gradle Sync. Если Studio предложит создать Gradle Wrapper, согласитесь.
 
-**Release.** `:nexus-app:assembleRelease` собирает APK через R8 (сжатие кода и ресурсов), без подписи: подпишите его своим ключом (`apksigner`). Классы и методы, которые мост JNI ищет по имени, R8 сохраняет по правилам `core/consumer-rules.pro`; новый вызов из C по имени добавляйте туда же.
+**Release.** `:nexus-app:assembleRelease` собирает APK через R8 (сжатие кода и ресурсов) и подписывает его ключом релизов. Ключ один раз создаёт `./Scripts/make-release-key.sh`: keystore ложится в `~/.android/nexus-release.jks`, путь и пароль — в `~/.gradle/gradle.properties`, в репозиторий они не попадают. Без ключа APK остаётся неподписанным. Android ставит обновление поверх установленного Nexus, только если оно подписано тем же ключом: храните копию keystore и пароль вне компьютера, иначе следующий релиз придётся ставить, удалив приложение. Отладочная сборка подписана ключом Android Studio, поэтому релиз поверх неё не встанет: один раз удалите Nexus и поставьте релиз (ключ устройства будет новым, телефон надо снова подтвердить на компьютерах). Номер версии задаёт `nexusVersionName` в `nexus-app/build.gradle.kts`; `versionCode` выводится из него (1.2.3 → 10203), поэтому каждый релиз поднимает `nexusVersionName`. Классы и методы, которые мост JNI ищет по имени, R8 сохраняет по правилам `core/consumer-rules.pro`; новый вызов из C по имени добавляйте туда же.
 
 ### Установка и запуск
 
@@ -208,7 +208,7 @@ gradle :nexus-app:assembleDebug
 
 **Android Studio.** File → Open, choose the `nexus-android` folder (not the whole repository), and wait for Gradle Sync. If Studio offers to create the Gradle Wrapper, accept.
 
-**Release.** `:nexus-app:assembleRelease` builds the APK through R8 (code and resource shrinking), unsigned: sign it with your own key (`apksigner`). The classes and methods the JNI bridge looks up by name are kept by the rules in `core/consumer-rules.pro`; add any new call from C by name there too.
+**Release.** `:nexus-app:assembleRelease` builds the APK through R8 (code and resource shrinking) and signs it with the release key. `./Scripts/make-release-key.sh` makes the key once: the keystore goes to `~/.android/nexus-release.jks`, its path and password into `~/.gradle/gradle.properties`, and neither reaches the repository. Without the key the APK stays unsigned. Android installs an update over an installed Nexus only when both are signed with the same key: keep a copy of the keystore and its password off the computer, or the next release can only be installed after removing the app. A debug build is signed with the Android Studio key, so a release does not install over it: remove Nexus once and install the release (the device key is new, so confirm the phone on the computers again). `nexusVersionName` in `nexus-app/build.gradle.kts` sets the version; `versionCode` follows from it (1.2.3 → 10203), so every release raises `nexusVersionName`. The classes and methods the JNI bridge looks up by name are kept by the rules in `core/consumer-rules.pro`; add any new call from C by name there too.
 
 ### Install and run
 

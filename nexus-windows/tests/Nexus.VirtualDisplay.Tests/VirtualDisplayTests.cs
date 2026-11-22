@@ -69,6 +69,33 @@ public class VirtualDisplayTests
     }
 
     [Fact]
+    public void SetupMakesTheCatalogTheInfNames()
+    {
+        Assert.Contains("CatalogFile=NexusDisplay.cat", DriverFile("NexusDisplay.inf"));
+        var setup = DriverFile("NexusDisplaySetup.cpp");
+        Assert.Contains("Name=NexusDisplay.cat", setup);
+        Assert.Contains("<hash>NexusDisplay.inf=NexusDisplay.inf", setup);
+        Assert.Contains("<hash>NexusDisplay.dll=NexusDisplay.dll", setup);
+    }
+
+    [Fact]
+    public void TheReleaseCarriesNoCertificateOrCatalog()
+    {
+        var app = DriverFile(Path.Combine("..", "..", "Nexus.App", "Nexus.App.csproj"));
+        var includes = Regex.Matches(app, @"<_NexusDisplay\w+ Include=""([^""]*)""");
+        Assert.Equal(2, includes.Count);
+        foreach (Match include in includes)
+        {
+            Assert.DoesNotContain(".cer", include.Groups[1].Value);
+            Assert.DoesNotContain(".cat", include.Groups[1].Value);
+        }
+
+        var script = DriverFile(Path.Combine("..", "..", "..", "Scripts", "build-display-driver.ps1"));
+        Assert.DoesNotContain("New-SelfSignedCertificate", script);
+        Assert.DoesNotContain("signtool", script);
+    }
+
+    [Fact]
     public void SetupGetsTheQuotedPackageFolder()
     {
         Assert.Equal(@"install ""C:\Program Files\Nexus\NexusDisplay""", DisplayDriver.InstallArguments(@"C:\Program Files\Nexus\NexusDisplay\"));

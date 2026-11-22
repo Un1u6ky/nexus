@@ -26,10 +26,22 @@ chmod +x "$APP/Contents/MacOS/Nexus"
 SYNC="$APP/Contents/PlugIns/NexusFinderSync.appex/Contents"
 mkdir -p "$SYNC/MacOS"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
-SIGN="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -1)"
+# The signature macOS ties permissions to. In order: NEXUS_SIGN_IDENTITY, the "Nexus Release" identity from
+# Scripts/make-signing-identity.sh (the same in every release, so an update keeps Accessibility and Screen Recording;
+# the keychain still asks once for the device key), an Apple Development identity, and ad-hoc as the last resort.
+IDENTITIES="$(security find-identity -v -p codesigning)"
+SIGN="${NEXUS_SIGN_IDENTITY:-}"
+if [ -z "$SIGN" ] && echo "$IDENTITIES" | grep -q '"Nexus Release"'; then
+    SIGN="Nexus Release"
+fi
+if [ -z "$SIGN" ]; then
+    SIGN="$(echo "$IDENTITIES" | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -1)"
+fi
 if [ -z "$SIGN" ]; then
     SIGN="-"
+    echo "Signing ad-hoc: each build is a new app to macOS. Run Scripts/make-signing-identity.sh once to keep one signature." >&2
 fi
+echo "Signing with: $SIGN"
 swiftc -parse-as-library -module-name NexusFinderSync -O -swift-version 5 \
     -sdk "$SDK" -target arm64-apple-macosx14.0 \
     -framework AppKit -framework FinderSync \
@@ -53,33 +65,41 @@ codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements 
 MIC_SYSTEM="/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
 MIC_HOME="$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
 MIC_SOURCE="features/remote-audio/microphone-driver"
-# Replacing the driver restarts coreaudiod. Doing that on every build, while Nexus still has the
-# driver's shared files open, could leave coreaudiod spinning and every audio device stuck.
-# The driver is replaced only when its source or signing identity changed.
-# NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh replaces it anyway.
+# The signed driver ships inside the app. On another Mac the Remote audio page installs it from there into
+# /Library/Audio/Plug-Ins/HAL after one administrator prompt; source-hash tells the page which copy is newer.
 MIC_HASH="$( { cat "$MIC_SOURCE/NexusMicrophone.c" "$MIC_SOURCE/Info.plist"; printf '%s' "$SIGN"; } | shasum -a 256 | cut -d' ' -f1)"
+MIC_BUNDLED="$APP/Contents/Resources/NexusMicrophone.driver"
+MIC="$MIC_BUNDLED/Contents"
+mkdir -p "$MIC/MacOS" "$MIC/Resources"
+clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
+    -o "$MIC/MacOS/NexusMicrophone" \
+    "$MIC_SOURCE/NexusMicrophone.c"
+cp "$MIC_SOURCE/Info.plist" "$MIC/Info.plist"
+: > "$MIC/Resources/nexus-microphone"
+: > "$MIC/Resources/nexus-microphone-live"
+chmod 666 "$MIC/Resources/nexus-microphone" "$MIC/Resources/nexus-microphone-live"
+printf '%s\n' "$MIC_HASH" > "$MIC/Resources/source-hash"
+# Signed here as the user. Root cannot use a keychain identity, and copying keeps the signature.
+codesign --force --sign "$SIGN" "$MIC_BUNDLED"
+
+# This Mac gets the driver right away. Replacing it restarts coreaudiod. Doing that on every build, while Nexus
+# still has the driver's shared files open, could leave coreaudiod spinning and every audio device stuck.
+# The driver is replaced only when its source or signing identity changed.
+# NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh replaces it anyway. NEXUS_MIC_INSTALL=0 leaves it alone, so the
+# Remote audio page installs it as it would on a Mac that downloaded Nexus.
 if [ -d "$MIC_SYSTEM" ]; then
     MIC_INSTALLED="$MIC_SYSTEM"
 else
     MIC_INSTALLED="$MIC_HOME"
 fi
 MIC_CURRENT="$(cat "$MIC_INSTALLED/Contents/Resources/source-hash" 2>/dev/null || true)"
-if [ "${NEXUS_MIC_REINSTALL:-0}" != "1" ] && [ "$MIC_CURRENT" = "$MIC_HASH" ] && [ -x "$MIC_INSTALLED/Contents/MacOS/NexusMicrophone" ]; then
+if [ "${NEXUS_MIC_INSTALL:-1}" = "0" ]; then
+    echo "NEXUS_MIC_INSTALL=0: left Nexus Microphone in $MIC_INSTALLED as it is. The Remote audio page installs the one in the app."
+elif [ "${NEXUS_MIC_REINSTALL:-0}" != "1" ] && [ "$MIC_CURRENT" = "$MIC_HASH" ] && [ -x "$MIC_INSTALLED/Contents/MacOS/NexusMicrophone" ]; then
     echo "Nexus Microphone is up to date in $MIC_INSTALLED. Left it in place."
 else
     STAGE="$(mktemp -d /tmp/nexus-mic.XXXXXX)"
-    MIC="$STAGE/NexusMicrophone.driver/Contents"
-    mkdir -p "$MIC/MacOS" "$MIC/Resources"
-    clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
-        -o "$MIC/MacOS/NexusMicrophone" \
-        "$MIC_SOURCE/NexusMicrophone.c"
-    cp "$MIC_SOURCE/Info.plist" "$MIC/Info.plist"
-    : > "$MIC/Resources/nexus-microphone"
-    : > "$MIC/Resources/nexus-microphone-live"
-    chmod 666 "$MIC/Resources/nexus-microphone" "$MIC/Resources/nexus-microphone-live"
-    printf '%s\n' "$MIC_HASH" > "$MIC/Resources/source-hash"
-    # Signed here as the user. Root cannot use the Apple Development identity, and copying keeps the signature.
-    codesign --force --sign "$SIGN" "$STAGE/NexusMicrophone.driver"
+    cp -R "$MIC_BUNDLED" "$STAGE/NexusMicrophone.driver"
 
     # A running Nexus maps the driver's shared files. It quits before they are removed.
     if pgrep -x Nexus >/dev/null 2>&1; then

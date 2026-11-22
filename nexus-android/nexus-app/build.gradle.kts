@@ -3,6 +3,19 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Every release raises versionName. versionCode follows from it, so Android always sees a newer number:
+// 1.2.3 is 10203. Minor and patch stay below 100.
+val nexusVersionName = "1.0"
+fun versionCodeOf(name: String): Int {
+    val parts = name.split('.').map { it.toInt() } + listOf(0, 0, 0)
+    require(parts[1] < 100 && parts[2] < 100) { "versionName $name: minor and patch must stay below 100" }
+    return parts[0] * 10_000 + parts[1] * 100 + parts[2]
+}
+
+// The release key from Scripts/make-release-key.sh, named in ~/.gradle/gradle.properties. Without it the release
+// APK stays unsigned, as before.
+val releaseStore = providers.gradleProperty("nexusReleaseStoreFile").orNull
+
 android {
     namespace = "nexus.android"
     compileSdk = 37
@@ -11,14 +24,26 @@ android {
         applicationId = "nexus.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = versionCodeOf(nexusVersionName)
+        versionName = nexusVersionName
         // A Google Play build sets this to false: Play takes tips only through Play Billing.
         buildConfigField("boolean", "SHOW_DONATE", "true")
     }
 
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = file(releaseStore)
+                storePassword = providers.gradleProperty("nexusReleaseStorePassword").get()
+                keyAlias = providers.gradleProperty("nexusReleaseKeyAlias").getOrElse("nexus-release")
+                keyPassword = providers.gradleProperty("nexusReleaseKeyPassword").orNull ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             // R8 shrinks and optimizes the release build. What the JNI bridge calls by name is kept by
             // core/consumer-rules.pro; the rest of the app needs no reflection rules.
             isMinifyEnabled = true

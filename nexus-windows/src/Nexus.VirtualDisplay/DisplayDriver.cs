@@ -20,7 +20,7 @@ public static class DisplayDriver
     static readonly object Gate = new();
     static SafeFileHandle? owner;
 
-    /// The signed driver package that ships next to Nexus.App.exe.
+    /// The unsigned driver package that ships next to Nexus.App.exe. NexusDisplaySetup signs it on this PC.
     public static string PackageFolder => Path.Combine(AppContext.BaseDirectory, "NexusDisplay");
 
     public static bool PackagePresent =>
@@ -110,7 +110,7 @@ public static class DisplayDriver
     public static bool UpdateAvailable() =>
         PackageVersion() is { } package && InstalledVersion() is { } installed && package > installed;
 
-    /// The elevated command: trust the package's certificate, create the device, install the driver.
+    /// The elevated command: sign the package on this PC, create the device, install the driver.
     public static string InstallArguments(string folder) => $"install \"{folder.TrimEnd('\\')}\"";
 
     /// Runs NexusDisplaySetup.exe after the Windows admin prompt. Null on success, otherwise what went wrong.

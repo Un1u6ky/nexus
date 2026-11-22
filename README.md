@@ -68,6 +68,8 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Android | Mac, Windows или Linux | Gradle из терминала, Android Studio не обязательна | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6 и пакеты из `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
 
+Готовые сборки Mac и Windows не подписаны Apple и Microsoft. На Mac при первом запуске откройте «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть» (или `xattr -dr com.apple.quarantine /Applications/Nexus.app`), на Windows в окне SmartScreen — «Подробнее → Выполнить в любом случае». Подробно — в README каждой системы.
+
 С одного Mac собираются три приложения: macOS, iPhone и Android. На Windows собираются приложение Windows и тот же Android APK. APK и на Mac, и на Windows собирается одной командой Gradle без Android Studio: хватает JDK 17, Android SDK с NDK, Rust и Gradle. Приложение Windows собирается только на Windows.
 
 ### Ядро и CLI
@@ -162,6 +164,8 @@ Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus
 | iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows, or Linux | Gradle from a terminal; Android Studio is optional | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6, and the packages from `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
+
+The ready-made Mac and Windows builds are not signed by Apple or Microsoft. On the Mac, at first launch open System Settings → Privacy & Security → Open Anyway (or run `xattr -dr com.apple.quarantine /Applications/Nexus.app`); on Windows, in the SmartScreen window choose More info → Run anyway. Details are in each system's README.
 
 One Mac builds three apps: macOS, iPhone, and Android. Windows builds the Windows app and the same Android APK. On both a Mac and Windows the APK is one Gradle command without Android Studio: JDK 17, the Android SDK with the NDK, Rust, and Gradle are enough. The Windows app builds only on Windows.
 

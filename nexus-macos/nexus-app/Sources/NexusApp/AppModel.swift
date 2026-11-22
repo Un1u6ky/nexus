@@ -119,6 +119,9 @@ final class AppModel: ObservableObject {
     @Published var cameraState = String(localized: "Off")
     @Published var microphoneState = String(localized: "Off")
     @Published var microphoneLevel = 0.0
+    @Published var microphoneDriver = MicrophoneDriver.currentStatus()
+    @Published var installingMicrophoneDriver = false
+    @Published var microphoneDriverError: String?
     let cameraPlayback = RemoteCameraPlayback()
     let audioPlayback = RemoteAudioPlayback()
     private var cameraWanted = false
@@ -515,6 +518,29 @@ final class AppModel: ObservableObject {
         mediaPort = port
         SystemMicrophone.claim()
         reconcileMedia()
+    }
+
+    /// Copies Nexus Microphone from the app into /Library/Audio/Plug-Ins/HAL after one administrator prompt.
+    func installMicrophoneDriver() {
+        guard !installingMicrophoneDriver else { return }
+        installingMicrophoneDriver = true
+        microphoneDriverError = nil
+        Task {
+            let error = await Task.detached(priority: .userInitiated) { MicrophoneDriver.install() }.value
+            installingMicrophoneDriver = false
+            microphoneDriver = MicrophoneDriver.currentStatus()
+            switch error {
+            case nil:
+                // The new driver's live file is empty: it lists the input only for a running Nexus.
+                SystemMicrophone.claim()
+            case .cancelled?:
+                microphoneDriverError = String(localized: "macOS did not allow the install.")
+            case .notBundled?:
+                microphoneDriverError = String(localized: "This copy of Nexus has no Nexus Microphone driver.")
+            case .failed?:
+                microphoneDriverError = String(localized: "Nexus Microphone could not be installed.")
+            }
+        }
     }
 
     func stopRemoteAudio() {

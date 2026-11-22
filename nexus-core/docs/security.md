@@ -79,7 +79,8 @@ Nexus соединяет устройства одного человека. Ч�
 - **От взломанной или изменённой системы**, включая подменённый Nexus.
 - **От анализа трафика**: по размеру и времени пакетов видно, что идёт передача, экран или звук.
 - **От отказа в обслуживании** в локальной сети.
-- **Драйвер виртуального монитора на Windows.** `NexusDisplaySetup.exe` добавляет самоподписанный сертификат сборочного компьютера в доверенные `Root` и `TrustedPublisher`. Тот, кто получит закрытый ключ этого сертификата, сможет подписывать программы, которым этот компьютер будет доверять. Ставьте драйвер, только собранный вами или тем, кому вы доверяете.
+- **Драйвер виртуального монитора на Windows.** Microsoft его не подписывала. `NexusDisplaySetup.exe` подписывает драйвер на том ПК, куда его ставит: создаёт там свой самоподписанный сертификат, добавляет его открытую часть в доверенные `Root` и `TrustedPublisher` компьютера и сразу удаляет закрытый ключ. Подписать им что-то ещё потом нельзя, поэтому доверенный сертификат не открывает дверь чужим программам. Но сам драйвер выполняется с правами системы, и Windows доверяет ему потому, что его так поставили: ставьте только пакет, собранный вами или взятый из релиза Nexus.
+- **Неподписанные сборки.** Релизы Mac и Windows не подписаны Apple и Microsoft. Пользователь снимает предупреждение Gatekeeper или SmartScreen сам, поэтому подлинность скачанного файла ничто не проверяет: качайте только со страницы релизов проекта.
 
 ## English
 
@@ -158,4 +159,5 @@ Anyone on the same Wi-Fi or the same Tailscale network:
 - **A compromised or modified system**, including a replaced Nexus.
 - **Traffic analysis**: the size and timing of packets show that a transfer, a screen, or sound is running.
 - **Denial of service** on the local network.
-- **The Windows virtual display driver.** `NexusDisplaySetup.exe` adds a self-signed certificate of the build computer to the trusted `Root` and `TrustedPublisher` stores. Whoever gets that certificate's private key can sign programs that this computer will trust. Install only a driver built by you or by someone you trust.
+- **The Windows virtual display driver.** Microsoft has not signed it. `NexusDisplaySetup.exe` signs the driver on the PC it installs it on: it makes its own self-signed certificate there, adds the public half to the machine's trusted `Root` and `TrustedPublisher` stores, and deletes the private key at once. Nothing else can be signed with it afterwards, so the trusted certificate opens no door for other programs. The driver itself still runs with system rights, and Windows trusts it because it was installed this way: install only a package you built or one from a Nexus release.
+- **Unsigned builds.** The Mac and Windows releases are not signed by Apple or Microsoft. People clear the Gatekeeper or SmartScreen warning themselves, so nothing checks that a downloaded file is genuine: download only from the project's releases page.

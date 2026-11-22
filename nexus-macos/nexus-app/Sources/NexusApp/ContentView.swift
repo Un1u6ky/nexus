@@ -298,8 +298,13 @@ struct ContentView: View {
                     canStop: model.canStopAudio,
                     select: { model.audioSelection = $0 },
                     start: model.startRemoteAudio,
-                    stop: model.stopRemoteAudio
+                    stop: model.stopRemoteAudio,
+                    driver: model.microphoneDriver,
+                    installingDriver: model.installingMicrophoneDriver,
+                    driverError: model.microphoneDriverError,
+                    installDriver: model.installMicrophoneDriver
                 )
+                .onAppear { model.microphoneDriver = MicrophoneDriver.currentStatus() }
             case .settings:
                 SettingsView(model: model)
             case .device:

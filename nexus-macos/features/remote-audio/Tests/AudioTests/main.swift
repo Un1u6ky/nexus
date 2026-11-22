@@ -29,4 +29,16 @@ let script = MicrophoneDriverCleanup.removalScript
 check(script.contains("NexusMicrophone.driver"), "removal deletes the microphone driver")
 check(script.contains("if [ -d \"$app\" ]"), "removal leaves the driver while the app is still installed")
 
+check(MicrophoneDriver.status(bundled: nil, installed: "a") == .notBundled, "a build without the driver shows no install button")
+check(MicrophoneDriver.status(bundled: "a", installed: nil) == .missing, "no installed driver asks to install")
+check(MicrophoneDriver.status(bundled: "b", installed: "a") == .outdated, "another hash in the app asks to update")
+check(MicrophoneDriver.status(bundled: "a", installed: "a") == .current, "the same hash needs nothing")
+let install = MicrophoneDriver.installScript
+let remove = install.range(of: "rm -rf ")
+let copy = install.range(of: "cp -R ")
+check(remove != nil && copy != nil && remove!.lowerBound < copy!.lowerBound, "install removes the old driver before copying the new one")
+check(install.contains("quoted form of source") && install.contains("quoted form of target"), "install quotes both paths")
+check(install.contains("with administrator privileges"), "install asks for an administrator once")
+check(MicrophoneDriver.installedPath == "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver", "the driver goes where coreaudiod and SystemMicrophone look")
+
 print("remote audio tests passed")

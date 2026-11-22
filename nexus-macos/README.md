@@ -53,13 +53,20 @@ cargo build -p nexus-ffi --release
 ./Scripts/package-app.sh
 ```
 
-Скрипт собирает release, кладёт бандл в `App/Nexus.app`, подписывает его ad-hoc и ставит плагин OBS, если OBS уже есть. Перед заменой он закрывает запущенный Nexus. Драйвер Nexus Microphone ставится, только когда изменился его код, потому что переустановка перезапускает звук системы. Переставить его принудительно: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`. Rust-ядро (`target/release/libnexus_ffi.a`) входит в бинарник целиком: бандл не ссылается на папку `target`, и его можно скопировать на другой Mac с macOS 14 и новее. Под macOS 14 ядро собирается через `.cargo/config.toml` в корне репозитория.
+Скрипт собирает release, кладёт бандл в `App/Nexus.app`, подписывает его и ставит плагин OBS, если OBS уже есть. Подпись берётся по порядку: `NEXUS_SIGN_IDENTITY`, сертификат «Nexus Release», сертификат Apple Development, иначе ad-hoc. Сертификат «Nexus Release» создаёт один раз `./Scripts/make-signing-identity.sh`: он самоподписанный и лежит только в вашей связке ключей. macOS привязывает к подписи разрешения (универсальный доступ, запись экрана, микрофон). Ad-hoc подпись новая у каждой сборки, и после обновления их пришлось бы выдавать заново; с одним сертификатом они сохраняются. Связка ключей всё равно один раз спросит пароль Mac после каждого обновления: у самоподписанного приложения нет Team ID, и она запоминает доступ для каждой сборки отдельно. Скрипт сохраняет копию сертификата в `~/Documents`: храните её отдельно, иначе следующий релиз будет подписан другим сертификатом. Перед заменой он закрывает запущенный Nexus. Подписанный драйвер Nexus Microphone лежит в бандле (`Contents/Resources/NexusMicrophone.driver`). На этот Mac скрипт ставит его сам, только когда изменился его код или подпись, потому что переустановка перезапускает звук системы. Переставить его принудительно: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`; не трогать, чтобы поставить его со страницы, как на чужом Mac: `NEXUS_MIC_INSTALL=0 ./Scripts/package-app.sh`. Rust-ядро (`target/release/libnexus_ffi.a`) входит в бинарник целиком: бандл не ссылается на папку `target`, и его можно скопировать на другой Mac с macOS 14 и новее. Под macOS 14 ядро собирается через `.cargo/config.toml` в корне репозитория.
 
 ### Установка и запуск
 
 ```bash
 open ./App/Nexus.app
 ```
+
+Сборка с GitHub не нотаризована Apple, поэтому при первом запуске macOS её не откроет. Один раз сделайте одно из двух:
+
+- откройте Nexus, закройте окно с предупреждением, затем «Системные настройки → Конфиденциальность и безопасность» и «Всё равно открыть» внизу (в macOS 15 и новее пункт «Открыть» в контекстном меню больше этого не делает);
+- или в Терминале: `xattr -dr com.apple.quarantine /Applications/Nexus.app`.
+
+Сборка из исходников (`./Scripts/package-app.sh`) этого не требует: она не скачана из интернета.
 
 Для разработки окно можно запустить без бандла: `swift run Nexus`. Плагин OBS отдельно, если OBS поставили позже: `./Scripts/install-obs-plugin.sh`.
 
@@ -89,10 +96,11 @@ swift run nexus-handoff-tests   # и так же notifications, calls, messages,
 ### Первый запуск
 
 - macOS спросит доступ к локальной сети и Bluetooth.
-- Связка ключей «Вход» может спросить пароль Mac: приложение читает свой ключ устройства. «Разрешать всегда» запоминает выбор.
+- Связка ключей «Вход» может спросить пароль Mac: приложение читает свой ключ устройства. «Разрешать всегда» запоминает выбор до следующего обновления Nexus; после обновления связка спросит ещё раз. Универсальный доступ и запись экрана обновление не сбрасывает.
 - Удалённый стол, виртуальный монитор и Sound on phone требуют «Запись экрана и системного звука», управление этим Mac, общий курсор и медиаклавиши с пульта iPhone требуют «Универсальный доступ».
+- Микрофон телефона: страница «Микрофон телефона» предлагает «Установить Nexus Microphone» (или «Обновить», если в новой версии Nexus драйвер новее). macOS один раз спросит пароль администратора: драйвер копируется в `/Library/Audio/Plug-Ins/HAL`, звук системы на мгновение перезапускается.
 - Send Browser Tab один раз спрашивает разрешение управлять Safari или Chrome. Уведомления с других устройств спрашивают разрешение на уведомления.
-- Сборка без App Sandbox и с ad-hoc подписью: Bonjour и входящий TCP работают без платного профиля разработчика.
+- Сборка без App Sandbox и без подписи Apple: Bonjour и входящий TCP работают без платного профиля разработчика.
 
 ### Полезно знать
 
@@ -153,13 +161,20 @@ Then the app, from `nexus-macos`:
 ./Scripts/package-app.sh
 ```
 
-The script builds release, writes the bundle to `App/Nexus.app`, signs it ad hoc, and installs the OBS plugin when OBS is present. It quits a running Nexus before replacing it. The Nexus Microphone driver is reinstalled only when its code changed, because a reinstall restarts the system audio. To force it: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`. The Rust core (`target/release/libnexus_ffi.a`) is linked into the binary: the bundle does not point at the `target` folder and can be copied to another Mac with macOS 14 or later. `.cargo/config.toml` at the repository root builds the core for macOS 14.
+The script builds release, writes the bundle to `App/Nexus.app`, signs it, and installs the OBS plugin when OBS is present. The signature is, in order: `NEXUS_SIGN_IDENTITY`, the "Nexus Release" certificate, an Apple Development certificate, otherwise ad hoc. `./Scripts/make-signing-identity.sh` makes "Nexus Release" once: it is self-signed and stays in your keychain only. macOS ties permissions (Accessibility, Screen Recording, Microphone) to the signature. An ad-hoc signature is new with every build, so they would have to be granted again after each update; with one certificate they stay. The keychain still asks for the Mac password once after each update: a self-signed app has no Team ID, so the keychain remembers access per build. The script saves a copy of the certificate in `~/Documents`: keep it elsewhere, or the next release will be signed with another certificate. It quits a running Nexus before replacing it. The signed Nexus Microphone driver sits inside the bundle (`Contents/Resources/NexusMicrophone.driver`). The script installs it on this Mac itself, only when its code or signature changed, because a reinstall restarts the system audio. To force it: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`; to leave it alone and install it from the page, as on another Mac: `NEXUS_MIC_INSTALL=0 ./Scripts/package-app.sh`. The Rust core (`target/release/libnexus_ffi.a`) is linked into the binary: the bundle does not point at the `target` folder and can be copied to another Mac with macOS 14 or later. `.cargo/config.toml` at the repository root builds the core for macOS 14.
 
 ### Install and run
 
 ```bash
 open ./App/Nexus.app
 ```
+
+A build from GitHub is not notarized by Apple, so macOS will not open it at first. Once, do one of these:
+
+- open Nexus, close the warning, then go to System Settings → Privacy & Security and click Open Anyway at the bottom (on macOS 15 and later, Open in the context menu no longer does this);
+- or in Terminal: `xattr -dr com.apple.quarantine /Applications/Nexus.app`.
+
+A build from source (`./Scripts/package-app.sh`) needs neither: it was not downloaded from the internet.
 
 During development the window can run without a bundle: `swift run Nexus`. The OBS plugin alone, when OBS came later: `./Scripts/install-obs-plugin.sh`.
 
@@ -189,10 +204,11 @@ swift run nexus-handoff-tests   # and likewise notifications, calls, messages, d
 ### First launch
 
 - macOS asks for Local Network and Bluetooth.
-- The login keychain may ask for the Mac password, because the app reads its own device key. "Always Allow" remembers the choice.
+- The login keychain may ask for the Mac password, because the app reads its own device key. "Always Allow" remembers the choice until the next Nexus update; after an update the keychain asks once more. An update does not reset Accessibility or Screen Recording.
 - Remote desktop, the virtual display, and Sound on phone need Screen & System Audio Recording; controlling this Mac, the shared pointer, and the media keys from the iPhone remote need Accessibility.
+- Phone microphone: the Phone microphone page offers Install Nexus Microphone (or Update, when a newer Nexus carries a newer driver). macOS asks for an administrator password once: the driver is copied into `/Library/Audio/Plug-Ins/HAL`, and the system audio restarts for a moment.
 - Send Browser Tab asks once to control Safari or Chrome. Notifications from other devices ask for notification permission.
-- The build is not sandboxed and is signed ad hoc: Bonjour and inbound TCP work without a paid developer profile.
+- The build is not sandboxed and not signed by Apple: Bonjour and inbound TCP work without a paid developer profile.
 
 ### Good to know
 

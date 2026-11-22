@@ -1,8 +1,10 @@
-# Builds the Nexus Display driver package and signs it with this PC's self-signed "Nexus Display Driver" certificate.
-# The package lands in src\Nexus.VirtualDisplay\native\NexusDisplay: NexusDisplay.dll, .inf, .cat, .cer and NexusDisplaySetup.exe.
-# Needs Visual Studio C++ (v143) and the Windows Driver Kit headers and tools. Nexus.VirtualDisplay.csproj runs it after its build.
+# Builds the Nexus Display driver package: NexusDisplay.dll, NexusDisplay.inf and NexusDisplaySetup.exe, in
+# src\Nexus.VirtualDisplay\native\NexusDisplay. It is not signed here and carries no certificate: NexusDisplaySetup
+# signs it on the PC it installs on, with a certificate made there whose private key it deletes at once. A build
+# computer's own key therefore never becomes trusted on anyone else's PC.
+# Needs Visual Studio C++ (v143) and the Windows Driver Kit headers. Nexus.VirtualDisplay.csproj runs it after its build.
 #
-# An already signed package is left alone until a driver source changes. Relinking every portable publish failed the
+# An already built package is left alone until a driver source changes. Relinking every portable publish failed the
 # build whenever the dll, the import library, or the pdb was briefly in use, and MSBuild only reported exit code 1.
 $ErrorActionPreference = "Stop"
 # MSBuild redirects stderr. PowerShell would otherwise turn a native stderr line into a terminating error.
@@ -20,8 +22,8 @@ $driver = Join-Path $windows "src\Nexus.VirtualDisplay\Driver"
 $package = Join-Path $windows "src\Nexus.VirtualDisplay\native\NexusDisplay"
 $dll = Join-Path $package "NexusDisplay.dll"
 $inf = Join-Path $package "NexusDisplay.inf"
-$cat = Join-Path $package "NexusDisplay.cat"
-$cer = Join-Path $package "NexusDisplay.cer"
+# Left by older builds that signed the package here. They must not ship.
+$stale = @((Join-Path $package "NexusDisplay.cat"), (Join-Path $package "NexusDisplay.cer"))
 $setup = Join-Path $package "NexusDisplaySetup.exe"
 
 function Invoke-Native([string]$File, [string[]]$ArgumentList, [switch]$Quiet) {
@@ -46,18 +48,18 @@ function Invoke-Native([string]$File, [string[]]$ArgumentList, [switch]$Quiet) {
 }
 
 function Test-PackageCurrent {
-    foreach ($file in @($dll, $inf, $cat, $cer, $setup)) {
+    foreach ($file in @($dll, $inf, $setup)) {
         if (-not (Test-Path $file)) { return $false }
+    }
+    foreach ($file in $stale) {
+        if (Test-Path $file) { return $false }
     }
     $inputs = @(Get-ChildItem $driver -File | Where-Object { $_.Extension -in ".cpp", ".h", ".def", ".inf", ".vcxproj" })
     if ($inputs.Count -eq 0) { return $false }
     $newestInput = ($inputs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
     $dllTime = (Get-Item $dll).LastWriteTimeUtc
     $setupTime = (Get-Item $setup).LastWriteTimeUtc
-    if ($newestInput -gt $dllTime -or $newestInput -gt $setupTime) { return $false }
-    $catalogTime = (Get-Item $cat).LastWriteTimeUtc
-    $newestPayload = @($dllTime, $setupTime, (Get-Item $inf).LastWriteTimeUtc) | Sort-Object -Descending | Select-Object -First 1
-    return $catalogTime -ge $newestPayload
+    return -not ($newestInput -gt $dllTime -or $newestInput -gt $setupTime)
 }
 
 function Test-Writable([string]$Path) {
@@ -73,7 +75,7 @@ function Test-Writable([string]$Path) {
 }
 
 if (Test-PackageCurrent) {
-    Write-Host "Nexus Display package is already signed: $package"
+    Write-Host "Nexus Display package is already built: $package"
     exit 0
 }
 
@@ -91,7 +93,7 @@ try {
     if (-not $acquired) { throw "Timed out waiting for another Nexus Display driver build." }
 
     if (Test-PackageCurrent) {
-        Write-Host "Nexus Display package is already signed: $package"
+        Write-Host "Nexus Display package is already built: $package"
         exit 0
     }
 
@@ -110,48 +112,16 @@ try {
         if ($script:NativeExit -ne 0) { throw "$project failed with exit code $($script:NativeExit)" }
     }
 
-    # Stray linker leftovers from older builds. Inf2Cat hashes what the INF lists; a locked leftover must not fail the publish.
+    # Stray linker leftovers from older builds, and the catalog and certificate of builds that signed here.
     if (Test-Path $package) {
         Get-ChildItem $package -File |
             Where-Object { $_.Extension -in ".lib", ".exp", ".pdb", ".ilk", ".iobj", ".ipdb" } |
             Remove-Item -Force -ErrorAction SilentlyContinue
     }
-
-    if (Test-PackageCurrent) {
-        Write-Host "Nexus Display package is already signed: $package"
-        exit 0
+    foreach ($file in $stale) {
+        if (Test-Path $file) { Remove-Item $file -Force }
     }
-
-    $bin = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin") -Directory |
-        Where-Object { $_.Name -match '^10\.' -and (Test-Path (Join-Path $_.FullName "x86\Inf2Cat.exe")) } |
-        Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-    if (-not $bin) { throw "The Windows Driver Kit (Inf2Cat.exe) is missing." }
-    $signtool = Join-Path $bin.FullName "x64\signtool.exe"
-    $inf2cat = Join-Path $bin.FullName "x86\Inf2Cat.exe"
-
-    # One certificate per build PC, kept in the current user's store. Install trusts its public half on the target PC.
-    $subject = "CN=Nexus Display Driver"
-    $certificate = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
-        Where-Object { $_.Subject -eq $subject -and $_.NotAfter -gt (Get-Date).AddDays(30) } |
-        Sort-Object NotAfter -Descending | Select-Object -First 1
-    if (-not $certificate) {
-        $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject -CertStoreLocation Cert:\CurrentUser\My `
-            -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(10)
-    }
-    Export-Certificate -Cert $certificate -FilePath $cer -Type CERT | Out-Null
-
-    function Sign([string]$file) {
-        Invoke-Native $signtool @("sign", "/q", "/fd", "sha256", "/sha1", $certificate.Thumbprint, "/s", "My", $file) | Out-Null
-        if ($script:NativeExit -ne 0) { throw "signtool failed on $file with exit code $($script:NativeExit)" }
-    }
-
-    Sign $dll
-    Sign $setup
-    if (Test-Path $cat) { Remove-Item $cat -Force }
-    Invoke-Native $inf2cat @("/driver:$package", "/os:10_VB_X64", "/uselocaltime") | Out-Null
-    if ($script:NativeExit -ne 0) { throw "Inf2Cat failed with exit code $($script:NativeExit)" }
-    Sign $cat
-    Write-Host "Nexus Display package signed with $($certificate.Thumbprint): $package"
+    Write-Host "Nexus Display package built, unsigned (NexusDisplaySetup signs it on the PC it installs on): $package"
 }
 finally {
     if ($acquired) { [void]$mutex.ReleaseMutex() }
