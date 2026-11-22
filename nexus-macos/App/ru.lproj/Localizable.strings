@@ -60,6 +60,9 @@
 "Allow this only if you recognize the computer. It will show the new display and control the pointer." = "Разрешайте, только если узнаёте компьютер. Он покажет новый монитор и будет управлять курсором.";
 "Allow…" = "Разрешить…";
 "An iPhone is the remote. It is not controlled from a computer." = "iPhone — пульт, компьютер им не управляет.";
+"Android did not start the sound." = "Android не запустил звук.";
+"Android lets Nexus use the camera in the background only after Nexus was open on screen. Open Nexus on this phone and try again." = "Android даёт Nexus камеру в фоне, только если Nexus перед этим был открыт на экране. Откройте Nexus на телефоне и попробуйте снова.";
+"Android lets Nexus use the microphone in the background only after Nexus was open on screen. Open Nexus on this phone and try again." = "Android даёт Nexus микрофон в фоне, только если Nexus перед этим был открыт на экране. Откройте Nexus на телефоне и попробуйте снова.";
 "Another computer's screen becomes a display of this Mac, sized to that screen. It stops screen sharing while it waits." = "Экран другого компьютера становится монитором этого Mac того же размера. Пока он ждёт, показ экрана выключен.";
 "Another device answered at this address." = "По этому адресу ответило другое устройство.";
 "Apps that use Nexus Camera still get the picture." = "Приложения с Nexus Camera картинку всё равно получают.";
@@ -81,6 +84,7 @@
 "Camera & Mic for a computer" = "Камера и микрофон для компьютера";
 "Camera access was denied." = "Доступ к камере запрещён.";
 "Camera is off" = "Камера выключена";
+"Camera permission is missing." = "Нет разрешения на камеру.";
 "Cancel" = "Отменить";
 "Cancelled" = "Отменено";
 "Charging" = "Заряжается";
@@ -203,6 +207,7 @@
 "Microphone" = "Микрофон";
 "Microphone access was denied." = "Доступ к микрофону запрещён.";
 "Microphone level" = "Уровень микрофона";
+"Microphone permission is missing." = "Нет разрешения на микрофон.";
 "Model, system, and battery of this Mac and of paired devices nearby." = "Модель, система и батарея этого Mac и подключённых устройств рядом.";
 "Model, system, and battery of this iPhone and of paired devices nearby, and a sound to find one." = "Модель, система и батарея этого iPhone и подключённых устройств рядом, а ещё звук, чтобы найти устройство.";
 "Model, system, and battery of this iPhone and of paired devices nearby." = "Модель, система и батарея этого iPhone и подключённых устройств рядом.";
@@ -424,14 +429,21 @@
 "The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone." = "Вкладка «Пульт» на доверенном iPhone или телефоне на Android блокирует этот Mac, усыпляет его или экран, меняет громкость и ставит на паузу или переключает треки в любом играющем приложении. Телефон — пульт, сам телефон ничем не управляется.";
 "The app no longer takes a reply to this notification." = "Приложение больше не принимает ответ на это уведомление.";
 "The calendar is not shared on the phone. Turn on Calendar in Nexus on the phone, under Settings › Share from this phone." = "Телефон не делится календарём. Включите «Календарь» в Nexus на телефоне: Настройки › Доступ с этого телефона.";
+"The camera could not start in the background." = "Камера не запустилась в фоне.";
 "The camera could not start." = "Камера не запустилась.";
+"The camera did not open." = "Камера не открылась.";
+"The camera is disabled." = "Камера отключена.";
+"The camera is in use." = "Камера занята.";
+"The camera rejected this frame size." = "Камера не приняла этот размер кадра.";
 "The clipboard could not be sent." = "Буфер не отправлен.";
+"The computer did not take the sound." = "Компьютер не принял звук.";
 "The connection to the other device dropped." = "Соединение с другим устройством оборвалось.";
 "The device could not be trusted." = "Устройству не удалось доверять.";
 "The file changed while it was being sent." = "Файл изменился во время отправки.";
 "The file could not be sent." = "Файл не отправлен.";
 "The files could not be sent." = "Файлы не отправлены.";
 "The hardware encoder could not start." = "Аппаратный кодировщик не запустился.";
+"The microphone could not start in the background." = "Микрофон не запустился в фоне.";
 "The microphone could not start." = "Микрофон не запустился.";
 "The microphone took too long to start." = "Микрофон слишком долго запускался.";
 "The name could not be saved." = "Имя не сохранилось.";
@@ -476,6 +488,7 @@
 "This Mac has no main display to share." = "У этого Mac нет основного экрана для показа.";
 "This Mac is playing a sound." = "Этот Mac играет звук.";
 "This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode." = "У этой сборки нет App Group, поэтому расширение трансляции не может взять ключ этого iPhone. Подпишите цели Nexus и NexusBroadcast с App Group в Xcode.";
+"This camera did not report a frame size." = "Камера не сообщила размер кадра.";
 "This computer is not ready for a file yet." = "Этот компьютер пока не готов принять файл.";
 "This copy of Nexus has a newer Nexus Microphone." = "В этой версии Nexus есть более новый Nexus Microphone.";
 "This copy of Nexus has no Nexus Microphone driver." = "В этой версии Nexus нет драйвера Nexus Microphone.";
@@ -487,6 +500,7 @@
 "This iPhone is playing a sound." = "Этот iPhone играет звук.";
 "This notification is gone from the phone or takes no reply." = "Этого уведомления уже нет на телефоне, или на него нельзя ответить.";
 "This notification takes no reply." = "На это уведомление нельзя ответить.";
+"This phone has no camera." = "У этого телефона нет камеры.";
 "This phone no longer shares its notifications." = "Этот телефон больше не делится уведомлениями.";
 "This screen" = "Этот экран";
 "This screen fills with the other computer's new display. Press Control-Option-Shift-D to leave." = "Этот экран целиком займёт новый монитор другого компьютера. Выйти — Control-Option-Shift-D.";

@@ -662,7 +662,8 @@ final class AppModel: ObservableObject {
             microphoneLevel = 0
             let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty, text != "stop" {
-                statusMessage = text
+                // The phone says why in English; the table has its words.
+                statusMessage = String(localized: String.LocalizationValue(text))
             }
         case .opened:
             break

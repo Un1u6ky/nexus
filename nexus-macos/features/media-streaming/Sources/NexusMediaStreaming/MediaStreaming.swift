@@ -291,7 +291,7 @@ public final class MediaStreamingModel: ObservableObject {
     public func phoneStopped(_ reason: String?) {
         phoneSound.stop()
         hearing = nil
-        if let reason, !reason.isEmpty, reason != "stop" { hearingStatus = reason }
+        if let reason, !reason.isEmpty, reason != "stop" { hearingStatus = String(localized: String.LocalizationValue(reason)) }
     }
 
     /// Ends the phone's sound from this side. The broadcast on the phone stops with it.
