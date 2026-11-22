@@ -226,7 +226,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       # v5 on purpose: v6 moved the cache into a closed component under Gradle's own terms of use.
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.3.1"
       - name: Unit tests and builds
