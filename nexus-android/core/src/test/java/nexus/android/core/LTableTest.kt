@@ -36,7 +36,7 @@ class LTableTest {
     @Test
     fun fillPutsValuesInOrder() {
         assertEquals("Send to Mac", LTable.fill("Send to %@", arrayOf("Mac")))
-        assertEquals("1 and 2", LTable.fill("%lld and %@", arrayOf(1, "2")))
+        assertEquals("1 and 2", LTable.fill("%lld and %@", arrayOf<Any?>(1, "2")))
     }
 
     @Test

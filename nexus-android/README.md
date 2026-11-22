@@ -16,8 +16,8 @@
 - **Работа в фоне.** Включается в настройках: «Keep running in the background», по умолчанию выключено. Тогда Nexus работает и когда закрыт: в шторке висит уведомление, а ядро, сеть и Bluetooth не засыпают, в том числе после перезагрузки телефона.
 - **Файлы** в обе стороны, в том числе когда Nexus закрыт. В списке компьютеров у значка зелёная точка, пока компьютер в сети, и серая, когда его нет; под именем написано то же самое. Полученный файл сохраняется в «Загрузки/Nexus» или в выбранную папку, а кнопка Show in folder открывает эту папку в «Файлах». Из системного меню «Поделиться» Nexus принимает файл и спрашивает, на какой компьютер его отправить: в этом окне тот же значок и та же точка.
 - **Буфер обмена** с компьютерами и iPhone: текст и фото. С компьютера на телефон он приходит всегда, сам. С телефона уходит кнопкой Paste в приложении или кнопкой Send clipboard прямо в уведомлении Nexus: читать буфер в фоне Android не даёт никому, поэтому нужно одно касание. Фото из буфера компьютера лежит только во временной папке Nexus, не в «Загрузках». Скопированный файл, который не картинка, через буфер не уходит: Paste говорит, что файлы отправляются из Files. Список Recent хранит последние 10 копий и остаётся после перезапуска.
-- **Камера и микрофон для компьютера.** Телефон снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Захват идёт, только пока Nexus на экране, и всё это время экран не гаснет.
-- **Найти устройство.** Телефон пищит по команде с другого устройства в любой момент, пока включена работа в фоне, и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
+- **Камера и микрофон для компьютера.** Телефон снимает камеру и микрофон и шлёт их на доверенный Mac или ПК. Запускается захват, пока Nexus на экране, и всё это время экран не гаснет; после ухода с экрана камера и микрофон продолжают идти под уведомлением Nexus, пока их не остановят. С включённой работой в фоне компьютер включает их и тогда, когда Nexus свёрнут или смахнут из недавних: служба Nexus берёт у Android камеру и микрофон, пока Nexus открыт на экране, и держит их, пока сама работает. Android 11 и новее иначе отказывает в камере и даёт только тишину вместо микрофона. Пока идёт захват, телефон не усыпляет процессор и Wi-Fi.
+- **Найти устройство.** Телефон пищит по команде с другого устройства в любой момент, пока включена работа в фоне, и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети. Android глушит скан через 30 минут, а реклама, остановленная раньше, чем Android её запустил, остаётся в стеке Bluetooth мёртвой копией телефона. Nexus перезапускает скан каждые 10 минут, раз в полминуты проверяет рекламу, не останавливает её на полпути запуска и начинает рекламу только после того, как готов его GATT-сервер, поэтому телефон и компьютеры не теряют друг друга по Bluetooth. Мёртвые копии от старых версий убирает выключение и включение Bluetooth. Mac и Windows телефон перечитывает по Bluetooth раз в 20 секунд, а скан, который Android отклонил за слишком частые запуски, запускается снова.
 - **Device.** Модель, система и батарея этого телефона и доверенных устройств рядом.
 - **Ссылки.** Share › Links: ссылка откроется в браузере компьютера, другой текст попадёт в его буфер. То же из любого приложения: «Поделиться» → Nexus. Ссылка с компьютера открывается на телефоне. Список Recent хранит последние 5 ссылок и текстов и остаётся после перезапуска.
 - **Пульт.** Вкладка Remote: медиаклавиши, громкость, блокировка, выключение экрана и сон доверенного компьютера.
@@ -37,7 +37,7 @@
 - JDK 17 или новее. Первая сборка тестов скачивает `org.json` для тестов из Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1` и Platform-Tools. Их ставит Android Studio или одни command-line tools: Studio не обязательна.
 - Rust ([rustup](https://rustup.rs)) с целями `aarch64-linux-android` и `x86_64-linux-android`.
-- [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). Скрипта `gradlew` в каталоге нет, нужная версия записана в `gradle/wrapper/gradle-wrapper.properties`.
+- [Gradle 9.9.2](https://services.gradle.org/distributions/gradle-9.9.2-bin.zip). Скрипта `gradlew` в каталоге нет, нужная версия записана в `gradle/wrapper/gradle-wrapper.properties`.
 
 ### Сборка
 
@@ -67,11 +67,11 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM "platform-tools" "platforms;android
   "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 ```
 
-Gradle: распакуйте `gradle-9.3.1-bin.zip` в `~/.gradle/`. Сборка, из `nexus-android`:
+Gradle: распакуйте `gradle-9.9.2-bin.zip` в `~/.gradle/`. Сборка, из `nexus-android`:
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
-~/.gradle/gradle-9.3.1/bin/gradle :nexus-app:assembleDebug
+~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleDebug
 ```
 
 **Windows.** PowerShell, из `nexus-android`. `JAVA_HOME` может указывать на JDK внутри Android Studio. Каталог `bin` Gradle и `%USERPROFILE%\.cargo\bin` должны быть в PATH:
@@ -103,7 +103,7 @@ adb install -r app/Nexus.apk
 Тесты каждой возможности лежат в `features/<name>/src/test`, тесты схем сообщений, перевода и хранилища ключа — в `core/src/test`. Перевод строк между Kotlin и ядром (UTF-16 и UTF-8, эмодзи) проверяет `core/src/test/cpp/utf_test.c`: задача `:core:nativeUtfTest` собирает его компилятором C этого компьютера и запускается вместе с `testDebugUnitTest`; без компилятора C она пропускается с предупреждением. Все сразу:
 
 ```bash
-~/.gradle/gradle-9.3.1/bin/gradle testDebugUnitTest
+~/.gradle/gradle-9.9.2/bin/gradle testDebugUnitTest
 ```
 
 ### Первый запуск
@@ -118,10 +118,10 @@ adb install -r app/Nexus.apk
 
 - Разделы — вкладки внизу экрана, как на iPhone: Devices (с Find device и меню устройства по долгому нажатию: History, Remove, Block), Share (Files с журналом Log, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (камера, микрофон и звук) и Remote. Каждая вкладка прокручивается целиком. Настройки — шестерёнка справа вверху, они выезжают снизу. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
 - Фото, контакты, календарь и уведомления уходят на компьютер, только пока Nexus работает. Свой звук телефон отдаёт только из приложений, которые это разрешают: звонки и защищённый звук остаются на телефоне.
-- Камера и микрофон работают только на экране: Android не даёт включать их из фона.
+- Камеру и микрофон можно включить только на экране: Android не даёт включать их из фона. Уже запущенные, они идут и вне экрана.
 - В фоне Bluetooth работает в экономном режиме и ищет только устройства Nexus. Батарея всё равно тратится больше, чем без фоновой работы: если важен каждый процент, её можно выключить.
 - После выключения и включения Bluetooth Nexus сам заново запускает своё объявление и службу Bluetooth, поэтому компьютер, который следит за телефоном (Lock when away на Mac), снова его находит.
-- Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия.
+- Если работу в фоне выключить, Nexus держит радио ещё пять минут после ухода из приложения и потом засыпает до следующего открытия. Идущая передача файла или входящий файл, который ждёт ответа, не дают ему уснуть, пока не закончатся.
 - При выключении телефона Nexus сразу отпускает Bluetooth, Wi-Fi и уведомление и не перезапускается до следующей загрузки, поэтому выключение не затягивается и не превращается в перезагрузку.
 - Ключ устройства зашифрован ключом из Android Keystore (StrongBox, если есть) и в резервную копию не попадает. После переноса на новый телефон или восстановления из копии Nexus создаёт новый ключ, и телефон нужно заново подтвердить на компьютерах. Поэтому в копию не идёт и ничего другое из Nexus, список доверенных устройств тоже: без ключа он бесполезен. Если Keystore на миг не отвечает (бывает сразу после загрузки), Nexus не трогает ключ и не создаёт новый, а пробует снова при следующем запуске.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с телефона на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
@@ -140,8 +140,8 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 - **Background work.** Turned on in Settings: Keep running in the background, off by default. Nexus then keeps working when it is closed: a notification stays in the shade, and the core, the network, and Bluetooth stay awake, also after the phone restarts.
 - **Files** both ways, also while Nexus is closed. A computer's icon in the list has a green dot while it is on the network and a grey dot while it is away; the line under the name says the same. A received file is saved to Download/Nexus or a chosen folder, and Show in folder opens that folder in the Files app. From the system Share sheet, Nexus takes a file and asks which computer should get it, with the same icon and the same dot.
 - **Clipboard** with computers and an iPhone: text and photos. From a computer it always arrives on the phone by itself. From the phone it leaves with Paste in the app or with Send clipboard right in the Nexus notification: Android lets no app read the clipboard in the background, so it takes one tap. A photo from a computer's clipboard stays only in Nexus's temporary folder, not in Downloads. A copied file that is not a picture does not go through the clipboard: Paste says that files are sent from Files. The Recent list keeps the last 10 copies and is still there after a restart.
-- **Camera and microphone for a computer.** The phone captures its camera and microphone and sends them to a trusted Mac or PC. Capture runs only while Nexus is on screen, and the screen stays awake meanwhile.
-- **Find device.** The phone beeps on another device's command at any time while background work is on, and rings other devices. The command goes over Bluetooth and over the network.
+- **Camera and microphone for a computer.** The phone captures its camera and microphone and sends them to a trusted Mac or PC. Capture starts while Nexus is on screen, and the screen stays awake meanwhile; after leaving the screen the camera and the microphone keep going behind the Nexus notification until they are stopped. With background work on, a computer also turns them on while Nexus is in the background or swiped away from recents: the Nexus service takes the camera and the microphone from Android while Nexus is open on screen and keeps them as long as it runs. Otherwise Android 11 and later refuse the camera and hand the microphone only silence. While capture runs, the phone keeps its processor and Wi-Fi awake.
+- **Find device.** The phone beeps on another device's command at any time while background work is on, and rings other devices. The command goes over Bluetooth and over the network. Android quiets a scan after 30 minutes, and an advertisement stopped before Android finished starting it stays in the Bluetooth stack as a dead copy of the phone. Nexus starts the scan again every 10 minutes, checks the advertisement every half minute, never stops it halfway through its start, and advertises only once its GATT server is ready, so the phone and the computers do not lose each other over Bluetooth. Turning Bluetooth off and on clears dead copies left by older versions. The phone reads a Mac or a Windows PC over Bluetooth every 20 seconds, and a scan Android turned down for starting too often is started again.
 - **Device.** Model, system, and battery of this phone and of trusted devices nearby.
 - **Links.** Share › Links: a link opens in the computer's browser, other text lands on its clipboard. The same from any app: Share → Nexus. A link from a computer opens on the phone. The Recent list keeps the last 5 links and texts and is still there after a restart.
 - **Remote.** The Remote tab: media keys, volume, lock, display off, and sleep of a trusted computer.
@@ -161,7 +161,7 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 - JDK 17 or newer. The first test build downloads `org.json` for the tests from Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1`, and Platform-Tools. Android Studio installs them, or the command-line tools alone do: Studio is optional.
 - Rust ([rustup](https://rustup.rs)) with the `aarch64-linux-android` and `x86_64-linux-android` targets.
-- [Gradle 9.3.1](https://services.gradle.org/distributions/gradle-9.3.1-bin.zip). There is no `gradlew` script in the folder; the version is recorded in `gradle/wrapper/gradle-wrapper.properties`.
+- [Gradle 9.9.2](https://services.gradle.org/distributions/gradle-9.9.2-bin.zip). There is no `gradlew` script in the folder; the version is recorded in `gradle/wrapper/gradle-wrapper.properties`.
 
 ### Build
 
@@ -191,11 +191,11 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM "platform-tools" "platforms;android
   "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 ```
 
-Gradle: unpack `gradle-9.3.1-bin.zip` into `~/.gradle/`. Build, from `nexus-android`:
+Gradle: unpack `gradle-9.9.2-bin.zip` into `~/.gradle/`. Build, from `nexus-android`:
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
-~/.gradle/gradle-9.3.1/bin/gradle :nexus-app:assembleDebug
+~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleDebug
 ```
 
 **Windows.** PowerShell, from `nexus-android`. `JAVA_HOME` can point at the JDK inside Android Studio. Gradle's `bin` directory and `%USERPROFILE%\.cargo\bin` have to be on PATH:
@@ -227,7 +227,7 @@ From Android Studio: pick the phone at the top of the window and press Run. Emul
 Each feature's tests live in `features/<name>/src/test`, the message schema, translation, and key store tests in `core/src/test`. The string conversion between Kotlin and the core (UTF-16 and UTF-8, emoji) is checked by `core/src/test/cpp/utf_test.c`: the `:core:nativeUtfTest` task builds it with this computer's C compiler and runs with `testDebugUnitTest`; without a C compiler it is skipped with a warning. All at once:
 
 ```bash
-~/.gradle/gradle-9.3.1/bin/gradle testDebugUnitTest
+~/.gradle/gradle-9.9.2/bin/gradle testDebugUnitTest
 ```
 
 ### First launch
@@ -242,10 +242,10 @@ With background work on, tap Allow background work in Nexus Settings: Android th
 
 - The sections are tabs at the bottom of the screen, as on the iPhone: Devices (with Find device, and a device's menu on a long press: History, Remove, Block), Share (Files with its Log, Clipboard, Links; swipe left or right to move between them), Media (camera, microphone, and sound), and Remote. Each tab scrolls as a whole. Settings is the gear at the top right and slides up from the bottom. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
 - Photos, contacts, the calendar, and notifications reach a computer only while Nexus runs. The phone sends its own sound only from apps that allow it: calls and protected sound stay on the phone.
-- The camera and the microphone work only on screen: Android does not let an app start them from the background.
+- The camera and the microphone can be turned on only on screen: Android does not let an app start them from the background. Once running, they keep going off screen.
 - In the background Bluetooth saves the battery and looks only for Nexus devices. It still uses more battery than no background work: turn it off if every percent matters.
 - After Bluetooth is switched off and on again, Nexus starts its advertisement and its Bluetooth service again by itself, so a computer that watches the phone (Lock when away on a Mac) finds it again.
-- With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again.
+- With background work off, Nexus keeps the radio for five more minutes after you leave the app, then sleeps until it is opened again. A running file transfer, or an incoming file waiting for an answer, keeps it awake until it is over.
 - When the phone powers off, Nexus lets go of Bluetooth, Wi-Fi, and its notification at once and does not start again until the next boot, so the power-off is not slowed down and does not turn into a reboot.
 - The device key is encrypted with a key from Android Keystore (StrongBox if there is one) and does not go into the backup. After a move to a new phone or a restore from a backup, Nexus makes a new key, and the phone has to be confirmed again on the computers. So nothing else of Nexus goes into the backup either, the list of trusted devices included: without the key it is of no use. If Keystore does not answer for a moment (it happens right after a boot), Nexus leaves the key alone instead of making a new one, and tries again at the next launch.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The phone picture shows in OBS on a Mac and as the Nexus Camera on Windows.

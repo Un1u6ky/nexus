@@ -18,6 +18,34 @@ object RadioModes {
     fun filtered(background: Boolean): Boolean = background
 
     /**
+     * Android turns a scan that ran 30 minutes into one that hears only what other apps scan for, and the
+     * computers dropped out of the list. Started again well before that.
+     */
+    const val SCAN_REFRESH_MS = 10 * 60 * 1000L
+
+    /**
+     * An advertisement Android ended without a word is started again at least this often. Not more often: each
+     * start draws a new address, and the computers link again to read who the phone is.
+     */
+    const val ADVERT_REFRESH_MS = 15 * 60 * 1000L
+
+    /**
+     * Android allows five scan starts in 30 seconds and turns down the next without a callback: the phone then
+     * scanned nothing until Nexus started again. A scan that heard nothing for this long is started again.
+     */
+    const val SCAN_QUIET_MS = 35_000L
+
+    /** Whether a scan started at [startedAt] that last heard something at [heardAt] looks dead by [now]. */
+    fun scanSilent(startedAt: Long, heardAt: Long, now: Long): Boolean =
+        startedAt != 0L && heardAt < startedAt && now - startedAt >= SCAN_QUIET_MS
+
+    /** A link to a computer that never answers is closed after this long, or the next one to it never opens. */
+    const val LINK_TIMEOUT_MS = 30_000L
+
+    /** Whether something started at [startedAt] should start again by [now]. Never started counts as due. */
+    fun due(startedAt: Long, now: Long, every: Long): Boolean = startedAt == 0L || now - startedAt >= every
+
+    /**
      * What a change of the Bluetooth switch asks for. Off always drops the old advertisement and server:
      * Android ends them without a word, and one kept as "running" would never be started again.
      */

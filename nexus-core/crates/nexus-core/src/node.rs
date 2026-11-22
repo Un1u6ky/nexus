@@ -1681,10 +1681,16 @@ fn merge_unknown_twins(found: &mut Vec<PeerInfo>, heard: &HashMap<Uuid, HashSet<
     *found = kept;
 }
 
+/// How long a LAN sighting counts: discovery reports a device on the network about every second.
+const LAN_FRESH: Duration = Duration::from_secs(4);
+/// How long a Bluetooth sighting counts. A Mac, a Windows PC, and a phone off screen are read over a link
+/// every 20 seconds, not heard in every advertisement. With the LAN window they showed BLE 4 seconds in 20.
+/// This spans two reads, so one missed read does not drop the device either.
+const BLUETOOTH_FRESH: Duration = Duration::from_secs(45);
+
 fn observed_peer(id: Uuid, record: &NearbyRecord, now: Instant) -> Option<(Uuid, String, String, String, Vec<String>, u16, bool, bool)> {
-    let fresh = |obs: &Observation| now.duration_since(obs.seen) < Duration::from_secs(4);
-    let lan = record.lan.as_ref().filter(|obs| fresh(obs));
-    let radio = record.bluetooth.as_ref().filter(|obs| fresh(obs));
+    let lan = record.lan.as_ref().filter(|obs| now.duration_since(obs.seen) < LAN_FRESH);
+    let radio = record.bluetooth.as_ref().filter(|obs| now.duration_since(obs.seen) < BLUETOOTH_FRESH);
     if lan.is_none() && radio.is_none() {
         return None;
     }
@@ -1992,6 +1998,21 @@ mod tests {
         assert_eq!(peer.port, 47622);
         assert_eq!(peer.fingerprint, "abc");
         let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_bluetooth_sighting_read_every_20_seconds_stays_between_reads() {
+        let now = Instant::now();
+        let seen = now - Duration::from_secs(20);
+        let sight = |at: Instant| Observation { name: "Mac".into(), platform: "macos".into(), fingerprint: String::new(), seen: at, hosts: Vec::new(), port: 0, announced_hosts: Vec::new() };
+        let radio = NearbyRecord { lan: None, bluetooth: Some(sight(seen)) };
+        let (_, _, _, _, _, _, lan, bluetooth) = observed_peer(Uuid::new_v4(), &radio, now).expect("still nearby");
+        assert!(bluetooth);
+        assert!(!lan);
+        let stale = NearbyRecord { lan: None, bluetooth: Some(sight(now - BLUETOOTH_FRESH)) };
+        assert!(observed_peer(Uuid::new_v4(), &stale, now).is_none());
+        let network = NearbyRecord { lan: Some(sight(seen)), bluetooth: None };
+        assert!(observed_peer(Uuid::new_v4(), &network, now).is_none(), "a LAN sighting still ends after 4 seconds");
     }
 
     #[test]

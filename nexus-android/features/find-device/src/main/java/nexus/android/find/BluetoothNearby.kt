@@ -72,9 +72,17 @@ class BluetoothNearby(private val context: Context) {
         override fun run() {
             val next = presence?.invoke()
             if (scanning && next != null && next != advertisedId) publish()
+            else if (scanning) watch()
             main.postDelayed(this, ROTATE_CHECK_MS)
         }
     }
+    private var scanStartedAt = 0L
+    @Volatile private var heardAt = 0L
+    private var advertStartedAt = 0L
+    /** The GATT server has its service. An advertisement started before it leads computers to an empty phone. */
+    private var serverReady = false
+    /** Asked to advertise anew while the last start was still on its way. */
+    private var republish = false
     private val duty = Runnable { flip() }
     private val adapterState = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -91,11 +99,17 @@ class BluetoothNearby(private val context: Context) {
         }
     }
     private val pending = HashMap<UUID, ByteArray>()
-    private val partial = HashMap<String, ByteArray>()
+    private val partial = FindWrites()
     private val byRadio = HashMap<String, UUID>()
     private val byNexus = HashMap<UUID, BluetoothDevice>()
     private val gattOf = HashMap<String, BluetoothGatt>()
     private val reading = HashSet<UUID>()
+    /** Computers linked to this phone's GATT server right now, reading it or ringing it. */
+    private val serverLinks = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Our reads that are done while the computer still reads us over the same link. */
+    private val doneReading = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Addresses whose cached service table was already thrown away once on this link. */
+    private val refreshed = HashSet<String>()
     private val informedAt = HashMap<UUID, Long>()
     private val infoFailedAt = HashMap<UUID, Long>()
 
@@ -166,6 +180,7 @@ class BluetoothNearby(private val context: Context) {
         gattOf.clear()
         server?.close()
         server = null
+        serverReady = false
     }
 
     private fun listenAdapter() {
@@ -261,11 +276,35 @@ class BluetoothNearby(private val context: Context) {
         scheduleFlip()
     }
 
+    /**
+     * Android ends a scan's results after 30 minutes and an advertisement when a computer links to it, both
+     * without a callback, so the phone and the computers lost each other over Bluetooth until Nexus came back
+     * on screen. Checked every half minute: what is quiet or old starts again.
+     */
+    private fun watch() {
+        if (adapter?.isEnabled != true || !radioPermissions()) return
+        val now = SystemClock.elapsedRealtime()
+        val advertPhase = !alternating || advertiseOnly
+        val scanPhase = !alternating || !advertiseOnly
+        if (advertPhase && !advertisePending && (!advertising || RadioModes.due(advertStartedAt, now, RadioModes.ADVERT_REFRESH_MS))) {
+            publish()
+        }
+        val stale = RadioModes.due(scanStartedAt, now, RadioModes.SCAN_REFRESH_MS) ||
+            RadioModes.scanSilent(scanStartedAt, heardAt, now)
+        if (scanPhase && !alternating && stale) scan()
+    }
+
     @SuppressLint("MissingPermission")
     private fun stopRadio() {
         runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
+        scanStartedAt = 0L
+        // A start still on its way is stopped in onStartSuccess, or it would stay in the stack for good.
+        if (advertisePending) republish = true else stopAdvertisement()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopAdvertisement() {
         advertising = false
-        advertisePending = false
         runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
     }
 
@@ -278,10 +317,17 @@ class BluetoothNearby(private val context: Context) {
         main.removeCallbacks(retry)
         main.removeCallbacks(duty)
         stopRadio()
+        // Bluetooth off ended every advertisement, a start on its way included: nothing is left to wait for.
+        advertising = false
+        advertisePending = false
+        republish = false
         runCatching { server?.close() }
         server = null
+        serverReady = false
         gattOf.values.forEach { runCatching { it.close() } }
         gattOf.clear()
+        serverLinks.clear()
+        doneReading.clear()
         reading.clear()
         partial.clear()
     }
@@ -308,6 +354,7 @@ class BluetoothNearby(private val context: Context) {
         runCatching { scanner.stopScan(scanCallback) }
         try {
             scanner.startScan(filters, settings, scanCallback)
+            scanStartedAt = SystemClock.elapsedRealtime()
         } catch (error: SecurityException) {
             blocked("No Bluetooth permission")
         } catch (error: Exception) {
@@ -319,6 +366,7 @@ class BluetoothNearby(private val context: Context) {
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            heardAt = SystemClock.elapsedRealtime()
             val record = result.scanRecord
             val payload = record?.getManufacturerSpecificData(0x4E58)
             val sighting = payload?.let { parse(it, result.device.name ?: record.deviceName) }?.let(::resolved)
@@ -337,13 +385,21 @@ class BluetoothNearby(private val context: Context) {
                 return
             }
             if (!advertises(record)) return
-            if (byRadio.containsKey(result.device.address)) return
+            // A Mac and a Windows PC advertise only the service: who they are is read over a link. It is read
+            // again every 20 seconds, or the sighting went stale and the computer dropped off Bluetooth for good.
+            val known = byRadio[result.device.address]
+            if (known != null) {
+                if (!infoDue(known) || reading.contains(known)) return
+                reading.add(known)
+            }
             connect(result.device)
         }
 
         override fun onScanFailed(errorCode: Int) {
             report("Bluetooth scan failed ($errorCode)")
             if (errorCode == ScanCallback.SCAN_FAILED_ALREADY_STARTED) return
+            // Too many starts in 30 seconds: another one now is turned down too. The half-minute check retries.
+            if (errorCode == SCAN_FAILED_SCANNING_TOO_FREQUENTLY) return
             val hardware = errorCode == ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES ||
                 errorCode == ScanCallback.SCAN_FAILED_INTERNAL_ERROR
             if (!alternating && hardware) {
@@ -366,7 +422,16 @@ class BluetoothNearby(private val context: Context) {
         } else {
             device.connectGatt(context, false, gattCallback)
         }
-        if (gatt != null) gattOf[device.address] = gatt
+        if (gatt == null) return
+        gattOf[device.address] = gatt
+        // A link that never answers would hold its place for good: no later read or ring to that computer opened.
+        main.postDelayed({
+            if (gattOf[device.address] !== gatt) return@postDelayed
+            gattOf.remove(device.address)
+            byRadio[device.address]?.let { id -> if (reading.remove(id)) infoFailedAt[id] = SystemClock.elapsedRealtime() }
+            runCatching { gatt.disconnect() }
+            runCatching { gatt.close() }
+        }, RadioModes.LINK_TIMEOUT_MS)
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
@@ -377,6 +442,8 @@ class BluetoothNearby(private val context: Context) {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 val id = byRadio[gatt.device.address]
                 if (id != null && reading.remove(id)) infoFailedAt[id] = SystemClock.elapsedRealtime()
+                refreshed.remove(gatt.device.address)
+                doneReading.remove(gatt.device.address)
                 gatt.close()
                 gattOf.remove(gatt.device.address)
             }
@@ -389,7 +456,15 @@ class BluetoothNearby(private val context: Context) {
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            val service = gatt.getService(SERVICE) ?: return
+            val service = gatt.getService(SERVICE)
+            if (service == null) {
+                // Android keeps the computer's old service table. A Mac builds its service anew with each
+                // advertisement, so the table read from the cache had no Nexus service. Read it fresh once.
+                if (refreshed.add(gatt.device.address) && clearCache(gatt) && gatt.discoverServices()) return
+                release(gatt)
+                return
+            }
+            refreshed.remove(gatt.device.address)
             val nexus = byRadio[gatt.device.address]
             val packet = nexus?.let { pending[it] }
             val find = service.getCharacteristic(FIND)
@@ -410,6 +485,8 @@ class BluetoothNearby(private val context: Context) {
             if (characteristic.uuid != FIND) return
             val nexus = byRadio[gatt.device.address]
             if (status == BluetoothGatt.GATT_SUCCESS && nexus != null) pending.remove(nexus)
+            // The ring is delivered: let go of the link so the computer advertises again and the next ring opens.
+            if (nexus == null || !pending.containsKey(nexus)) release(gatt)
         }
     }
 
@@ -418,7 +495,11 @@ class BluetoothNearby(private val context: Context) {
         if (characteristic.uuid != INFO) return
         @Suppress("DEPRECATION")
         val bytes = value ?: characteristic.value ?: return
-        val sighting = parse(bytes, gatt.device.name)?.let(::resolved) ?: return
+        val sighting = parse(bytes, gatt.device.name)?.let(::resolved)
+        if (sighting == null) {
+            release(gatt)
+            return
+        }
         remember(gatt.device, sighting.id)
         reading.remove(sighting.id)
         infoFailedAt.remove(sighting.id)
@@ -430,8 +511,30 @@ class BluetoothNearby(private val context: Context) {
             write(gatt, find, packet)
             return
         }
-        if (packet == null) gatt.disconnect()
+        if (packet == null) release(gatt)
     }
+
+    /**
+     * Ends our read of a computer. A Mac reads this phone over the same link at the same moment, and our
+     * disconnect took the link down under it: the Mac never finished reading the phone and lost it over
+     * Bluetooth. While the computer is still linked to our server, the link is left to the computer to end.
+     */
+    @SuppressLint("MissingPermission")
+    private fun release(gatt: BluetoothGatt) {
+        val address = gatt.device.address
+        if (!serverLinks.contains(address)) {
+            gatt.disconnect()
+            return
+        }
+        doneReading.add(address)
+        // macOS leaves a link the phone still holds open, so both sides waited out the 30-second limit and the
+        // Mac's next ring queued behind it. The computer gets a few seconds to finish, no more.
+        main.postDelayed({ if (doneReading.remove(address)) gattOf[address]?.let { runCatching { it.disconnect() } } }, RELEASE_WAIT_MS)
+    }
+
+    /** BluetoothGatt.refresh is hidden; without it Android answers from a stale cache of the computer's services. */
+    private fun clearCache(gatt: BluetoothGatt): Boolean =
+        runCatching { gatt.javaClass.getMethod("refresh").invoke(gatt) as? Boolean ?: false }.getOrDefault(false)
 
     @SuppressLint("MissingPermission")
     private fun write(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, packet: ByteArray) {
@@ -483,7 +586,10 @@ class BluetoothNearby(private val context: Context) {
     private val serverCallback = object : BluetoothGattServerCallback() {
         @SuppressLint("MissingPermission")
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            if (status == BluetoothGatt.GATT_SUCCESS) publish()
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                serverReady = true
+                main.post { if (scanning) publish() }
+            }
         }
 
         @SuppressLint("MissingPermission")
@@ -511,24 +617,37 @@ class BluetoothNearby(private val context: Context) {
                 if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
                 return
             }
-            val incoming = value ?: ByteArray(0)
-            val previous = if (offset == 0) ByteArray(0) else partial[device.address] ?: ByteArray(0)
-            val merged = ByteArray(maxOf(previous.size, offset + incoming.size))
-            previous.copyInto(merged)
-            incoming.copyInto(merged, offset)
-            partial[device.address] = merged
-            if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
-            if (!preparedWrite && merged.size >= 155) {
-                partial.remove(device.address)
-                main.post { onFind?.invoke(merged.copyOf(155)) }
+            when (val outcome = partial.write(device.address, offset, value ?: ByteArray(0), preparedWrite)) {
+                FindWrites.Outcome.Refused -> {
+                    if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null)
+                }
+                FindWrites.Outcome.Waiting -> {
+                    if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+                }
+                is FindWrites.Outcome.Packet -> {
+                    if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+                    main.post { onFind?.invoke(outcome.bytes) }
+                }
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
-            val packet = partial.remove(device.address)
+            val packet = partial.execute(device.address, execute)
             server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
-            if (execute && packet != null && packet.size >= 155) main.post { onFind?.invoke(packet.copyOf(155)) }
+            if (packet != null) main.post { onFind?.invoke(packet) }
+        }
+
+        override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+            // The advertisement is not started again here: each start draws a new address, the computer took
+            // it for another phone and linked again, every few seconds.
+            if (newState == BluetoothProfile.STATE_CONNECTED) serverLinks.add(device.address)
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                partial.forget(device.address)
+                serverLinks.remove(device.address)
+                // The computer is done with us too: now our side of the link can go.
+                if (doneReading.remove(device.address)) main.post { gattOf[device.address]?.let { runCatching { it.disconnect() } } }
+            }
         }
     }
 
@@ -536,7 +655,13 @@ class BluetoothNearby(private val context: Context) {
     private fun publish() {
         presence?.invoke()?.let { advertisedId = it }
         if (alternating && !advertiseOnly) return
-        if (advertising || advertisePending) {
+        if (advertisePending) {
+            // Stopped before Android finished starting it, the advertisement stays in the Bluetooth stack for
+            // good with the old id: computers saw dead copies of the phone next to the live one.
+            republish = true
+            return
+        }
+        if (advertising) {
             advertising = false
             advertisePending = false
             runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
@@ -550,6 +675,7 @@ class BluetoothNearby(private val context: Context) {
     private fun advertise() {
         if (!scanning) return
         if (advertising || advertisePending) return
+        if (!serverReady) return
         if (!radioPermissions()) {
             blocked("No Bluetooth permission")
             return
@@ -612,10 +738,20 @@ class BluetoothNearby(private val context: Context) {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
             advertisePending = false
             advertising = true
+            advertStartedAt = SystemClock.elapsedRealtime()
+            if (republish || !scanning || (alternating && !advertiseOnly)) {
+                republish = false
+                if (scanning && !(alternating && !advertiseOnly)) publish() else stopAdvertisement()
+            }
         }
 
         override fun onStartFailure(errorCode: Int) {
             advertisePending = false
+            if (republish) {
+                republish = false
+                if (scanning) main.postDelayed({ if (scanning) advertise() }, ADVERT_GAP_MS)
+                return
+            }
             if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
                 advertising = true
                 return
@@ -735,6 +871,9 @@ class BluetoothNearby(private val context: Context) {
         private const val ROTATE_CHECK_MS = 30_000L
         private const val DUTY_MS = 4_000L
         private const val ADVERT_GAP_MS = 300L
+        private const val RELEASE_WAIT_MS = 3_000L
+        /** ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY, public only from Android 13. */
+        private const val SCAN_FAILED_SCANNING_TOO_FREQUENTLY = 6
         val SERVICE: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")
         val INFO: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757302")
         val FIND: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757303")

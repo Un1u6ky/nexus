@@ -31,4 +31,22 @@ class RadioModesTest {
         assertEquals("a paused radio stays paused", AdapterStep.Nothing, RadioModes.adapterStep(BluetoothAdapter.STATE_ON, false))
         assertEquals(AdapterStep.Nothing, RadioModes.adapterStep(BluetoothAdapter.STATE_TURNING_ON, true))
     }
+
+    @Test
+    fun aLongScanAndAnOldAdvertisementStartAgainBeforeAndroidQuietsThem() {
+        assertTrue("never started", RadioModes.due(0, 5_000, RadioModes.SCAN_REFRESH_MS))
+        assertFalse(RadioModes.due(1_000, 1_000 + RadioModes.SCAN_REFRESH_MS - 1, RadioModes.SCAN_REFRESH_MS))
+        assertTrue(RadioModes.due(1_000, 1_000 + RadioModes.SCAN_REFRESH_MS, RadioModes.SCAN_REFRESH_MS))
+        assertTrue("well before Android's 30 minutes", RadioModes.SCAN_REFRESH_MS < 30 * 60 * 1000L)
+        assertTrue(RadioModes.due(1_000, 1_000 + RadioModes.ADVERT_REFRESH_MS, RadioModes.ADVERT_REFRESH_MS))
+    }
+
+    @Test
+    fun aScanAndroidTurnedDownStartsAgainAfterHalfAMinute() {
+        assertFalse("still young", RadioModes.scanSilent(1_000, 0, 1_000 + RadioModes.SCAN_QUIET_MS - 1))
+        assertTrue(RadioModes.scanSilent(1_000, 0, 1_000 + RadioModes.SCAN_QUIET_MS))
+        assertFalse("it heard something", RadioModes.scanSilent(1_000, 2_000, 1_000 + RadioModes.SCAN_QUIET_MS))
+        assertFalse("not started", RadioModes.scanSilent(0, 0, 100_000))
+        assertTrue("under Android's five starts in 30 seconds", RadioModes.SCAN_QUIET_MS > 30_000 / 5)
+    }
 }

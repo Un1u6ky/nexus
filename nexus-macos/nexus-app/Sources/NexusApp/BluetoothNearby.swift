@@ -40,6 +40,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     var resolve: ((UUID) -> UUID)?
     private var advertisedId = UUID()
     private var rotation: DispatchSourceTimer?
+    private var rescan: DispatchSourceTimer?
     private var deviceName = "Nexus"
     private var listenPort: UInt16 = 0
     private var seen: [UUID: CBPeripheral] = [:]
@@ -67,6 +68,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             } else {
                 connectingSince[device] = Date()
                 central.connect(peripheral)
+                watchRing(device, peripheral)
             }
             return
         }
@@ -76,8 +78,43 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         scan(central)
     }
 
+    /// A phone draws a new Bluetooth address now and then, and a connect to the old one never ends: the ring
+    /// waited until it was pressed again. After a few seconds without a link, look for the device anew; the
+    /// scan connects to it as soon as it is heard, with the ring still pending.
+    private func watchRing(_ device: UUID, _ peripheral: CBPeripheral) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.pending[device] != nil, peripheral.state != .connected else { return }
+            self.central?.cancelPeripheralConnection(peripheral)
+            self.connectingSince[device] = nil
+            if self.peripheralOf[device] === peripheral {
+                self.peripheralOf[device] = nil
+            }
+            self.seen.removeAll()
+            guard let central = self.central, central.state == .poweredOn else { return }
+            central.stopScan()
+            self.scan(central)
+        }
+    }
+
     private func scan(_ central: CBCentralManager) {
         central.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: watchSignal])
+        watchScan()
+    }
+
+    /// Without duplicates CoreBluetooth reports each device once per scan. A phone was read when first heard
+    /// and never again, so it dropped off Bluetooth until its address changed. The scan starts over every
+    /// 20 seconds, the time between reads, so each device nearby is heard and read again.
+    private func watchScan() {
+        guard rescan == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
+        timer.schedule(deadline: .now() + 20, repeating: 20)
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.watchSignal, let central = self.central, central.state == .poweredOn else { return }
+            central.stopScan()
+            central.scanForPeripherals(withServices: [Self.service], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        }
+        timer.resume()
+        rescan = timer
     }
 
     func start(name: String, listenPort: UInt16) {

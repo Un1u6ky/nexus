@@ -28,6 +28,26 @@ object PhotoRules {
 
     fun kind(mime: String?): String = if (mime?.startsWith("video/") == true) "video" else "photo"
 
+    /**
+     * The file name a fetched photo goes out under. Two photos of one request often share a name (image.jpg,
+     * a messenger's IMG_0001.jpg): the second used to overwrite the first while it was still being sent, and the
+     * computer got the wrong photo or a checksum error. A name already taken becomes image-copy.jpg, then
+     * image-copy-2.jpg.
+     */
+    fun fileName(name: String?, id: String, taken: Set<String>): String {
+        val base = name?.replace('/', '_')?.trim()?.takeIf { it.isNotEmpty() && it != "." && it != ".." } ?: "photo-$id"
+        if (base !in taken) return base
+        val dot = base.lastIndexOf('.').takeIf { it > 0 } ?: base.length
+        val stem = base.substring(0, dot)
+        val ext = base.substring(dot)
+        var copy = 1
+        while (true) {
+            val candidate = if (copy == 1) "$stem-copy$ext" else "$stem-copy-$copy$ext"
+            if (candidate !in taken) return candidate
+            copy++
+        }
+    }
+
     fun item(id: Long, created: Long, mime: String?, width: Int, height: Int, durationMs: Long): JSONObject =
         JSONObject()
             .put("id", id.toString())
@@ -179,6 +199,7 @@ class PhotoSharing(private val context: Context) {
 
     private fun fetch(request: IdsRequest, peer: UUID) {
         val folder = File(context.cacheDir, "photos-${request.requestId.filter { it.isLetterOrDigit() }}").apply { mkdirs() }
+        val taken = HashSet<String>()
         for (id in request.ids) {
             val number = id.toLongOrNull() ?: continue
             val (mime, name) = context.contentResolver.query(
@@ -189,7 +210,7 @@ class PhotoSharing(private val context: Context) {
                 null,
             )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) to cursor.getString(1) else null } ?: continue
             val uri = uri(id, PhotoRules.kind(mime) == "video") ?: continue
-            val target = File(folder, (name ?: "photo-$id").replace('/', '_'))
+            val target = File(folder, PhotoRules.fileName(name, id, taken).also { taken += it })
             val copied = runCatching {
                 context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } } != null
             }.getOrDefault(false)

@@ -33,6 +33,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 import nexus.android.core.FeatureWire
+import nexus.android.core.Handoff
 import nexus.android.core.L
 import nexus.android.ui.Banner
 import nexus.android.ui.Card
@@ -97,7 +98,12 @@ object HandoffIncoming {
     fun decode(json: String): Arrival? {
         val body = FeatureWire.parse(json) ?: return null
         val url = body.optString("url")
-        if (url.isNotEmpty()) return Arrival.Link(url)
+        if (url.isNotEmpty()) {
+            // The same links the phone sends: the web, mail, a number to call or text. Anything else (an app's own
+            // scheme, intent:, content:) would open straight into another app, so it lands on the clipboard as text.
+            val link = Handoff.link(url)
+            return if (link != null && link == url.trim()) Arrival.Link(link) else Arrival.Text(url)
+        }
         val text = body.optString("text")
         return if (text.isNotEmpty()) Arrival.Text(text) else null
     }

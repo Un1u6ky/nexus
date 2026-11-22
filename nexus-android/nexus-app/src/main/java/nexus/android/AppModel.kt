@@ -18,6 +18,8 @@ import android.provider.DocumentsContract
 import nexus.android.files.LogBook
 import nexus.android.files.LogLine
 import nexus.android.files.LogTag
+import nexus.android.files.PromptLine
+import nexus.android.files.SharedFiles
 import nexus.android.files.SavedCopy
 import nexus.android.files.platformLabel
 import nexus.android.files.SavedItem
@@ -109,10 +111,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     private val clearStatus = Runnable { statusText = null }
     var startupError by mutableStateOf<String?>(null)
+    /** The pairing request on screen. Others wait in [pairings] until it is answered. */
     var pairing by mutableStateOf<PairingPrompt?>(null)
+        private set
+    private val pairings = PromptLine<UUID, PairingPrompt> { it.id }
     var pairingCode by mutableStateOf<PairingCodeNotice?>(null)
     var confirming by mutableStateOf(false)
+    /** The incoming file on screen. A second offer waits in [offers] instead of taking its place. */
     var incoming by mutableStateOf<IncomingFile?>(null)
+        private set
+    private val offers = PromptLine<UUID, IncomingFile> { it.transfer }
     var shareOpen by mutableStateOf(false)
     var clipboardEnabled by mutableStateOf(true)
     var clipboardHistory by mutableStateOf(listOf<ClipboardItem>())
@@ -147,6 +155,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var expectAudio = false
     private var pendingVideo: Triple<Int, Int, Int>? = null
     private var pendingAudio = false
+    /** Counts phone media starts, so a late answer from an older one is dropped. */
+    private var mediaRun = 0
+    /** Keeps the processor and Wi-Fi awake while the camera or the microphone goes to a computer off screen. */
+    private var mediaWake: android.os.PowerManager.WakeLock? = null
+    private var mediaWifi: WifiManager.WifiLock? = null
     private val details = HashMap<UUID, Pair<DeviceFacts, Long>>()
     private val asked = HashMap<UUID, Long>()
     private var detailTick by mutableStateOf(0)
@@ -341,15 +354,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun holdRadio() {
         if (PhoneShutdown.inProcess) return
         radioHeld = true
+        // Off screen Android drops a scan without a filter once the screen goes dark: computers vanished.
+        radio?.setBackground(true)
         radio?.resume()
-        NexusForeground.show(getApplication(), camera = camera != null, nearby = true) {}
+        NexusForeground.show(getApplication(), camera = camera != null, nearby = true, microphone = audio != null) {}
         main.removeCallbacks(releaseRadioTask)
         main.postDelayed(releaseRadioTask, radioGraceMs)
     }
 
     private fun releaseHeldRadio() {
         if (background && !active) return
-        if (tone.isPlaying()) {
+        // A ringing phone or a running transfer keeps the notification: without it Android may freeze Nexus
+        // off screen, and a large file would stop halfway.
+        if (tone.isPlaying() || transferring()) {
             main.postDelayed(releaseRadioTask, 25_000)
             return
         }
@@ -357,6 +374,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         radioHeld = false
         refreshForeground()
     }
+
+    private fun transferring(): Boolean = transfers.values.any { it.state == "Transferring" } || incoming != null
 
     private fun refreshForeground() {
         val context = getApplication<Application>()
@@ -367,8 +386,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val playback = hub.soundPlaying
         val projection = hub.phoneSending
         when {
-            camera != null || radioHeld || playback || projection ->
-                NexusForeground.show(context, camera = camera != null, nearby = radioHeld, projection = projection, playback = playback) {}
+            // With background work on, the service runs while Nexus is on screen too: only then may it take the
+            // camera and the microphone, which a computer opens later with Nexus off screen or swiped away.
+            camera != null || audio != null || radioHeld || playback || projection || (active && background) ->
+                NexusForeground.show(
+                    context,
+                    camera = camera != null,
+                    nearby = radioHeld,
+                    projection = projection,
+                    playback = playback,
+                    microphone = audio != null,
+                    standby = active,
+                ) {}
             else -> NexusForeground.hide(context)
         }
     }
@@ -474,7 +503,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (message != null) status = message
         if (!ok || prompt == null) return
         runCatching { client?.decidePairing(prompt.id, true) }
-        if (pairing?.id == prompt.id) pairing = null
+        dropPairing(prompt.id)
         status = null
     }
 
@@ -486,19 +515,34 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun rejectPairing() {
         val prompt = pairing ?: return
         runCatching { client?.decidePairing(prompt.id, false) }
-        pairing = null
+        dropPairing(prompt.id)
+    }
+
+    private fun dropPairing(id: UUID) {
+        pairings.drop(id)
+        pairing = pairings.shown
     }
 
     fun acceptIncoming() {
         val offer = incoming ?: return
         runCatching { client?.decideTransfer(offer.transfer, true) }
-        incoming = null
+        // The row shows from the start: an empty file or a folder of empty folders sends no progress at all.
+        if (transfers[offer.transfer] == null) {
+            transfers = transfers + (offer.transfer to TransferRow(offer.transfer, offer.peer, offer.name, 0, offer.bytes, 0, "Transferring"))
+        }
+        dropOffer(offer.transfer)
     }
 
     fun declineIncoming() {
         val offer = incoming ?: return
         runCatching { client?.decideTransfer(offer.transfer, false) }
-        incoming = null
+        incomingTransfers.remove(offer.transfer)
+        dropOffer(offer.transfer)
+    }
+
+    private fun dropOffer(id: UUID) {
+        offers.drop(id)
+        incoming = offers.shown
     }
 
     fun sendPicked(uris: List<Uri>) {
@@ -510,7 +554,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         sendUris(uris, id)
     }
 
-    fun receiveShare(uris: List<Uri>) {
+    fun receiveShare(shared: List<Uri>) {
+        val uris = shared.filter { SharedFiles.accepts(it.scheme) }
+        if (uris.size < shared.size) status = "Nexus sends only files that other apps share with it."
         if (uris.isEmpty()) return
         shareUris = uris
         shareOpen = true
@@ -642,6 +688,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         runCatching { camera?.stop() }
         camera = null
         runCatching { radio?.stop() }
+        holdMediaLocks(false)
         runCatching { hub.stop() }
         multicast?.takeIf { it.isHeld }?.release()
         val core = client ?: return
@@ -658,10 +705,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         NexusForeground.hide(getApplication())
         radio?.stop()
         hub.stop()
+        holdMediaLocks(false)
         client?.close()
         multicast?.takeIf { it.isHeld }?.release()
         io.shutdownNow()
         super.onCleared()
+    }
+
+    /** The sender withdrew an offer still waiting for an answer, or it failed: its prompt goes away. */
+    private fun withdrawOffer(id: UUID) {
+        if (!offers.holds(id)) return
+        incomingTransfers.remove(id)
+        dropOffer(id)
     }
 
     private fun apply(event: NexusEvent) {
@@ -672,7 +727,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 refresh()
             }
             is NexusEvent.PairingRequested -> {
-                pairing = PairingPrompt(event.id, event.name, event.fingerprint, event.code)
+                pairings.add(PairingPrompt(event.id, event.name, event.fingerprint, event.code))
+                pairing = pairings.shown
                 log("${event.name} wants to connect", LogTag.PAIRING)
             }
             is NexusEvent.PairingCode -> {
@@ -681,13 +737,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             is NexusEvent.PairingRejected -> {
                 if (pairingCode?.id == event.id) pairingCode = null
-                if (pairing?.id == event.id && !confirming) pairing = null
+                // The one being confirmed stays until the confirmation ends; one still waiting just leaves.
+                if (!(confirming && pairing?.id == event.id)) dropPairing(event.id)
             }
             is NexusEvent.TransferRequested -> {
                 val peer = devices.firstOrNull { it.id == event.device }?.name ?: "A computer"
                 incomingTransfers += event.transfer
                 TransferChime.receiving()
-                incoming = IncomingFile(event.device, event.transfer, peer, event.name.ifBlank { "a file" }, event.bytes)
+                offers.add(IncomingFile(event.device, event.transfer, peer, event.name.ifBlank { "a file" }, event.bytes))
+                incoming = offers.shown
                 log("Incoming file from $peer", LogTag.TRANSFER)
             }
             is NexusEvent.TransferProgress -> {
@@ -706,18 +764,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val row = transfers[event.transfer]
                 if (row != null) {
                     transfers = transfers + (event.transfer to row.copy(done = row.total, state = "Completed"))
-                    // A sent transfer has no saved paths: there is nothing to copy.
-                    if (event.paths.isNotEmpty()) copyIntoFolder(event.transfer, event.paths.map(::File))
                 }
+                // A sent transfer has no saved paths: there is nothing to copy. A received one is copied even
+                // without a row, or its files stayed in Nexus's own folder where nothing can open them.
+                if (event.paths.isNotEmpty()) copyIntoFolder(event.transfer, event.paths.map(::File))
                 log("Transfer completed", LogTag.TRANSFER)
             }
             is NexusEvent.TransferFailed -> {
+                withdrawOffer(event.transfer)
                 val row = transfers[event.transfer]
                 if (row != null) transfers = transfers + (event.transfer to row.copy(state = "Failed"))
                 status = event.message
                 log(event.message, LogTag.ERROR)
             }
             is NexusEvent.TransferCancelled -> {
+                withdrawOffer(event.transfer)
                 val row = transfers[event.transfer]
                 if (row != null) transfers = transfers + (event.transfer to row.copy(state = "Cancelled"))
                 log("Transfer cancelled", LogTag.TRANSFER)
@@ -772,54 +833,92 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pendingVideo = null
         pendingAudio = false
         val core = client
+        val run = ++mediaRun
+        var cameraCapture: CameraCapture? = null
+        var audioCapture: AudioCapture? = null
         if (video) {
-            val capture = CameraCapture(
+            cameraCapture = CameraCapture(
                 getApplication(),
                 send = { flags, timestamp, bytes -> runCatching { core?.sendMedia(true, flags, timestamp, bytes) } },
                 ready = { width, height, fps ->
                     main.post {
+                        if (run != mediaRun) return@post
                         pendingVideo = Triple(width, height, fps)
                         cameraOn = width > 0 && height > 0
                         cameraDetail = "Connected."
                         publishReady()
                     }
                 },
-                failed = { message -> main.post { stopPhoneMedia(message) } },
+                failed = { message -> main.post { if (run == mediaRun) stopPhoneMedia(message) } },
             )
-            camera = capture
+            camera = cameraCapture
             cameraConnected = true
             cameraOn = false
             cameraDetail = "Starting…"
-            NexusForeground.show(getApplication(), camera = true, nearby = radioHeld) { ok ->
-                if (camera !== capture) return@show
-                if (!ok) {
-                    stopPhoneMedia("The camera could not start in the background.")
-                    return@show
-                }
-                capture.start(maxWidth, maxHeight, maxFps)
-            }
         }
         if (audioWanted) {
-            val capture = AudioCapture(
+            audioCapture = AudioCapture(
                 send = { timestamp, bytes -> runCatching { core?.sendMedia(false, 0, timestamp, bytes) } },
                 ready = {
                     main.post {
+                        if (run != mediaRun) return@post
                         pendingAudio = true
                         microphoneOn = true
                         audioDetail = "Connected."
                         publishReady()
                     }
                 },
-                failed = { message -> main.post { stopPhoneMedia(message) } },
+                failed = { message -> main.post { if (run == mediaRun) stopPhoneMedia(message) } },
             )
-            audio = capture
+            audio = audioCapture
             microphoneConnected = true
             microphoneOn = false
             audioDetail = "Starting…"
-            capture.start()
         }
-        if (!video) refreshForeground()
         updateSleep()
+        if (!video && !audioWanted) {
+            refreshForeground()
+            return
+        }
+        // The capture starts only once the service has the camera or the microphone type. Without it Android
+        // refuses the camera off screen and hands the microphone only silence, which the computer took for sound.
+        NexusForeground.show(
+            getApplication(),
+            camera = video,
+            nearby = radioHeld,
+            projection = hub.phoneSending,
+            playback = hub.soundPlaying,
+            microphone = audioWanted,
+            standby = active,
+        ) { ok ->
+            main.post {
+                if (run != mediaRun) return@post
+                val refusal = mediaRefusal(ok, video, audioWanted)
+                if (refusal != null) {
+                    stopPhoneMedia(refusal)
+                    return@post
+                }
+                // A side the computer stopped while the service was starting stays stopped.
+                if (camera === cameraCapture) cameraCapture?.start(maxWidth, maxHeight, maxFps)
+                if (audio === audioCapture) audioCapture?.start()
+            }
+        }
+    }
+
+    /** Why the camera or the microphone cannot start, or null when the service has what they need. */
+    private fun mediaRefusal(ok: Boolean, video: Boolean, audioWanted: Boolean): String? {
+        val context = getApplication<Application>()
+        fun missing(name: String) = context.checkSelfPermission(name) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (video && missing(android.Manifest.permission.CAMERA)) return "Camera permission is missing."
+        if (audioWanted && missing(android.Manifest.permission.RECORD_AUDIO)) return "Microphone permission is missing."
+        if (!ok) return if (video) "The camera could not start in the background." else "The microphone could not start in the background."
+        if (video && !NexusForeground.cameraHeld) {
+            return "Android lets Nexus use the camera in the background only after Nexus was open on screen. Open Nexus on this phone and try again."
+        }
+        if (audioWanted && !NexusForeground.microphoneHeld) {
+            return "Android lets Nexus use the microphone in the background only after Nexus was open on screen. Open Nexus on this phone and try again."
+        }
+        return null
     }
 
     private fun publishReady() {
@@ -853,6 +952,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         expectAudio = false
         pendingAudio = false
         updateSleep()
+        refreshForeground()
         if (camera != null) publishReady() else client?.stopMedia()
     }
 
@@ -873,6 +973,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun releaseCaptures(refresh: Boolean = true) {
+        mediaRun++
         camera?.stop()
         audio?.stop()
         camera = null
@@ -884,7 +985,35 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun updateSleep() {
-        keepAwake?.invoke(camera != null || audio != null)
+        val live = camera != null || audio != null
+        keepAwake?.invoke(live)
+        holdMediaLocks(live)
+    }
+
+    /**
+     * With the screen off the processor sleeps and Wi-Fi saves power between packets, so the phone microphone
+     * stopped reaching the computer a while after Nexus was swiped away. Both stay awake while capture runs.
+     */
+    @Suppress("DEPRECATION")
+    private fun holdMediaLocks(on: Boolean) {
+        val context = getApplication<Application>()
+        if (on) {
+            if (mediaWake == null) {
+                mediaWake = context.getSystemService(android.os.PowerManager::class.java)
+                    ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "nexus:phone-media")
+                    ?.apply { setReferenceCounted(false) }
+            }
+            if (mediaWifi == null) {
+                mediaWifi = context.getSystemService(WifiManager::class.java)
+                    ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "nexus:phone-media")
+                    ?.apply { setReferenceCounted(false) }
+            }
+            runCatching { if (mediaWake?.isHeld == false) mediaWake?.acquire() }
+            runCatching { if (mediaWifi?.isHeld == false) mediaWifi?.acquire() }
+        } else {
+            runCatching { mediaWake?.takeIf { it.isHeld }?.release() }
+            runCatching { mediaWifi?.takeIf { it.isHeld }?.release() }
+        }
     }
 
     private fun receiveFind(packet: ByteArray) {

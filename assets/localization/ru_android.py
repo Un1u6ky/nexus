@@ -87,6 +87,10 @@ RU_ANDROID = {
     "This camera did not report a frame size.": "Камера не сообщила размер кадра.",
     "This phone has no camera.": "У этого телефона нет камеры.",
     "Camera permission is missing.": "Нет разрешения на камеру.",
+    "Microphone permission is missing.": "Нет разрешения на микрофон.",
+    "The microphone could not start in the background.": "Микрофон не запустился в фоне.",
+    "Android lets Nexus use the camera in the background only after Nexus was open on screen. Open Nexus on this phone and try again.": "Android даёт Nexus камеру в фоне, только если Nexus перед этим был открыт на экране. Откройте Nexus на телефоне и попробуйте снова.",
+    "Android lets Nexus use the microphone in the background only after Nexus was open on screen. Open Nexus on this phone and try again.": "Android даёт Nexus микрофон в фоне, только если Nexus перед этим был открыт на экране. Откройте Nexus на телефоне и попробуйте снова.",
 
     # Find
     "Play a sound on a trusted device that is nearby. This phone does not search for itself.": "Включите звук на доверенном устройстве рядом. Этот телефон сам себя не ищет.",
@@ -157,4 +161,6 @@ RU_ANDROID = {
     "Allow Do Not Disturb access for Nexus in Android settings.": "Разрешите Nexus доступ к режиму «Не беспокоить» в настройках Android.",
     "Open Do Not Disturb access": "Открыть доступ к «Не беспокоить»",
     "No mail app on this phone. Copy the address instead.": "На телефоне нет почтового приложения. Скопируйте адрес.",
+    "Nexus sends only files that other apps share with it.": "Nexus отправляет только файлы, которыми с ним поделилось другое приложение.",
+    "Nexus is using the microphone": "Nexus использует микрофон",
 }

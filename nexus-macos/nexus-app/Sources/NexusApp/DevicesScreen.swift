@@ -59,7 +59,7 @@ struct DevicesScreen: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(confirmedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName, detail: [record.platform.label, isOnline(record.deviceId) ? presenceLabels[record.deviceId] : nil].compactMap { $0 }.joined(separator: " · "), online: isOnline(record.deviceId)) {
+                        DeviceLine(platform: record.platform, name: record.deviceName, detail: confirmedDetail(record), online: isOnline(record.deviceId)) {
                             Menu {
                                 Button("Remove") { removeTrusted(record.deviceId) }
                                 Button("Block", role: .destructive) { blockTrusted(record.deviceId) }
@@ -106,6 +106,19 @@ struct DevicesScreen: View {
 
     private func isOnline(_ id: UUID) -> Bool {
         devices.contains { $0.deviceId == id && $0.online }
+    }
+
+    /// Platform, how the device is reached right now (LAN, BLE), and its presence, as on Windows and Android.
+    private func confirmedDetail(_ record: TrustedDeviceRecord) -> String {
+        let device = devices.first { $0.deviceId == record.deviceId }
+        var parts = [record.platform.label]
+        parts.append(contentsOf: DeviceLink.links(device?.transports ?? []))
+        if isOnline(record.deviceId) {
+            if let label = presenceLabels[record.deviceId] { parts.append(label) }
+        } else if device?.transports.isEmpty ?? true {
+            parts.append(String(localized: "Offline"))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func presence(_ device: NearbyDevice) -> String {

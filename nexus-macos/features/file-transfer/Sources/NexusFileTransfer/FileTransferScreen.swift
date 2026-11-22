@@ -21,6 +21,14 @@ public enum DeviceLink {
         return String(localized: "Nearby via Bluetooth")
     }
 
+    /// The links a device is reached over right now: "LAN", "BLE", both, or none. Wire names, not translated.
+    public static func links(_ transports: Set<TransportKind>) -> [String] {
+        var parts: [String] = []
+        if transports.contains(.localNetwork) { parts.append("LAN") }
+        if transports.contains(.bluetooth) { parts.append("BLE") }
+        return parts
+    }
+
     public static func summary(platform: String, lan: Bool, bluetooth: Bool, online: Bool, capabilities: [String], trust: TrustState) -> String {
         var parts = [platform]
         if lan { parts.append("LAN") }

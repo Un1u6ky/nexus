@@ -10,7 +10,7 @@
 
 ### Что умеет
 
-- **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Новое сопряжение подтверждается Touch ID или паролем Mac. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
+- **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Под именем видно, как устройство достижимо сейчас: LAN, BLE или «Не в сети». Новое сопряжение подтверждается Touch ID или паролем Mac. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
 - **Файлы.** Один или несколько файлов и папка, в обе стороны. Приём в «Загрузки» или в выбранную папку. Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`. У полученного файла кнопка Show in Finder открывает Finder с ним.
 - **Буфер обмена** с доверенным компьютером, iPhone и Android: текст и фото. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer.
 - **Удалённый стол** с ПК на Windows и Linux в обе стороны: Mac показывает свой экран или смотрит экран другого компьютера. Картинка в HEVC, управление мышью и клавиатурой.
@@ -119,7 +119,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 
 ### What it does
 
-- **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Confirm devices page trusts, blocks, or removes a device. A new pairing is confirmed with Touch ID or the Mac password. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
+- **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Confirm devices page trusts, blocks, or removes a device. Under its name it shows how the device is reached right now: LAN, BLE, or Offline. A new pairing is confirmed with Touch ID or the Mac password. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
 - **Files.** One or more files and a folder, both ways. Saves to Downloads or a chosen folder. Size and SHA-256 checks, cancel, and rejection of names such as `../../file`. A received file has Show in Finder, which opens Finder on it.
 - **Clipboard** with a trusted computer, an iPhone, and an Android phone: text and photos. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer.
 - **Remote desktop** with a Windows PC or Linux both ways: the Mac shares its screen or views the other computer. HEVC picture, mouse and keyboard control.
