@@ -10,7 +10,7 @@ publish = false
 fuzz = []
 
 [dependencies]
-if-addrs = "0.13"
+if-addrs = "0.15"
 mdns-sd.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
