@@ -41,6 +41,8 @@ updates:
       - /nexus-windows/tests/*
     schedule:
       interval: weekly
+    # Every test project pins the same packages: one pull request for all of them, majors included, instead of
+    # one per project and package.
     groups:
-      windows-minor:
-        update-types: [minor, patch]
+      windows:
+        patterns: ["*"]
