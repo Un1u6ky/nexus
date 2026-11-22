@@ -614,7 +614,7 @@ impl DiscoveryProvider for LocalNetworkDiscovery {
     }
 }
 
-fn peer_from_info(info: &mdns_sd::ServiceInfo) -> Option<DiscoveredPeer> {
+fn peer_from_info(info: &mdns_sd::ResolvedService) -> Option<DiscoveredPeer> {
     let props = info.get_properties();
     let id = props.get("id")?.val_str();
     let device_id = Uuid::parse_str(id).ok()?;
@@ -625,7 +625,7 @@ fn peer_from_info(info: &mdns_sd::ServiceInfo) -> Option<DiscoveredPeer> {
         .get("caps")
         .map(|p| p.val_str().split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect())
         .unwrap_or_default();
-    let endpoints = rank_addresses(info.get_addresses().iter().copied());
+    let endpoints = rank_addresses(info.get_addresses().iter().map(|address| address.to_ip_addr()));
     let host = endpoints.first().cloned().unwrap_or_default();
     Some(DiscoveredPeer {
         device_id,
@@ -1026,7 +1026,7 @@ pub mod fuzz {
 
     /// An mDNS `_nexus._tcp` record with these TXT entries, as the browser reads it.
     pub fn service(info: &mdns_sd::ServiceInfo) {
-        if let Some(peer) = super::peer_from_info(info) {
+        if let Some(peer) = super::peer_from_info(&info.clone().as_resolved_service()) {
             assert!(peer.capabilities.iter().all(|cap| !cap.is_empty() && !cap.contains(',')));
         }
     }

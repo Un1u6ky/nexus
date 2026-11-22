@@ -12,10 +12,10 @@ pub const PAIR_RES_TAG: &[u8] = b"NXS-PAIR-RES";
 pub type PublicKeyBytes = [u8; 65];
 pub type SignatureBytes = [u8; 64];
 
+/// Bytes from the thread's cryptographically secure generator, seeded from the operating system.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
-    use rand::RngCore;
     let mut out = [0u8; N];
-    rand::thread_rng().fill_bytes(&mut out);
+    rand::fill(&mut out[..]);
     out
 }
 
