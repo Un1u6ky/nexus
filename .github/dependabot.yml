@@ -36,9 +36,10 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: nuget
-    directories:
-      - /nexus-windows/src/*
-      - /nexus-windows/tests/*
+    # One folder: Dependabot reads Nexus.sln there and sees every project at once. A pattern of folders made it
+    # look at each project on its own and open a pull request per project and package.
+    directory: /nexus-windows
+    open-pull-requests-limit: 3
     schedule:
       interval: weekly
     # Every test project pins the same packages: one pull request for all of them, majors included, instead of
