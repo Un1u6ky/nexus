@@ -14,7 +14,7 @@ jobs:
   ipa:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -24,7 +24,7 @@ jobs:
           xcode-version: latest-stable
       - name: Build the .ipa
         run: nexus-ios/Scripts/build-ipa.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Nexus-ipa
           path: nexus-ios/build/Nexus-*.ipa
