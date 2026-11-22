@@ -32,12 +32,18 @@ updates:
         patterns: ["*"]
 
   # Dependabot offers alpha, beta, and rc versions only for a library already on one. Keep material3 and the
-  # Compose BOM on stable versions so it offers stable ones only. Compose 1.13 and material3 1.6 need
-  # compileSdk 37.1: their pull requests fail the Android build until compileSdk is raised.
+  # Compose BOM on stable versions so it offers stable ones only.
   - package-ecosystem: gradle
     directory: /nexus-android
     schedule:
       interval: weekly
+    ignore:
+      # Compose 1.13 (BOM 2026.10 and later) and material3 1.6 need compileSdk 37.1, a newer Android platform.
+      # Drop these two entries when compileSdk is raised.
+      - dependency-name: androidx.compose:compose-bom
+        versions: [">=2026.10.00"]
+      - dependency-name: androidx.compose.material3:material3
+        versions: [">=1.6.0-alpha01"]
     groups:
       android-minor:
         update-types: [minor, patch]
