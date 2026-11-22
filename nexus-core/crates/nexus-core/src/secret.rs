@@ -435,40 +435,98 @@ extern "C" {
 #[cfg(target_os = "ios")]
 const SERVICE: &str = "Nexus.device-key";
 
-/// Stores the device key in the app group the extensions share. The key goes in, and is read back, before any
-/// older copy is removed: the copy used to be deleted first, and a failed add then lost the key and every pairing.
-#[cfg(target_os = "ios")]
-fn store_keychain(account: &str, key: &[u8]) -> Result<(), NexusError> {
-    let group = keychain_group();
-    put_keychain(account, key, group.as_deref())?;
-    match copy_keychain(account, group.as_deref()) {
+/// The keychain calls the iPhone's move into the app group makes, kept apart so the order can be tested
+/// without a phone: a test hands in a keychain that refuses or garbles a write.
+#[cfg(any(target_os = "ios", test))]
+trait GroupKeychain {
+    /// Adds the key under `account` in `group`, or in the app's own group for `None`.
+    fn put(&self, account: &str, key: &[u8], group: Option<&str>) -> Result<(), NexusError>;
+    /// The key in `group`, or in any group the app can read for `None`.
+    fn copy(&self, account: &str, group: Option<&str>) -> Result<Vec<u8>, NexusError>;
+    /// Removes the copy in `group`.
+    fn remove(&self, account: &str, group: &str);
+    fn remove_other_groups(&self, account: &str, keep: &str);
+    fn relax(&self, account: &str, group: Option<&str>);
+}
+
+/// Stores the device key in `group`. The key goes in, and is read back, before any older copy is removed: the copy
+/// used to be deleted first, and a failed add then lost the key and every pairing. A copy that reads back different
+/// is taken out again, so the next start does not prefer it to the good one.
+#[cfg(any(target_os = "ios", test))]
+fn store_in_group(keychain: &impl GroupKeychain, account: &str, key: &[u8], group: Option<&str>) -> Result<(), NexusError> {
+    keychain.put(account, key, group)?;
+    match keychain.copy(account, group) {
         Ok(stored) if stored.as_slice() == key => {}
-        _ => return Err(NexusError::Io("the device key could not be protected".into())),
+        _ => {
+            if let Some(group) = group {
+                keychain.remove(account, group);
+            }
+            return Err(NexusError::Io("the device key could not be protected".into()));
+        }
     }
-    if let Some(group) = &group {
-        remove_other_groups(account, group);
+    if let Some(group) = group {
+        keychain.remove_other_groups(account, group);
     }
     Ok(())
 }
 
-#[cfg(target_os = "ios")]
-fn read_keychain(account: &str) -> Result<Vec<u8>, NexusError> {
-    let group = keychain_group();
-    if let Some(group) = &group {
-        if let Ok(key) = copy_keychain(account, Some(group)) {
-            relax_keychain(account, Some(group));
+/// The device key, from `group` first. A key from before the app group existed lives in the app's own group: it is
+/// copied into `group`, and the old copy goes only after the new one reads back. When the move fails, the old copy
+/// stays and is used.
+#[cfg(any(target_os = "ios", test))]
+fn read_from_group(keychain: &impl GroupKeychain, account: &str, group: Option<&str>) -> Result<Vec<u8>, NexusError> {
+    if let Some(group) = group {
+        if let Ok(key) = keychain.copy(account, Some(group)) {
+            keychain.relax(account, Some(group));
             return Ok(key);
         }
     }
-    let key = copy_keychain(account, None)?;
-    // A key from before the app group existed lives in the app's own group. Copy it into the shared one; the old
-    // copy goes only after the new one reads back.
+    let key = keychain.copy(account, None)?;
     if group.is_some() {
-        let _ = store_keychain(account, &key);
+        let _ = store_in_group(keychain, account, &key, group);
     } else {
-        relax_keychain(account, None);
+        keychain.relax(account, None);
     }
     Ok(key)
+}
+
+#[cfg(target_os = "ios")]
+struct IosKeychain;
+
+#[cfg(target_os = "ios")]
+impl GroupKeychain for IosKeychain {
+    fn put(&self, account: &str, key: &[u8], group: Option<&str>) -> Result<(), NexusError> {
+        put_keychain(account, key, group)
+    }
+
+    fn copy(&self, account: &str, group: Option<&str>) -> Result<Vec<u8>, NexusError> {
+        copy_keychain(account, group)
+    }
+
+    fn remove(&self, account: &str, group: &str) {
+        if let Ok(item) = CfQuery::item(account, Some(group)).and_then(CfQuery::build) {
+            let _ = unsafe { SecItemDelete(item.dict) };
+        }
+    }
+
+    fn remove_other_groups(&self, account: &str, keep: &str) {
+        remove_other_groups(account, keep)
+    }
+
+    fn relax(&self, account: &str, group: Option<&str>) {
+        relax_keychain(account, group)
+    }
+}
+
+/// Stores the device key in the app group the extensions share.
+#[cfg(target_os = "ios")]
+fn store_keychain(account: &str, key: &[u8]) -> Result<(), NexusError> {
+    store_in_group(&IosKeychain, account, key, keychain_group().as_deref())
+}
+
+#[cfg(target_os = "ios")]
+fn read_keychain(account: &str) -> Result<Vec<u8>, NexusError> {
+    read_from_group(&IosKeychain, account, keychain_group().as_deref())
 }
 
 /// Adds the key, or replaces the one already under this account in `group`.
@@ -776,6 +834,102 @@ extern "C" {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A keychain in memory, as the iPhone's: copies by access group, `None` being the app's own group. It can
+    /// refuse a write into the app group or keep different bytes than it was given.
+    #[derive(Default)]
+    struct Groups {
+        items: std::cell::RefCell<Vec<(String, String, Vec<u8>)>>,
+        refuse: bool,
+        garble: bool,
+    }
+
+    const OWN: &str = "own";
+
+    impl Groups {
+        fn holds(&self, group: &str) -> Option<Vec<u8>> {
+            self.items.borrow().iter().find(|(g, _, _)| g == group).map(|(_, _, key)| key.clone())
+        }
+    }
+
+    impl GroupKeychain for Groups {
+        fn put(&self, account: &str, key: &[u8], group: Option<&str>) -> Result<(), NexusError> {
+            let group = group.unwrap_or(OWN);
+            if group != OWN && self.refuse {
+                return Err(NexusError::Io("missing entitlement (-34018)".into()));
+            }
+            let key = if group != OWN && self.garble { key.iter().map(|byte| byte ^ 1).collect() } else { key.to_vec() };
+            let mut items = self.items.borrow_mut();
+            items.retain(|(g, a, _)| !(g == group && a == account));
+            items.push((group.to_string(), account.to_string(), key));
+            Ok(())
+        }
+
+        fn copy(&self, account: &str, group: Option<&str>) -> Result<Vec<u8>, NexusError> {
+            self.items
+                .borrow()
+                .iter()
+                .find(|(g, a, _)| a == account && group.is_none_or(|group| g == group))
+                .map(|(_, _, key)| key.clone())
+                .ok_or_else(|| NexusError::Io("not found".into()))
+        }
+
+        fn remove(&self, account: &str, group: &str) {
+            self.items.borrow_mut().retain(|(g, a, _)| !(g == group && a == account));
+        }
+
+        fn remove_other_groups(&self, account: &str, keep: &str) {
+            self.items.borrow_mut().retain(|(g, a, _)| g == keep || a != account);
+        }
+
+        fn relax(&self, _account: &str, _group: Option<&str>) {}
+    }
+
+    fn old_key_only(refuse: bool, garble: bool) -> Groups {
+        let keychain = Groups { refuse, garble, ..Groups::default() };
+        keychain.put("device", b"old pkcs8 key", None).unwrap();
+        keychain
+    }
+
+    #[test]
+    fn a_key_moves_into_the_app_group_and_the_old_copy_goes_after() {
+        let keychain = old_key_only(false, false);
+        assert_eq!(read_from_group(&keychain, "device", Some("group.nexus")).unwrap(), b"old pkcs8 key");
+        assert_eq!(keychain.holds("group.nexus").as_deref(), Some(&b"old pkcs8 key"[..]));
+        assert_eq!(keychain.holds(OWN), None, "the old copy goes once the new one reads back");
+        assert_eq!(read_from_group(&keychain, "device", Some("group.nexus")).unwrap(), b"old pkcs8 key");
+    }
+
+    #[test]
+    fn a_refused_move_into_the_app_group_keeps_the_key() {
+        // A build without the App Group entitlement (a free Apple ID, a sideloaded .ipa) cannot write there.
+        let keychain = old_key_only(true, false);
+        for _ in 0..3 {
+            assert_eq!(read_from_group(&keychain, "device", Some("group.nexus")).unwrap(), b"old pkcs8 key");
+        }
+        assert_eq!(keychain.holds(OWN).as_deref(), Some(&b"old pkcs8 key"[..]));
+        assert_eq!(keychain.holds("group.nexus"), None);
+    }
+
+    #[test]
+    fn a_move_that_reads_back_different_keeps_the_good_key() {
+        let keychain = old_key_only(false, true);
+        assert_eq!(read_from_group(&keychain, "device", Some("group.nexus")).unwrap(), b"old pkcs8 key");
+        assert_eq!(keychain.holds(OWN).as_deref(), Some(&b"old pkcs8 key"[..]), "the good copy stays");
+        assert_eq!(keychain.holds("group.nexus"), None, "the garbled copy is taken out");
+        // The next start reads the good key again, not a garbled copy left in the group.
+        assert_eq!(read_from_group(&keychain, "device", Some("group.nexus")).unwrap(), b"old pkcs8 key");
+    }
+
+    #[test]
+    fn a_new_key_that_cannot_be_stored_is_an_error_and_leaves_the_old_one() {
+        let keychain = old_key_only(true, false);
+        assert!(store_in_group(&keychain, "device", b"new key", Some("group.nexus")).is_err());
+        assert_eq!(keychain.holds(OWN).as_deref(), Some(&b"old pkcs8 key"[..]));
+        let keychain = Groups::default();
+        store_in_group(&keychain, "device", b"new key", None).unwrap();
+        assert_eq!(read_from_group(&keychain, "device", None).unwrap(), b"new key");
+    }
 
     struct Mask(&'static str, bool);
 
