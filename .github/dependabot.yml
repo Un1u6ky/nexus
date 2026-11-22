@@ -25,7 +25,7 @@ updates:
       interval: weekly
     ignore:
       # setup-gradle v6 and later load a closed caching component under Gradle's terms of use; v5 is MIT.
-      - dependency-name: gradle/actions/setup-gradle
+      - dependency-name: gradle/actions
         versions: [">=6"]
     groups:
       actions:
