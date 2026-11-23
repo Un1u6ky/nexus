@@ -1,4 +1,5 @@
 #include "ClipboardPage.hpp"
+#include "SystemClipboard.hpp"
 
 #include "Session.hpp"
 #include "Uuid.hpp"
@@ -111,7 +112,7 @@ ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), 
         shownKey_.clear();
         render();
     });
-    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &ClipboardPage::copied);
+    connect(SystemClipboard::instance(), &SystemClipboard::dataChanged, this, &ClipboardPage::copied);
     // Xwayland reports a copy from an X11 app at once, but not always one from a Wayland
     // app, so the clipboard is also read every 400 ms, as Windows polls its sequence number.
     auto* timer = new QTimer(this);
@@ -145,10 +146,10 @@ std::vector<std::string> ClipboardPage::targets() const {
 }
 
 void ClipboardPage::poll() {
-    if (writing_ || !enabled() || session_->core() == nullptr || QApplication::clipboard()->ownsClipboard()) {
+    if (writing_ || !enabled() || session_->core() == nullptr || SystemClipboard::instance()->ownsClipboard()) {
         return;
     }
-    const QMimeData* data = QApplication::clipboard()->mimeData();
+    const QMimeData* data = SystemClipboard::instance()->mimeData();
     if (data == nullptr) {
         return;
     }
@@ -179,7 +180,7 @@ void ClipboardPage::copied() {
     if (writing_ || !enabled() || session_->core() == nullptr) {
         return;
     }
-    const QMimeData* data = QApplication::clipboard()->mimeData();
+    const QMimeData* data = SystemClipboard::instance()->mimeData();
     if (data == nullptr) {
         return;
     }
@@ -302,7 +303,7 @@ void ClipboardPage::receivedText(const QString&, const QString& text) {
     lastSentText_.clear();
     lastSentImage_ = 0;
     writing_ = true;
-    QApplication::clipboard()->setText(text);
+    SystemClipboard::instance()->setText(text);
     writing_ = false;
     remember({false, text.toStdString(), {}});
 }
@@ -327,7 +328,7 @@ void ClipboardPage::receivedImage(const QString&, const QString& path) {
     lastSentText_.clear();
     lastSentImage_ = 0;
     writing_ = true;
-    QApplication::clipboard()->setImage(image);
+    SystemClipboard::instance()->setImage(image);
     writing_ = false;
     QDir().mkpath(historyDir());
     const QString kept = historyDir() + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".png";
@@ -347,9 +348,9 @@ void ClipboardPage::remember(const ClipItem& item) {
 void ClipboardPage::putBack(const ClipItem& item) {
     writing_ = true;
     if (item.image) {
-        QApplication::clipboard()->setImage(QImage(QString::fromStdString(item.file)));
+        SystemClipboard::instance()->setImage(QImage(QString::fromStdString(item.file)));
     } else {
-        QApplication::clipboard()->setText(QString::fromStdString(item.text));
+        SystemClipboard::instance()->setText(QString::fromStdString(item.text));
     }
     writing_ = false;
 }

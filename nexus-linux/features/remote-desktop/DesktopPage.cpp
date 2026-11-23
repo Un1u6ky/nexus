@@ -1,4 +1,5 @@
 #include "DesktopPage.hpp"
+#include "PrimaryScreen.hpp"
 
 #include "DesktopHost.hpp"
 #include "DesktopProbe.hpp"
@@ -147,7 +148,7 @@ DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(p
 void DesktopPage::fillMonitors() {
     monitor_->clear();
     const auto screens = QGuiApplication::screens();
-    QScreen* primary = QGuiApplication::primaryScreen();
+    QScreen* primary = nexus::primaryScreen();
     for (QScreen* screen : screens) {
         const QSize size = screen->size() * screen->devicePixelRatio();
         const QString text = QString("%1 · %2×%3%4").arg(screen->name()).arg(size.width()).arg(size.height()).arg(screen == primary ? " · primary" : "");

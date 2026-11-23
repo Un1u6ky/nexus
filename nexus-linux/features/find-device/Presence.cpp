@@ -142,4 +142,29 @@ std::optional<std::vector<std::uint8_t>> FindAssembler::write(std::size_t offset
     return packet;
 }
 
+
+std::optional<std::vector<std::uint8_t>> FindWrites::write(const std::string& sender, std::size_t offset, const std::vector<std::uint8_t>& piece, std::int64_t nowMs) {
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        it = nowMs - it->second.started >= kKeepMs ? entries_.erase(it) : std::next(it);
+    }
+    auto found = entries_.find(sender);
+    if (found == entries_.end()) {
+        if (offset != 0) {
+            return std::nullopt;
+        }
+        if (entries_.size() >= kSenders) {
+            entries_.erase(std::min_element(entries_.begin(), entries_.end(), [](const auto& a, const auto& b) { return a.second.started < b.second.started; }));
+        }
+        found = entries_.emplace(sender, Entry{}).first;
+    }
+    if (offset == 0) {
+        found->second.started = nowMs;
+    }
+    auto packet = found->second.assembler.write(offset, piece);
+    if (packet || found->second.assembler.empty()) {
+        entries_.erase(found);
+    }
+    return packet;
+}
+
 }

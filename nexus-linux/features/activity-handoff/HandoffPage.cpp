@@ -1,4 +1,5 @@
 #include "HandoffPage.hpp"
+#include "SystemClipboard.hpp"
 
 #include "DesktopNotify.hpp"
 #include "FeatureWire.hpp"
@@ -89,7 +90,7 @@ HandoffPage::HandoffPage(Session* session, QWidget* parent) : Page(parent), sess
     });
     connect(sendButton_, &QPushButton::clicked, this, &HandoffPage::send);
     connect(paste, &QPushButton::clicked, this, [this] {
-        const QString text = QGuiApplication::clipboard()->text();
+        const QString text = SystemClipboard::instance()->text();
         if (!text.trimmed().isEmpty()) {
             draft_->setPlainText(text.trimmed());
         }
@@ -143,12 +144,12 @@ void HandoffPage::receive(const QString& peerId, const QString& json) {
             QDesktopServices::openUrl(QUrl(url));
             notify::show(L::f("Link from %@", sender), url);
         } else {
-            QGuiApplication::clipboard()->setText(url);
+            SystemClipboard::instance()->setText(url);
             notify::show(L::f("Link from %@", sender), L::t("The link is on the clipboard."));
         }
     } else if (!text.isEmpty()) {
         remember({sender, true, text, false, QDateTime::currentDateTime()});
-        QGuiApplication::clipboard()->setText(text);
+        SystemClipboard::instance()->setText(text);
         notify::show(L::f("Text from %@", sender), L::t("The text is on the clipboard."));
     }
 }
@@ -212,7 +213,7 @@ void HandoffPage::fillHistory() {
             actions.push_back(open);
         }
         auto* copy = button("Copy");
-        connect(copy, &QPushButton::clicked, this, [full] { QGuiApplication::clipboard()->setText(full); });
+        connect(copy, &QPushButton::clicked, this, [full] { SystemClipboard::instance()->setText(full); });
         actions.push_back(copy);
         history_->addWidget(card(shown, caption, actions));
     }

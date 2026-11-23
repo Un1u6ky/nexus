@@ -567,9 +567,19 @@ public final class SharedPointerEngine {
             DispatchQueue.main.async {
                 source.prepare(paths: paths, at: point) { [weak self] in
                     self?.queue.async { self?.pressForDrop(at: point) }
+                    // The press that starts the drag can miss the start window (the pointer moved, or the button
+                    // was down already): no drag began, and the files were lost though their sound played.
+                    // Keep them in the save folder instead, as when the button came up early.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                        guard let self, !source.dragging else { return }
+                        self.queue.async { self.keepUndragged(paths) }
+                    }
                 }
             }
         case .drop:
+            if !dropPaths.isEmpty && !dropSource.dragging {
+                keepUndraggedLocked(dropPaths)
+            }
             dropPaths = []
             if pressed.contains(0) {
                 let point = CGEvent(source: nil)?.location ?? .zero
@@ -591,6 +601,25 @@ public final class SharedPointerEngine {
         case .save(let paths):
             let save = onSaveDropped
             DispatchQueue.main.async { save?(paths) }
+        }
+    }
+
+    /// Files whose drag never began go to the save folder. Runs on `queue`.
+    private func keepUndragged(_ paths: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        keepUndraggedLocked(paths)
+    }
+
+    /// The same, with `lock` held (as in `act`).
+    private func keepUndraggedLocked(_ paths: [String]) {
+        guard dropPaths == paths else { return }
+        dropPaths = []
+        let source = dropSource
+        let save = onSaveDropped
+        DispatchQueue.main.async {
+            source.close()
+            save?(paths)
         }
     }
 

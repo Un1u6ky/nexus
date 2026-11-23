@@ -18,6 +18,13 @@ public:
     explicit EdgeCatcher(bool left);
     void place();
     static QStringList recentPaths(qint64 withinMs);
+    // The same, told by the X edges of XBridge when the window runs on Wayland.
+    static void dragOver(const QStringList& paths);
+    static void dragGone();
+    // A drag reached the edge; its paths are on their way.
+    static void dragEntered();
+    // A drag reached the edge within `withinMs` and its paths have not come yet.
+    static bool dragArriving(qint64 withinMs);
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;

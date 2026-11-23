@@ -39,16 +39,6 @@ std::int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-QString addressText(const sockaddr_in& address) {
-    char text[INET_ADDRSTRLEN] = {};
-    inet_ntop(AF_INET, &address.sin_addr, text, sizeof text);
-    return QString::fromLatin1(text);
-}
-
-bool sameAddress(const sockaddr_in& left, const sockaddr_in& right) {
-    return left.sin_addr.s_addr == right.sin_addr.s_addr && left.sin_port == right.sin_port;
-}
-
 // At most 64 packets per window of 64 × 1200 × 8 bits at 500 Mbit/s, as Windows paces.
 class Pacer {
 public:
@@ -387,8 +377,8 @@ void DesktopHost::viewerLeft() {
         std::lock_guard<std::mutex> guard(lock_);
         viewer_.reset();
         pending_.reset();
-        challenges_.clear();
     }
+    handshake_.clear();
     for (int code : held_) {
         portal_->key(code, false);
     }
@@ -533,7 +523,7 @@ void DesktopHost::receiveLoop() {
         std::uint32_t session = 0;
         {
             std::lock_guard<std::mutex> guard(lock_);
-            if (!viewer_ || !sameAddress(viewer_->address, from) || packet->session != viewer_->session) {
+            if (!fromViewer(viewer_ ? std::optional(std::pair(viewer_->address, viewer_->session)) : std::nullopt, from, packet->session)) {
                 continue;
             }
             key = viewer_->key;
@@ -603,63 +593,30 @@ void DesktopHost::hello(const DesktopPacket& packet, sockaddr_in from) {
     if (!sharing_) {
         return;
     }
-    const auto read = readHello(packet.payload);
-    if (!read) {
-        return;
+    // The decisions live in HostHandshake: the core resolves the rotating id and gives the key only for a
+    // trusted computer; this sends the Challenge or the Reject.
+    const auto outcome = handshake_.hello(
+        packet, from, display_,
+        [this](const std::string& rotating) { return session_->resolvePresence(QString::fromStdString(rotating)).toStdString(); },
+        [this](const std::string& id, const Bytes& context) { return sessionKey(QString::fromStdString(id), context); },
+        QRandomGenerator::global()->bounded(1u, 0x7fffffffu), nowMs());
+    if (outcome.reply != HostHandshake::Reply::Ignore) {
+        send(outcome.packet, from, std::nullopt);
     }
-    // An open hello names a rotating id and a nonce. The core says whether it is a trusted computer and gives the
-    // key for this session; the host only answers with its own nonce. A recorded hello sent again changes nothing.
-    const QString id = session_->resolvePresence(QString::fromStdString(read->first)).toLower();
-    const Bytes hostNonce = handshakeNonce();
-    const std::optional<DesktopKey> key = sessionKey(id, handshakeContext(read->second, hostNonce));
-    const bool wantsDisplay = (packet.flags & DesktopPacket::kVirtualDisplay) != 0 && packet.width >= 640 && packet.height >= 480;
-    // A host that offers a monitor answers only a Hello that asks for one.
-    if (!key || (display_ && !wantsDisplay)) {
-        sendReject(from, 0);
-        return;
-    }
-    Challenge challenge;
-    challenge.key = *key;
-    challenge.id = id;
-    challenge.session = QRandomGenerator::global()->bounded(1u, 0x7fffffffu);
-    challenge.width = std::min<int>(packet.width, 3840) & ~1;
-    challenge.height = std::min<int>(packet.height, 2160) & ~1;
-    challenge.madeMs = nowMs();
-    const std::string slot = addressText(from).toStdString() + ":" + std::to_string(ntohs(from.sin_port));
-    {
-        std::lock_guard<std::mutex> guard(lock_);
-        for (auto it = challenges_.begin(); it != challenges_.end();) {
-            it = challenge.madeMs - it->second.madeMs >= 10000 ? challenges_.erase(it) : std::next(it);
-        }
-        if (challenges_.size() >= 16 && challenges_.count(slot) == 0) {
-            return;
-        }
-        challenges_[slot] = challenge;
-    }
-    DesktopPacket reply;
-    reply.kind = DesktopKind::Challenge;
-    reply.session = challenge.session;
-    reply.payload = hostNonce;
-    send(reply, from, std::nullopt);
 }
 
 void DesktopHost::answer(const DesktopPacket& packet, sockaddr_in from) {
     if (!sharing_) {
         return;
     }
-    const std::string slot = addressText(from).toStdString() + ":" + std::to_string(ntohs(from.sin_port));
+    const auto proved = handshake_.answer(packet, from, nowMs());
+    if (!proved) {
+        return;
+    }
+    const HostHandshake::Challenge& challenge = *proved;
     std::unique_lock<std::mutex> guard(lock_);
-    const auto found = challenges_.find(slot);
-    if (found == challenges_.end() || found->second.session != packet.session || nowMs() - found->second.madeMs >= 10000) {
-        return;
-    }
-    const Challenge challenge = found->second;
-    if (!reveal(packet, challenge.key)) {
-        return;
-    }
-    challenges_.erase(found);
-    if (viewer_ && sameAddress(viewer_->address, from) && viewer_->id == challenge.id) {
-        // The same viewer again, for example after its accept was lost: it moves to the new key.
+    switch (admit(viewer_ ? std::optional(std::pair(viewer_->address, viewer_->id.toStdString())) : std::nullopt, from, challenge.id)) {
+    case Admission::Again: {
         viewer_->key = challenge.key;
         viewer_->session = challenge.session;
         lastViewerMs_ = nowMs();
@@ -673,18 +630,20 @@ void DesktopHost::answer(const DesktopPacket& packet, sockaddr_in from) {
         wake_.notify_one();
         return;
     }
-    // A trusted computer is let in without asking, as on Mac and Windows. Only one viewer at a time.
-    if (viewer_ && viewer_->id != challenge.id) {
+    case Admission::Busy:
+        // A trusted computer is let in without asking, as on Mac and Windows. Only one viewer at a time.
         sendReject(from, challenge.session);
         return;
+    case Admission::Admit:
+        break;
     }
     Viewer next;
     next.address = from;
     next.key = challenge.key;
-    next.id = challenge.id;
+    next.id = QString::fromStdString(challenge.id);
     next.session = challenge.session;
     pending_ = next;
-    const TrustedRecord* record = session_->trustedRecord(challenge.id);
+    const TrustedRecord* record = session_->trustedRecord(QString::fromStdString(challenge.id));
     pendingName_ = record != nullptr ? QString::fromStdString(record->name) : QString("A computer");
     if (display_) {
         if (!adding_) {
@@ -727,12 +686,10 @@ void DesktopHost::keepTrusted() {
     // The core decides, not the window's list: a computer is still trusted while the core gives it a key.
     const std::string label = "NXRD-PROBE";
     const Bytes probe(label.begin(), label.end());
+    handshake_.keepOnly([this, &probe](const std::string& id) { return sessionKey(QString::fromStdString(id), probe).has_value(); });
     std::optional<Viewer> gone;
     {
         std::lock_guard<std::mutex> guard(lock_);
-        for (auto it = challenges_.begin(); it != challenges_.end();) {
-            it = sessionKey(it->second.id, probe) ? std::next(it) : challenges_.erase(it);
-        }
         if (!viewer_ || viewer_->id == "selftest" || sessionKey(viewer_->id, probe)) {
             return;
         }

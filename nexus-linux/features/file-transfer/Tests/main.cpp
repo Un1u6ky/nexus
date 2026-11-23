@@ -1,5 +1,6 @@
 #include "ByteFormat.hpp"
 #include "DeviceList.hpp"
+#include "OfferLine.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -83,6 +84,14 @@ int main() {
     theSelectedComputerGetsOneAddress();
     aShortGapKeepsTheComputer();
     aDeviceListedUnderAnotherIdIsNotHeldTwice();
+    // One question at a time; a withdrawn offer leaves the line, the next comes up.
+    nexus::OfferLine line;
+    expect(line.add({"a", "one.txt", 1}) && line.add({"b", "two.txt", 2}) && line.add({"c", "three.txt", 3}), "three offers");
+    expect(!line.add({"a", "one.txt", 1}), "the same offer once");
+    expect(line.shown() && line.shown()->id == "a" && line.waiting() == 2, "the first shows, the rest wait");
+    expect(!line.drop("b") && line.shown()->id == "a" && !line.holds("b"), "a waiting offer withdrawn leaves quietly");
+    expect(line.drop("a") && line.shown() && line.shown()->id == "c", "answering the first shows the next");
+    expect(line.drop("c") && !line.shown() && line.waiting() == 0, "the line empties");
     std::cout << checks << " checks passed\n";
     return 0;
 }

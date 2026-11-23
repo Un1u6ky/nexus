@@ -78,7 +78,7 @@ cmake --build build
 ctest --test-dir build
 ```
 
-У каждой возможности свой тест в `features/<имя>/Tests`. Им не нужен ни экран, ни Qt. Тесту общего курсора нужно собранное ядро. В CTest идут и два фаззера пакетов, экрана (`nexus_fuzz_desktop`) и курсора (`nexus_fuzz_pointer`), на случайных входах; `NEXUS_FUZZ_RUNS` задаёт число входов.
+У каждой возможности свой тест в `features/<имя>/Tests`. Им не нужен ни экран, ни Qt. Тесту общего курсора нужно собранное ядро. Тест `nexus-app/Tests/SessionTests.cpp` (CTest `nexus-app/session`) собирается с окном и тоже требует ядро и Qt: он закрывает Session посреди отправки и проверяет, что файл всё равно доходит. В CTest идут и два фаззера пакетов, экрана (`nexus_fuzz_desktop`) и курсора (`nexus_fuzz_pointer`), на случайных входах; `NEXUS_FUZZ_RUNS` задаёт число входов.
 
 Только тесты, без Qt и медиапакетов, под ASan и UBSan:
 
@@ -102,7 +102,7 @@ cmake --build build-san && ctest --test-dir build-san
 
 ### Полезно знать
 
-- Окно работает через XWayland: GNOME на Wayland не показывает чужие копии буфера фоновым программам, а через XWayland Nexus их видит.
+- Окно рисуется прямо в Wayland: через XWayland 23 с драйвером NVIDIA при наведении на миг всплывали старые кадры окна (другая страница). Буфер обмена и однопиксельные края экрана для общего курсора идут через отдельное соединение с XWayland без окна: GNOME на Wayland не показывает чужие копии буфера фоновым программам, а окно Wayland нельзя поставить у края экрана. В сеансе X11 всё работает через X, как раньше. Нужен пакет `qt6-wayland`.
 - Super+Пробел GNOME забирает себе. Смена раскладки, пока окно удалённого стола впереди, переключает язык и на другом компьютере.
 - На процессоре x265 даёт 20–40 к/с в 2560×1440. Для 60 к/с нужен NVENC или VA-API.
 - Пока включён Share pointer, на левом и правом крае основного монитора стоит невидимая полоса шириной 1 пиксель: через неё Nexus узнаёт, какой файл уносят на другой компьютер.
@@ -192,7 +192,7 @@ Settings has "Start with Linux": Nexus then starts in the tray when you sign in,
 ctest --test-dir build
 ```
 
-Each feature has its own test in `features/<name>/Tests`. They need neither a screen nor Qt. The shared-pointer test needs the built core. CTest also runs two packet fuzzers, for the screen (`nexus_fuzz_desktop`) and the pointer (`nexus_fuzz_pointer`), on random input; `NEXUS_FUZZ_RUNS` sets how many inputs.
+Each feature has its own test in `features/<name>/Tests`. They need neither a screen nor Qt. The shared-pointer test needs the built core. The test `nexus-app/Tests/SessionTests.cpp` (CTest `nexus-app/session`) builds with the window and needs the core and Qt too: it closes the Session halfway through a send and checks that the file still arrives. CTest also runs two packet fuzzers, for the screen (`nexus_fuzz_desktop`) and the pointer (`nexus_fuzz_pointer`), on random input; `NEXUS_FUZZ_RUNS` sets how many inputs.
 
 Only the tests, without Qt or the media packages, under ASan and UBSan:
 
@@ -216,7 +216,7 @@ With clang and `-DNEXUS_FUZZ=ON` the fuzzers build with libFuzzer: `build/nexus_
 
 ### Good to know
 
-- The window runs through XWayland: GNOME on Wayland hides other apps' clipboard copies from background programs, and through XWayland Nexus sees them.
+- The window is drawn on Wayland itself: through XWayland 23 with the NVIDIA driver, old frames of the window (another page) flashed up on hover. The clipboard and the shared pointer's one-pixel screen edges go through a connection of their own to XWayland, with no window: GNOME on Wayland hides other apps' clipboard copies from background programs, and a Wayland window cannot be placed at the screen's edge. In an X11 session everything goes through X as before. It needs the `qt6-wayland` package.
 - GNOME keeps Super+Space for itself. A layout change while the remote-desktop window is in front switches the language on the other computer too.
 - On the processor x265 gives 20–40 fps at 2560×1440. 60 fps needs NVENC or VA-API.
 - While Share pointer is on, an invisible one-pixel strip sits on the left and right edges of the primary monitor: that is how Nexus learns which file is being carried to the other computer.

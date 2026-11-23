@@ -1,4 +1,5 @@
 #include "VirtualDisplayPage.hpp"
+#include "PrimaryScreen.hpp"
 
 #include "DesktopHost.hpp"
 #include "DesktopProbe.hpp"
@@ -226,7 +227,7 @@ void VirtualDisplayPage::use() {
         viewer_->close();
     }
     // The monitor the Nexus window is on becomes the other computer's display.
-    QScreen* screen = detail_->window()->windowHandle() != nullptr ? detail_->window()->windowHandle()->screen() : QGuiApplication::primaryScreen();
+    QScreen* screen = detail_->window()->windowHandle() != nullptr ? detail_->window()->windowHandle()->screen() : nexus::primaryScreen();
     const QSize pixels = screen->size() * screen->devicePixelRatio();
     DisplaySize size;
     if (!virtualDisplaySize(pixels.width(), pixels.height(), size)) {

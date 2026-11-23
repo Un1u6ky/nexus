@@ -1,4 +1,5 @@
 #include "CaptureFormat.hpp"
+#include "HostHandshake.hpp"
 #include "MacKeys.hpp"
 #include "Packet.hpp"
 #include "Seal.hpp"
@@ -8,6 +9,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+
+#include <arpa/inet.h>
 
 namespace {
 
@@ -41,6 +44,105 @@ std::optional<nexus::AssembledFrame> feed(const std::vector<nexus::DesktopPacket
     return frame;
 }
 
+}
+
+sockaddr_in at(const char* ip, int port) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<std::uint16_t>(port));
+    inet_pton(AF_INET, ip, &address.sin_addr);
+    return address;
+}
+
+// As it crosses the network: encoded and read back.
+nexus::DesktopPacket wire(const nexus::DesktopPacket& packet) {
+    const auto bytes = packet.encode();
+    return *nexus::DesktopPacket::decode(bytes.data(), bytes.size());
+}
+
+// A fake core: a key for each context only for a trusted device.
+nexus::DesktopKey coreKey(const nexus::Bytes& context) {
+    nexus::DesktopKey key{};
+    for (std::size_t index = 0; index < context.size(); ++index) key[index % key.size()] ^= static_cast<std::uint8_t>(context[index] + index * 31 + 9);
+    return key;
+}
+
+// NX-011, NX-020, NX-036 on Linux: the host's handshake on its own, as DesktopHost runs it.
+void hostHandshake() {
+    using nexus::HostHandshake;
+    const std::string device = "6a1f0c2e-1111-4222-8333-944455556666";
+    const std::string rotating = "0b0b0b0b-0000-4000-8000-000000000001";
+    bool trusted = true;
+    HostHandshake host;
+    const HostHandshake::Resolve resolve = [&](const std::string& seen) { return seen == rotating ? device : seen; };
+    const HostHandshake::KeyFor keyFor = [&](const std::string& id, const nexus::Bytes& context) -> std::optional<nexus::DesktopKey> {
+        if (!trusted || id != device) return std::nullopt;
+        return coreKey(context);
+    };
+    const auto viewer = at("192.168.1.20", 50000);
+    const auto attacker = at("192.168.1.66", 50001);
+
+    nexus::DesktopPacket stranger;
+    stranger.kind = nexus::DesktopKind::Hello;
+    stranger.payload = nexus::helloPayload("0c0c0c0c-0000-4000-8000-000000000002", nexus::handshakeNonce());
+    expect(host.hello(wire(stranger), viewer, false, resolve, keyFor, 7, 0).reply == HostHandshake::Reply::Reject, "a stranger's hello is rejected");
+
+    const nexus::Bytes viewerNonce = nexus::handshakeNonce();
+    nexus::DesktopPacket hello;
+    hello.kind = nexus::DesktopKind::Hello;
+    hello.payload = nexus::helloPayload(rotating, viewerNonce);
+    const auto challenged = host.hello(wire(hello), viewer, false, resolve, keyFor, 7, 0);
+    expect(challenged.reply == HostHandshake::Reply::Challenge && challenged.packet.session == 7 && host.waiting() == 1, "a trusted hello gets a challenge");
+    const auto challenge = wire(challenged.packet);
+    const auto key = coreKey(nexus::handshakeContext(viewerNonce, challenge.payload));
+
+    nexus::DesktopPacket reply;
+    reply.kind = nexus::DesktopKind::Answer;
+    reply.session = challenge.session;
+    nexus::DesktopKey wrong{};
+    wrong.fill(3);
+    expect(!host.answer(wire(nexus::protect(reply, wrong)), viewer, 10), "an answer with another key is not taken");
+    expect(!host.answer(wire(nexus::protect(reply, key)), attacker, 10), "an answer from another address is not taken");
+    const auto proved = host.answer(wire(nexus::protect(reply, key)), viewer, 10);
+    expect(proved && proved->id == device && proved->key == key && host.waiting() == 0, "the right answer lets the device in");
+    expect(!host.answer(wire(nexus::protect(reply, key)), viewer, 20), "an answer is used once");
+
+    // A recorded hello sent again from elsewhere gets a challenge it cannot answer.
+    const auto stolen = host.hello(wire(hello), attacker, false, resolve, keyFor, 8, 30);
+    expect(stolen.reply == HostHandshake::Reply::Challenge, "a replayed hello is only challenged");
+    nexus::DesktopPacket guess = reply;
+    guess.session = stolen.packet.session;
+    expect(!host.answer(wire(nexus::protect(guess, key)), attacker, 40), "the old key does not answer a new challenge");
+
+    using nexus::Admission;
+    expect(nexus::admit(std::nullopt, viewer, device) == Admission::Admit, "a free screen admits");
+    expect(nexus::admit(std::pair(viewer, device), viewer, device) == Admission::Again, "the same viewer moves to its new key");
+    expect(nexus::admit(std::pair(viewer, std::string("other")), attacker, device) == Admission::Busy, "another computer holds the screen");
+    expect(nexus::fromViewer(std::pair(viewer, 7u), viewer, 7) && !nexus::fromViewer(std::pair(viewer, 7u), attacker, 7)
+        && !nexus::fromViewer(std::pair(viewer, 7u), viewer, 8) && !nexus::fromViewer(std::nullopt, viewer, 7), "sealed packets only from the viewer's session");
+
+    // At most 16 open challenges; they expire after 10 seconds; an untrusted device's go at once.
+    HostHandshake busy;
+    for (int index = 0; index < 20; ++index) busy.hello(wire(hello), at("10.0.0.1", 40000 + index), false, resolve, keyFor, 9, 100);
+    expect(busy.waiting() == HostHandshake::kMaxChallenges, "sixteen challenges at most");
+    busy.hello(wire(hello), at("10.0.0.2", 1), false, resolve, keyFor, 9, 100 + HostHandshake::kChallengeMs);
+    expect(busy.waiting() == 1, "old challenges expire");
+    trusted = false;
+    busy.keepOnly([&](const std::string& id) { return keyFor(id, nexus::Bytes{1}).has_value(); });
+    expect(busy.waiting() == 0, "a device no longer trusted loses its challenge");
+    trusted = true;
+
+    // A host that offers a monitor takes only a hello that asks for one, with a size.
+    expect(host.hello(wire(hello), viewer, true, resolve, keyFor, 10, 50).reply == HostHandshake::Reply::Reject, "a display host wants a size");
+    nexus::DesktopPacket display = hello;
+    display.flags = nexus::DesktopPacket::kVirtualDisplay;
+    display.width = 5121;
+    display.height = 1441;
+    expect(host.hello(wire(display), viewer, true, resolve, keyFor, 10, 50).reply == HostHandshake::Reply::Challenge, "a display hello with a size is challenged");
+    reply.session = 10;
+    const auto displayKey = coreKey(nexus::handshakeContext(viewerNonce, host.hello(wire(display), viewer, true, resolve, keyFor, 10, 51).packet.payload));
+    const auto monitor = host.answer(wire(nexus::protect(reply, displayKey)), viewer, 52);
+    expect(monitor && monitor->width == 3840 && monitor->height == 1440, "the monitor is even and at most 3840x2160");
 }
 
 int main() {
@@ -211,6 +313,7 @@ int main() {
         wrap.reset();
         expect(wrap.accept(0xFFFFFFFEu), "a new session starts a new window");
     }
+    hostHandshake();
     std::cout << checks << " checks passed\n";
     return 0;
 }

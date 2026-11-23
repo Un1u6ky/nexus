@@ -51,6 +51,8 @@ final class PointerDropSource: NSObject, NSDraggingSource {
     private var panel: NSPanel?
     private var urls: [URL] = []
     private var session: NSDraggingSession?
+    /// A system drag with the files is under way.
+    var dragging: Bool { session != nil }
     var onEnded: (() -> Void)?
 
     /// Puts the start window under point and calls ready once it can take the mouse down.

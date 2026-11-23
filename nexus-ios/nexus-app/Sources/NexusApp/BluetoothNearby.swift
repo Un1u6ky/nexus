@@ -29,6 +29,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     var resolve: ((UUID) -> UUID)?
     private var advertisedId = UUID()
     private var rotation: DispatchSourceTimer?
+    private var linked: DispatchSourceTimer?
     private var deviceName = "Nexus"
     private var listenPort: UInt16 = 0
     private var seen: [UUID: CBPeripheral] = [:]
@@ -40,6 +41,10 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var scanning = false
     private var infoAt: [UUID: Date] = [:]
     private var infoFailed: [UUID: Date] = [:]
+    /// The read under way for each peripheral, so a read that hung can be given up.
+    private var reading: [UUID: UUID] = [:]
+    /// How long a read of a device's info may take, link included (the Mac uses the same).
+    static let readLinkSeconds: TimeInterval = 10
 
     func ring(device: UUID, packet: Data) {
         queue.async { [weak self] in
@@ -134,6 +139,33 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             withServices: [Self.service],
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
+        readLinked(central)
+        watchLinked()
+    }
+
+    /// A computer this iPhone is already linked to (a Linux or Windows PC that reads its notifications over
+    /// ANCS) never shows up in the scan: iOS reports only devices it is not linked to. Those are asked for
+    /// directly and read like the rest.
+    private func readLinked(_ central: CBCentralManager) {
+        for peripheral in central.retrieveConnectedPeripherals(withServices: [Self.service]) {
+            guard seen[peripheral.identifier] == nil else { continue }
+            if let known = nexusOf[peripheral.identifier], pending[known] == nil, !infoDue(known) {
+                continue
+            }
+            read(peripheral, central)
+        }
+    }
+
+    private func watchLinked() {
+        guard linked == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 20, repeating: 20)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.scanning, let central = self.central, central.state == .poweredOn else { return }
+            self.readLinked(central)
+        }
+        timer.resume()
+        linked = timer
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
@@ -147,9 +179,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             remember(peripheral, nexus: sighting.id)
             if sighting.hosts.isEmpty {
                 if infoDue(sighting.id), seen[peripheral.identifier] == nil {
-                    seen[peripheral.identifier] = peripheral
-                    peripheral.delegate = self
-                    central.connect(peripheral)
+                    read(peripheral, central)
                 }
             } else {
                 infoAt[sighting.id] = Date()
@@ -162,9 +192,39 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             return
         }
         guard seen[peripheral.identifier] == nil else { return }
+        // A Mac, a Windows PC, or a Linux PC advertises only the service. It is read every 20 seconds, not on
+        // every advertisement: with duplicates on, a link to it was open nearly all the time.
+        if let known = nexusOf[peripheral.identifier], pending[known] == nil, !infoDue(known) {
+            return
+        }
+        read(peripheral, central)
+    }
+
+    /// Connects to read the device's info. A connect never times out, and a link that dropped or hung kept the
+    /// device in `seen`: it was never read again (a Linux PC lost BLE on the iPhone). After `readLinkSeconds`
+    /// the read is given up.
+    private func read(_ peripheral: CBPeripheral, _ central: CBCentralManager) {
         seen[peripheral.identifier] = peripheral
         peripheral.delegate = self
+        let attempt = UUID()
+        reading[peripheral.identifier] = attempt
         central.connect(peripheral)
+        queue.asyncAfter(deadline: .now() + Self.readLinkSeconds) { [weak self] in
+            guard let self, self.reading[peripheral.identifier] == attempt else { return }
+            if let known = self.nexusOf[peripheral.identifier], self.pending[known] != nil { return }
+            self.reading[peripheral.identifier] = nil
+            if let known = self.nexusOf[peripheral.identifier] {
+                self.infoFailed[known] = Date()
+            }
+            self.central?.cancelPeripheralConnection(peripheral)
+            self.seen[peripheral.identifier] = nil
+        }
+    }
+
+    /// The link dropped: the device can be read again.
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        reading[peripheral.identifier] = nil
+        seen[peripheral.identifier] = nil
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
@@ -172,6 +232,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        reading[peripheral.identifier] = nil
         if let nexus = nexusOf[peripheral.identifier] {
             infoFailed[nexus] = Date()
         }
@@ -179,7 +240,13 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else { return }
+        guard let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else {
+            // No Nexus service: let go, or the device stays marked as being read.
+            reading[peripheral.identifier] = nil
+            central?.cancelPeripheralConnection(peripheral)
+            seen[peripheral.identifier] = nil
+            return
+        }
         peripheral.discoverCharacteristics([Self.info, Self.find], for: service)
     }
 
@@ -194,6 +261,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == Self.info else { return }
+        reading[peripheral.identifier] = nil
         if let data = characteristic.value, let sighting = resolvedSighting(from: data, fallbackName: peripheral.name) {
             remember(peripheral, nexus: sighting.id)
             infoAt[sighting.id] = Date()

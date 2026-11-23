@@ -8,12 +8,21 @@ public enum RadioTiming {
     public static let rescanSeconds: TimeInterval = 20
     /// How long a ring waits for its link before the device is looked for anew.
     public static let ringLinkSeconds: TimeInterval = 3
+    /// How long a read of a device's info may take, link included. A connect never times out on its own, and a
+    /// read that hung kept the device marked as being read, so it was never read again until Nexus restarted.
+    public static let readLinkSeconds: TimeInterval = 10
     /// How long the core keeps a Bluetooth sighting (`BLUETOOTH_FRESH` in nexus-core).
     public static let sightingSeconds: TimeInterval = 45
 
     /// Whether the periodic restart runs. While the signal is followed the scan already reports every advertisement.
     public static func rescans(watchingSignal: Bool) -> Bool {
         !watchingSignal
+    }
+
+    /// Whether a read still open after `readLinkSeconds` is given up so the device can be read again. A ring
+    /// keeps its own watch.
+    public static func readGivesUp(stillReading: Bool, ringPending: Bool) -> Bool {
+        stillReading && !ringPending
     }
 
     /// Whether a ring still waiting after `ringLinkSeconds` should look for the device anew.

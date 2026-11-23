@@ -315,7 +315,13 @@ final class AppModel: ObservableObject {
         features.start()
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.features.presenceChanged(.locked) }
+            Task { @MainActor in
+                guard let self else { return }
+                // A computer whose link closed is connected again by the send; iOS keeps the app up meanwhile.
+                self.presenceHold.begin("Nexus presence")
+                self.features.presenceChanged(.locked)
+                self.presenceHold.end()
+            }
         }
         center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -339,6 +345,10 @@ final class AppModel: ObservableObject {
     private let transferHold = BackgroundHold()
     /// The few seconds a Find device alarm gets after a Bluetooth write wakes the app.
     private let findHold = BackgroundHold()
+    /// The seconds iOS gives to tell every computer that the phone locked. The lock comes after the app went to
+    /// the background and closed its connections; without them only a computer whose link was still open (a Mac)
+    /// heard it, and Linux kept showing the phone as in the background.
+    private let presenceHold = BackgroundHold()
 
     private var transfersRunning: Bool {
         transfers.values.contains { $0.phase.keepsAppAwake }

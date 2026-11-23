@@ -1,5 +1,7 @@
 #include "L.hpp"
+#include "PrimaryScreen.hpp"
 #include "PointerEngine.hpp"
+#include "XBridge.hpp"
 
 #include "DesktopPortal.hpp"
 #include "InputCapture.hpp"
@@ -106,8 +108,15 @@ PointerEngine::PointerEngine(Session* session, Mdns* mdns, QObject* parent)
         if (type == "_nexusptr._udp") emit changed();
     });
     mdns_->browse("_nexusptr._udp");
-    catchers_[0] = new EdgeCatcher(true);
-    catchers_[1] = new EdgeCatcher(false);
+    if (XBridge* bridge = XBridge::instance()) {
+        // The window is on Wayland, where a window cannot sit at the screen's edge: XBridge keeps X windows there.
+        connect(bridge, &XBridge::edgeDragged, this, [](const QStringList& paths) { EdgeCatcher::dragOver(paths); });
+        connect(bridge, &XBridge::edgeLeft, this, [] { EdgeCatcher::dragGone(); });
+        connect(bridge, &XBridge::edgeEntered, this, [] { EdgeCatcher::dragEntered(); });
+    } else {
+        catchers_[0] = new EdgeCatcher(true);
+        catchers_[1] = new EdgeCatcher(false);
+    }
     connect(session_, &Session::dragFiles, this, [this](const QString& peer, const QString&, const QStringList& paths) {
         std::vector<std::string> list;
         for (const auto& path : paths) list.push_back(path.toStdString());
@@ -137,8 +146,10 @@ void PointerEngine::setEnabled(bool on) {
             away_ = false;
         }
         stopReceiving();
-        catchers_[0]->hide();
-        catchers_[1]->hide();
+        for (auto* catcher : catchers_) {
+            if (catcher != nullptr) catcher->hide();
+        }
+        if (XBridge* bridge = XBridge::instance()) bridge->watchEdges(false);
         capture_->stop();
         inject_->stop();
         mdns_->unpublish("_nexusptr._udp");
@@ -170,13 +181,19 @@ void PointerEngine::setEnabled(bool on) {
     running_ = true;
     receiver_ = std::thread([this] { receiveLoop(); });
     for (auto* catcher : catchers_) {
+        if (catcher == nullptr) continue;
         catcher->place();
         catcher->show();
+    }
+    if (XBridge* bridge = XBridge::instance()) {
+        // The primary monitor's edges, the only ones the pointer leaves by. XBridge asks XWayland which one it is:
+        // Qt on Wayland calls the first output primary.
+        bridge->watchEdges(true);
     }
     announcedId_ = session_->presenceId();
     mdns_->publish("_nexusptr._udp", session_->deviceName(), kPointerPort, {{"id", announcedId_}, {"name", session_->deviceName()}});
     // Input arrives through Mutter; the primary monitor's stream gives the absolute coordinates.
-    const QString primary = QGuiApplication::primaryScreen() != nullptr ? QGuiApplication::primaryScreen()->name() : QString();
+    const QString primary = nexus::primaryScreen() != nullptr ? nexus::primaryScreen()->name() : QString();
     inject_->start(true, [this](bool ok, const QString& error) {
         if (!ok) {
             error_ = error;
@@ -244,7 +261,7 @@ void PointerEngine::announce() {
     }
     DeviceId id{};
     parseUuid(announcedId_.toStdString(), id.data());
-    const QRect area = inject_->streamRect().isValid() && inject_->streamRect().width() > 0 ? inject_->streamRect() : QRect(QPoint(), QGuiApplication::primaryScreen()->size());
+    const QRect area = inject_->streamRect().isValid() && inject_->streamRect().width() > 0 ? inject_->streamRect() : QRect(QPoint(), nexus::primaryScreen()->size());
     const Bytes bytes = encodeAnnouncement(id, area.width(), area.height(), ownNonce_);
     std::set<QString> hosts = {"255.255.255.255"};
     {
@@ -402,6 +419,14 @@ void PointerEngine::send(int kind, int x, int y, int button, bool down, int scro
 }
 
 void PointerEngine::activated(double x, double y, int side) {
+    // A file dragged over the edge on Wayland: its paths come from XWayland a few milliseconds after the drag
+    // reaches the edge, and the pointer often crosses first. Wait for them a little, or the file stays behind.
+    if (EdgeCatcher::recentPaths(1500).isEmpty() && EdgeCatcher::dragArriving(300) && crossWaits_ < 8) {
+        ++crossWaits_;
+        QTimer::singleShot(25, this, [this, x, y, side] { activated(x, y, side); });
+        return;
+    }
+    crossWaits_ = 0;
     const QRect desktop = capture_->desktop();
     Neighbor neighbor;
     bool known = false;

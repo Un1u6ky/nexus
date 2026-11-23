@@ -1,4 +1,5 @@
 #include "MainWindow.hpp"
+#include "SystemClipboard.hpp"
 
 #include "DesktopEntry.hpp"
 #include "L.hpp"
@@ -96,6 +97,10 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     contentRow->addWidget(panel);
 
     auto* right = new QWidget(content);
+    // Opaque, like the page behind it: with a transparent area the pixels of a page shown before (its side
+    // panel, its rows) came back where a hover repainted only part of the window.
+    right->setObjectName("detailArea");
+    right->setAttribute(Qt::WA_StyledBackground);
     auto* rightColumn = new QVBoxLayout(right);
     rightColumn->setContentsMargins(8, 4, 24, 0);
     rightColumn->setSpacing(12);
@@ -220,16 +225,46 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         }
     });
     connect(session_, &Session::transferRequested, this, [this](const QString& id, const QString& name, const QString&, quint64 bytes) {
-        raiseWindow();
-        const auto answer = QMessageBox::question(
-            this,
-            L::t("Incoming file"),
-            name + "\n" + QString::fromStdString(formatBytes(bytes)) + "\n\n" + L::f("Save to %@", session_->saveDir()),
-            QMessageBox::Yes | QMessageBox::No,
-            QMessageBox::No);
-        session_->answerTransfer(id, answer == QMessageBox::Yes);
+        if (offers_.add({id.toStdString(), name.toStdString(), bytes})) {
+            showOffer();
+        }
+    });
+    connect(session_, &Session::transferEnded, this, [this](const QString& id) {
+        // Withdrawn by the sender, or failed: its question goes, and nothing is answered for it.
+        if (offers_.drop(id.toStdString()) && offerBox_) {
+            offerBox_->close();
+        }
+        showOffer();
     });
     showPage(0);
+}
+
+void MainWindow::showOffer() {
+    const auto& offer = offers_.shown();
+    if (offerBox_ || !offer) {
+        return;
+    }
+    raiseWindow();
+    const QString id = QString::fromStdString(offer->id);
+    auto* box = new QMessageBox(
+        QMessageBox::Question,
+        L::t("Incoming file"),
+        QString::fromStdString(offer->name) + "\n" + QString::fromStdString(formatBytes(offer->bytes)) + "\n\n" + L::f("Save to %@", session_->saveDir()),
+        QMessageBox::Yes | QMessageBox::No,
+        this);
+    box->setDefaultButton(QMessageBox::No);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    offerBox_ = box;
+    connect(box, &QMessageBox::finished, this, [this, box, id](int) {
+        // Only the offer still on screen is answered: a withdrawn one was dropped before its box closed.
+        if (offers_.shown() && offers_.shown()->id == id.toStdString()) {
+            session_->answerTransfer(id, box->clickedButton() == box->button(QMessageBox::Yes));
+            offers_.drop(id.toStdString());
+        }
+        offerBox_ = nullptr;
+        QTimer::singleShot(0, this, &MainWindow::showOffer);
+    });
+    box->open();
 }
 
 void MainWindow::start(bool hidden) {
@@ -291,6 +326,8 @@ void MainWindow::showPage(int index) {
     details_->setCurrentWidget(page->detail());
     page->render();
     page->shown();
+    // The side panel comes and goes with the page: draw the whole window again, not only what changed.
+    update();
 }
 
 void MainWindow::showSettings() {
@@ -298,6 +335,7 @@ void MainWindow::showSettings() {
     sidePanel_->hide();
     details_->setCurrentWidget(settings_);
     saveFolder_->setText(session_->saveDir());
+    update();
     renderAway();
 }
 
@@ -501,7 +539,7 @@ QWidget* MainWindow::buildSettings() {
     feedbackColumn->addWidget(feedbackNote);
     column->addWidget(feedback);
     connect(copyAddress, &QPushButton::clicked, this, [copyAddress] {
-        QGuiApplication::clipboard()->setText(feedbackMail);
+        SystemClipboard::instance()->setText(feedbackMail);
         copyAddress->setText(L::t("Address copied"));
     });
     connect(writeMail, &QPushButton::clicked, this, [copyAddress, feedbackNote] {
@@ -511,7 +549,7 @@ QWidget* MainWindow::buildSettings() {
         query.addQueryItem("body", QStringLiteral("\n\n—\nNexus %1, %2").arg(QApplication::applicationVersion(), QSysInfo::prettyProductName()));
         mail.setQuery(query);
         if (!QDesktopServices::openUrl(mail)) {
-            QGuiApplication::clipboard()->setText(feedbackMail);
+            SystemClipboard::instance()->setText(feedbackMail);
             copyAddress->setText(L::t("Address copied"));
             feedbackNote->setText(L::t("No mail app opened. The address is copied, paste it into your mail."));
             feedbackNote->show();

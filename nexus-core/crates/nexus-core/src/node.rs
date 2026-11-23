@@ -2637,6 +2637,9 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         assert!(!client.trusted().iter().any(|record| record.device_id == server.identity().device_id));
         assert!(!server.trusted().iter().any(|record| record.device_id == client.identity().device_id));
+        // Each hook holds its own node: clear them, or the nodes keep each other alive (LSan saw the cycle).
+        server.set_event_hook(None);
+        client.set_event_hook(None);
         forget_node(&server);
         forget_node(&client);
     }

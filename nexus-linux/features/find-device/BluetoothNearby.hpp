@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 
 class QTimer;
 
@@ -39,6 +40,9 @@ public:
     // The trusted device id behind a BlueZ device that is not a Nexus advertisement, or empty: an
     // iPhone paired for its notifications is heard under its own path, whatever address it uses.
     std::function<QString(const QString& path)> signalOwner;
+    // Whether a Bluetooth name is a confirmed device's. A Mac's advertisement does not show the Nexus service
+    // to BlueZ, so a device known by name is read over LE without it.
+    std::function<bool(const QString& name)> trustedName;
     // Scans without the once-a-minute pause while Lock when away follows a phone's signal.
     void setWatch(bool on);
 
@@ -59,8 +63,12 @@ private:
     void signalFor(const QString& path, int rssi);
     void seen(const QString& path, const QVariantMap& device, bool withSignal = true);
     void readInfo(const QString& path);
+    // A device that read our Nexus service: read its own back over LE.
+    void readBack(const QString& path);
+    void readDone(const QString& path, const std::optional<std::vector<std::uint8_t>>& value, bool throughBlueZ);
+    // The GATT characteristic object BlueZ made for this device and UUID, or empty: for a link BlueZ holds.
+    void withBlueZCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(const QString&)> done);
     void writeFind(const QString& path, const std::vector<std::uint8_t>& packet);
-    void withCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(QString)> done, int attempts = 20);
     QVariantMap properties(const QString& path) const;
     static QString interfaceOf(const QString& path);
     QDBusMessage managedObjects(const QDBusMessage& message) const;
@@ -73,9 +81,12 @@ private:
     std::int64_t scanUntil_ = 0;
     QTimer* cycle_ = nullptr;
     std::map<QString, std::int64_t> lastRead_;
+    // A device's Bluetooth address and its type (public or random), for the LE link.
+    std::map<QString, std::pair<std::string, std::string>> addressOf_;
+    std::map<QString, QString> nameOf_;
     std::map<QString, QString> pathOf_;
     std::map<QString, std::vector<std::uint8_t>> pending_;
-    std::map<QString, FindAssembler> writes_;
+    FindWrites writes_;
 };
 
 }

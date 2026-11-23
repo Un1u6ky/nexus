@@ -92,6 +92,8 @@ private:
     QString target_;
 
     bool away_ = false;
+    // How many times this crossing waited for the paths of a file being dragged over the edge.
+    int crossWaits_ = 0;
     bool exitedLeft_ = false;
     int spotX_ = 0;
     int spotY_ = 0;

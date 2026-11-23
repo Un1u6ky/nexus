@@ -50,10 +50,11 @@ QStringList wanted(const QStringList& arguments) {
 }
 
 int main(int argc, char* argv[]) {
-    // GNOME on Wayland hides the clipboard from apps in the background. Through XWayland
-    // Nexus still sees copies made elsewhere, as Mac and Windows do.
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && !qEnvironmentVariableIsEmpty("DISPLAY")) {
-        qputenv("QT_QPA_PLATFORM", "xcb");
+    // The window is drawn on Wayland when there is one: XWayland 23 with the NVIDIA driver showed old frames of
+    // it (another page) on hover. GNOME hides the Wayland clipboard from an app in the background, so the
+    // clipboard and the shared pointer's screen edges go through XWayland on a connection of their own (XBridge).
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? "xcb" : "wayland;xcb");
     }
     QApplication app(argc, argv);
     QApplication::setApplicationName("Nexus");

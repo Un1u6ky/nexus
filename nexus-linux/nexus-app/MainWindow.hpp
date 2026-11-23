@@ -5,10 +5,13 @@
 #include <QPointer>
 #include <QStringList>
 
+#include "OfferLine.hpp"
+
 #include <vector>
 
 class QComboBox;
 class QLabel;
+class QMessageBox;
 class QPushButton;
 class QStackedWidget;
 class QSystemTrayIcon;
@@ -55,10 +58,14 @@ private:
     void renderAway();
     void askPairing(const QString& id, const QString& name, const QString& platform, const QString& fingerprint, const QString& code);
     void showPairingCode(const QString& id, const QString& name, const QString& code);
+    // Puts up the question for the offer at the front of the line, if none is up.
+    void showOffer();
 
     Session* session_ = nullptr;
     QPointer<QDialog> codeDialog_;
     QString codeDevice_;
+    OfferLine offers_;
+    QPointer<QMessageBox> offerBox_;
     std::vector<Page*> pages_;
     int current_ = 0;
     Sidebar* sidebar_ = nullptr;

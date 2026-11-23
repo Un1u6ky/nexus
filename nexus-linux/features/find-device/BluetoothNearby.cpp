@@ -1,5 +1,6 @@
 #include "BluetoothNearby.hpp"
 
+#include "LeAtt.hpp"
 #include "Uuid.hpp"
 
 #include <QDBusArgument>
@@ -8,9 +9,14 @@
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
+#include <QDBusServiceWatcher>
 #include <QDBusVariant>
+#include <QCoreApplication>
+#include <QPointer>
 #include <QDateTime>
 #include <QTimer>
+
+#include <thread>
 
 #include <algorithm>
 
@@ -27,7 +33,12 @@ constexpr const char* kInfo = "/local/nexus/service0/char0";
 constexpr const char* kFind = "/local/nexus/service0/char1";
 constexpr const char* kAdvert = "/local/nexus/advert0";
 constexpr int kScanOn = 4;
-constexpr int kScanEveryMs = 60000;
+// The core forgets a Bluetooth sighting after 45 seconds: a scan once a minute let a device drop off the list.
+constexpr int kScanEveryMs = 20000;
+// A Mac or an iPhone advertises only the service and is read over a link. Read again once the last read is
+// this old, so a read lands on every 20-second scan: every 40 seconds was too close to the core's 45, and one
+// missed read made BLE blink.
+constexpr qint64 kReadAgainMs = 15000;
 constexpr int kSearchFor = 20;
 
 std::int64_t now() {
@@ -88,8 +99,32 @@ void BluetoothNearby::start(std::function<std::vector<std::uint8_t>()> payload) 
     bus().connect("org.bluez", "", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", this, SLOT(interfacesAdded(QDBusMessage)));
     bus().connect("org.bluez", "", "org.freedesktop.DBus.Properties", "PropertiesChanged", this, SLOT(propertiesChanged(QDBusMessage)));
     findAdapter();
+    // bluetoothd forgets this app's service and advertisement when it restarts (an update, or
+    // `systemctl restart bluetooth`): this PC then stopped advertising until Nexus restarted.
+    auto* watcher = new QDBusServiceWatcher("org.bluez", bus(), QDBusServiceWatcher::WatchForRegistration, this);
+    connect(watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
+        adapter_.clear();
+        registered_ = false;
+        scanning_ = false;
+        scanUntil_ = 0;
+        QTimer::singleShot(1000, this, [this] { findAdapter(); });
+    });
     cycle_ = new QTimer(this);
-    connect(cycle_, &QTimer::timeout, this, [this] { scan(watch_ ? kScanEveryMs / 1000 + 5 : kScanOn); });
+    connect(cycle_, &QTimer::timeout, this, [this] {
+        scan(watch_ ? kScanEveryMs / 1000 + 5 : kScanOn);
+        // A device known to be Nexus is read again by its address, whether or not its advertisement shows the
+        // service: a Mac's does not. readInfo keeps to one read in 30 seconds.
+        for (const auto& [id, path] : pathOf_) {
+            readInfo(path);
+        }
+        if (trustedName) {
+            for (const auto& [path, name] : nameOf_) {
+                if (!name.isEmpty() && trustedName(name)) {
+                    readInfo(path);
+                }
+            }
+        }
+    });
     cycle_->start(kScanEveryMs);
 }
 
@@ -215,6 +250,15 @@ void BluetoothNearby::propertiesChanged(const QDBusMessage& message) {
     }
     const auto changed = qdbus_cast<QVariantMap>(message.arguments().at(1).value<QDBusArgument>());
     const QString path = message.path();
+    if (changed.contains("Connected") && !changed.value("Connected").toBool()) {
+        // A half-written ring from a device that went away is not kept.
+        writes_.forget(path.toStdString());
+    }
+    if (changed.contains("Connected") && changed.value("Connected").toBool()) {
+        // A Mac links to this PC to read it, and its own advertisement does not show the Nexus service to
+        // BlueZ (macOS puts it in Apple's overflow area). Read it back once it has let go of the link.
+        QTimer::singleShot(5000, this, [this, path] { readBack(path); });
+    }
     const bool withSignal = changed.contains("RSSI");
     if (withSignal) {
         signalFor(path, changed.value("RSSI").toInt());
@@ -267,6 +311,12 @@ void BluetoothNearby::signalFor(const QString& path, int rssi) {
 }
 
 void BluetoothNearby::seen(const QString& path, const QVariantMap& device, bool withSignal) {
+    if (device.contains("Address")) {
+        addressOf_[path] = {device.value("Address").toString().toStdString(), device.value("AddressType").toString().toStdString()};
+    }
+    if (device.contains("Alias")) {
+        nameOf_[path] = device.value("Alias").toString();
+    }
     // BlueZ keeps the signal of a device only while it is heard in a scan.
     if (withSignal && device.contains("RSSI")) {
         signalFor(path, device.value("RSSI").toInt());
@@ -301,21 +351,80 @@ void BluetoothNearby::seen(const QString& path, const QVariantMap& device, bool 
 
 void BluetoothNearby::readInfo(const QString& path) {
     const auto last = lastRead_.find(path);
-    if (last != lastRead_.end() && now() - last->second < 60000) {
+    if (last != lastRead_.end() && now() - last->second < kReadAgainMs) {
+        return;
+    }
+    const auto where = addressOf_.find(path);
+    if (where == addressOf_.end()) {
         return;
     }
     lastRead_[path] = now();
-    auto connectCall = call(path, "org.bluez.Device1", "Connect");
-    auto* watcher = new QDBusPendingCallWatcher(bus().asyncCall(connectCall, 10000), this);
+    // Over an LE link of our own: Device1.Connect went over classic Bluetooth to a Mac or a paired iPhone.
+    QPointer<BluetoothNearby> self(this);
+    std::thread([self, path, address = where->second.first, type = where->second.second] {
+        std::optional<std::vector<std::uint8_t>> value;
+        LeLink link;
+        if (const auto info = att::uuid(kNearbyInfo); info && link.open(address, type)) {
+            value = attRead(link, *info);
+        }
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, path, value] {
+            if (self) {
+                self->readDone(path, value, false);
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void BluetoothNearby::withBlueZCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(const QString&)> done) {
+    auto pending = bus().asyncCall(QDBusMessage::createMethodCall("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"));
+    auto* watcher = new QDBusPendingCallWatcher(pending, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [devicePath, uuid, done](QDBusPendingCallWatcher* self) {
+        self->deleteLater();
+        const QDBusMessage reply = self->reply();
+        QString found;
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            const auto objects = qdbus_cast<ManagedObjects>(reply.arguments().first().value<QDBusArgument>());
+            for (auto it = objects.begin(); it != objects.end(); ++it) {
+                const auto characteristic = it.value().value("org.bluez.GattCharacteristic1");
+                if (it.key().path().startsWith(devicePath + "/") && characteristic.value("UUID").toString().compare(uuid, Qt::CaseInsensitive) == 0) {
+                    found = it.key().path();
+                    break;
+                }
+            }
+        }
+        done(found);
+    });
+}
+
+void BluetoothNearby::readBack(const QString& path) {
+    if (addressOf_.count(path) != 0) {
+        readInfo(path);
+        return;
+    }
+    auto get = QDBusMessage::createMethodCall("org.bluez", path, "org.freedesktop.DBus.Properties", "GetAll");
+    get << QString("org.bluez.Device1");
+    auto* watcher = new QDBusPendingCallWatcher(bus().asyncCall(get), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, path](QDBusPendingCallWatcher* self) {
         self->deleteLater();
-        if (self->reply().type() != QDBusMessage::ReplyMessage) {
-            lastRead_[path] = now() - 56000;
+        const QDBusMessage reply = self->reply();
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
             return;
         }
-        withCharacteristic(path, kNearbyInfo, [this, path](QString characteristic) {
+        const auto device = qdbus_cast<QVariantMap>(reply.arguments().first().value<QDBusArgument>());
+        if (device.contains("Address")) {
+            addressOf_[path] = {device.value("Address").toString().toStdString(), device.value("AddressType").toString().toStdString()};
+            readInfo(path);
+        }
+    });
+}
+
+void BluetoothNearby::readDone(const QString& path, const std::optional<std::vector<std::uint8_t>>& value, bool throughBlueZ) {
+    if (!value && !throughBlueZ) {
+        // A device BlueZ already holds a link to (a paired iPhone) refuses a second LE link of our own:
+        // read it through BlueZ's GATT objects on that link instead.
+        withBlueZCharacteristic(path, kNearbyInfo, [this, path](const QString& characteristic) {
             if (characteristic.isEmpty()) {
-                bus().call(call(path, "org.bluez.Device1", "Disconnect"), QDBus::NoBlock);
+                readDone(path, std::nullopt, true);
                 return;
             }
             auto read = call(characteristic, "org.bluez.GattCharacteristic1", "ReadValue");
@@ -324,56 +433,37 @@ void BluetoothNearby::readInfo(const QString& path) {
             connect(reading, &QDBusPendingCallWatcher::finished, this, [this, path](QDBusPendingCallWatcher* done) {
                 done->deleteLater();
                 const QDBusMessage reply = done->reply();
+                std::optional<std::vector<std::uint8_t>> bytesRead;
                 if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-                    if (auto presence = parsePresence(bytes(reply.arguments().first().toByteArray()))) {
-                        if (resolve) {
-                            resolve(*presence);
-                        }
-                        const QString id = QString::fromStdString(formatUuid(presence->id.data()));
-                        pathOf_[id] = path;
-                        if (onNearby) {
-                            onNearby(*presence);
-                        }
-                        if (auto waiting = pending_.find(id); waiting != pending_.end()) {
-                            const auto packet = waiting->second;
-                            pending_.erase(waiting);
-                            writeFind(path, packet);
-                            return;
-                        }
-                    }
+                    bytesRead = bytes(reply.arguments().first().toByteArray());
                 }
-                bus().call(call(path, "org.bluez.Device1", "Disconnect"), QDBus::NoBlock);
+                readDone(path, bytesRead, true);
             });
         });
-    });
-}
-
-void BluetoothNearby::withCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(QString)> done, int attempts) {
-    auto get = QDBusMessage::createMethodCall("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects");
-    auto* watcher = new QDBusPendingCallWatcher(bus().asyncCall(get), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, devicePath, uuid, done, attempts](QDBusPendingCallWatcher* self) {
-        self->deleteLater();
-        const QDBusMessage reply = self->reply();
-        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-            const auto objects = qdbus_cast<ManagedObjects>(reply.arguments().first().value<QDBusArgument>());
-            for (auto it = objects.begin(); it != objects.end(); ++it) {
-                const QString path = it.key().path();
-                if (!path.startsWith(devicePath + "/") || !it.value().contains("org.bluez.GattCharacteristic1")) {
-                    continue;
-                }
-                if (it.value().value("org.bluez.GattCharacteristic1").value("UUID").toString().compare(uuid, Qt::CaseInsensitive) == 0) {
-                    done(path);
-                    return;
-                }
-            }
-        }
-        // Services resolve a moment after the connection.
-        if (attempts <= 0) {
-            done({});
-            return;
-        }
-        QTimer::singleShot(250, this, [this, devicePath, uuid, done, attempts] { withCharacteristic(devicePath, uuid, done, attempts - 1); });
-    });
+        return;
+    }
+    if (!value) {
+        // Try again a few seconds later.
+        lastRead_[path] = now() - (kReadAgainMs - 4000);
+        return;
+    }
+    auto presence = parsePresence(*value);
+    if (!presence) {
+        return;
+    }
+    if (resolve) {
+        resolve(*presence);
+    }
+    const QString id = QString::fromStdString(formatUuid(presence->id.data()));
+    pathOf_[id] = path;
+    if (onNearby) {
+        onNearby(*presence);
+    }
+    if (auto waiting = pending_.find(id); waiting != pending_.end()) {
+        const auto packet = waiting->second;
+        pending_.erase(waiting);
+        writeFind(path, packet);
+    }
 }
 
 void BluetoothNearby::ring(const std::string& deviceId, const std::vector<std::uint8_t>& packet) {
@@ -389,25 +479,37 @@ void BluetoothNearby::ring(const std::string& deviceId, const std::vector<std::u
 }
 
 void BluetoothNearby::writeFind(const QString& path, const std::vector<std::uint8_t>& packet) {
-    auto connectCall = call(path, "org.bluez.Device1", "Connect");
-    auto* watcher = new QDBusPendingCallWatcher(bus().asyncCall(connectCall, 10000), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, path, packet](QDBusPendingCallWatcher* self) {
-        self->deleteLater();
-        withCharacteristic(path, kNearbyFind, [this, path, packet](QString characteristic) {
-            if (characteristic.isEmpty()) {
+    const auto where = addressOf_.find(path);
+    if (where == addressOf_.end()) {
+        return;
+    }
+    QPointer<BluetoothNearby> self(this);
+    std::thread([self, path, packet, address = where->second.first, type = where->second.second] {
+        LeLink link;
+        bool written = false;
+        if (const auto find = att::uuid(kNearbyFind); find && link.open(address, type)) {
+            written = attWrite(link, *find, packet);
+        }
+        if (written) {
+            return;
+        }
+        // The link may be BlueZ's (a paired iPhone): write through its GATT objects then.
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, path, packet] {
+            if (!self) {
                 return;
             }
-            auto write = call(characteristic, "org.bluez.GattCharacteristic1", "WriteValue");
-            QVariantMap options;
-            options.insert("type", "request");
-            write << array(packet) << options;
-            auto* writing = new QDBusPendingCallWatcher(bus().asyncCall(write, 10000), this);
-            connect(writing, &QDBusPendingCallWatcher::finished, this, [path](QDBusPendingCallWatcher* done) {
-                done->deleteLater();
-                bus().call(call(path, "org.bluez.Device1", "Disconnect"), QDBus::NoBlock);
+            self->withBlueZCharacteristic(path, kNearbyFind, [path, packet](const QString& characteristic) {
+                if (characteristic.isEmpty()) {
+                    return;
+                }
+                auto write = call(characteristic, "org.bluez.GattCharacteristic1", "WriteValue");
+                QVariantMap options;
+                options.insert("type", "request");
+                write << array(packet) << options;
+                bus().call(write, QDBus::NoBlock);
             });
-        });
-    });
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 QVariantMap BluetoothNearby::properties(const QString& path) const {
@@ -483,6 +585,11 @@ bool BluetoothNearby::handleMessage(const QDBusMessage& message, const QDBusConn
     const QVariantMap options = message.arguments().isEmpty() ? QVariantMap() : qdbus_cast<QVariantMap>(message.arguments().last().value<QDBusArgument>());
     const std::size_t offset = options.value("offset").toUInt();
     if (member == "ReadValue" && path == kInfo) {
+        // Whoever reads this is a Nexus device. A Mac advertises its service where BlueZ does not show it,
+        // so it is read back once its own read is done and it has let go of the link.
+        if (const QString from = options.value("device").value<QDBusObjectPath>().path(); !from.isEmpty()) {
+            QTimer::singleShot(5000, this, [this, from] { readBack(from); });
+        }
         const auto value = payload_ ? payload_() : std::vector<std::uint8_t>();
         const QByteArray whole = array(value);
         connection.send(message.createReply(QVariant::fromValue(offset < static_cast<std::size_t>(whole.size()) ? whole.mid(static_cast<int>(offset)) : QByteArray())));
@@ -491,9 +598,9 @@ bool BluetoothNearby::handleMessage(const QDBusMessage& message, const QDBusConn
     if (member == "WriteValue" && path == kFind && !message.arguments().isEmpty()) {
         const QByteArray value = message.arguments().first().toByteArray();
         const QString from = options.value("device").value<QDBusObjectPath>().path();
-        auto& assembler = writes_[from];
         connection.send(message.createReply());
-        if (auto packet = assembler.write(offset, bytes(value)); packet && onFind) {
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        if (auto packet = writes_.write(from.toStdString(), offset, bytes(value), now); packet && onFind) {
             onFind(*packet);
         }
         return true;

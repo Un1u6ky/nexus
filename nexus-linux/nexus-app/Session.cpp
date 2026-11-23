@@ -390,10 +390,20 @@ void Session::dispatch(const AppEvent& event) {
         return;
     }
     switch (event.kind) {
-    case NEXUS_EVENT_DEVICE_FOUND:
+    case NEXUS_EVENT_DEVICE_FOUND: {
         note("Found " + event.name);
+        const bool listed = std::any_of(devices_.begin(), devices_.end(), [&](const Device& device) {
+            return device.id == event.deviceId.toStdString() && device.online;
+        });
         refresh();
+        // A trusted device that opened a new session, as Windows does: a Mac whose Nexus restarted within the
+        // hold time was still listed, so it was never "appeared" and did not hear this computer's presence.
+        const TrustedRecord* record = trustedRecord(event.deviceId);
+        if (listed && record != nullptr && record->trust == 1) {
+            emit deviceAppeared(event.deviceId);
+        }
         break;
+    }
     case NEXUS_EVENT_DEVICE_LOST:
         note("A device left");
         refresh();
@@ -467,11 +477,13 @@ void Session::dispatch(const AppEvent& event) {
         status_ = event.message;
         note(event.message);
         emit changed();
+        emit transferEnded(event.transferId);
         break;
     case NEXUS_EVENT_TRANSFER_CANCELLED:
         rememberTransfer(event.transferId.toStdString(), "", "Cancelled");
         note("Transfer cancelled");
         emit changed();
+        emit transferEnded(event.transferId);
         break;
     case NEXUS_EVENT_CLIPBOARD:
         emit clipboardText(event.deviceId, event.message);

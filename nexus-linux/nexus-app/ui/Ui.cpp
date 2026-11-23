@@ -83,7 +83,7 @@ void applyTheme(QApplication& app, bool dark) {
 
     QString sheet = R"(
 QWidget#sidebar { background: @sidebar; }
-QWidget#content { background: @window; }
+QWidget#content, QWidget#detailArea { background: @window; }
 QFrame#card { background: @card; border: 1px solid @stroke; border-radius: 12px; }
 QFrame#sidePanel { background: @panel; border: 1px solid @stroke; border-radius: 14px; }
 QFrame#infoBar { background: @tint; border: 1px solid @tintStroke; border-radius: 10px; }

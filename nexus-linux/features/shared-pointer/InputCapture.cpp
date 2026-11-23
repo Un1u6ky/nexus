@@ -1,4 +1,5 @@
 #include "InputCapture.hpp"
+#include "PrimaryScreen.hpp"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -186,7 +187,7 @@ void InputCapture::barriers(const std::vector<QRect>& zones, uint zoneSet) {
     for (const auto& zone : zones) {
         all = all.united(zone);
     }
-    QScreen* primary = QGuiApplication::primaryScreen();
+    QScreen* primary = nexus::primaryScreen();
     desktop_ = zones.empty() ? QRect() : zones.front();
     for (const auto& zone : zones) {
         if (primary != nullptr && zone == primary->geometry()) {

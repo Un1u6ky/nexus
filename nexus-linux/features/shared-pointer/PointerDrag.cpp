@@ -1,4 +1,5 @@
 #include "PointerDrag.hpp"
+#include "PrimaryScreen.hpp"
 
 #include <QDragEnterEvent>
 #include <QGuiApplication>
@@ -13,6 +14,7 @@ namespace {
 
 QStringList lastPaths;
 qint64 lastSeen = 0;
+qint64 enteredAt = 0;
 bool hovering = false;
 
 void remember(const QMimeData* data) {
@@ -39,7 +41,7 @@ EdgeCatcher::EdgeCatcher(bool left)
 
 void EdgeCatcher::place() {
     // The primary monitor's edges, the only ones the pointer leaves by.
-    QScreen* primary = QGuiApplication::primaryScreen();
+    QScreen* primary = nexus::primaryScreen();
     const QRect desktop = primary != nullptr ? primary->geometry() : QRect();
     setGeometry(left_ ? desktop.left() : desktop.right(), desktop.top(), 1, desktop.height());
 }
@@ -47,6 +49,27 @@ void EdgeCatcher::place() {
 QStringList EdgeCatcher::recentPaths(qint64 withinMs) {
     // A drag pressed against the edge sends no more events, so being over the column counts.
     return hovering || QDateTime::currentMSecsSinceEpoch() - lastSeen <= withinMs ? lastPaths : QStringList();
+}
+
+void EdgeCatcher::dragOver(const QStringList& paths) {
+    lastPaths = paths;
+    lastSeen = QDateTime::currentMSecsSinceEpoch();
+    hovering = true;
+}
+
+void EdgeCatcher::dragEntered() {
+    lastPaths.clear();
+    enteredAt = QDateTime::currentMSecsSinceEpoch();
+    hovering = true;
+}
+
+bool EdgeCatcher::dragArriving(qint64 withinMs) {
+    return lastPaths.isEmpty() && enteredAt != 0 && QDateTime::currentMSecsSinceEpoch() - enteredAt <= withinMs;
+}
+
+void EdgeCatcher::dragGone() {
+    hovering = false;
+    lastSeen = QDateTime::currentMSecsSinceEpoch();
 }
 
 void EdgeCatcher::dragEnterEvent(QDragEnterEvent* event) {

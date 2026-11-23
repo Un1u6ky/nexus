@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,9 +44,30 @@ std::vector<std::uint8_t> bytesFromHex(const std::string& hex);
 class FindAssembler {
 public:
     std::optional<std::vector<std::uint8_t>> write(std::size_t offset, const std::vector<std::uint8_t>& piece);
+    bool empty() const { return buffer_.empty(); }
 
 private:
     std::vector<std::uint8_t> buffer_;
+};
+
+// One assembler per sender (a BlueZ device path). At most kSenders are held at once, a packet not finished
+// within kKeepMs is dropped, and forget() drops a sender that disconnected. Before, the map grew by one
+// entry for every new device path and was never cleared.
+class FindWrites {
+public:
+    static constexpr std::size_t kSenders = 8;
+    static constexpr std::int64_t kKeepMs = 30000;
+
+    std::optional<std::vector<std::uint8_t>> write(const std::string& sender, std::size_t offset, const std::vector<std::uint8_t>& piece, std::int64_t nowMs);
+    void forget(const std::string& sender) { entries_.erase(sender); }
+    std::size_t size() const { return entries_.size(); }
+
+private:
+    struct Entry {
+        FindAssembler assembler;
+        std::int64_t started = 0;
+    };
+    std::map<std::string, Entry> entries_;
 };
 
 }

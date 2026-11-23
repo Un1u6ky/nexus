@@ -1,4 +1,5 @@
 #include "FilePage.hpp"
+#include "SystemClipboard.hpp"
 
 #include "ByteFormat.hpp"
 #include "TrustSections.hpp"
@@ -244,7 +245,7 @@ FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(s
     });
     auto* paste = new QShortcut(QKeySequence::Paste, peer);
     connect(paste, &QShortcut::activated, this, [this] {
-        const QMimeData* data = QApplication::clipboard()->mimeData();
+        const QMimeData* data = SystemClipboard::instance()->mimeData();
         QStringList paths;
         if (data != nullptr) {
             for (const auto& url : data->urls()) {

@@ -1,4 +1,5 @@
 #include "CodeClipboard.hpp"
+#include "SystemClipboard.hpp"
 
 #include "ClipboardBoard.hpp"
 
@@ -17,7 +18,7 @@ CodeClipboard::CodeClipboard(QObject* parent, int keepMs) : QObject(parent) {
 }
 
 bool CodeClipboard::stillOurs() const {
-    const QMimeData* data = QGuiApplication::clipboard()->mimeData();
+    const QMimeData* data = SystemClipboard::instance()->mimeData();
     return data != nullptr && data->hasFormat(QString::fromLatin1(kPrivateClipboardFormat)) && data->text() == code_;
 }
 
@@ -26,7 +27,7 @@ void CodeClipboard::copy(const QString& code, bool putBackLater) {
     // A code that follows one of ours still on the clipboard keeps what was there before the first.
     if (!(putBack_ && stillOurs())) {
         saved_.clear();
-        if (const QMimeData* data = QGuiApplication::clipboard()->mimeData()) {
+        if (const QMimeData* data = SystemClipboard::instance()->mimeData()) {
             for (const QString& format : data->formats()) {
                 saved_.insert(format, data->data(format));
             }
@@ -35,7 +36,7 @@ void CodeClipboard::copy(const QString& code, bool putBackLater) {
     auto* mime = new QMimeData;
     mime->setText(code);
     mime->setData(QString::fromLatin1(kPrivateClipboardFormat), "secret");
-    QGuiApplication::clipboard()->setMimeData(mime);
+    SystemClipboard::instance()->setMimeData(mime);
     code_ = code;
     putBack_ = putBackLater;
     if (putBackLater) {
@@ -54,7 +55,7 @@ void CodeClipboard::putBack() {
         return;
     }
     if (saved.isEmpty()) {
-        QGuiApplication::clipboard()->clear();
+        SystemClipboard::instance()->clear();
         return;
     }
     auto* mime = new QMimeData;
@@ -63,7 +64,7 @@ void CodeClipboard::putBack() {
     }
     // What comes back was there already: it is not sent again and not added to the history.
     mime->setData(QString::fromLatin1(kPrivateClipboardFormat), "secret");
-    QGuiApplication::clipboard()->setMimeData(mime);
+    SystemClipboard::instance()->setMimeData(mime);
 }
 
 }

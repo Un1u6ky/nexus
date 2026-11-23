@@ -40,7 +40,7 @@ function(nexus_feature name dir)
 endfunction()
 
 nexus_feature(nexus_file_transfer features/file-transfer
-    SOURCES features/file-transfer/DeviceList.cpp features/file-transfer/ByteFormat.cpp
+    SOURCES features/file-transfer/DeviceList.cpp features/file-transfer/ByteFormat.cpp features/file-transfer/OfferLine.cpp
     TESTS features/file-transfer/Tests/main.cpp)
 nexus_feature(nexus_confirm_devices features/confirm-devices
     SOURCES features/confirm-devices/TrustSections.cpp
@@ -53,7 +53,7 @@ nexus_feature(nexus_clipboard_sync features/clipboard-sync
     SOURCES features/clipboard-sync/ClipboardBoard.cpp
     TESTS features/clipboard-sync/Tests/main.cpp)
 nexus_feature(nexus_find_device features/find-device
-    SOURCES features/find-device/FindTone.cpp features/find-device/Presence.cpp
+    SOURCES features/find-device/FindTone.cpp features/find-device/Presence.cpp features/find-device/LeAtt.cpp
     TESTS features/find-device/Tests/main.cpp)
 nexus_feature(nexus_remote_camera features/remote-camera
     SOURCES features/remote-camera/AnnexB.cpp
@@ -63,7 +63,7 @@ nexus_feature(nexus_remote_audio features/remote-audio
     TESTS features/remote-audio/Tests/main.cpp)
 find_package(OpenSSL REQUIRED)
 nexus_feature(nexus_remote_desktop features/remote-desktop
-    SOURCES features/remote-desktop/Packet.cpp features/remote-desktop/MacKeys.cpp features/remote-desktop/Seal.cpp features/remote-desktop/CaptureFormat.cpp
+    SOURCES features/remote-desktop/Packet.cpp features/remote-desktop/MacKeys.cpp features/remote-desktop/Seal.cpp features/remote-desktop/CaptureFormat.cpp features/remote-desktop/HostHandshake.cpp
     TESTS features/remote-desktop/Tests/main.cpp
     LINKS OpenSSL::Crypto)
 nexus_feature(nexus_secure_approval features/secure-approval
@@ -151,7 +151,7 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Network)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1)
+pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1 x11)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -167,6 +167,9 @@ add_executable(Nexus
     nexus-app/Session.cpp
     nexus-app/Core.cpp
     nexus-app/KeyStore.cpp
+    nexus-app/XBridge.cpp
+    nexus-app/SystemClipboard.cpp
+    nexus-app/PrimaryScreen.cpp
     nexus-app/Uuid.cpp
     nexus-app/ui/Icons.cpp
     nexus-app/ui/Ui.cpp
@@ -258,3 +261,15 @@ target_link_libraries(Nexus PRIVATE
 set_target_properties(Nexus PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/app"
 )
+
+# The Session closing while a thread still sends (needs Qt and the core).
+add_executable(nexus_session_tests
+    nexus-app/Tests/SessionTests.cpp
+    nexus-app/Session.cpp
+    nexus-app/Core.cpp
+    nexus-app/KeyStore.cpp
+    nexus-app/Uuid.cpp
+)
+target_include_directories(nexus_session_tests PRIVATE nexus-app "${CMAKE_SOURCE_DIR}/../nexus-core/include")
+target_link_libraries(nexus_session_tests PRIVATE Qt6::Widgets Qt6::DBus nexus_file_transfer PkgConfig::MEDIA "${NEXUS_FFI}" pthread dl m gcc_s)
+add_test(NAME nexus-app/session COMMAND nexus_session_tests)

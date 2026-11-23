@@ -3,6 +3,7 @@
 #include "HevcEncoder.hpp"
 #include "Packet.hpp"
 #include "ScreenStream.hpp"
+#include "HostHandshake.hpp"
 #include "Seal.hpp"
 
 #include <QObject>
@@ -58,16 +59,6 @@ private:
         QString id;
         std::uint32_t session = 0;
     };
-    // A hello answered with a challenge. Nothing else changes until the viewer proves it holds the key.
-    struct Challenge {
-        DesktopKey key{};
-        QString id;
-        std::uint32_t session = 0;
-        int width = 0;
-        int height = 0;
-        std::int64_t madeMs = 0;
-    };
-
     void openStream();
     void addDisplay(int width, int height);
     void viewerLeft();
@@ -129,7 +120,7 @@ private:
     std::condition_variable wake_;
     std::optional<Viewer> viewer_;
     std::optional<Viewer> pending_;
-    std::map<std::string, Challenge> challenges_;
+    HostHandshake handshake_;
     // The last sealed packet from the viewer. Silence for 10 seconds lets it go.
     std::int64_t lastViewerMs_ = 0;
     QString pendingName_;

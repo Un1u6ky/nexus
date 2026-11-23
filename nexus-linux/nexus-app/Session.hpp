@@ -115,6 +115,8 @@ signals:
     void pairingCode(QString id, QString name, QString code);
     void pairingEnded(QString id);
     void transferRequested(QString id, QString name, QString peerId, quint64 bytes);
+    // The transfer was cancelled or failed; an offer still waiting for an answer is withdrawn.
+    void transferEnded(QString id);
     void clipboardText(QString peerId, QString text);
     void clipboardImage(QString peerId, QString path);
     void deviceStatusRequested(QString peerId);

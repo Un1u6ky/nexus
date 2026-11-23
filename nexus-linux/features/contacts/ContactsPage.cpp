@@ -1,4 +1,5 @@
 #include "ContactsPage.hpp"
+#include "SystemClipboard.hpp"
 
 #include "FeatureWire.hpp"
 #include "L.hpp"
@@ -231,7 +232,7 @@ void ContactsPage::showContact(const QString& id) {
             row->addWidget(call);
         }
         auto* copy = button("Copy", card_);
-        connect(copy, &QPushButton::clicked, this, [value] { QGuiApplication::clipboard()->setText(value); });
+        connect(copy, &QPushButton::clicked, this, [value] { SystemClipboard::instance()->setText(value); });
         row->addWidget(copy);
         cardColumn_->addLayout(row);
     };

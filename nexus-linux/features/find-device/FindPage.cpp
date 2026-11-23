@@ -18,6 +18,8 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include <thread>
 
 namespace nexus {
@@ -216,6 +218,15 @@ void FindPage::startRadio() {
         }
     };
     radio_->signalOwner = [this](const QString& path) { return signalOwner ? signalOwner(path) : QString(); };
+    radio_->trustedName = [this](const QString& name) {
+        // BlueZ keeps the name macOS sends, with a no-break space where the core may have a plain one.
+        const auto plain = [](QString text) { return text.replace(QChar(0x00A0), QChar(' ')).simplified(); };
+        const QString wanted = plain(name);
+        const auto& trusted = session_->trusted();
+        return std::any_of(trusted.begin(), trusted.end(), [&](const TrustedRecord& record) {
+            return record.trust == 1 && plain(QString::fromStdString(record.name)) == wanted;
+        });
+    };
     radio_->start([this] { return presence(); });
     radio_->setWatch(watch_);
 }
