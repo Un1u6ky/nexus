@@ -317,6 +317,7 @@ final class AppModel: ObservableObject {
         center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                self.phoneLocked = true
                 // A computer whose link closed is connected again by the send; iOS keeps the app up meanwhile.
                 self.presenceHold.begin("Nexus presence")
                 self.features.presenceChanged(.locked)
@@ -326,6 +327,7 @@ final class AppModel: ObservableObject {
         center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                self.phoneLocked = false
                 self.features.presenceChanged(self.active ? .active : .background)
             }
         }
@@ -349,13 +351,17 @@ final class AppModel: ObservableObject {
     /// the background and closed its connections; without them only a computer whose link was still open (a Mac)
     /// heard it, and Linux kept showing the phone as in the background.
     private let presenceHold = BackgroundHold()
+    /// From "protected data will become unavailable" until it is available again. iOS moves the app to inactive and
+    /// then to the background right after the lock, while the data still counts as available: those changes used to
+    /// send "active" and "background" over the "locked" just sent.
+    private var phoneLocked = false
 
     private var transfersRunning: Bool {
         transfers.values.contains { $0.phase.keepsAppAwake }
     }
 
     func sceneChanged(to phase: ScenePhase) {
-        features.presenceChanged(PhonePresence.state(phase: phase, protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable))
+        features.presenceChanged(PhonePresence.state(phase: phase, protectedDataAvailable: !phoneLocked && UIApplication.shared.isProtectedDataAvailable))
         switch phase {
         case .background:
             pendingBackground?.cancel()
