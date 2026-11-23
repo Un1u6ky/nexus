@@ -55,7 +55,9 @@ pub struct Shared {
     pub pair_refused: Arc<Mutex<std::collections::HashMap<Uuid, (String, std::time::Instant)>>>,
     pub file_wait: Arc<Mutex<std::collections::HashMap<Uuid, oneshot::Sender<bool>>>>,
     pub peers: Arc<Mutex<std::collections::HashMap<Uuid, PeerInfo>>>,
-    pub cancel: Arc<AtomicBool>,
+    /// Raised by each "cancel everything". A transfer stops when it moved on after the transfer started:
+    /// before, it was a flag that stayed set, and every later transfer was cancelled until a restart.
+    pub cancel: Arc<AtomicU64>,
     pub cancelled: Arc<Mutex<HashSet<Uuid>>>,
     /// Wakes a transfer that is sitting in a socket read so Cancel is seen immediately.
     pub cancel_wake: Arc<tokio::sync::Notify>,
@@ -2168,7 +2170,15 @@ async fn handle_server_message(
         return handle_side(link, shared, peer, message).await;
     }
     match message {
-        ProtocolMessage::FileTransferRequest(body) => receive_files(link, shared, peer, body, commands).await,
+        // A cancelled transfer ends here and the session stays for the next one. Before, the cancel closed the
+        // session: a later send to a device reached only by its address then failed with "session closed".
+        ProtocolMessage::FileTransferRequest(body) => match receive_files(link, shared, peer, body, commands).await {
+            Err(NexusError::Cancelled) => Ok(()),
+            other => other,
+        },
+        // A piece or the cancel answer of a transfer that already ended here: the other side sent it before it
+        // heard the cancel.
+        ProtocolMessage::FileChunk(_) | ProtocolMessage::FileTransferCancel(_) => Ok(()),
         // The other device forgot this one. Only a trusted device, with the key it paired with, may say so: another
         // key under its id would otherwise remove a trusted device, and a blocked one would lift its own block.
         // The session ends, as when the person removes the device here.
@@ -2221,6 +2231,8 @@ async fn ping(link: &mut TlsLink) -> Result<(), NexusError> {
 
 struct FileSend {
     transfer_id: Uuid,
+    /// The cancel generation when this send started.
+    epoch: u64,
     items: Vec<OutgoingItem>,
     /// The size of each item when it was hashed. The bytes sent must match it.
     sizes: Vec<u64>,
@@ -2257,6 +2269,8 @@ async fn send_path(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pat
 }
 
 async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, paths: &[PathBuf], drag: Option<Uuid>) -> Result<FileSend, NexusError> {
+    // Read before anything about this send is announced: a cancel that follows its first event stops it.
+    let epoch = shared.cancel.load(Ordering::Relaxed);
     if !peer.info.common.iter().any(|c| c == "file-transfer") {
         return Err(NexusError::Unsupported);
     }
@@ -2310,6 +2324,7 @@ async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pa
     });
     Ok(FileSend {
         transfer_id,
+        epoch,
         items,
         sizes,
         seal,
@@ -2377,7 +2392,7 @@ async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sen
         if shared.break_link.swap(false, Ordering::Relaxed) {
             return Err(NexusError::Io("connection closed".into()));
         }
-        if stop_requested(shared, sending.transfer_id) {
+        if stop_requested(shared, sending.transfer_id, sending.epoch) {
             return cancel_send(link, shared, sending.transfer_id, &sending.seal).await.map(|_| None);
         }
         if drain_transfer_side(link, shared, peer, sending.transfer_id).await? {
@@ -2483,8 +2498,8 @@ fn send_failed(shared: &Shared, transfer_id: Uuid, err: &NexusError) {
     (shared.emit)(NexusEvent::TransferFailed { transfer_id, message: err.to_string() });
 }
 
-fn stop_requested(shared: &Shared, id: Uuid) -> bool {
-    shared.cancel.load(Ordering::Relaxed) || shared.cancelled.lock().unwrap_or_else(PoisonError::into_inner).contains(&id)
+fn stop_requested(shared: &Shared, id: Uuid, epoch: u64) -> bool {
+    shared.cancel.load(Ordering::Relaxed) != epoch || shared.cancelled.lock().unwrap_or_else(PoisonError::into_inner).contains(&id)
 }
 
 async fn drain_transfer_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, transfer_id: Uuid) -> Result<bool, NexusError> {
@@ -2643,6 +2658,7 @@ async fn receive_one(
     peer: &VerifiedPeer,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> Result<(), NexusError> {
+    let epoch = shared.cancel.load(Ordering::Relaxed);
     let mut metas = Vec::new();
     let mut sizes = 0u64;
     for index in 0..request.file_count {
@@ -2662,9 +2678,9 @@ async fn receive_one(
     let trusted = shared.auto_accept_files || decision == TrustDecision::Trusted;
     let accept = if request.drag_id.is_some() {
         // A drag has no one to ask: it lands under the cursor. Only a confirmed computer may drag files in.
-        trusted && !stop_requested(shared, request.transfer_id)
+        trusted && !stop_requested(shared, request.transfer_id, epoch)
     } else if trusted {
-        !stop_requested(shared, request.transfer_id)
+        !stop_requested(shared, request.transfer_id, epoch)
     } else {
         (shared.emit)(NexusEvent::TransferRequested {
             device_id: peer.info.device_id,
@@ -2677,7 +2693,7 @@ async fn receive_one(
         let mut rx = rx;
         let started = std::time::Instant::now();
         loop {
-            if stop_requested(shared, request.transfer_id) {
+            if stop_requested(shared, request.transfer_id, epoch) {
                 break false;
             }
             if started.elapsed() > Duration::from_secs(120) {
@@ -2689,7 +2705,7 @@ async fn receive_one(
             }
         }
     };
-    if stop_requested(shared, request.transfer_id) {
+    if stop_requested(shared, request.transfer_id, epoch) {
         let _ = send_msg(
             link,
             ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {
@@ -2752,7 +2768,7 @@ async fn receive_one(
         let mut quiet = std::time::Instant::now();
         let mut commands_open = true;
         loop {
-            if stop_requested(shared, request.transfer_id) {
+            if stop_requested(shared, request.transfer_id, epoch) {
                 let _ = send_msg(
                     link,
                     ProtocolMessage::FileTransferCancel(FileTransferCompleteBody {

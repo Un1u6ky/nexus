@@ -645,16 +645,30 @@ fn peer_from_info(info: &mdns_sd::ResolvedService) -> Option<DiscoveredPeer> {
 /// Radmin VPN, and the others have no such phone client: an address of theirs on a device that is not on
 /// that mesh is not a route, and a phone away from home used to show the PC as on the LAN through it.
 pub fn reachable_mesh_host(host: &str) -> bool {
+    reachable_mesh_host_from(host, &local_ipv4s())
+}
+
+/// `reachable_mesh_host` against the given addresses of this device, so a caller (and a test) decides
+/// which adapters count instead of the machine it runs on.
+pub fn reachable_mesh_host_from(host: &str, mine: &[Ipv4Addr]) -> bool {
     let Ok(addr) = host.parse::<Ipv4Addr>() else {
         return false;
     };
-    let mine: Vec<Ipv4Addr> = lan_ipv4s().iter().filter_map(|host| host.parse().ok()).collect();
-    overlay_id(addr).is_some() && reachable_overlay(addr, &mine, mine.iter().any(|ip| overlay_id(*ip).is_some()))
+    overlay_id(addr).is_some() && reachable_overlay(addr, mine, mine.iter().any(|ip| overlay_id(*ip).is_some()))
 }
 
 pub fn rank_addresses(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
-    let mine: Vec<Ipv4Addr> = lan_ipv4s().iter().filter_map(|host| host.parse().ok()).collect();
-    rank_with(addresses, &mine)
+    rank_with(addresses, &local_ipv4s())
+}
+
+/// `rank_addresses` against the given addresses of this device.
+pub fn rank_addresses_from(addresses: impl IntoIterator<Item = IpAddr>, mine: &[Ipv4Addr]) -> Vec<String> {
+    rank_with(addresses, mine)
+}
+
+/// This device's IPv4 addresses that it would announce: the LAN and the mesh adapters.
+pub fn local_ipv4s() -> Vec<Ipv4Addr> {
+    lan_ipv4s().iter().filter_map(|host| host.parse().ok()).collect()
 }
 
 fn rank_with(addresses: impl IntoIterator<Item = IpAddr>, mine: &[Ipv4Addr]) -> Vec<String> {

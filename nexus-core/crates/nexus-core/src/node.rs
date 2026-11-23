@@ -149,7 +149,7 @@ struct Inner {
     listen_port: AtomicU16,
     auto_pair: AtomicBool,
     auto_files: AtomicBool,
-    cancel: Arc<AtomicBool>,
+    cancel: Arc<AtomicU64>,
     cancelled: Arc<Mutex<HashSet<Uuid>>>,
     cancel_wake: Arc<tokio::sync::Notify>,
     accept_wake: Arc<tokio::sync::Notify>,
@@ -168,6 +168,9 @@ struct Inner {
     discovery: Mutex<Option<LocalNetworkDiscovery>>,
     accept: Mutex<Option<tokio::task::JoinHandle<()>>>,
     nearby: Mutex<HashMap<Uuid, NearbyRecord>>,
+    /// The adapters a test says this device has, in place of the machine's own.
+    #[cfg(test)]
+    adapters: Mutex<Option<Vec<std::net::Ipv4Addr>>>,
     status_connect: Mutex<HashSet<Uuid>>,
     seen_finds: Mutex<Vec<([u8; 32], std::time::Instant)>>,
     /// Answers LAN probes every second, whether or not the app asks for the device list.
@@ -222,6 +225,15 @@ impl Announce {
 }
 
 impl Inner {
+    /// This device's IPv4 addresses, read once per use: which home LAN and which mesh it is on.
+    fn local_ipv4s(&self) -> Vec<std::net::Ipv4Addr> {
+        #[cfg(test)]
+        if let Some(fixed) = self.adapters.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            return fixed;
+        }
+        nexus_discovery::local_ipv4s()
+    }
+
     /// The id to announce now. A new one is drawn every 15 minutes and whenever the addresses change,
     /// so the same device cannot be followed from one network or one quarter hour to the next.
     fn presence_id(&self) -> Uuid {
@@ -387,7 +399,7 @@ impl NexusNode {
                 listen_port: AtomicU16::new(config.listen_port),
                 auto_pair: AtomicBool::new(config.auto_accept_pairing),
                 auto_files: AtomicBool::new(config.auto_accept_files),
-                cancel: Arc::new(AtomicBool::new(false)),
+                cancel: Arc::new(AtomicU64::new(0)),
                 cancelled: Arc::new(Mutex::new(HashSet::new())),
                 cancel_wake: Arc::new(tokio::sync::Notify::new()),
                 accept_wake: Arc::new(tokio::sync::Notify::new()),
@@ -398,6 +410,8 @@ impl NexusNode {
                 discovery: Mutex::new(None),
                 accept: Mutex::new(None),
                 nearby: Mutex::new(HashMap::new()),
+                #[cfg(test)]
+                adapters: Mutex::new(None),
                 status_connect: Mutex::new(HashSet::new()),
                 seen_finds: Mutex::new(Vec::new()),
                 probe_ticker: Mutex::new(None),
@@ -614,11 +628,12 @@ impl NexusNode {
         if id == self.inner.identity.device_id {
             return;
         }
+        let mine = self.inner.local_ipv4s();
         let reported: Vec<String> = hosts
             .split(',')
             .map(str::trim)
             .filter(|host| !host.is_empty())
-            .filter(|host| source == SightSource::Lan || nexus_discovery::reachable_mesh_host(host))
+            .filter(|host| source == SightSource::Lan || nexus_discovery::reachable_mesh_host_from(host, &mine))
             .map(str::to_string)
             .collect();
         let observation = Observation {
@@ -700,7 +715,7 @@ impl NexusNode {
         if obs.seen.elapsed() > Duration::from_secs(30) || obs.port == 0 || obs.hosts.is_empty() {
             return None;
         }
-        let ranked = ranked_endpoints(&obs.hosts);
+        let ranked = ranked_endpoints(&obs.hosts, &self.inner.local_ipv4s());
         let endpoints = if ranked.is_empty() { obs.hosts.clone() } else { ranked };
         Some((endpoints, obs.port))
     }
@@ -941,8 +956,9 @@ impl NexusNode {
         self.inner.auto_pair.store(value, Ordering::Relaxed);
     }
 
+    /// Cancels the transfers running now. Transfers started afterwards run as usual.
     pub fn cancel(&self) {
-        self.inner.cancel.store(true, Ordering::Relaxed);
+        self.inner.cancel.fetch_add(1, Ordering::Relaxed);
         self.inner.cancel_wake.notify_waiters();
     }
 
@@ -1445,6 +1461,7 @@ impl NexusNode {
                 (self.inner.resolve_presence(id), name, platform, fingerprint, hosts, port, lan, bluetooth)
             })
             .collect();
+        let mine = self.inner.local_ipv4s();
         for (id, name, platform, fingerprint, hosts, port, lan, bluetooth) in sights {
             if id == myself {
                 continue;
@@ -1456,7 +1473,7 @@ impl NexusNode {
                 if lan {
                     existing.lan = true;
                     if port != 0 && !hosts.is_empty() {
-                        let ranked = ranked_endpoints(&hosts);
+                        let ranked = ranked_endpoints(&hosts, &mine);
                         let endpoints = if ranked.is_empty() { hosts } else { ranked };
                         existing.host = endpoints[0].clone();
                         existing.port = port;
@@ -1474,7 +1491,7 @@ impl NexusNode {
                 }
                 continue;
             }
-            let ranked = ranked_endpoints(&hosts);
+            let ranked = ranked_endpoints(&hosts, &mine);
             let endpoints = if ranked.is_empty() { hosts } else { ranked };
             let host = endpoints.first().cloned().unwrap_or_default();
             found.push(PeerInfo {
@@ -1564,8 +1581,8 @@ impl Drop for NexusNode {
     }
 }
 
-fn ranked_endpoints(hosts: &[String]) -> Vec<String> {
-    nexus_discovery::rank_addresses(hosts.iter().filter_map(|host| host.parse().ok()))
+fn ranked_endpoints(hosts: &[String], mine: &[std::net::Ipv4Addr]) -> Vec<String> {
+    nexus_discovery::rank_addresses_from(hosts.iter().filter_map(|host| host.parse().ok()), mine)
 }
 
 /// The command channel to `peer`: the live session, or a new one. A second caller waits for the first connect.
@@ -2028,18 +2045,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
     }
 
+    /// The adapters are given, not read from the machine: a PC with Radmin VPN or Hamachi, or with Tailscale
+    /// off, used to fail this test.
     #[test]
     fn a_radio_mesh_address_is_reachable() {
-        let node = temp_node("ble-mesh", false);
-        let id = Uuid::new_v4();
-        node.note_observed(id, "Mac", "macos", "", "192.168.1.140,100.70.0.11", 47622, SightSource::Bluetooth);
-        let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
-        assert!(peer.bluetooth);
-        assert!(peer.lan);
-        assert_eq!(peer.port, 47622);
-        assert!(peer.endpoints.iter().any(|host| host == "100.70.0.11"));
-        assert!(peer.endpoints.iter().all(|host| host != "192.168.1.140"));
-        let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+        let lan: std::net::Ipv4Addr = "192.168.2.36".parse().unwrap();
+        let cases: [(&str, Vec<std::net::Ipv4Addr>, bool); 3] = [
+            ("no mesh here: Tailscale may be hidden", vec![lan], true),
+            ("on Tailscale", vec![lan, "100.80.1.2".parse().unwrap()], true),
+            ("on Radmin VPN only", vec![lan, "26.12.0.4".parse().unwrap()], false),
+        ];
+        for (case, adapters, reachable) in cases {
+            let node = temp_node("ble-mesh", false);
+            *node.inner.adapters.lock().unwrap() = Some(adapters);
+            let id = Uuid::new_v4();
+            node.note_observed(id, "Mac", "macos", "", "192.168.1.140,100.70.0.11", 47622, SightSource::Bluetooth);
+            let peer = node.discover().unwrap().into_iter().find(|peer| peer.device_id == id).unwrap();
+            assert!(peer.bluetooth, "{case}");
+            assert!(peer.endpoints.iter().all(|host| host != "192.168.1.140"), "{case}: a LAN address from Bluetooth is not used");
+            assert_eq!(peer.lan, reachable, "{case}");
+            assert_eq!(peer.endpoints.iter().any(|host| host == "100.70.0.11"), reachable, "{case}");
+            assert_eq!(peer.port, if reachable { 47622 } else { 0 }, "{case}");
+            let _ = std::fs::remove_dir_all(&node.inner.config.data_dir);
+        }
+    }
+
+    /// "Cancel everything" stops what runs now and nothing later. It used to leave a flag set: the next send was
+    /// cancelled at once and the session closed, until the app was restarted. Found by the Windows soak.
+    #[test]
+    fn a_send_after_cancel_everything_goes_through() {
+        let server = temp_node("after-cancel-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("after-cancel-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let file = client.inner.config.data_dir.join("note.txt");
+        std::fs::write(&file, b"one").unwrap();
+        client.send_file(id, &file).unwrap();
+        client.cancel();
+        client.send_file(id, &file).unwrap();
+        client.send_file(id, &file).unwrap();
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    /// Cancels the first transfer `node` reports progress for, as Cancel on its window would.
+    fn cancel_first_transfer(node: &NexusNode) {
+        let cancelled = Arc::clone(&node.inner.cancelled);
+        let wake = Arc::clone(&node.inner.cancel_wake);
+        let first = Arc::new(Mutex::new(None));
+        node.set_event_hook(Some(Arc::new(move |event| {
+            if let NexusEvent::TransferProgress { transfer_id, .. } = event {
+                if first.lock().unwrap().get_or_insert(transfer_id) == &transfer_id {
+                    cancelled.lock().unwrap().insert(transfer_id);
+                    wake.notify_waiters();
+                }
+            }
+        })));
+    }
+
+    /// A transfer cancelled halfway, by either side, leaves the session open for the next one. It used to close
+    /// the session, and a device reached only by its address could not be sent to again. Found by the Windows soak.
+    #[test]
+    fn the_session_outlives_a_cancelled_transfer() {
+        for receiver_cancels in [false, true] {
+            let server = temp_node("mid-s", true);
+            let port = server.start().unwrap();
+            let client = temp_node("mid-c", true);
+            let id = client.connect("127.0.0.1", port).unwrap();
+            let big = client.inner.config.data_dir.join("big.bin");
+            std::fs::write(&big, vec![7u8; 8 << 20]).unwrap();
+            let small = client.inner.config.data_dir.join("note.txt");
+            std::fs::write(&small, b"one").unwrap();
+            cancel_first_transfer(if receiver_cancels { &server } else { &client });
+            assert_eq!(client.send_file(id, &big).unwrap_err(), NexusError::Cancelled, "receiver cancels: {receiver_cancels}");
+            client.send_file(id, &small).unwrap();
+            client.send_file(id, &small).unwrap();
+            let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+            let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+        }
     }
 
     #[test]
@@ -2311,7 +2394,7 @@ mod tests {
         let flag = Arc::clone(&client.inner.cancel);
         client.set_event_hook(Some(Arc::new(move |event| {
             if matches!(event, NexusEvent::TransferProgress { .. }) {
-                flag.store(true, Ordering::Relaxed);
+                flag.fetch_add(1, Ordering::Relaxed);
                 let _ = tx.send(());
             }
         })));
@@ -2337,7 +2420,7 @@ mod tests {
         let flag = Arc::clone(&client.inner.cancel);
         client.set_event_hook(Some(Arc::new(move |event| {
             if matches!(event, NexusEvent::TransferProgress { .. }) {
-                flag.store(true, Ordering::Relaxed);
+                flag.fetch_add(1, Ordering::Relaxed);
             }
         })));
         let err = client.send_file(id, &root).unwrap_err();
