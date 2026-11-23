@@ -38,6 +38,7 @@
 - Rust ([rustup](https://rustup.rs)) с инструментами сборки MSVC: только для `nexus_ffi.dll`. ПК, где окно лишь запускают, Rust не нужен.
 - Для микрофона телефона в других программах: виртуальный микрофон, например [Virtual Audio Cable](https://vb-audio.com/Cable/).
 - Для уведомлений iPhone: Bluetooth 4.0 (LE) на ПК.
+- Для сопряжения: Windows Hello с ПИН-кодом (Параметры › Учётные записи › Варианты входа). Без него Nexus скажет, что Hello не настроен, и новое устройство не подтвердит.
 - Для сборки драйвера виртуального монитора: Visual Studio с C++ (v143) и [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Без WDK сборка идёт дальше с предупреждением, а у Nexus нет драйвера монитора.
 
 ### Сборка
@@ -152,6 +153,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - Rust ([rustup](https://rustup.rs)) with the MSVC build tools, only for `nexus_ffi.dll`. A PC that only runs the window does not need Rust.
 - For the phone microphone in other apps: a virtual microphone, such as [Virtual Audio Cable](https://vb-audio.com/Cable/).
 - For iPhone notifications: Bluetooth 4.0 (LE) on the PC.
+- For pairing: Windows Hello with a PIN (Settings › Accounts › Sign-in options). Without it Nexus says Hello is not set up and does not confirm a new device.
 - To build the virtual display driver: Visual Studio with C++ (v143) and the [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Without the WDK the build goes on with a warning, and Nexus has no display driver.
 
 ### Build

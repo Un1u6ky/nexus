@@ -1324,14 +1324,14 @@ public sealed partial class MainWindow : Window
             var deferral = args.GetDeferral();
             try
             {
-                var decision = await DeviceApproval.Confirm(L.F("Allow {0} to pair with this PC.", prompt.DeviceName));
+                var decision = await DeviceApproval.Confirm(L.F("Allow {0} to pair with this PC.", prompt.DeviceName), WindowNative.GetWindowHandle(this));
                 if (decision.Confirmed)
                 {
                     args.Cancel = false;
                     return;
                 }
 
-                status.Text = decision.Message ?? "";
+                status.Text = decision.Message is { } message ? L.T(message) : "";
             }
             finally
             {

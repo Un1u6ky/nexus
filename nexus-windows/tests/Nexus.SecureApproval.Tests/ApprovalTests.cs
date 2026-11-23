@@ -34,4 +34,24 @@ public class ApprovalTests
         Assert.False(missing.Confirmed);
         Assert.Equal(DeviceApproval.RejectedMessage, missing.Message);
     }
+
+    [Fact]
+    public void AnUnavailableHelloSaysWhy()
+    {
+        var missing = DeviceApproval.Decide(UserConsentVerifierAvailability.DeviceNotPresent, null);
+        Assert.False(missing.Confirmed);
+        Assert.Equal(DeviceApproval.NotSetUpMessage, missing.Message);
+
+        var policy = DeviceApproval.Decide(UserConsentVerifierAvailability.DisabledByPolicy, null);
+        Assert.False(policy.Confirmed);
+        Assert.Equal(DeviceApproval.PolicyMessage, policy.Message);
+
+        var busy = DeviceApproval.Decide(UserConsentVerifierAvailability.DeviceBusy, null);
+        Assert.False(busy.Confirmed);
+        Assert.Equal(DeviceApproval.BusyMessage, busy.Message);
+
+        var answered = DeviceApproval.Decide(UserConsentVerifierAvailability.Available, UserConsentVerificationResult.DeviceNotPresent);
+        Assert.False(answered.Confirmed);
+        Assert.Equal(DeviceApproval.NotSetUpMessage, answered.Message);
+    }
 }
