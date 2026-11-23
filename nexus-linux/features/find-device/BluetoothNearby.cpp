@@ -19,6 +19,7 @@
 #include <thread>
 
 #include <algorithm>
+#include <set>
 
 namespace nexus {
 namespace {
@@ -117,6 +118,7 @@ void BluetoothNearby::start(std::function<std::vector<std::uint8_t>()> payload) 
         for (const auto& [id, path] : pathOf_) {
             readInfo(path);
         }
+        shareIfLinked();
         if (trustedName) {
             for (const auto& [path, name] : nameOf_) {
                 if (!name.isEmpty() && trustedName(name)) {
@@ -245,6 +247,20 @@ void BluetoothNearby::interfacesAdded(const QDBusMessage& message) {
 }
 
 void BluetoothNearby::propertiesChanged(const QDBusMessage& message) {
+    if (message.arguments().size() >= 2 && message.arguments().at(0).toString() == "org.bluez.GattCharacteristic1") {
+        // Find device from a linked phone, notified in pieces on its link characteristic.
+        const auto found = linkFinds_.find(message.path());
+        if (found == linkFinds_.end()) {
+            return;
+        }
+        const auto changed = qdbus_cast<QVariantMap>(message.arguments().at(1).value<QDBusArgument>());
+        if (changed.contains("Value")) {
+            if (auto packet = found->second.add(bytes(changed.value("Value").toByteArray())); packet && onFind) {
+                onFind(*packet);
+            }
+        }
+        return;
+    }
     if (message.arguments().size() < 2 || message.arguments().at(0).toString() != "org.bluez.Device1") {
         return;
     }
@@ -253,6 +269,9 @@ void BluetoothNearby::propertiesChanged(const QDBusMessage& message) {
     if (changed.contains("Connected") && !changed.value("Connected").toBool()) {
         // A half-written ring from a device that went away is not kept.
         writes_.forget(path.toStdString());
+        for (auto it = linkFinds_.begin(); it != linkFinds_.end();) {
+            it = it->first.startsWith(path + "/") ? linkFinds_.erase(it) : std::next(it);
+        }
     }
     if (changed.contains("Connected") && changed.value("Connected").toBool()) {
         // A Mac links to this PC to read it, and its own advertisement does not show the Nexus service to
@@ -510,6 +529,54 @@ void BluetoothNearby::writeFind(const QString& path, const std::vector<std::uint
             });
         }, Qt::QueuedConnection);
     }).detach();
+}
+
+void BluetoothNearby::shareIfLinked() {
+    if (!payload_) {
+        return;
+    }
+    std::set<QString> devices;
+    for (const auto& [id, path] : pathOf_) {
+        devices.insert(path);
+    }
+    if (devices.empty()) {
+        return;
+    }
+    auto pending = bus().asyncCall(QDBusMessage::createMethodCall("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"));
+    auto* watcher = new QDBusPendingCallWatcher(pending, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, devices](QDBusPendingCallWatcher* self) {
+        self->deleteLater();
+        const QDBusMessage reply = self->reply();
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
+            return;
+        }
+        const auto objects = qdbus_cast<ManagedObjects>(reply.arguments().first().value<QDBusArgument>());
+        for (const QString& device : devices) {
+            const auto found = objects.find(QDBusObjectPath(device));
+            // Only on a link that is up: a write to a device that is away makes BlueZ connect to it.
+            if (found == objects.end() || !found.value().value("org.bluez.Device1").value("Connected").toBool()) {
+                continue;
+            }
+            for (auto it = objects.begin(); it != objects.end(); ++it) {
+                const auto characteristic = it.value().value("org.bluez.GattCharacteristic1");
+                if (!it.key().path().startsWith(device + "/") || characteristic.value("UUID").toString().compare(kNearbyLink, Qt::CaseInsensitive) != 0) {
+                    continue;
+                }
+                const QString path = it.key().path();
+                linkFinds_.try_emplace(path);
+                // The phone drops the subscription when it publishes its service again (a new rotating id).
+                if (!characteristic.value("Notifying").toBool()) {
+                    bus().call(call(path, "org.bluez.GattCharacteristic1", "StartNotify"), QDBus::NoBlock);
+                }
+                auto write = call(path, "org.bluez.GattCharacteristic1", "WriteValue");
+                QVariantMap options;
+                options.insert("type", "request");
+                write << array(payload_()) << options;
+                bus().call(write, QDBus::NoBlock);
+                break;
+            }
+        }
+    });
 }
 
 QVariantMap BluetoothNearby::properties(const QString& path) const {

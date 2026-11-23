@@ -138,6 +138,25 @@ int main() {
     expect(nexus::primaryAddress("enp5s0", {192, 168, 2, 36}) && !nexus::primaryAddress("tailscale0", {100, 64, 1, 1}), "primary first");
 
     expect(nexus::bytesFromHex("00ff10").size() == 3 && nexus::bytesFromHex("00ff10")[1] == 0xff, "hex");
+
+    // Find device from a linked iPhone, in notification pieces.
+    nexus::LinkFind link;
+    std::vector<std::uint8_t> ring(155);
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        ring[i] = static_cast<std::uint8_t>(i);
+    }
+    std::vector<std::uint8_t> first = {nexus::kLinkFindMark, 0, 2};
+    first.insert(first.end(), ring.begin(), ring.begin() + 100);
+    std::vector<std::uint8_t> second = {nexus::kLinkFindMark, 1, 2};
+    second.insert(second.end(), ring.begin() + 100, ring.end());
+    expect(!link.add(first), "half a packet");
+    const auto whole = link.add(second);
+    expect(whole && *whole == ring, "packet from two pieces");
+    std::vector<std::uint8_t> single = {nexus::kLinkFindMark, 0, 1};
+    single.insert(single.end(), ring.begin(), ring.end());
+    expect(link.add(single) == ring, "packet in one piece");
+    expect(!link.add({nexus::kLinkFindMark, 2, 2, 1}) && !link.add({0x00, 0, 1, 1}) && !link.add({nexus::kLinkFindMark, 0, 0, 1}), "bad pieces");
+    expect(!link.add(second), "a second piece alone");
     expect(nexus::bytesFromHex("0g").empty(), "bad hex");
 
     nexus::FindAssembler assembler;

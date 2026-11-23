@@ -143,6 +143,28 @@ std::optional<std::vector<std::uint8_t>> FindAssembler::write(std::size_t offset
 }
 
 
+std::optional<std::vector<std::uint8_t>> LinkFind::add(const std::vector<std::uint8_t>& piece) {
+    if (piece.size() < 4 || piece[0] != kLinkFindMark || piece[2] == 0 || piece[1] >= piece[2]) {
+        return std::nullopt;
+    }
+    if (piece[1] == 0 || pieces_.size() != piece[2]) {
+        pieces_.assign(piece[2], std::nullopt);
+    }
+    pieces_[piece[1]] = std::vector<std::uint8_t>(piece.begin() + 3, piece.end());
+    std::vector<std::uint8_t> packet;
+    for (const auto& part : pieces_) {
+        if (!part) {
+            return std::nullopt;
+        }
+        packet.insert(packet.end(), part->begin(), part->end());
+    }
+    pieces_.clear();
+    if (packet.size() > 512) {
+        return std::nullopt;
+    }
+    return packet;
+}
+
 std::optional<std::vector<std::uint8_t>> FindWrites::write(const std::string& sender, std::size_t offset, const std::vector<std::uint8_t>& piece, std::int64_t nowMs) {
     for (auto it = entries_.begin(); it != entries_.end();) {
         it = nowMs - it->second.started >= kKeepMs ? entries_.erase(it) : std::next(it);

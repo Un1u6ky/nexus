@@ -16,11 +16,15 @@ sealed class BluetoothNearby : IDisposable
     public static readonly Guid ServiceId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757301");
     public static readonly Guid InfoId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757302");
     public static readonly Guid FindId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757303");
+    /// On an iPhone this PC is linked to: this PC writes its info there, and the phone rings it with notifications.
+    public static readonly Guid LinkId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757304");
     const ushort CompanyId = 0x4E58;
     const byte Platform = 2;
 
     readonly NexusClient client;
     readonly HashSet<ulong> reading = new();
+    /// What the last read of a device gave (a Mac, an iPhone): its address type, name, and the payload.
+    readonly Dictionary<ulong, (BluetoothAddressType Type, string Name, byte[] Data)> readKnown = new();
     readonly Dictionary<ulong, DateTimeOffset> lastGatt = new();
     readonly object radiosGate = new();
     readonly Dictionary<Guid, Radio> radios = new();
@@ -122,6 +126,7 @@ sealed class BluetoothNearby : IDisposable
                     SetScanning(true);
                     await Delay(ScanOn, stop);
                     SetScanning(false);
+                    ReadKnownAgain();
                     continue;
                 }
             }
@@ -224,9 +229,11 @@ sealed class BluetoothNearby : IDisposable
 
     public void Rename(Guid id, string name)
     {
+        // The info characteristic builds its value on each read, so the new name goes out with no new service.
+        // Publishing again left the old service in the GATT table next to the new one: an iPhone read the first,
+        // got "handle is invalid", and never showed this PC over BLE.
         deviceId = id;
         deviceName = name;
-        _ = PublishAsync();
     }
 
     public void Dispose()
@@ -242,6 +249,18 @@ sealed class BluetoothNearby : IDisposable
         if (findCharacteristic is not null)
         {
             findCharacteristic.WriteRequested -= OnFindWrite;
+        }
+
+        List<LinkedPhone> phones;
+        lock (linkedPhones)
+        {
+            phones = linkedPhones.Values.ToList();
+            linkedPhones.Clear();
+        }
+
+        foreach (var phone in phones)
+        {
+            phone.Dispose();
         }
 
         watcher = null;
@@ -274,9 +293,13 @@ sealed class BluetoothNearby : IDisposable
 
     async Task PublishAsync()
     {
+        if (provider is not null)
+        {
+            return;
+        }
+
         try
         {
-            provider?.StopAdvertising();
             var created = await GattServiceProvider.CreateAsync(ServiceId);
             var parameters = new GattLocalCharacteristicParameters
             {
@@ -461,14 +484,18 @@ sealed class BluetoothNearby : IDisposable
             var session = await GattSession.FromDeviceIdAsync(remote);
             session.MaintainConnection = true;
             GattDeviceServicesResult? services = null;
+            // Linked already (a locked iPhone whose notifications Windows reads): its services come from the cache,
+            // as a fresh search on that link timed out. Otherwise a fresh search, as before.
+            var mode = device.ConnectionStatus == BluetoothConnectionStatus.Connected ? BluetoothCacheMode.Cached : BluetoothCacheMode.Uncached;
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                services = await device.GetGattServicesForUuidAsync(ServiceId, BluetoothCacheMode.Uncached);
+                services = await device.GetGattServicesForUuidAsync(ServiceId, mode).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
                 if (services.Status == GattCommunicationStatus.Success && services.Services.Count > 0)
                 {
                     break;
                 }
 
+                mode = BluetoothCacheMode.Uncached;
                 await Task.Delay(300);
             }
 
@@ -477,7 +504,8 @@ sealed class BluetoothNearby : IDisposable
                 return false;
             }
 
-            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(FindId, BluetoothCacheMode.Uncached);
+            await OpenShared(services.Services[0], TimeSpan.FromSeconds(10));
+            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(FindId, mode).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
             if (characteristics.Status != GattCommunicationStatus.Success || characteristics.Characteristics.Count == 0)
             {
                 return false;
@@ -680,6 +708,7 @@ sealed class BluetoothNearby : IDisposable
     async Task ReadAsync(ulong address, BluetoothAddressType addressType, string localName)
     {
         BluetoothLEDevice? device = null;
+        IReadOnlyList<GattDeviceService>? opened = null;
         byte[]? pending = null;
         using var quiet = Quiet();
         try
@@ -691,13 +720,25 @@ sealed class BluetoothNearby : IDisposable
                 return;
             }
 
-            var services = await device.GetGattServicesForUuidAsync(ServiceId, BluetoothCacheMode.Uncached).AsTask().WaitAsync(limit);
+            // A device already linked here (an iPhone whose notifications Windows reads) never answered a fresh
+            // service search while locked: it timed out, and the phone went offline here. Its services are known
+            // from that link, so take them from the cache; only the value is read fresh.
+            var mode = device.ConnectionStatus == BluetoothConnectionStatus.Connected ? BluetoothCacheMode.Cached : BluetoothCacheMode.Uncached;
+            var services = await device.GetGattServicesForUuidAsync(ServiceId, mode).AsTask().WaitAsync(limit);
+            if (mode == BluetoothCacheMode.Cached && (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0))
+            {
+                mode = BluetoothCacheMode.Uncached;
+                services = await device.GetGattServicesForUuidAsync(ServiceId, mode).AsTask().WaitAsync(limit);
+            }
+
             if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0)
             {
                 return;
             }
 
-            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(InfoId, BluetoothCacheMode.Uncached).AsTask().WaitAsync(limit);
+            opened = services.Services;
+            await OpenShared(services.Services[0], limit);
+            var characteristics = await services.Services[0].GetCharacteristicsForUuidAsync(InfoId, mode).AsTask().WaitAsync(limit);
             if (characteristics.Status != GattCommunicationStatus.Success || characteristics.Characteristics.Count == 0)
             {
                 return;
@@ -713,6 +754,10 @@ sealed class BluetoothNearby : IDisposable
             if (TryNote(data, localName, address, addressType, out pending))
             {
                 NoteHeard(address);
+                lock (readKnown)
+                {
+                    readKnown[address] = (addressType, localName, data);
+                }
             }
         }
         catch (Exception)
@@ -720,6 +765,12 @@ sealed class BluetoothNearby : IDisposable
         }
         finally
         {
+            // A service left to the GC stays open, and the link to a phone could not open it.
+            foreach (var service in opened ?? [])
+            {
+                service.Dispose();
+            }
+
             device?.Dispose();
             lock (reading)
             {
@@ -773,6 +824,293 @@ sealed class BluetoothNearby : IDisposable
         lock (heard)
         {
             heard[address] = DateTimeOffset.UtcNow;
+        }
+    }
+
+    // A locked iPhone advertises only in Apple's background area, which Windows does not read, so it went offline
+    // here 45 seconds after the lock and Find device could no longer ring it. Windows keeps a link to it for its
+    // notifications (ANCS): while that link is up the phone is near, and the payload it gave last is noted again.
+    // No new read: reads keep this PC quiet, and a fresh service search on that link timed out.
+    static readonly TimeSpan NoteLinkedEvery = TimeSpan.FromSeconds(15);
+
+    void ReadKnownAgain()
+    {
+        List<(ulong Address, BluetoothAddressType Type, string Name, byte[] Data)> due = new();
+        lock (readKnown)
+        {
+            foreach (var (address, known) in readKnown)
+            {
+                if (!HeardWithin(address, NoteLinkedEvery))
+                {
+                    due.Add((address, known.Type, known.Name, known.Data));
+                }
+            }
+        }
+
+        foreach (var (address, type, name, data) in due)
+        {
+            _ = NoteIfLinked(address, type, name, data);
+        }
+
+        List<(ulong Address, BluetoothAddressType Type)> phones;
+        lock (readKnown)
+        {
+            phones = readKnown.Select(entry => (entry.Key, entry.Value.Type)).ToList();
+        }
+
+        foreach (var (address, type) in phones)
+        {
+            _ = ShareIfLinked(address, type);
+        }
+    }
+
+    // An iPhone keeps a PC's Nexus service from an old table: Windows and Ubuntu on one PC share the adapter and
+    // its key, not the table. Reading this PC's info or writing its Find failed there with "handle is invalid",
+    // so the iPhone never showed this PC over Bluetooth and could not ring it without Wi-Fi. While the iPhone is
+    // linked here (for its notifications), this PC writes its info into the phone's own service instead, and
+    // subscribes there: the phone sends Find device as notifications on that link.
+    sealed class LinkedPhone(BluetoothLEDevice device, GattCharacteristic link) : IDisposable
+    {
+        public BluetoothLEDevice Device { get; } = device;
+        public GattCharacteristic Link { get; } = link;
+        public LinkFind Pieces { get; } = new();
+
+        public void Dispose()
+        {
+            try
+            {
+                Device.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    readonly Dictionary<ulong, LinkedPhone> linkedPhones = new();
+    readonly Dictionary<ulong, DateTimeOffset> noLink = new();
+    readonly HashSet<ulong> sharing = new();
+    /// A phone without the link characteristic (Android, an older Nexus) is asked again after this.
+    static readonly TimeSpan NoLinkFor = TimeSpan.FromMinutes(5);
+
+    async Task ShareIfLinked(ulong address, BluetoothAddressType type)
+    {
+        lock (linkedPhones)
+        {
+            if (noLink.TryGetValue(address, out var at) && DateTimeOffset.UtcNow - at < NoLinkFor)
+            {
+                return;
+            }
+
+            if (!sharing.Add(address))
+            {
+                return;
+            }
+        }
+
+        LinkedPhone? phone = null;
+        try
+        {
+            var limit = TimeSpan.FromSeconds(10);
+            lock (linkedPhones)
+            {
+                linkedPhones.TryGetValue(address, out phone);
+            }
+
+            if (phone is not null && phone.Device.ConnectionStatus != BluetoothConnectionStatus.Connected)
+            {
+                DropLinked(address, phone);
+                phone = null;
+            }
+
+            using var quiet = Quiet();
+            if (phone is null)
+            {
+                var device = await BluetoothLEDevice.FromBluetoothAddressAsync(address, type).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+                if (device is null)
+                {
+                    return;
+                }
+
+                if (device.ConnectionStatus != BluetoothConnectionStatus.Connected)
+                {
+                    device.Dispose();
+                    return;
+                }
+
+                var link = await LinkCharacteristic(device, limit);
+                if (link is null)
+                {
+                    device.Dispose();
+                    lock (linkedPhones)
+                    {
+                        noLink[address] = DateTimeOffset.UtcNow;
+                    }
+
+                    return;
+                }
+
+                var created = new LinkedPhone(device, link);
+                link.ValueChanged += (_, args) => OnLinkNotified(created, args);
+                device.ConnectionStatusChanged += (_, _) =>
+                {
+                    try
+                    {
+                        if (device.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                        {
+                            return;
+                        }
+                    }
+                    catch (Exception)
+                    {
+                    }
+
+                    DropLinked(address, created);
+                };
+                lock (linkedPhones)
+                {
+                    linkedPhones[address] = created;
+                }
+
+                phone = created;
+            }
+
+            // Every time: the phone drops subscriptions when it publishes its service again (a new rotating id).
+            var subscribed = await phone.Link.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
+                GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask().WaitAsync(limit);
+            var written = await phone.Link.WriteValueWithResultAsync(Bytes(Payload()), GattWriteOption.WriteWithResponse).AsTask().WaitAsync(limit);
+            if (subscribed.Status != GattCommunicationStatus.Success || written.Status != GattCommunicationStatus.Success)
+            {
+                DropLinked(address, phone);
+            }
+        }
+        catch (Exception)
+        {
+            if (phone is not null)
+            {
+                DropLinked(address, phone);
+            }
+        }
+        finally
+        {
+            lock (linkedPhones)
+            {
+                sharing.Remove(address);
+            }
+        }
+    }
+
+    /// The phone's link characteristic, from the cache of the link first (a fresh search on it timed out).
+    static async Task<GattCharacteristic?> LinkCharacteristic(BluetoothLEDevice device, TimeSpan limit)
+    {
+        foreach (var mode in new[] { BluetoothCacheMode.Cached, BluetoothCacheMode.Uncached })
+        {
+            var services = await device.GetGattServicesForUuidAsync(ServiceId, mode).AsTask().WaitAsync(limit);
+            if (services.Status != GattCommunicationStatus.Success)
+            {
+                continue;
+            }
+
+            foreach (var service in services.Services)
+            {
+                await OpenShared(service, limit);
+                var found = await service.GetCharacteristicsForUuidAsync(LinkId, mode).AsTask().WaitAsync(limit);
+                if (found.Status == GattCommunicationStatus.Success && found.Characteristics.Count > 0)
+                {
+                    return found.Characteristics[0];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // A service opened without a sharing mode is held alone: the next read, Find write, or link to the same
+    // phone got SharingViolation and then AccessDenied for its characteristics.
+    static async Task<GattOpenStatus> OpenShared(GattDeviceService service, TimeSpan limit)
+    {
+        try
+        {
+            return await service.OpenAsync(GattSharingMode.SharedReadAndWrite).AsTask().WaitAsync(limit);
+        }
+        catch (Exception)
+        {
+            return GattOpenStatus.Unspecified;
+        }
+    }
+
+    void DropLinked(ulong address, LinkedPhone phone)
+    {
+        lock (linkedPhones)
+        {
+            if (linkedPhones.TryGetValue(address, out var current) && ReferenceEquals(current, phone))
+            {
+                linkedPhones.Remove(address);
+            }
+        }
+
+        phone.Dispose();
+    }
+
+    /// A Find packet from the phone, in pieces: "F", the piece, the count, then the bytes.
+    void OnLinkNotified(LinkedPhone phone, GattValueChangedEventArgs args)
+    {
+        CryptographicBuffer.CopyToByteArray(args.CharacteristicValue, out byte[] piece);
+        byte[]? packet;
+        lock (phone)
+        {
+            packet = phone.Pieces.Add(piece);
+        }
+
+        if (packet is not null)
+        {
+            OnFind?.Invoke(packet);
+        }
+    }
+
+    async Task NoteIfLinked(ulong address, BluetoothAddressType type, string name, byte[] data)
+    {
+        try
+        {
+            using var device = await BluetoothLEDevice.FromBluetoothAddressAsync(address, type).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            if (device?.ConnectionStatus != BluetoothConnectionStatus.Connected)
+            {
+                return;
+            }
+
+            // The payload names a rotating id. Once the core no longer knows it as a confirmed device, it would
+            // list a stranger: wait for a real read instead.
+            var offset = data.Length >= 18 && data[0] == 2 ? 2 : 1;
+            if (data.Length < offset + 16)
+            {
+                return;
+            }
+
+            var rotating = Guid.Parse(Convert.ToHexString(data.AsSpan(offset, 16)));
+            if (client.ResolvePresence(rotating) == rotating)
+            {
+                return;
+            }
+
+            if (TryNote(data, name, address, type, out var pending))
+            {
+                NoteHeard(address);
+                if (pending is not null)
+                {
+                    await WriteFind(new Radio(address, type), pending);
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    bool HeardWithin(ulong address, TimeSpan span)
+    {
+        lock (heard)
+        {
+            return heard.TryGetValue(address, out var at) && DateTimeOffset.UtcNow - at < span;
         }
     }
 

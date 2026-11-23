@@ -13,6 +13,10 @@ namespace nexus {
 inline constexpr const char* kNearbyService = "e7584e58-5553-426c-4500-4e6578757301";
 inline constexpr const char* kNearbyInfo = "e7584e58-5553-426c-4500-4e6578757302";
 inline constexpr const char* kNearbyFind = "e7584e58-5553-426c-4500-4e6578757303";
+// On an iPhone this PC is linked to (for its notifications): this PC writes its presence there and subscribes;
+// the phone sends Find device as notifications on it.
+inline constexpr const char* kNearbyLink = "e7584e58-5553-426c-4500-4e6578757304";
+inline constexpr std::uint8_t kLinkFindMark = 0x46;
 inline constexpr std::uint16_t kNearbyCompany = 0x4E58;
 inline constexpr std::uint8_t kLinuxPlatform = 3;
 inline constexpr std::size_t kFindPacket = 155;
@@ -48,6 +52,15 @@ public:
 
 private:
     std::vector<std::uint8_t> buffer_;
+};
+
+// A Find packet notified in pieces: "F", the piece, the count, then the bytes. Piece 0 starts over.
+class LinkFind {
+public:
+    std::optional<std::vector<std::uint8_t>> add(const std::vector<std::uint8_t>& piece);
+
+private:
+    std::vector<std::optional<std::vector<std::uint8_t>>> pieces_;
 };
 
 // One assembler per sender (a BlueZ device path). At most kSenders are held at once, a packet not finished

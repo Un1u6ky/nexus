@@ -69,6 +69,10 @@ private:
     // The GATT characteristic object BlueZ made for this device and UUID, or empty: for a link BlueZ holds.
     void withBlueZCharacteristic(const QString& devicePath, const QString& uuid, std::function<void(const QString&)> done);
     void writeFind(const QString& path, const std::vector<std::uint8_t>& packet);
+    // An iPhone linked here keeps this PC's Nexus service from an old table (Windows and Ubuntu share the adapter
+    // and key, not the table): its reads and Find writes to this PC failed. While it is linked, this PC writes
+    // its presence into the phone's own service and subscribes there for Find device instead.
+    void shareIfLinked();
     QVariantMap properties(const QString& path) const;
     static QString interfaceOf(const QString& path);
     QDBusMessage managedObjects(const QDBusMessage& message) const;
@@ -87,6 +91,8 @@ private:
     std::map<QString, QString> pathOf_;
     std::map<QString, std::vector<std::uint8_t>> pending_;
     FindWrites writes_;
+    // Link characteristics on linked phones, by BlueZ object path, each with its Find pieces.
+    std::map<QString, LinkFind> linkFinds_;
 };
 
 }

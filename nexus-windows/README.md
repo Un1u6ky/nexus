@@ -106,6 +106,7 @@ dotnet test Nexus.sln
 
   Без окна сопряжение и файлы принимаются сами. Сверьте отпечаток ключа в журнале.
 - Bluetooth на ПК сканирует коротко, 4 с раз в 20 с. Пока он сканирует, его служба Bluetooth не отвечает, поэтому звук «найти устройство» с телефона и Mac доходит примерно за секунду, а не сразу во время сканирования.
+- iPhone, сопряжённый с ПК для уведомлений, остаётся в списке и заблокированным, и звонок «найти устройство» до него доходит, пока связь открыта. По этой же связи ПК пишет iPhone свои данные, поэтому iPhone видит ПК по BLE и звонит ему без Wi-Fi.
 - Перетаскиваемые курсором файлы ждут в `%LOCALAPPDATA%\Nexus\pointer-drop` и удаляются через час.
 - Приватные ключи в журнал не пишутся.
 - Значок в трее возвращается сам, если Проводник перезапустился или после входа в систему ещё не был готов. Иконку значка Nexus берёт из своего exe, поэтому портабл-версии не мешает очистка временной папки.
@@ -219,6 +220,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 
   Without the window, pairing and files are accepted on their own. Check the key fingerprint in the log.
 - Bluetooth on the PC scans briefly, 4 s every 20 s. While it scans, its Bluetooth service does not answer, so a Find device sound from a phone or a Mac arrives in about a second rather than instantly during a scan.
+- An iPhone paired with the PC for its notifications stays on the list while locked, and a Find device ring reaches it while that link is up. Over the same link the PC writes its details to the iPhone, so the iPhone sees the PC over BLE and rings it without Wi-Fi.
 - Files dragged with the pointer wait in `%LOCALAPPDATA%\Nexus\pointer-drop` and are removed after an hour.
 - Private keys are never written to the log.
 - The tray icon comes back by itself when Explorer restarts or was not ready yet after sign-in. Nexus takes the icon from its own exe, so a cleaned temporary folder does not affect the portable app.
