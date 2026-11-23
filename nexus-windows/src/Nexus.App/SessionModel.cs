@@ -129,6 +129,8 @@ public sealed class SessionModel : IDisposable
         Changed?.Invoke();
     }
     public Func<IncomingOffer, Task<IncomingDecision>>? IncomingAsync { get; set; }
+    /// Offers waiting for an answer. The window marks the one it shows, and a withdrawn one closes its dialog.
+    public OfferLine Offers { get; } = new();
 
     string? saveDirectory;
     public string? SaveDirectory
@@ -606,6 +608,16 @@ public sealed class SessionModel : IDisposable
     {
         cancelRequested.Add(id);
         client?.CancelTransfer(id);
+        if (Offers.Withdraw(id))
+        {
+            try
+            {
+                client?.DecideTransfer(id, false);
+            }
+            catch (NexusException)
+            {
+            }
+        }
         if (transfers.TryGetValue(id, out var transfer))
         {
             transfer.Phase = TransferPhase.Cancelled;
@@ -749,24 +761,9 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.PairingRequested pairing:
                 Note($"[PAIRING] {pairing.Name} wants to connect");
-                var accepted = AskPairingAsync(new PairingPrompt
-                {
-                    DeviceId = pairing.Id,
-                    DeviceName = pairing.Name,
-                    Platform = pairing.Platform,
-                    FingerprintHex = pairing.Fingerprint,
-                    Code = pairing.Code,
-                }).GetAwaiter().GetResult();
-                try
-                {
-                    client?.DecidePairing(pairing.Id, accepted);
-                }
-                catch (NexusException exception)
-                {
-                    Post(exception.UserMessage);
-                }
-
-                dispatcher.TryEnqueue(Refresh);
+                // Asked without holding the core's event thread: while the question is up, progress,
+                // the clipboard, Find device, and the device list keep coming.
+                _ = DecidePairingAsync(pairing);
                 break;
             case NexusEvent.TransferRequested incoming:
                 Remember(incoming.TransferId, incoming.FileName);
@@ -791,27 +788,8 @@ public sealed class SessionModel : IDisposable
                     break;
                 }
 
-                var decision = AskIncomingAsync(new IncomingOffer
-                {
-                    TransferId = incoming.TransferId,
-                    PeerName = peerNames.GetValueOrDefault(incoming.PeerId, "Device"),
-                    PeerId = incoming.PeerId,
-                    Files = new[] { new IncomingFile { Index = 0, Filename = incoming.FileName, Size = (long)incoming.Bytes, MimeType = "application/octet-stream" } },
-                }).GetAwaiter().GetResult();
-                if (!string.IsNullOrWhiteSpace(decision.Directory))
-                {
-                    client?.SetSaveDirectory(decision.Directory);
-                }
-
-                try
-                {
-                    client?.DecideTransfer(incoming.TransferId, decision.Accepted);
-                }
-                catch (NexusException exception)
-                {
-                    Post(exception.UserMessage);
-                }
-
+                Offers.Add(incoming.TransferId);
+                _ = DecideIncomingAsync(incoming);
                 break;
             case NexusEvent.Progress progress:
                 if (cancelRequested.Contains(progress.Transfer.Id))
@@ -873,6 +851,7 @@ public sealed class SessionModel : IDisposable
                 });
                 break;
             case NexusEvent.Failed failed:
+                Offers.Withdraw(failed.TransferId);
                 if (cancelRequested.Contains(failed.TransferId))
                 {
                     dispatcher.TryEnqueue(() => Finish(failed.TransferId, TransferPhase.Cancelled, "Cancelled"));
@@ -883,6 +862,7 @@ public sealed class SessionModel : IDisposable
                 dispatcher.TryEnqueue(() => Finish(failed.TransferId, TransferPhase.Failed, failed.Message));
                 break;
             case NexusEvent.Cancelled cancelled:
+                Offers.Withdraw(cancelled.TransferId);
                 Note("[TRANSFER] cancelled");
                 dispatcher.TryEnqueue(() => Finish(cancelled.TransferId, TransferPhase.Cancelled, "Cancelled"));
                 break;
@@ -1445,6 +1425,59 @@ public sealed class SessionModel : IDisposable
 
         Changed?.Invoke();
     });
+
+    async Task DecidePairingAsync(NexusEvent.PairingRequested pairing)
+    {
+        var accepted = await AskPairingAsync(new PairingPrompt
+        {
+            DeviceId = pairing.Id,
+            DeviceName = pairing.Name,
+            Platform = pairing.Platform,
+            FingerprintHex = pairing.Fingerprint,
+            Code = pairing.Code,
+        }).ConfigureAwait(false);
+        try
+        {
+            client?.DecidePairing(pairing.Id, accepted);
+        }
+        catch (NexusException exception)
+        {
+            Post(exception.UserMessage);
+        }
+
+        dispatcher.TryEnqueue(Refresh);
+    }
+
+    async Task DecideIncomingAsync(NexusEvent.TransferRequested incoming)
+    {
+        var decision = await AskIncomingAsync(new IncomingOffer
+        {
+            TransferId = incoming.TransferId,
+            PeerName = peerNames.GetValueOrDefault(incoming.PeerId, "Device"),
+            PeerId = incoming.PeerId,
+            Files = new[] { new IncomingFile { Index = 0, Filename = incoming.FileName, Size = (long)incoming.Bytes, MimeType = "application/octet-stream" } },
+        }).ConfigureAwait(false);
+
+        // Withdrawn by the sender while the question was up: there is nothing left to answer.
+        if (!Offers.Answer(incoming.TransferId))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(decision.Directory))
+        {
+            client?.SetSaveDirectory(decision.Directory);
+        }
+
+        try
+        {
+            client?.DecideTransfer(incoming.TransferId, decision.Accepted);
+        }
+        catch (NexusException exception)
+        {
+            Post(exception.UserMessage);
+        }
+    }
 
     Task<bool> AskPairingAsync(PairingPrompt prompt)
     {

@@ -6,6 +6,7 @@ using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Foundation;
 using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
+using Nexus.FindDevice;
 
 namespace Nexus.App;
 
@@ -24,7 +25,8 @@ sealed class BluetoothNearby : IDisposable
     readonly object radiosGate = new();
     readonly Dictionary<Guid, Radio> radios = new();
     readonly Dictionary<Guid, byte[]> pendingFind = new();
-    readonly Dictionary<string, MemoryStream> findWrites = new();
+    readonly FindWrites findWrites = new();
+    readonly HashSet<string> findSessions = new();
     readonly Dictionary<ulong, ConnectedRadio> links = new();
     readonly SemaphoreSlim writeGate = new(1, 1);
     BluetoothLEAdvertisementWatcher? watcher;
@@ -83,11 +85,12 @@ sealed class BluetoothNearby : IDisposable
     }
 
     // While this PC scans, its Bluetooth service does not answer: a Mac or a phone that connects to ring it
-    // waits until the scan stops, and reads of other devices time out the same way. So scan only when needed:
-    // a short burst once a minute for the nearby list, and right away while this PC rings a device it has not
-    // heard yet. Never while a Bluetooth read or write of our own is running.
+    // waits until the scan stops, and reads of other devices time out the same way. So scan in short bursts:
+    // one every 20 seconds for the nearby list, and right away while this PC rings a device it has not heard
+    // yet. Never while a Bluetooth read or write of our own is running. The core forgets a Bluetooth sighting
+    // after 45 seconds, so a burst once a minute let a device drop off the list between two bursts.
     static readonly TimeSpan ScanOn = TimeSpan.FromSeconds(4);
-    static readonly TimeSpan ScanEvery = TimeSpan.FromSeconds(60);
+    static readonly TimeSpan ScanEvery = TimeSpan.FromSeconds(20);
     static readonly TimeSpan SearchFor = TimeSpan.FromSeconds(20);
     static readonly TimeSpan AdvertiseEvery = TimeSpan.FromSeconds(30);
     CancellationTokenSource? scanCancel;
@@ -351,28 +354,12 @@ sealed class BluetoothNearby : IDisposable
 
             CryptographicBuffer.CopyToByteArray(request.Value, out byte[] chunk);
             var key = args.Session.DeviceId.Id;
-            byte[]? packet = null;
-            lock (findWrites)
+            if (request.Offset == 0)
             {
-                if (!findWrites.TryGetValue(key, out var buffer) || request.Offset == 0)
-                {
-                    buffer = new MemoryStream();
-                    findWrites[key] = buffer;
-                }
-
-                if (request.Offset > buffer.Length)
-                {
-                    buffer.SetLength(request.Offset);
-                }
-
-                buffer.Position = request.Offset;
-                buffer.Write(chunk, 0, chunk.Length);
-                if (buffer.Length >= 155)
-                {
-                    packet = buffer.ToArray()[..155];
-                    findWrites.Remove(key);
-                }
+                ForgetOnClose(args.Session, key);
             }
+
+            var packet = findWrites.Write(key, request.Offset, chunk);
 
             request.Respond();
             if (packet is not null)
@@ -387,6 +374,35 @@ sealed class BluetoothNearby : IDisposable
         {
             deferral.Complete();
         }
+    }
+
+    /// Drops a sender's half-written Find packet when its Bluetooth session closes.
+    void ForgetOnClose(GattSession session, string key)
+    {
+        lock (findSessions)
+        {
+            if (!findSessions.Add(key))
+            {
+                return;
+            }
+        }
+
+        void Closed(GattSession sender, GattSessionStatusChangedEventArgs change)
+        {
+            if (change.Status != GattSessionStatus.Closed)
+            {
+                return;
+            }
+
+            sender.SessionStatusChanged -= Closed;
+            findWrites.Forget(key);
+            lock (findSessions)
+            {
+                findSessions.Remove(key);
+            }
+        }
+
+        session.SessionStatusChanged += Closed;
     }
 
     async Task WriteFind(Radio radio, byte[] packet)
@@ -747,7 +763,10 @@ sealed class BluetoothNearby : IDisposable
 
     readonly Dictionary<Guid, string> names = new();
     readonly Dictionary<ulong, DateTimeOffset> heard = new();
-    static readonly TimeSpan HeardFor = TimeSpan.FromSeconds(60);
+    // A Mac or an iPhone advertises only the service, and its details come from a Bluetooth read. It is read
+    // again once this is over, so with a burst every 20 seconds a read lands within 40 seconds, inside the
+    // core's 45. Android puts the details into the advertisement itself and is never read.
+    static readonly TimeSpan HeardFor = TimeSpan.FromSeconds(30);
 
     void NoteHeard(ulong address)
     {

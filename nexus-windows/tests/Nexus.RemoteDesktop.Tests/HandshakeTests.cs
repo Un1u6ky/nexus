@@ -150,6 +150,78 @@ public class HandshakeTests
         Assert.Null(loop.Host.CurrentViewer);
     }
 
+    /// NX-044: the host's receive path fed with a stranger's noise and with damaged copies of the viewer's own
+    /// packets. Nothing throws, nobody else gets the screen, and the viewer keeps it with its key.
+    [Fact]
+    public void NoiseFromAStrangerLeavesTheViewerInControl()
+    {
+        var device = Guid.NewGuid();
+        var rotating = Guid.NewGuid();
+        var trusted = new HashSet<Guid> { device };
+        using var loop = new Loop(trusted, seen => seen == rotating ? device : seen);
+        using var viewer = new DesktopSocket();
+        var viewerAddress = new IPEndPoint(IPAddress.Loopback, viewer.Bind());
+        using var stranger = new DesktopSocket();
+        var strangerAddress = new IPEndPoint(IPAddress.Loopback, stranger.Bind());
+        loop.Host.Allowed.Remember(device);
+
+        var viewerNonce = DesktopHandshake.Nonce();
+        viewer.Send(new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = DesktopHandshake.Hello(rotating, viewerNonce) }, loop.HostAddress);
+        loop.Pump();
+        var challenge = Next(viewer)!;
+        var key = CoreKey(device, DesktopHandshake.Context(viewerNonce, challenge.Payload), trusted);
+        viewer.Send(DesktopGuard.Protect(new DesktopPacket { Kind = DesktopPacketKind.Answer, Session = challenge.Session }, key), loop.HostAddress);
+        loop.Pump();
+        Assert.Equal(DesktopPacketKind.Accept, Next(viewer)?.Kind);
+
+        // No sealed input among the seeds: a copy that a flip left whole would move this PC's pointer.
+        var seeds = new List<byte[]>
+        {
+            DesktopGuard.Protect(new DesktopPacket { Kind = DesktopPacketKind.Keepalive, Session = challenge.Session }, key).Encode(),
+            DesktopGuard.Protect(new DesktopPacket { Kind = DesktopPacketKind.RequestKeyframe, Session = challenge.Session }, key).Encode(),
+            DesktopGuard.Protect(new DesktopPacket { Kind = DesktopPacketKind.Answer, Session = challenge.Session }, key).Encode(),
+            new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = DesktopHandshake.Hello(rotating, viewerNonce) }.Encode(),
+            new DesktopPacket { Kind = DesktopPacketKind.Hello, Payload = DesktopHandshake.Hello(Guid.NewGuid(), DesktopHandshake.Nonce()) }.Encode(),
+            new DesktopPacket { Kind = DesktopPacketKind.Probe, Payload = DesktopProbeMessage.Request(Guid.NewGuid(), new byte[65]) }.Encode(),
+            new DesktopPacket { Kind = DesktopPacketKind.Reject, Session = challenge.Session }.Encode(),
+        };
+        var random = new Random(0x4E584852);
+        var reached = 0;
+        for (var round = 0; round < 40_000; round++)
+        {
+            if (DesktopPacket.Decode(NoiseTests.Damaged(random, seeds)) is not { } packet)
+            {
+                continue;
+            }
+
+            reached++;
+            // An open Reject from the viewer's own address ends its session by design; a stranger's does not.
+            var fromViewer = random.Next(2) == 0 && packet.Kind != DesktopPacketKind.Reject;
+            loop.Host.Receive(packet, fromViewer ? viewerAddress : strangerAddress);
+        }
+
+        Assert.True(reached > 10_000, "the damaged packets reach the host behind the header");
+        Assert.Equal(device, loop.Host.CurrentViewer);
+
+        var strangerHeard = new List<DesktopPacketKind>();
+        while (Next(stranger, 50) is { } heard)
+        {
+            strangerHeard.Add(heard.Kind);
+        }
+
+        Assert.DoesNotContain(DesktopPacketKind.Accept, strangerHeard);
+        Assert.DoesNotContain(DesktopPacketKind.Keepalive, strangerHeard);
+        while (Next(viewer, 50) is not null)
+        {
+        }
+
+        viewer.Send(DesktopGuard.Protect(new DesktopPacket { Kind = DesktopPacketKind.Keepalive, Session = challenge.Session }, key), loop.HostAddress);
+        loop.Pump();
+        var alive = Next(viewer);
+        Assert.Equal(DesktopPacketKind.Keepalive, alive?.Kind);
+        Assert.NotNull(DesktopGuard.Reveal(alive!, key));
+    }
+
     [Fact]
     public void AHelloCarriesNoDeviceIdOrKey()
     {

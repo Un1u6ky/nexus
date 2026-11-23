@@ -567,11 +567,18 @@ public sealed partial class MainWindow : Window
     /// was on screen did exactly that. Every dialog waits here for the one before it.
     readonly SemaphoreSlim dialogGate = new(1, 1);
 
-    private async Task<ContentDialogResult> ShowOneAsync(ContentDialog dialog)
+    /// <paramref name="ready"/> runs once the dialog's turn comes; false skips the dialog (an offer that was
+    /// withdrawn while it waited) and returns None.
+    private async Task<ContentDialogResult> ShowOneAsync(ContentDialog dialog, Func<bool>? ready = null)
     {
         await dialogGate.WaitAsync();
         try
         {
+            if (ready is not null && !ready())
+            {
+                return ContentDialogResult.None;
+            }
+
             return await Localized(dialog).ShowAsync();
         }
         finally
@@ -1317,7 +1324,7 @@ public sealed partial class MainWindow : Window
             var deferral = args.GetDeferral();
             try
             {
-                var decision = await DeviceApproval.Confirm($"Allow {prompt.DeviceName} to pair with this PC.");
+                var decision = await DeviceApproval.Confirm(L.F("Allow {0} to pair with this PC.", prompt.DeviceName));
                 if (decision.Confirmed)
                 {
                     args.Cancel = false;
@@ -1356,7 +1363,8 @@ public sealed partial class MainWindow : Window
             XamlRoot = Content.XamlRoot,
             DefaultButton = ContentDialogButton.Close,
         };
-        var result = await ShowOneAsync(dialog);
+        // The sender may withdraw the offer while it waits behind another dialog or while it is up.
+        var result = await ShowOneAsync(dialog, () => model.Offers.Showing(offer.TransferId, () => DispatcherQueue.TryEnqueue(dialog.Hide)));
         return new IncomingDecision
         {
             Accepted = result == ContentDialogResult.Primary,

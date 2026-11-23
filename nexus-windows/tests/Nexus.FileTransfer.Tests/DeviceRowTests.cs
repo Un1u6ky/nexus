@@ -33,10 +33,30 @@ public class DeviceRowTests
         Assert.Empty(later);
     }
 
-    static NearbyDevice Sample(Guid id, string host) => new()
+    [Fact]
+    public void AConfirmedDeviceLeavesWaitingAtOnce()
+    {
+        var rotating = Guid.NewGuid();
+        var own = Guid.NewGuid();
+        var held = new Dictionary<Guid, (NearbyDevice Device, DateTimeOffset Seen)>();
+        var now = DateTimeOffset.UnixEpoch;
+        var waiting = Sample(rotating, "192.168.1.10", TrustState.Unknown);
+        Assert.Single(DeviceRows.Keep(new[] { waiting }, held, now));
+
+        // Confirmed: the core lists it under its own id, and the rotating one is gone.
+        var after = DeviceRows.Keep(new[] { Sample(own, "192.168.1.10") }, held, now.AddSeconds(1));
+        Assert.Equal(own, Assert.Single(after).DeviceId);
+
+        // Another device that only drops out for a moment is still held.
+        var other = Sample(Guid.NewGuid(), "192.168.1.11", TrustState.Unknown, "Other Mac");
+        DeviceRows.Keep(new[] { other, Sample(own, "192.168.1.10") }, held, now.AddSeconds(2));
+        Assert.Equal(2, DeviceRows.Keep(new[] { Sample(own, "192.168.1.10") }, held, now.AddSeconds(3)).Length);
+    }
+
+    static NearbyDevice Sample(Guid id, string host, TrustState trust = TrustState.Trusted, string name = "Mac") => new()
     {
         DeviceId = id,
-        DeviceName = "Mac",
+        DeviceName = name,
         Platform = DevicePlatform.Macos,
         ProtocolVersion = 1,
         PublicKeyX963 = Array.Empty<byte>(),
@@ -50,7 +70,7 @@ public class DeviceRowTests
             Host = host,
             Port = 1,
         },
-        Trust = TrustState.Trusted,
+        Trust = trust,
         LastSeen = DateTimeOffset.UnixEpoch,
         Online = true,
     };

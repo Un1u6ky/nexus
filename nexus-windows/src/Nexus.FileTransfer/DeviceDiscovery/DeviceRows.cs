@@ -1,3 +1,4 @@
+using Nexus.Pairing;
 using System.Collections.ObjectModel;
 
 namespace Nexus.DeviceDiscovery;
@@ -28,6 +29,17 @@ public static class DeviceRows
             }
 
             if (present && current!.Trust != entry.Device.Trust)
+            {
+                drop.Add(id);
+                continue;
+            }
+
+            // A device confirmed a moment ago shows up under its own id; the row it had under its rotating id
+            // goes at once instead of waiting in Waiting for the hold.
+            if (!present && entry.Device.Trust == TrustState.Unknown && found.Any(device => device.Online
+                && device.Trust == TrustState.Trusted
+                && device.Platform == entry.Device.Platform
+                && string.Equals(device.DeviceName, entry.Device.DeviceName, StringComparison.Ordinal)))
             {
                 drop.Add(id);
                 continue;

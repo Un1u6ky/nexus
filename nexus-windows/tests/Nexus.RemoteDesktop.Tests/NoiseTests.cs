@@ -7,7 +7,7 @@ namespace Nexus.RemoteDesktop.Tests;
 /// never meets an exception from a packet. The seed is fixed, so a failure repeats.
 public class NoiseTests
 {
-    static byte[] Damaged(Random random, IReadOnlyList<byte[]> seeds)
+    internal static byte[] Damaged(Random random, IReadOnlyList<byte[]> seeds)
     {
         if (random.Next(8) == 0)
         {
