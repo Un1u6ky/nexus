@@ -1,0 +1,670 @@
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Nexus.Battery;
+using Nexus.DeviceContext;
+using Nexus.DeviceDiscovery;
+using Nexus.Localization;
+using Nexus.Pairing;
+using Nexus.Protocol;
+
+namespace Nexus.App;
+
+/// The Devices section: this PC, your devices as cards, Add device with the live search, and Blocked; and
+/// the page of one device with Find, Files, its camera and microphone or its screen and pointer, and the
+/// permissions this PC checks for it.
+public sealed partial class MainWindow
+{
+    private readonly Border thisPcCard = new();
+    private readonly Grid myDevicesGrid = new() { ColumnSpacing = 8, RowSpacing = 8 };
+    private readonly TextBlock myDevicesEmpty = Small("Your confirmed devices show up here. Add one below.");
+    private readonly Expander addExpander = new();
+    private readonly StackPanel addList = new() { Spacing = 4 };
+    private readonly TextBlock addCount = Small();
+    private readonly Expander blockedExpander = new();
+    private readonly StackPanel blockedList = new() { Spacing = 4 };
+    private readonly TextBlock blockedCount = Small();
+    private bool devicesBuilt;
+    private bool wideDevices = true;
+    private int waitingShown;
+    private string thisPcShown = "";
+    private string gridShown = "";
+    private string addShown = "";
+    private string blockedShown = "";
+    private string devicePageShown = "";
+    private DeviceFacts? localFacts;
+    private DateTimeOffset localFactsRead;
+    /// Devices this PC rings now with Find. Each comes back by itself after 20 seconds.
+    private readonly Dictionary<Guid, DispatcherQueueTimer> ringing = new();
+
+    private void BuildDevicesHome()
+    {
+        devicesBuilt = true;
+        DevicesPanel.Children.Add(thisPcCard);
+        DevicesPanel.Children.Add(GroupTitle("My devices"));
+        DevicesPanel.Children.Add(myDevicesEmpty);
+        DevicesPanel.Children.Add(myDevicesGrid);
+
+        addExpander.Header = ExpanderHeader("", "Add device", addCount);
+        addExpander.Content = addList;
+        DressExpander(addExpander);
+        addExpander.Margin = new Thickness(0, 12, 0, 0);
+        DevicesPanel.Children.Add(addExpander);
+
+        blockedExpander.Header = ExpanderHeader("", "Blocked", blockedCount);
+        blockedExpander.Content = blockedList;
+        DressExpander(blockedExpander);
+        DevicesPanel.Children.Add(blockedExpander);
+        UiText.Translate(DevicesPanel);
+    }
+
+    private static void DressExpander(Expander expander)
+    {
+        expander.HorizontalAlignment = HorizontalAlignment.Stretch;
+        expander.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+    }
+
+    private static Grid ExpanderHeader(string glyph, string title, TextBlock count)
+    {
+        var row = new Grid { ColumnSpacing = 16, Padding = new Thickness(0, 10, 0, 10) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
+        var text = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+        count.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(count, 2);
+        row.Children.Add(count);
+        return row;
+    }
+
+    private void DevicesSized(object sender, SizeChangedEventArgs e)
+    {
+        var wide = e.NewSize.Width >= 600;
+        if (wide == wideDevices)
+        {
+            return;
+        }
+
+        wideDevices = wide;
+        gridShown = "";
+        devicePageShown = "";
+        Render();
+    }
+
+    private void RenderDevicesHome()
+    {
+        if (!devicesBuilt)
+        {
+            BuildDevicesHome();
+        }
+
+        RenderThisPc();
+        RenderMyDevicesGrid();
+        RenderAddDevice();
+        RenderBlocked();
+    }
+
+    private DeviceFacts LocalFacts()
+    {
+        if (localFacts is null || DateTimeOffset.Now - localFactsRead > TimeSpan.FromSeconds(30))
+        {
+            localFacts = DeviceFacts.Read();
+            localFactsRead = DateTimeOffset.Now;
+        }
+
+        return localFacts;
+    }
+
+    /// This PC: the name, the model and Windows, and the battery at the right, or "On power".
+    private void RenderThisPc()
+    {
+        var facts = LocalFacts();
+        var key = $"{model.DeviceName}|{facts.Model}|{facts.SystemName}|{facts.Percent}|{facts.State}";
+        if (key == thisPcShown)
+        {
+            return;
+        }
+
+        thisPcShown = key;
+        var tile = Tile(DevicePlatform.Windows, 52, null, true);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+        text.Children.Add(new TextBlock { Text = model.DeviceName, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(Small(string.Join(" · ", new[] { L.T("This PC"), facts.Model, facts.SystemName }.Where(part => part.Length > 0))));
+        var row = new Grid { ColumnSpacing = 16 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(tile);
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+        var battery = BatteryView(facts.Percent, facts.State, true, false);
+        Grid.SetColumn(battery, 2);
+        row.Children.Add(battery);
+        thisPcCard.Child = row;
+        thisPcCard.Style = RowStyle();
+        thisPcCard.Padding = new Thickness(16);
+    }
+
+    /// Your devices in two columns (one in a narrow window): the platform tile with the online dot, the
+    /// name, "Online · LAN · BLE" or "Offline", a short battery bar, and a chevron. A click opens its page.
+    private void RenderMyDevicesGrid()
+    {
+        var list = Candidates("share");
+        var key = (wideDevices ? "w" : "n") + string.Join("|", list.Select(device =>
+            $"{device.DeviceId}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{model.DetailOf(device.DeviceId)?.Percent}{model.DetailOf(device.DeviceId)?.State}"));
+        myDevicesEmpty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (key == gridShown)
+        {
+            return;
+        }
+
+        gridShown = key;
+        myDevicesGrid.Children.Clear();
+        myDevicesGrid.RowDefinitions.Clear();
+        myDevicesGrid.ColumnDefinitions.Clear();
+        var columns = wideDevices ? 2 : 1;
+        for (var column = 0; column < columns; column++)
+        {
+            myDevicesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+
+        for (var index = 0; index < list.Count; index++)
+        {
+            if (index % columns == 0)
+            {
+                myDevicesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
+
+            var card = DeviceCardButton(list[index]);
+            Grid.SetRow(card, index / columns);
+            Grid.SetColumn(card, index % columns);
+            myDevicesGrid.Children.Add(card);
+        }
+
+        UiText.Translate(myDevicesGrid);
+    }
+
+    private Button DeviceCardButton(NearbyDevice device)
+    {
+        var name = new TextBlock
+        {
+            Text = device.DeviceName,
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+        text.Children.Add(name);
+        text.Children.Add(StatusLine(device, false));
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(Tile(device.Platform, 40, device.Online, false));
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+        var detail = model.DetailOf(device.DeviceId);
+        var battery = BatteryView(detail is { Percent: >= 0 } ? detail.Percent : null, detail?.State ?? "", !IsPhone(device.Platform) && detail is not null, true);
+        Grid.SetColumn(battery, 2);
+        row.Children.Add(battery);
+        var chevron = new FontIcon { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+        Grid.SetColumn(chevron, 3);
+        row.Children.Add(chevron);
+        var button = new Button
+        {
+            Content = row,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(14, 12, 14, 12),
+            CornerRadius = new CornerRadius(6),
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            MinHeight = 64,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, device.DeviceName);
+        var id = device.DeviceId;
+        button.Click += (_, _) => OpenDevicePage(id);
+        return button;
+    }
+
+    private void OpenDevicePage(Guid id)
+    {
+        section = "devices";
+        openDevice = id;
+        devicePageShown = "";
+        Render();
+    }
+
+    /// "● Online · LAN · BLE" or "● Offline"; on a device's page also what the device is doing.
+    private StackPanel StatusLine(NearbyDevice device, bool withPresence)
+    {
+        var parts = new List<string> { L.T(device.Online ? "Online" : "Offline") };
+        if (device.Online)
+        {
+            parts.AddRange(Reach(device));
+            if (withPresence && hub.Presence.Label(device.DeviceId) is { Length: > 0 } presence)
+            {
+                parts.Add(L.T(presence));
+            }
+        }
+
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        line.Children.Add(new Ellipse
+        {
+            Width = 8,
+            Height = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Fill = device.Online ? OnlineBrush : (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+        });
+        var text = Small(string.Join(" · ", parts));
+        text.TextWrapping = TextWrapping.NoWrap;
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        line.Children.Add(text);
+        return line;
+    }
+
+    /// The platform mark: a glyph on a soft circle, with a green dot while the device is online.
+    private static Grid Tile(DevicePlatform platform, double size, bool? online, bool accent)
+    {
+        var tile = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        tile.Children.Add(new Ellipse
+        {
+            Fill = accent
+                ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
+                : (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Opacity = accent ? 0.16 : 1,
+        });
+        tile.Children.Add(new FontIcon
+        {
+            Glyph = PlatformLook.Glyph(platform),
+            FontSize = Math.Round(size / 2.2),
+            Foreground = accent ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"],
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (online is bool on)
+        {
+            tile.Children.Add(new Ellipse
+            {
+                Width = size / 4,
+                Height = size / 4,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Fill = on ? OnlineBrush : (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+                Stroke = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                StrokeThickness = 2,
+            });
+        }
+
+        return tile;
+    }
+
+    /// The battery: a short bar and the percent, or a plug for a computer on power. Nothing when unknown.
+    /// <paramref name="plug"/> draws the plug for a device with no battery; <paramref name="compact"/> keeps it small for a card.
+    private static FrameworkElement BatteryView(int? percent, string state, bool plug, bool compact)
+    {
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        if (state is "charging" or "full" or "unplugged" && percent is int level)
+        {
+            var tint = WindowsBattery.Low(percent, state)
+                ? (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"]
+                : state == "charging"
+                    ? (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
+                    : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            var width = compact ? 26.0 : 32.0;
+            var bar = new Grid { Width = width, Height = compact ? 11 : 13, VerticalAlignment = VerticalAlignment.Center };
+            bar.Children.Add(new Border { BorderBrush = secondary, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3) });
+            bar.Children.Add(new Border
+            {
+                Background = tint,
+                CornerRadius = new CornerRadius(1.5),
+                Margin = new Thickness(2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = Math.Max(1, (width - 4) * Math.Clamp(level, 0, 100) / 100.0),
+            });
+            panel.Children.Add(bar);
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"{level}%",
+                Style = (Style)Application.Current.Resources[compact ? "CaptionTextBlockStyle" : "BodyStrongTextBlockStyle"],
+                Foreground = tint,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            ToolTipService.SetToolTip(panel, L.T(WindowsBattery.StateName(state)));
+        }
+        else if (plug)
+        {
+            panel.Children.Add(new FontIcon { Glyph = "", FontSize = compact ? 14 : 16, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center });
+            if (!compact)
+            {
+                panel.Children.Add(new TextBlock { Text = L.T("On power"), Foreground = secondary, VerticalAlignment = VerticalAlignment.Center });
+            }
+            else
+            {
+                ToolTipService.SetToolTip(panel, L.T("On power"));
+            }
+        }
+
+        return panel;
+    }
+
+    /// Add device: the live search, and each device on this network that still waits for confirmation.
+    /// It opens by itself when a device starts waiting.
+    private void RenderAddDevice()
+    {
+        var waiting = model.Devices
+            .Where(item => item.Trust == TrustState.Unknown && item.Online)
+            .OrderBy(item => item.DeviceName, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+        addCount.Text = waiting.Length > 0 ? waiting.Length.ToString() : "";
+        if (waiting.Length > 0 && waitingShown == 0)
+        {
+            addExpander.IsExpanded = true;
+        }
+
+        waitingShown = waiting.Length;
+        var key = string.Join("|", waiting.Select(item => $"{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{string.Join(",", Reach(item))}")) + model.Trusting + model.StatusMessage;
+        if (key == addShown)
+        {
+            return;
+        }
+
+        addShown = key;
+        addList.Children.Clear();
+        var search = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(4, 4, 0, 8) };
+        search.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
+        search.Children.Add(new TextBlock { Text = L.T("Looking for new devices on this network…"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords });
+        addList.Children.Add(search);
+        if (waiting.Length == 0)
+        {
+            addList.Children.Add(Small("A device shows up here when Nexus is open on it."));
+        }
+
+        foreach (var item in waiting)
+        {
+            var confirm = new Button
+            {
+                Content = model.Trusting == item.DeviceId ? "Waiting" : "Confirm",
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                IsEnabled = item.CanSendFiles && model.Trusting is null,
+            };
+            var id = item.DeviceId;
+            confirm.Click += (_, _) => model.TrustDevice(id);
+            var caption = string.Join(" · ", Reach(item).Prepend(PlatformName(item.Platform)));
+            addList.Children.Add(PlainRow(Tile(item.Platform, 32, null, false), item.DeviceName, caption, confirm));
+        }
+
+        if (model.StatusMessage.Length > 0 && (model.Trusting is not null || waiting.Length > 0))
+        {
+            var note = Small(L.T(model.StatusMessage));
+            addList.Children.Add(note);
+        }
+
+        UiText.Translate(addList);
+    }
+
+    /// Blocked: the count in the header, and Unblock for each one.
+    private void RenderBlocked()
+    {
+        var blocked = model.Trusted
+            .Where(record => record.State == TrustState.Blocked)
+            .OrderBy(record => record.DeviceName, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+        blockedCount.Text = blocked.Length.ToString();
+        var key = string.Join("|", blocked.Select(record => $"{record.DeviceId}{record.DeviceName}"));
+        if (key == blockedShown)
+        {
+            return;
+        }
+
+        blockedShown = key;
+        blockedList.Children.Clear();
+        if (blocked.Length == 0)
+        {
+            blockedList.Children.Add(Small("Blocked devices stay off the other pages."));
+        }
+
+        foreach (var record in blocked)
+        {
+            var id = record.DeviceId;
+            var unblock = new Button { Content = "Unblock" };
+            unblock.Click += (_, _) => model.RemoveTrusted(id);
+            var name = string.IsNullOrWhiteSpace(record.DeviceName) ? L.T("Blocked device") : record.DeviceName;
+            blockedList.Children.Add(PlainRow(Tile(record.Platform, 32, null, false), name, PlatformName(record.Platform), unblock));
+        }
+
+        UiText.Translate(blockedList);
+    }
+
+    /// A row inside an expander: a mark, a title and a caption, and a button at the right.
+    private static Grid PlainRow(FrameworkElement mark, string title, string caption, FrameworkElement action)
+    {
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+        text.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (caption.Length > 0)
+        {
+            text.Children.Add(Small(caption));
+        }
+
+        var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(4, 6, 0, 6) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(mark);
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+        action.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(action, 2);
+        row.Children.Add(action);
+        return row;
+    }
+
+    // The page of one device
+
+    private void RenderDevicePage()
+    {
+        if (openDevice is not Guid id || model.Devices.FirstOrDefault(item => item.DeviceId == id) is not { } device)
+        {
+            return;
+        }
+
+        var detail = model.DetailOf(id);
+        var key = $"{id}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{ringing.ContainsKey(id)}{wideDevices}{FindReady(device)}";
+        if (key == devicePageShown)
+        {
+            return;
+        }
+
+        devicePageShown = key;
+        DevicePagePanel.Children.Clear();
+        var phoneDevice = IsPhone(device.Platform);
+
+        // The header: the big tile, "model · system", the status, and the battery at the right.
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4 };
+        var facts = string.Join(" · ", new[] { detail?.Model ?? "", detail?.SystemName ?? "" }.Where(part => part.Length > 0));
+        text.Children.Add(Small(facts.Length > 0 ? facts : PlatformName(device.Platform)));
+        text.Children.Add(StatusLine(device, true));
+        var header = new Grid { ColumnSpacing = 16, Margin = new Thickness(0, 0, 0, 12) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(Tile(device.Platform, 64, device.Online, false));
+        Grid.SetColumn(text, 1);
+        header.Children.Add(text);
+        var battery = BatteryView(detail is { Percent: >= 0 } ? detail.Percent : null, detail?.State ?? "", !phoneDevice && detail is not null, false);
+        Grid.SetColumn(battery, 2);
+        header.Children.Add(battery);
+        DevicePagePanel.Children.Add(header);
+
+        // Four tiles of the same size; they wait while the device is offline.
+        var playing = ringing.ContainsKey(id);
+        var tiles = new List<(string Glyph, string Name, Action Act, bool Ready)>
+        {
+            ("", playing ? "Stop Sound" : "Find", () => ToggleFind(id), FindReady(device)),
+            ("", "Files", () => GoWith("files", id), device.Online),
+        };
+        if (phoneDevice)
+        {
+            tiles.Add(("", "Camera", () => GoWith("media", id), device.Online));
+            tiles.Add(("", "Microphone", () => GoWith("media", id), device.Online));
+        }
+        else
+        {
+            tiles.Add(("", "Screen", () => GoWith("desktop", id), device.Online));
+            tiles.Add(("", "Pointer", () => GoWith("pointer", id), device.Online));
+        }
+
+        var columns = wideDevices ? 4 : 2;
+        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        for (var column = 0; column < columns; column++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+
+        for (var index = 0; index < tiles.Count; index++)
+        {
+            if (index % columns == 0)
+            {
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
+
+            var (glyph, name, act, ready) = tiles[index];
+            var content = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+            content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 22, Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] });
+            content.Children.Add(new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            var button = new Button
+            {
+                Content = content,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(8, 14, 8, 12),
+                CornerRadius = new CornerRadius(6),
+                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                IsEnabled = ready,
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+            button.Click += (_, _) => act();
+            Grid.SetRow(button, index / columns);
+            Grid.SetColumn(button, index % columns);
+            grid.Children.Add(button);
+        }
+
+        DevicePagePanel.Children.Add(grid);
+        if (!device.Online)
+        {
+            var note = Small(L.F("These work again when {0} is back on the network.", device.DeviceName));
+            note.Margin = new Thickness(2, 6, 0, 0);
+            DevicePagePanel.Children.Add(note);
+        }
+
+        // Permissions this PC checks for the device on its own side.
+        DevicePagePanel.Children.Add(GroupTitle("Permissions"));
+        DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Clipboard, "", "Shared clipboard", ""));
+        if (phoneDevice)
+        {
+            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Remote, "\uE8EA", "Remote: control this PC", "Lock, sleep, volume, tracks"));
+            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Notifications, "", "Notifications on this PC",
+                device.Platform == DevicePlatform.Ios ? "They come over Bluetooth, as to an accessory." : ""));
+        }
+        else
+        {
+            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Pointer, "", "Shared pointer", "The pointer and keyboard go to this computer and come from it"));
+            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Links, "", "Open links from this device", "Off, its links go to the clipboard"));
+        }
+
+        // Remove and the red Block at the bottom right.
+        var remove = new Button { Content = "Remove" };
+        remove.Click += (_, _) => RemoveDevice(id);
+        var block = new Button { Content = "Block", Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"] };
+        block.Click += (_, _) => _ = BlockDeviceAsync(id, device.DeviceName);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 4) };
+        buttons.Children.Add(remove);
+        buttons.Children.Add(block);
+        DevicePagePanel.Children.Add(buttons);
+        var hint = Small("Remove forgets the device: it can be added again. Block also keeps it from coming back.");
+        hint.HorizontalAlignment = HorizontalAlignment.Right;
+        hint.TextAlignment = TextAlignment.Right;
+        DevicePagePanel.Children.Add(hint);
+        UiText.Translate(DevicePagePanel);
+    }
+
+    private bool FindReady(NearbyDevice device) => device.Online || model.FindPeers.Any(peer => peer.Id == device.DeviceId);
+
+    private Border PermissionRow(Guid id, DevicePermissions.Kind kind, string glyph, string title, string caption)
+    {
+        var toggle = RowSwitch(title, hub.Permissions.Allows(kind, id));
+        toggle.Toggled += (_, _) =>
+        {
+            if (hub.Permissions.Allows(kind, id) != toggle.IsOn)
+            {
+                hub.SetPermission(kind, id, toggle.IsOn);
+            }
+        };
+        return SettingRow(title, caption, toggle, glyph);
+    }
+
+    /// Find on a device's page: the first press rings the device, the second stops it. The tile comes back
+    /// by itself after 20 seconds, as the ring stops there by then.
+    private void ToggleFind(Guid id)
+    {
+        if (ringing.Remove(id, out var running))
+        {
+            running.Stop();
+            model.StopFind(id);
+        }
+        else
+        {
+            model.PlayFind(id);
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromSeconds(20);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) =>
+            {
+                ringing.Remove(id);
+                devicePageShown = "";
+                Render();
+            };
+            ringing[id] = timer;
+            timer.Start();
+        }
+
+        devicePageShown = "";
+        Render();
+    }
+
+    private void RemoveDevice(Guid id)
+    {
+        model.RemoveTrusted(id);
+        hub.ForgetPermissions(id);
+        openDevice = null;
+        Render();
+    }
+
+    private async Task BlockDeviceAsync(Guid id, string name)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = L.F("Block {0}?", name),
+            Content = L.T("It disappears from every page and cannot connect again until you unblock it."),
+            PrimaryButtonText = L.T("Block"),
+            CloseButtonText = L.T("Cancel"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await ShowOneAsync(dialog) != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        model.Block(id);
+        hub.ForgetPermissions(id);
+        openDevice = null;
+        Render();
+    }
+}

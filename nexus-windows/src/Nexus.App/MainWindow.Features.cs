@@ -10,6 +10,7 @@ using Nexus.Contacts;
 using Nexus.Localization;
 using Nexus.Messages;
 using Nexus.Protocol;
+using Nexus.RemoteAudio;
 using Windows.Storage.Streams;
 
 namespace Nexus.App;
@@ -20,10 +21,12 @@ namespace Nexus.App;
 public sealed partial class MainWindow
 {
     private FeatureHub hub = null!;
+    private RemotePage? remotePage;
     private readonly Dictionary<string, FeaturePageBase> featurePages = new();
     private bool featureRenderQueued;
 
-    private static readonly string[] FeatureModes = { "handoff", "remote", "calls", "sound", "photos", "contacts", "calendar" };
+    /// The pages built in code: Handoff and Calls fill the page, Photos, Contacts, and Calendar sit under Phone data.
+    private static readonly string[] FeatureModes = { "handoff", "calls", "photos", "contacts", "calendar" };
 
     private bool FeatureMode => FeatureModes.Contains(mode);
 
@@ -96,9 +99,8 @@ public sealed partial class MainWindow
         }
 
         featurePages["handoff"] = new HandoffPage(this);
-        featurePages["remote"] = new RemotePage(this);
         featurePages["calls"] = new CallsPage(this);
-        featurePages["sound"] = new SoundPage(this);
+        remotePage = new RemotePage(this);
         featurePages["photos"] = new PhotosPage(this);
         featurePages["contacts"] = new ContactsPage(this);
         featurePages["calendar"] = new CalendarPage(this);
@@ -118,41 +120,43 @@ public sealed partial class MainWindow
             featureRenderQueued = false;
             RenderFeatures();
             RenderSettingsExtra();
-            if (mode == "devices")
+            if (mode == "device")
             {
-                RenderTrust();
-                UiText.Translate(DevicesPanel);
+                RenderDevicePage();
+            }
+            else if (mode == "media")
+            {
+                RenderMedia();
             }
         });
     }
 
     private void RenderFeatures()
     {
-        var show = !settingsOpen && FeatureMode && featurePages.ContainsKey(mode);
-        FeatureHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var show = FeatureMode && featurePages.ContainsKey(mode);
+        var data = mode is "photos" or "contacts" or "calendar";
+        FeatureHost.Visibility = show && !data ? Visibility.Visible : Visibility.Collapsed;
+        if (settingsOpen && remotePage is not null)
+        {
+            remotePage.Update();
+        }
+
         if (!show)
         {
             return;
         }
 
         var page = featurePages[mode];
-        if (FeatureHost.Children.Count != 1 || !ReferenceEquals(FeatureHost.Children[0], page.Root))
+        var host = data ? DataHost : FeatureHost;
+        if (host.Children.Count != 1 || !ReferenceEquals(host.Children[0], page.Root))
         {
-            FeatureHost.Children.Clear();
-            FeatureHost.Children.Add(page.Root);
+            host.Children.Clear();
+            host.Children.Add(page.Root);
             page.Shown();
         }
 
         page.Update();
         UiText.Translate(page.Root);
-    }
-
-    /// Opens a page from elsewhere, such as Message on a contact.
-    private void ShowPage(string page)
-    {
-        mode = page;
-        settingsOpen = false;
-        Render();
     }
 
     private async Task SendBrowserTabAsync(Guid peer)
@@ -203,8 +207,6 @@ public sealed partial class MainWindow
 
     private static Border ToggleCard(string title, string caption, ToggleSwitch toggle)
     {
-        toggle.OnContent = "";
-        toggle.OffContent = "";
         toggle.MinWidth = 0;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, title);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -231,10 +233,9 @@ public sealed partial class MainWindow
 
     private static ScrollViewer Scrolling(StackPanel content)
     {
-        content.MaxWidth = 640;
         content.HorizontalAlignment = HorizontalAlignment.Stretch;
         content.Spacing = 8;
-        return new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        return new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 12, 24) };
     }
 
     private static string Clock(DateTimeOffset date)
@@ -323,7 +324,7 @@ public sealed partial class MainWindow
     private sealed class HandoffPage : FeaturePageBase
     {
         readonly StackPanel content = new();
-        readonly PeerPicker picker = new("Device");
+        readonly TextBlock target = new() { Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis };
         readonly TextBox draft = new() { PlaceholderText = "Link or text", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 120 };
         readonly TextBlock empty = Note("No trusted device takes links yet.");
         readonly StackPanel form = new() { Spacing = 8 };
@@ -332,14 +333,10 @@ public sealed partial class MainWindow
         readonly StackPanel recent = new() { Spacing = 8 };
         readonly Button sendButton = Accent("Open on Device");
         string recentShown = "-";
-        Guid? target;
 
         public HandoffPage(MainWindow window) : base(window)
         {
             Root = Scrolling(content);
-            content.Children.Add(PageTitle("Activity handoff"));
-            content.Children.Add(Note("A link opens on the other device. Other text goes to its clipboard."));
-            content.Children.Add(Strong("Continue on another device"));
             var buttons = new Grid();
             var tab = new Button { Content = "Send Browser Tab" };
             tab.Click += async (_, _) =>
@@ -361,8 +358,8 @@ public sealed partial class MainWindow
             buttons.Children.Add(sendButton);
             draft.TextChanged += (_, _) => sendButton.IsEnabled = draft.Text.Trim().Length > 0;
             sendButton.IsEnabled = false;
-            picker.Picked += id => target = id;
-            form.Children.Add(picker.Box);
+            form.Children.Add(target);
+            form.Children.Add(Small("A link opens on the other device. Other text goes to its clipboard."));
             form.Children.Add(draft);
             form.Children.Add(buttons);
             var card = new StackPanel { Spacing = 8 };
@@ -372,17 +369,19 @@ public sealed partial class MainWindow
             content.Children.Add(status);
             openLinks.IsOn = Hub.Handoff.OpenLinks;
             openLinks.Toggled += (_, _) => Hub.Handoff.OpenLinks = openLinks.IsOn;
-            content.Children.Add(ToggleCard("Open links from trusted devices", "When this is off, a link from another device goes to the clipboard instead.", openLinks));
+            content.Children.Add(ToggleCard("Open links right away", "When this is off, a link from another device goes to the clipboard instead.", openLinks));
             content.Children.Add(Strong("Recent"));
             content.Children.Add(recent);
         }
 
         public override FrameworkElement Root { get; }
 
+        /// The device in the Share menu, while it takes links.
+        FeaturePeer? Peer() => Window.Chosen("share") is { } chosen ? Hub.Peers(FeatureName.Handoff).FirstOrDefault(item => item.Id == chosen.DeviceId) : null;
+
         void SendDraft()
         {
-            var peers = Hub.Peers(FeatureName.Handoff);
-            var peer = peers.FirstOrDefault(item => item.Id == picker.Selected) ?? peers.FirstOrDefault();
+            var peer = Peer();
             if (peer is null || HandoffRule.Message(draft.Text) is not { } message)
             {
                 return;
@@ -395,10 +394,14 @@ public sealed partial class MainWindow
 
         public override void Update()
         {
-            var peers = Hub.Peers(FeatureName.Handoff);
-            picker.Sync(peers, target);
-            empty.Visibility = peers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            form.Visibility = peers.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var chosen = Window.Chosen("share");
+            var peer = Peer();
+            empty.Text = chosen is null
+                ? L.T("No trusted device takes links yet.")
+                : L.F("{0} cannot open links now. It takes them while it is on this network.", chosen.DeviceName);
+            empty.Visibility = peer is null ? Visibility.Visible : Visibility.Collapsed;
+            form.Visibility = peer is null ? Visibility.Collapsed : Visibility.Visible;
+            target.Text = peer is null ? "" : L.F("Open on {0}", peer.Name);
             status.Text = Hub.Handoff.Status ?? "";
             status.Visibility = string.IsNullOrEmpty(Hub.Handoff.Status) ? Visibility.Collapsed : Visibility.Visible;
             openLinks.IsOn = Hub.Handoff.OpenLinks;
@@ -450,13 +453,11 @@ public sealed partial class MainWindow
 
         public RemotePage(MainWindow window) : base(window)
         {
-            Root = Scrolling(content);
-            content.Children.Add(PageTitle("Remote control"));
-            content.Children.Add(Note("The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone."));
+            Root = content;
+            content.Spacing = 4;
             allowed.IsOn = Hub.Remote.Allowed;
             allowed.Toggled += (_, _) => Hub.Remote.Allowed = allowed.IsOn;
-            content.Children.Add(ToggleCard("Let trusted phones control this PC", "Windows asks for no permission for this.", allowed));
-            content.Children.Add(Strong("Phones"));
+            content.Children.Add(ToggleCard("Let trusted phones control this PC", "The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing.", allowed));
             content.Children.Add(phones);
             content.Children.Add(Strong("Recent commands"));
             content.Children.Add(recent);
@@ -468,7 +469,7 @@ public sealed partial class MainWindow
         {
             allowed.IsOn = Hub.Remote.Allowed;
             var list = Hub.Peers(FeatureName.DeviceControl, true);
-            var key = string.Join("|", list.Select(peer => peer.Name)) + "#" + Hub.Remote.Recent.Count + (Hub.Remote.Recent.FirstOrDefault()?.Date.Ticks ?? 0);
+            var key = string.Join("|", list.Select(peer => peer.Name + Window.hub.Permissions.Allows(Nexus.Pairing.DevicePermissions.Kind.Remote, peer.Id))) + "#" + Hub.Remote.Recent.Count + (Hub.Remote.Recent.FirstOrDefault()?.Date.Ticks ?? 0);
             if (key == shown)
             {
                 return;
@@ -483,7 +484,7 @@ public sealed partial class MainWindow
 
             foreach (var phone in list)
             {
-                phones.Children.Add(Box(new TextBlock { Text = phone.Name }));
+                phones.Children.Add(Box(new TextBlock { Text = Window.hub.Permissions.Allows(Nexus.Pairing.DevicePermissions.Kind.Remote, phone.Id) ? phone.Name : L.F("{0} · turned off on its page", phone.Name) }));
             }
 
             recent.Children.Clear();
@@ -512,7 +513,6 @@ public sealed partial class MainWindow
     private sealed class CallsPage : FeaturePageBase
     {
         readonly StackPanel content = new();
-        readonly PeerPicker picker = new("Phone");
         readonly TextBox number = new() { PlaceholderText = "Phone number" };
         readonly Button call = Accent("Call");
         readonly TextBlock empty = Note("No trusted phone is nearby.");
@@ -528,7 +528,6 @@ public sealed partial class MainWindow
         public CallsPage(MainWindow window) : base(window)
         {
             Root = Scrolling(content);
-            content.Children.Add(PageTitle("Calls & Messages"));
             content.Children.Add(Strong("Call from the phone"));
             var dialRow = new Grid { ColumnSpacing = 8 };
             dialRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -546,8 +545,6 @@ public sealed partial class MainWindow
                 }
             };
             call.Click += (_, _) => Call();
-            picker.Picked += id => Hub.CallPhone = id;
-            form.Children.Add(picker.Box);
             form.Children.Add(dialRow);
             form.Children.Add(callStatus);
             form.Children.Add(recent);
@@ -596,10 +593,13 @@ public sealed partial class MainWindow
 
         public override void Update()
         {
-            var phones = Hub.Peers(FeatureName.Calls, true);
-            picker.Sync(phones, Hub.CallPhone);
-            empty.Visibility = phones.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            form.Visibility = phones.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            // The phone in the Phone menu places the call and writes the message.
+            var chosen = Window.Chosen("phone");
+            Hub.CallPhone = chosen?.DeviceId;
+            var ready = chosen is not null && Hub.Peers(FeatureName.Calls, true).Any(peer => peer.Id == chosen.DeviceId);
+            empty.Text = chosen is null ? L.T("No trusted phone is nearby.") : L.T("The phone is not on this network.");
+            empty.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+            form.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
             callStatus.Text = Hub.Calls.Status ?? "";
             callStatus.Visibility = Hub.Calls.Status is null ? Visibility.Collapsed : Visibility.Visible;
             if (to.FocusState == FocusState.Unfocused && to.Text != Hub.Messages.To)
@@ -651,103 +651,11 @@ public sealed partial class MainWindow
 
     // Sound on phone
 
-    private sealed class SoundPage : FeaturePageBase
-    {
-        readonly StackPanel content = new();
-        readonly PeerPicker picker = new("Phone");
-        readonly TextBlock empty = Note("No trusted phone is nearby.");
-        readonly StackPanel form = new() { Spacing = 8 };
-        readonly TextBlock playing = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords };
-        readonly Button play = Accent("Play This PC's Sound");
-        readonly Button stop = Accent("Stop");
-        readonly TextBlock status = Small();
-        readonly TextBlock hearing = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords };
-        readonly Button stopHearing = new() { Content = "Stop" };
-        readonly TextBlock hearingStatus = Small();
-        readonly ToggleSwitch mute = new();
-
-        public SoundPage(MainWindow window) : base(window)
-        {
-            Root = Scrolling(content);
-            content.Children.Add(PageTitle("Sound on phone"));
-            content.Children.Add(Strong("Sound on the phone"));
-            var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(playing);
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            buttons.Children.Add(play);
-            buttons.Children.Add(stop);
-            Grid.SetColumn(buttons, 1);
-            row.Children.Add(buttons);
-            play.Click += (_, _) =>
-            {
-                var phones = Hub.Peers(FeatureName.MediaStreaming, true);
-                var phone = phones.FirstOrDefault(peer => peer.Id == picker.Selected) ?? phones.FirstOrDefault();
-                if (phone is not null)
-                {
-                    Hub.Streaming.Phone = phone.Id;
-                    Hub.Streaming.Start(phone.Id);
-                }
-            };
-            stop.Click += (_, _) => Hub.Streaming.Stop();
-            picker.Picked += id => Hub.Streaming.Phone = id;
-            form.Children.Add(picker.Box);
-            form.Children.Add(row);
-            var card = new StackPanel { Spacing = 8 };
-            card.Children.Add(empty);
-            card.Children.Add(form);
-            card.Children.Add(status);
-            content.Children.Add(Box(card));
-            content.Children.Add(Small("What this PC plays goes to the phone, so the phone and its headphones work as a speaker on the same network. On Windows 11 Nexus's own sounds stay here. The phone keeps playing in the background and shows play and pause on its lock screen."));
-            content.Children.Add(Strong("Phone sound on this PC"));
-            var hearRow = new Grid { ColumnSpacing = 8 };
-            hearRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            hearRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            hearRow.Children.Add(hearing);
-            Grid.SetColumn(stopHearing, 1);
-            hearRow.Children.Add(stopHearing);
-            stopHearing.Click += (_, _) => Hub.Streaming.StopHearing();
-            var hearCard = new StackPanel { Spacing = 8 };
-            hearCard.Children.Add(hearRow);
-            hearCard.Children.Add(hearingStatus);
-            content.Children.Add(Box(hearCard));
-            content.Children.Add(Small("On an iPhone or an Android phone, open the Media tab in Nexus, pick this PC, and start sending. The sound of the phone's apps plays here. iOS keeps Apple Music, Netflix, and other protected sound out of it; Android sends only apps that allow it."));
-            mute.IsOn = Hub.Streaming.MuteHere;
-            mute.Toggled += (_, _) => Hub.Streaming.MuteHere = mute.IsOn;
-            content.Children.Add(ToggleCard("Mute this PC while the phone plays", "The volume comes back when the stream stops.", mute));
-        }
-
-        public override FrameworkElement Root { get; }
-
-        public override void Update()
-        {
-            var streaming = Hub.Streaming;
-            var phones = Hub.Peers(FeatureName.MediaStreaming, true);
-            picker.Sync(phones, streaming.Playing ?? streaming.Phone);
-            picker.Box.IsEnabled = streaming.Playing is null;
-            empty.Visibility = phones.Count == 0 && streaming.Playing is null ? Visibility.Visible : Visibility.Collapsed;
-            form.Visibility = empty.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-            var name = phones.FirstOrDefault(peer => peer.Id == streaming.Playing)?.Name ?? L.T("the phone");
-            playing.Text = streaming.Playing is null ? "" : L.F("Playing on {0}", name);
-            play.Visibility = streaming.Playing is null ? Visibility.Visible : Visibility.Collapsed;
-            stop.Visibility = streaming.Playing is null ? Visibility.Collapsed : Visibility.Visible;
-            status.Text = streaming.Status ?? "";
-            status.Visibility = string.IsNullOrEmpty(streaming.Status) ? Visibility.Collapsed : Visibility.Visible;
-            hearing.Text = streaming.Hearing is string from ? L.F("Playing the sound of {0}", from) : L.T("Nothing is playing from a phone.");
-            stopHearing.Visibility = streaming.Hearing is null ? Visibility.Collapsed : Visibility.Visible;
-            hearingStatus.Text = streaming.HearingStatus ?? "";
-            hearingStatus.Visibility = string.IsNullOrEmpty(streaming.HearingStatus) ? Visibility.Collapsed : Visibility.Visible;
-            mute.IsOn = streaming.MuteHere;
-        }
-    }
-
     // Photos
 
     private sealed class PhotosPage : FeaturePageBase
     {
         readonly Grid root = new() { RowSpacing = 12 };
-        readonly PeerPicker picker = new("Phone");
         readonly TextBlock counter = Small();
         readonly ProgressRing loading = new() { Width = 16, Height = 16, IsActive = false };
         readonly Button reload = new() { Content = "Reload" };
@@ -768,10 +676,6 @@ public sealed partial class MainWindow
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var title = new StackPanel { Spacing = 8 };
-            title.Children.Add(PageTitle("Photos"));
-            title.Children.Add(picker.Box);
-            header.Children.Add(title);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Bottom };
             actions.Children.Add(loading);
             counter.VerticalAlignment = VerticalAlignment.Center;
@@ -787,7 +691,6 @@ public sealed partial class MainWindow
             root.Children.Add(empty);
             Grid.SetRow(status, 2);
             root.Children.Add(status);
-            picker.Picked += id => Open(id);
             reload.Click += (_, _) =>
             {
                 Clear();
@@ -846,12 +749,14 @@ public sealed partial class MainWindow
 
         public override FrameworkElement Root => root;
 
+        /// The phone in the Phone menu, while it shares its photos.
+        Guid? Phone() => Window.Chosen("phone") is { } chosen && Hub.Peers(FeatureName.Photos, true).Any(peer => peer.Id == chosen.DeviceId) ? chosen.DeviceId : null;
+
         public override void Shown()
         {
-            var phones = Hub.Peers(FeatureName.Photos, true);
-            if (Hub.Photos.Phone is null && phones.FirstOrDefault() is { } first)
+            if (Phone() is Guid id && Hub.Photos.Phone != id)
             {
-                Open(first.Id);
+                Open(id);
             }
         }
 
@@ -913,10 +818,13 @@ public sealed partial class MainWindow
         public override void Update()
         {
             var photos = Hub.Photos;
-            var phones = Hub.Peers(FeatureName.Photos, true);
-            picker.Sync(phones, photos.Phone);
-            picker.Box.IsEnabled = phones.Count > 0;
-            empty.Visibility = phones.Count == 0 && photos.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            var phone = Phone();
+            if (phone is Guid id && photos.Phone != id)
+            {
+                Open(id);
+            }
+
+            empty.Visibility = phone is null && photos.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             loading.IsActive = photos.Loading;
             counter.Text = photos.Selection.Count == 0
                 ? L.F("{0} of {1}", photos.Items.Count, photos.Total)
@@ -957,7 +865,6 @@ public sealed partial class MainWindow
     private sealed class ContactsPage : FeaturePageBase
     {
         readonly Grid root = new() { RowSpacing = 12 };
-        readonly PeerPicker picker = new("Phone");
         readonly TextBlock counter = Small();
         readonly ProgressRing loading = new() { Width = 16, Height = 16, IsActive = false };
         readonly Button refresh = new() { Content = "Refresh" };
@@ -977,10 +884,6 @@ public sealed partial class MainWindow
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var title = new StackPanel { Spacing = 8 };
-            title.Children.Add(PageTitle("Contacts"));
-            title.Children.Add(picker.Box);
-            header.Children.Add(title);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Bottom };
             actions.Children.Add(loading);
             counter.VerticalAlignment = VerticalAlignment.Center;
@@ -998,10 +901,9 @@ public sealed partial class MainWindow
             root.Children.Add(empty);
             Grid.SetRow(status, 3);
             root.Children.Add(status);
-            picker.Picked += id => Hub.Contacts.Load(id);
             refresh.Click += (_, _) =>
             {
-                if ((picker.Selected ?? Hub.Peers(FeatureName.Contacts, true).FirstOrDefault()?.Id) is Guid id)
+                if (Phone() is Guid id)
                 {
                     Hub.Contacts.Load(id);
                 }
@@ -1011,13 +913,26 @@ public sealed partial class MainWindow
 
         public override FrameworkElement Root => root;
 
+        Guid? Phone() => Window.Chosen("phone") is { } chosen && Hub.Peers(FeatureName.Contacts, true).Any(peer => peer.Id == chosen.DeviceId) ? chosen.DeviceId : null;
+
+        public override void Shown()
+        {
+            if (Phone() is Guid id && Hub.Contacts.Phone != id && !Hub.Contacts.Loading)
+            {
+                Hub.Contacts.Load(id);
+            }
+        }
+
         public override void Update()
         {
             var contacts = Hub.Contacts;
-            var phones = Hub.Peers(FeatureName.Contacts, true);
-            picker.Sync(phones, contacts.Phone);
-            picker.Box.IsEnabled = phones.Count > 0;
-            refresh.IsEnabled = phones.Count > 0 && !contacts.Loading;
+            var phone = Phone();
+            if (phone is Guid id && contacts.Phone is Guid current && current != id && !contacts.Loading)
+            {
+                contacts.Load(id);
+            }
+
+            refresh.IsEnabled = phone is not null && !contacts.Loading;
             loading.IsActive = contacts.Loading;
             counter.Text = contacts.Updated is DateTimeOffset updated ? L.F("{0} contacts · {1}", contacts.Items.Count, Clock(updated)) : "";
             empty.Visibility = contacts.Items.Count == 0 && !contacts.Loading ? Visibility.Visible : Visibility.Collapsed;
@@ -1103,7 +1018,6 @@ public sealed partial class MainWindow
     private sealed class CalendarPage : FeaturePageBase
     {
         readonly Grid root = new() { RowSpacing = 12 };
-        readonly PeerPicker picker = new("Phone");
         readonly TextBlock updatedText = Small();
         readonly ProgressRing loading = new() { Width = 16, Height = 16, IsActive = false };
         readonly Button refresh = new() { Content = "Refresh" };
@@ -1121,10 +1035,6 @@ public sealed partial class MainWindow
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var title = new StackPanel { Spacing = 8 };
-            title.Children.Add(PageTitle("Calendar"));
-            title.Children.Add(picker.Box);
-            header.Children.Add(title);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Bottom };
             actions.Children.Add(loading);
             updatedText.VerticalAlignment = VerticalAlignment.Center;
@@ -1140,10 +1050,9 @@ public sealed partial class MainWindow
             root.Children.Add(empty);
             Grid.SetRow(status, 2);
             root.Children.Add(status);
-            picker.Picked += id => Hub.Calendar.Load(id);
             refresh.Click += (_, _) =>
             {
-                if ((picker.Selected ?? Hub.Peers(FeatureName.Calendar, true).FirstOrDefault()?.Id) is Guid id)
+                if (Phone() is Guid id)
                 {
                     Hub.Calendar.Load(id);
                 }
@@ -1152,10 +1061,11 @@ public sealed partial class MainWindow
 
         public override FrameworkElement Root => root;
 
+        Guid? Phone() => Window.Chosen("phone") is { } chosen && Hub.Peers(FeatureName.Calendar, true).Any(peer => peer.Id == chosen.DeviceId) ? chosen.DeviceId : null;
+
         public override void Shown()
         {
-            if (Hub.Calendar.Events.Count == 0 && !Hub.Calendar.Loading
-                && (Hub.Calendar.Phone ?? Hub.Peers(FeatureName.Calendar, true).FirstOrDefault()?.Id) is Guid id)
+            if (Phone() is Guid id && !Hub.Calendar.Loading && (Hub.Calendar.Events.Count == 0 || Hub.Calendar.Phone != id))
             {
                 Hub.Calendar.Load(id);
             }
@@ -1164,10 +1074,13 @@ public sealed partial class MainWindow
         public override void Update()
         {
             var calendar = Hub.Calendar;
-            var phones = Hub.Peers(FeatureName.Calendar, true);
-            picker.Sync(phones, calendar.Phone);
-            picker.Box.IsEnabled = phones.Count > 0;
-            refresh.IsEnabled = phones.Count > 0 && !calendar.Loading;
+            var phone = Phone();
+            if (phone is Guid id && calendar.Phone is Guid current && current != id && !calendar.Loading)
+            {
+                calendar.Load(id);
+            }
+
+            refresh.IsEnabled = phone is not null && !calendar.Loading;
             loading.IsActive = calendar.Loading;
             updatedText.Text = calendar.Updated is DateTimeOffset updated ? L.F("Updated {0}", Clock(updated)) : "";
             empty.Visibility = calendar.Events.Count == 0 && !calendar.Loading ? Visibility.Visible : Visibility.Collapsed;
@@ -1235,10 +1148,17 @@ public sealed partial class MainWindow
     private readonly TextBlock awaySignal = Small();
     private bool syncingAway;
 
+    private readonly TextBlock driverDisplayState = Small();
+    private readonly Button driverDisplayButton = new();
+    private readonly TextBlock driverCableState = Small();
+    private readonly Button driverCableButton = new() { Content = "Install" };
+    private string helloShown = "";
+
+    /// Settings in the Mac's order: this PC (name, startup, save folder, language), Lock when away,
+    /// Security, Remote control, Drivers and plug-ins, Feedback, About, and the log last.
     private void BuildSettingsExtra()
     {
-        SettingsExtra.Children.Add(Strong("Language"));
-        languageBox.Items.Add(new ComboBoxItem { Content = "System", Tag = L.System });
+        languageBox.Items.Add(new ComboBoxItem { Content = L.T("System"), Tag = L.System });
         languageBox.Items.Add(new ComboBoxItem { Content = "English", Tag = L.English });
         // The language's own name, so it can be found in any language.
         languageBox.Items.Add(new ComboBoxItem { Content = "Русский", Tag = L.Russian });
@@ -1251,15 +1171,18 @@ public sealed partial class MainWindow
                 RenderSettingsExtra();
             }
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(languageBox, "Language");
         restartButton.Click += (_, _) => Restart();
-        var language = new StackPanel { Spacing = 8 };
-        language.Children.Add(languageBox);
-        language.Children.Add(languageNote);
-        language.Children.Add(restartButton);
-        SettingsExtra.Children.Add(Box(language));
+        var languageControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        languageControls.Children.Add(restartButton);
+        languageControls.Children.Add(languageBox);
+        var languageRow = SettingRow("Language", "", languageControls);
+        SettingsLanguage.Children.Add(languageRow);
+        ((StackPanel)((Grid)languageRow.Child).Children.OfType<StackPanel>().First()).Children.Add(languageNote);
 
-        SettingsExtra.Children.Add(Strong("Lock when away"));
         awayToggle.IsOn = hub.Away.Enabled;
+        awayToggle.MinWidth = 0;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(awayToggle, "Lock this PC when my phone goes away");
         awayToggle.Toggled += (_, _) =>
         {
             if (!syncingAway)
@@ -1274,11 +1197,27 @@ public sealed partial class MainWindow
                 hub.SetAway(hub.Away.Enabled, id);
             }
         };
-        var away = new StackPanel { Spacing = 8 };
-        away.Children.Add(ToggleCard("Lock this PC when my phone goes away", "Like Dynamic Lock: the PC locks when the phone's Bluetooth is not heard for 45 seconds or stays weak for 25, and nobody has used the PC for 30 seconds. The phone is heard while Nexus is open on it, while an iPhone is connected on the Notifications page, or while it is connected to this PC over Bluetooth for calls or music.", awayToggle));
-        away.Children.Add(awayPicker.Box);
-        away.Children.Add(awaySignal);
-        SettingsExtra.Children.Add(away);
+        awayPicker.Box.Header = null;
+        awayPicker.Box.MinWidth = 180;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(awayPicker.Box, "Phone");
+        SettingsAway.Children.Add(SettingRow("Lock this PC when my phone goes away", "Like Dynamic Lock: the PC locks when the phone's Bluetooth is not heard for 45 seconds or stays weak for 25, and nobody has used the PC for 30 seconds. The phone is heard while Nexus is open on it, while an iPhone is connected on the Notifications page, or while it is connected to this PC over Bluetooth for calls or music.", awayToggle));
+        var phoneRow = SettingRow("Phone", "", awayPicker.Box);
+        ((StackPanel)((Grid)phoneRow.Child).Children.OfType<StackPanel>().First()).Children.Add(awaySignal);
+        SettingsAway.Children.Add(phoneRow);
+
+        if (remotePage is not null)
+        {
+            SettingsRemote.Children.Add(remotePage.Root);
+        }
+
+        driverDisplayButton.Click += (_, _) => _ = display.InstallDriverAsync();
+        var displayRow = SettingRow("Nexus display driver", "Adds a display of this PC that another computer shows. Windows asks for an administrator once.", driverDisplayButton, "\uE7F4");
+        ((StackPanel)((Grid)displayRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverDisplayState);
+        SettingsDrivers.Children.Add(displayRow);
+        driverCableButton.Click += (_, _) => InstallCable(driverCableButton, new RoutedEventArgs());
+        var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps, through Virtual Audio Cable. Nexus has no microphone driver of its own on Windows.", driverCableButton, "\uE720");
+        ((StackPanel)((Grid)cableRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverCableState);
+        SettingsDrivers.Children.Add(cableRow);
         RenderSettingsExtra();
     }
 
@@ -1303,7 +1242,53 @@ public sealed partial class MainWindow
             ? L.F("Signal: {0} dBm", Math.Round(signal))
             : hub.AwayLinked ? L.T("Connected over Bluetooth, no signal heard")
             : hub.AwayQuiet is int quiet ? L.F("Not heard for {0} s", quiet) : L.T("Not heard yet");
-        UiText.Translate(SettingsExtra);
+
+        // Drivers: Installed, Install, or Update, as Windows sees them now.
+        var displayReady = display.DriverInstalled && !display.DriverOutdated;
+        driverDisplayState.Text = L.T(displayReady ? "Installed" : display.DriverOutdated ? "A newer driver is in this build." : "Not installed");
+        driverDisplayButton.Content = L.T(display.Installing ? "Installing…" : display.DriverOutdated ? "Update" : "Install");
+        driverDisplayButton.IsEnabled = !display.Installing;
+        driverDisplayButton.Visibility = displayReady ? Visibility.Collapsed : Visibility.Visible;
+        cableInstalled ??= SystemMicrophone.CableInstalled();
+        driverCableState.Text = L.T(cableInstalled == true ? "Installed" : "Not installed");
+        driverCableButton.Content = L.T("Install");
+        driverCableButton.Visibility = cableInstalled == true ? Visibility.Collapsed : Visibility.Visible;
+        if (helloShown.Length == 0)
+        {
+            helloShown = "-";
+            _ = CheckHelloAsync();
+        }
+
+        UiText.Translate(SettingsLanguage);
+        UiText.Translate(SettingsAway);
+        UiText.Translate(SettingsDrivers);
+        if (remotePage is not null)
+        {
+            UiText.Translate(remotePage.Root);
+        }
+    }
+
+    /// Security › Windows Hello: Set up, or why it cannot be asked, as pairing would say it.
+    private async Task CheckHelloAsync()
+    {
+        var availability = Windows.Security.Credentials.UI.UserConsentVerifierAvailability.DeviceNotPresent;
+        try
+        {
+            availability = await Windows.Security.Credentials.UI.UserConsentVerifier.CheckAvailabilityAsync();
+        }
+        catch (Exception)
+        {
+        }
+
+        var ready = availability == Windows.Security.Credentials.UI.UserConsentVerifierAvailability.Available;
+        HelloState.Text = L.T(ready ? "Set up" : "Not set up");
+        HelloState.Foreground = ready
+            ? (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
+            : (Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+        var decision = Nexus.SecureApproval.DeviceApproval.Decide(availability, null);
+        HelloNote.Text = ready || decision.Message is null ? "" : L.T(decision.Message);
+        HelloNote.Visibility = HelloNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        helloShown = ready ? "ready" : "missing";
     }
 
     /// The language choice when Nexus started, to tell whether a restart is due.

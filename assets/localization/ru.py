@@ -265,7 +265,6 @@ RU = {
     "Open on Computer": "Открыть на компьютере",
     "A link opens on the other device. Other text goes to its clipboard.": "Ссылка откроется на другом устройстве, другой текст попадёт в его буфер.",
     "A link opens in the computer's browser. Other text lands on its clipboard. In Shortcuts, the Open on Computer action does the same from the Share sheet.": "Ссылка откроется в браузере компьютера, другой текст попадёт в его буфер. В «Командах» действие «Открыть на компьютере» делает то же из меню «Поделиться».",
-    "Open links from trusted devices": "Открывать ссылки с доверенных устройств",
     "When this is off, a link from another device goes to the clipboard instead.": "Если выключено, ссылка с другого устройства попадёт в буфер.",
     "Nothing sent or received yet.": "Пока ничего не отправлено и не получено.",
     "Open a page in Safari or Chrome first. macOS asks once before Nexus may read it.": "Сначала откройте страницу в Safari или Chrome. macOS один раз спросит, можно ли Nexus её прочитать.",

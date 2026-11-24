@@ -1,0 +1,521 @@
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Nexus.DeviceDiscovery;
+using Nexus.Localization;
+using Nexus.Pairing;
+using Nexus.Protocol;
+
+namespace Nexus.App;
+
+/// The frame of the window, as on the Mac: five sections in the pane (Devices, Share, Screen, Phone, and
+/// Settings at the bottom), My devices under them, the big page title with the section's one device menu at
+/// its right, and the section's tabs in a SelectorBar under the title. A section opens on the tab it was left
+/// on, and each section keeps its own device between runs.
+public sealed partial class MainWindow
+{
+    /// The tabs of each section: a key the code compares, and the English name the bar shows.
+    static readonly Dictionary<string, (string Key, string Name)[]> SectionTabsOf = new()
+    {
+        ["share"] = new[] { ("files", "Files"), ("clipboard", "Clipboard"), ("handoff", "Handoff") },
+        ["screen"] = new[] { ("desktop", "Remote desktop"), ("display", "Display"), ("pointer", "Pointer") },
+        ["phone"] = new[] { ("notifications", "Notifications"), ("calls", "Calls"), ("media", "Camera and sound"), ("data", "Phone data") },
+    };
+
+    static readonly Dictionary<string, string> SectionNames = new()
+    {
+        ["devices"] = "Devices",
+        ["share"] = "Share",
+        ["screen"] = "Screen",
+        ["phone"] = "Phone",
+        ["settings"] = "Settings",
+    };
+
+    private string section = "devices";
+    /// The device whose page is open under Devices, or null for the Devices page itself.
+    private Guid? openDevice;
+    private ShellState shell = new();
+    private string tabsShownFor = "";
+    private string menuShown = "";
+    private string myDevicesShown = "";
+    private readonly List<NavigationViewItem> myDeviceItems = new();
+
+    private bool settingsOpen => section == "settings";
+
+    /// What the window shows now: devices, device, settings, or the key of a tab.
+    private string mode
+    {
+        get
+        {
+            switch (section)
+            {
+                case "devices":
+                    return openDevice is null ? "devices" : "device";
+                case "settings":
+                    return "settings";
+            }
+
+            var tab = TabOf(section);
+            return tab == "data" ? shell.Data : tab;
+        }
+    }
+
+    private string TabOf(string name)
+    {
+        var tabs = SectionTabsOf[name];
+        return shell.Tabs.TryGetValue(name, out var tab) && tabs.Any(item => item.Key == tab) ? tab : tabs[0].Key;
+    }
+
+    private static string ShellFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "window-sections.json");
+
+    private void LoadShell()
+    {
+        try
+        {
+            if (File.Exists(ShellFile))
+            {
+                shell = JsonSerializer.Deserialize<ShellState>(File.ReadAllText(ShellFile)) ?? new();
+            }
+        }
+        catch (Exception)
+        {
+            shell = new();
+        }
+
+        shell.Tabs ??= new();
+        shell.Devices ??= new();
+        if (shell.Data is not ("photos" or "contacts" or "calendar"))
+        {
+            shell.Data = "photos";
+        }
+
+        Nav.ItemInvoked += NavInvoked;
+        Nav.SelectedItem = DevicesNavItem;
+        foreach (var item in DataTabs.Items)
+        {
+            item.Text = L.T(item.Text);
+        }
+
+        BuildPointerSideBox();
+    }
+
+    private void SaveShell()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ShellFile)!);
+            File.WriteAllText(ShellFile, JsonSerializer.Serialize(shell));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// Opens the page that shows a tab key, as an incoming file opens Files and a contact's Message opens Calls.
+    private void Go(string page)
+    {
+        openDevice = null;
+        if (page is "devices" or "settings")
+        {
+            section = page;
+        }
+        else if (page is "photos" or "contacts" or "calendar")
+        {
+            section = "phone";
+            shell.Tabs["phone"] = "data";
+            shell.Data = page;
+        }
+        else if (SectionTabsOf.FirstOrDefault(pair => pair.Value.Any(tab => tab.Key == page)) is { Key: not null } owner)
+        {
+            section = owner.Key;
+            shell.Tabs[owner.Key] = page;
+        }
+
+        SaveShell();
+        Render();
+    }
+
+    /// Opens a tab with one device chosen in its section, as the tiles on a device's page do.
+    private void GoWith(string page, Guid device)
+    {
+        if (SectionTabsOf.FirstOrDefault(pair => pair.Value.Any(tab => tab.Key == page)) is { Key: not null } owner)
+        {
+            shell.Devices[owner.Key] = device;
+        }
+
+        Go(page);
+    }
+
+    private void ShowPage(string page) => Go(page);
+
+    private void NavSelected(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (syncingNav || !windowReady || args.SelectedItem is not NavigationViewItem { Tag: string tag })
+        {
+            return;
+        }
+
+        if (tag.StartsWith("dev:", StringComparison.Ordinal) && Guid.TryParse(tag[4..], out var id))
+        {
+            section = "devices";
+            openDevice = id;
+        }
+        else
+        {
+            section = tag;
+            openDevice = null;
+        }
+
+        Render();
+        if (section == "devices")
+        {
+            model.Refresh();
+        }
+    }
+
+    /// A click on the section that is already selected leaves a device's page and goes back to Devices.
+    private void NavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.InvokedItemContainer is NavigationViewItem { Tag: "devices" } && openDevice is not null)
+        {
+            openDevice = null;
+            Render();
+        }
+    }
+
+    private void BackToDevices(object sender, RoutedEventArgs e)
+    {
+        openDevice = null;
+        Render();
+    }
+
+    private void SectionTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (syncingTabs || !windowReady || sender.SelectedItem is not SelectorBarItem { Tag: string tab } || !SectionTabsOf.ContainsKey(section))
+        {
+            return;
+        }
+
+        shell.Tabs[section] = tab;
+        SaveShell();
+        Render();
+    }
+
+    private void DataTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (syncingTabs || !windowReady || sender.SelectedItem is not SelectorBarItem { Tag: string tab })
+        {
+            return;
+        }
+
+        shell.Data = tab;
+        SaveShell();
+        Render();
+    }
+
+    /// The title, the back link, the tabs, the device menu, the pane's highlight, and My devices.
+    private void RenderShell()
+    {
+        var device = openDevice is Guid open ? model.Devices.FirstOrDefault(item => item.DeviceId == open && item.Trust == TrustState.Trusted) : null;
+        if (openDevice is not null && device is null)
+        {
+            // The device was removed or blocked while its page was open.
+            openDevice = null;
+        }
+
+        PageTitleText.Text = device?.DeviceName ?? L.T(SectionNames[section]);
+        BackLink.Visibility = device is null ? Visibility.Collapsed : Visibility.Visible;
+        SyncTabs();
+        SyncDeviceMenu();
+        SyncMyDevices();
+        SyncNav();
+    }
+
+    private void SyncTabs()
+    {
+        var key = SectionTabsOf.ContainsKey(section) ? section : "";
+        syncingTabs = true;
+        try
+        {
+            if (key != tabsShownFor)
+            {
+                tabsShownFor = key;
+                SectionTabs.Items.Clear();
+                if (key.Length > 0)
+                {
+                    foreach (var (tab, name) in SectionTabsOf[key])
+                    {
+                        SectionTabs.Items.Add(new SelectorBarItem { Text = L.T(name), Tag = tab });
+                    }
+                }
+            }
+
+            SectionTabs.Visibility = key.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (key.Length > 0)
+            {
+                var tab = TabOf(key);
+                var item = SectionTabs.Items.FirstOrDefault(entry => entry.Tag as string == tab);
+                if (!ReferenceEquals(SectionTabs.SelectedItem, item))
+                {
+                    SectionTabs.SelectedItem = item;
+                }
+            }
+
+            var data = DataTabs.Items.FirstOrDefault(entry => entry.Tag as string == shell.Data);
+            if (!ReferenceEquals(DataTabs.SelectedItem, data))
+            {
+                DataTabs.SelectedItem = data;
+            }
+        }
+        finally
+        {
+            syncingTabs = false;
+        }
+    }
+
+    /// The confirmed devices a section works with: every one for Share, the computers for Screen, the phones for Phone.
+    private IReadOnlyList<NearbyDevice> Candidates(string name) => model.Devices
+        .Where(device => device.Trust == TrustState.Trusted && device.DeviceId != model.LocalId)
+        .Where(device => name switch
+        {
+            "screen" => !IsPhone(device.Platform),
+            "phone" => IsPhone(device.Platform),
+            _ => true,
+        })
+        .OrderBy(device => device.DeviceName, StringComparer.CurrentCultureIgnoreCase)
+        .ToList();
+
+    private static bool IsPhone(DevicePlatform platform) => platform is DevicePlatform.Ios or DevicePlatform.Android;
+
+    /// The device of a section: the one picked in its menu, or, when none was picked or it is gone, the first one online.
+    private NearbyDevice? Chosen(string name)
+    {
+        var list = Candidates(name);
+        if (shell.Devices.TryGetValue(name, out var saved) && list.FirstOrDefault(device => device.DeviceId == saved) is { } kept)
+        {
+            return kept;
+        }
+
+        return list.FirstOrDefault(device => device.Online) ?? list.FirstOrDefault();
+    }
+
+    private void SyncDeviceMenu()
+    {
+        var shown = SectionTabsOf.ContainsKey(section) && mode is not ("clipboard" or "notifications");
+        DeviceMenu.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        if (!shown)
+        {
+            return;
+        }
+
+        var list = Candidates(section);
+        var chosen = Chosen(section);
+        DeviceMenuGlyph.Glyph = chosen is null ? "" : PlatformLook.Glyph(chosen.Platform);
+        DeviceMenuText.Text = chosen?.DeviceName ?? L.T("No device");
+        DeviceMenu.IsEnabled = list.Count > 0;
+        var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{device.Online}")) + chosen?.DeviceId;
+        if (key == menuShown)
+        {
+            return;
+        }
+
+        menuShown = key;
+        DeviceMenuFlyout.Items.Clear();
+        foreach (var device in list)
+        {
+            var id = device.DeviceId;
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = device.Online ? device.DeviceName : L.F("{0} · Offline", device.DeviceName),
+                Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform) },
+                IsChecked = id == chosen?.DeviceId,
+            };
+            var owner = section;
+            item.Click += (_, _) =>
+            {
+                shell.Devices[owner] = id;
+                SaveShell();
+                Render();
+            };
+            DeviceMenuFlyout.Items.Add(item);
+        }
+    }
+
+    /// My devices under the sections: each confirmed device with its platform, a green dot while it is
+    /// online, and its battery at the right. A click opens its page.
+    private void SyncMyDevices()
+    {
+        var list = Candidates("share");
+        var key = string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{device.Online}{BatteryPercent(device.DeviceId)}"));
+        if (key == myDevicesShown)
+        {
+            return;
+        }
+
+        myDevicesShown = key;
+        syncingNav = true;
+        try
+        {
+            foreach (var item in myDeviceItems)
+            {
+                Nav.MenuItems.Remove(item);
+            }
+
+            myDeviceItems.Clear();
+            MyDevicesHeader.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var device in list)
+            {
+                var item = MyDeviceItem(device);
+                myDeviceItems.Add(item);
+                Nav.MenuItems.Add(item);
+            }
+        }
+        finally
+        {
+            syncingNav = false;
+        }
+    }
+
+    private NavigationViewItem MyDeviceItem(NearbyDevice device)
+    {
+        var name = new TextBlock { Text = device.DeviceName, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(name);
+        if (BatteryPercent(device.DeviceId) is int percent)
+        {
+            var battery = new TextBlock
+            {
+                Text = $"{percent}%",
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(battery, 1);
+            row.Children.Add(battery);
+        }
+
+        var item = new NavigationViewItem
+        {
+            Content = row,
+            Tag = "dev:" + device.DeviceId,
+            Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform) },
+            InfoBadge = device.Online
+                ? new InfoBadge { Width = 8, Height = 8, MinWidth = 8, Background = OnlineBrush, Opacity = 1 }
+                : null,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, device.Online ? device.DeviceName : L.F("{0} · Offline", device.DeviceName));
+        return item;
+    }
+
+    static SolidColorBrush? onlineBrush;
+
+    /// The green of the "online" dot, the Mac's and the phones' too.
+    static SolidColorBrush OnlineBrush => onlineBrush ??= new SolidColorBrush(Windows.UI.Color.FromArgb(255, 52, 199, 89));
+
+    /// The battery a device last told this PC, or null when it has none or has not told.
+    private int? BatteryPercent(Guid id) => model.DetailOf(id) is { Percent: >= 0, State: "charging" or "full" or "unplugged" } detail ? detail.Percent : null;
+
+    /// Keeps the highlighted page in step when the code switches pages, for example on an incoming file.
+    private void SyncNav()
+    {
+        object? want = section switch
+        {
+            "devices" when openDevice is Guid id => myDeviceItems.FirstOrDefault(item => item.Tag as string == "dev:" + id) ?? (object)DevicesNavItem,
+            "settings" => SettingsNavItem,
+            _ => Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == section),
+        };
+        if (want is null || ReferenceEquals(Nav.SelectedItem, want))
+        {
+            return;
+        }
+
+        syncingNav = true;
+        Nav.SelectedItem = want;
+        syncingNav = false;
+    }
+
+    /// One row of a group, as a Windows Settings card.
+    private static Border RowCard(UIElement child) => new()
+    {
+        Child = child,
+        Style = RowStyle(),
+    };
+
+    static Style? rowStyle;
+
+    private static Style RowStyle()
+    {
+        if (rowStyle is not null)
+        {
+            return rowStyle;
+        }
+
+        rowStyle = new Style(typeof(Border));
+        rowStyle.Setters.Add(new Setter(Border.BackgroundProperty, Application.Current.Resources["CardBackgroundFillColorDefaultBrush"]));
+        rowStyle.Setters.Add(new Setter(Border.BorderBrushProperty, Application.Current.Resources["CardStrokeColorDefaultBrush"]));
+        rowStyle.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(1)));
+        rowStyle.Setters.Add(new Setter(Border.CornerRadiusProperty, new CornerRadius(6)));
+        rowStyle.Setters.Add(new Setter(Border.PaddingProperty, new Thickness(16, 12, 16, 12)));
+        rowStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 64d));
+        return rowStyle;
+    }
+
+    /// A row with a title and a caption on the left and a control on the right.
+    private static Border SettingRow(string title, string caption, UIElement? control, string? glyph = null)
+    {
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+        text.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.WrapWholeWords });
+        if (caption.Length > 0)
+        {
+            text.Children.Add(Small(caption));
+        }
+
+        var row = new Grid { ColumnSpacing = 16 };
+        var column = 0;
+        if (glyph is not null)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
+            column = 1;
+        }
+
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(text, column);
+        row.Children.Add(text);
+        if (control is FrameworkElement element)
+        {
+            element.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(element, column + 1);
+            row.Children.Add(element);
+        }
+
+        return RowCard(row);
+    }
+
+    /// A group title over a run of rows.
+    private static TextBlock GroupTitle(string text) => new()
+    {
+        Text = text,
+        Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+        Margin = new Thickness(2, 18, 0, 6),
+    };
+
+    /// A switch with no On or Off text, for the right of a row.
+    private static ToggleSwitch RowSwitch(string name, bool on)
+    {
+        var toggle = new ToggleSwitch { IsOn = on, MinWidth = 0 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, name);
+        return toggle;
+    }
+
+    private sealed class ShellState
+    {
+        public Dictionary<string, string> Tabs { get; set; } = new();
+        public Dictionary<string, Guid> Devices { get; set; } = new();
+        public string Data { get; set; } = "photos";
+    }
+}

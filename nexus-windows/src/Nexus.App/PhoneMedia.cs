@@ -25,6 +25,8 @@ public sealed class PhoneMedia : IDisposable
     public MicrophonePlayback Sound { get; }
     public int CameraWidth { get; private set; }
     public int CameraHeight { get; private set; }
+    public int CameraFps { get; private set; }
+    public int SampleRate { get; private set; }
     public event Action<byte[], bool, ulong>? VideoFrame;
     public Guid? CameraSelection { get; private set; }
     public Guid? AudioSelection { get; private set; }
@@ -164,6 +166,7 @@ public sealed class PhoneMedia : IDisposable
                     CameraConnection = "Connected";
                     CameraWidth = (int)ready.Width;
                     CameraHeight = (int)ready.Height;
+                    CameraFps = (int)ready.Fps;
                     CameraState = $"On · {ready.Width}×{ready.Height} · {ready.Fps} fps";
                     Notice = "";
                 }
@@ -179,6 +182,7 @@ public sealed class PhoneMedia : IDisposable
                 if (ready.SampleRate > 0 && ready.Channels > 0)
                 {
                     AudioConnection = "Connected";
+                    SampleRate = (int)ready.SampleRate;
                     MicrophoneState = $"On · {ready.SampleRate} Hz";
                     Notice = "";
                     _ = Sound.StartAsync();

@@ -249,4 +249,27 @@ public class PointerTests
         plan.Ready(mac, new[] { "/s/a.txt" }, 0);
         Assert.IsType<PointerDropPlan.Action.Start>(plan.Held(mac, 100));
     }
+
+    [Fact]
+    public void ASideLetsThePointerLeaveOnlyByThatEdge()
+    {
+        Assert.True(PointerSide.Automatic.Allows(true));
+        Assert.True(PointerSide.Automatic.Allows(false));
+        Assert.True(PointerSide.Left.Allows(true));
+        Assert.False(PointerSide.Left.Allows(false));
+        Assert.False(PointerSide.Right.Allows(true));
+        Assert.True(PointerSide.Right.Allows(false));
+    }
+
+    [Fact]
+    public void TheSideIsKeptByItsName()
+    {
+        foreach (var side in new[] { PointerSide.Automatic, PointerSide.Left, PointerSide.Right })
+        {
+            Assert.Equal(side, PointerSides.Parse(side.Wire()));
+        }
+
+        Assert.Equal(PointerSide.Automatic, PointerSides.Parse(null));
+        Assert.Equal(PointerSide.Automatic, PointerSides.Parse("up"));
+    }
 }

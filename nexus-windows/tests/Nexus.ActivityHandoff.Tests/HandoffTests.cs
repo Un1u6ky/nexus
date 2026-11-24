@@ -77,4 +77,26 @@ public class HandoffTests
             Directory.Delete(folder, true);
         }
     }
+
+    [Fact]
+    public void ALinkFromADeviceWithLinksOffGoesToTheClipboard()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "nexus-handoff-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var model = new HandoffModel(folder);
+            Uri? opened = null;
+            string? copied = null;
+            model.OpenLink = url => opened = url;
+            model.CopyText = text => copied = text;
+            model.Receive(FeatureWire.Encode(HandoffOpen.ForUrl("https://example.com/off")), "Mac", linksAllowed: false);
+            Assert.Null(opened);
+            Assert.Equal("https://example.com/off", copied);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
 }

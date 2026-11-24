@@ -12,6 +12,30 @@
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="PasteFiles" />
         </Grid.KeyboardAccelerators>
+        <Grid.Resources>
+            <Style x:Key="RowTitle" TargetType="TextBlock">
+                <Setter Property="TextWrapping" Value="WrapWholeWords" />
+            </Style>
+            <Style x:Key="RowCaption" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="TextWrapping" Value="WrapWholeWords" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+            <Style x:Key="GroupTitle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
+                <Setter Property="Margin" Value="2,18,0,6" />
+            </Style>
+            <Style x:Key="Row" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="16,12" />
+                <Setter Property="MinHeight" Value="64" />
+            </Style>
+            <Style x:Key="RowSwitch" TargetType="ToggleSwitch">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
@@ -30,55 +54,56 @@
             x:Name="Nav"
             Grid.Row="1"
             PaneDisplayMode="Left"
-            OpenPaneLength="240"
+            OpenPaneLength="260"
             IsPaneToggleButtonVisible="False"
             IsBackButtonVisible="Collapsed"
-            IsSettingsVisible="True"
-            Loaded="NavLoaded"
+            IsSettingsVisible="False"
             SelectionChanged="NavSelected">
             <NavigationView.MenuItems>
-                <NavigationViewItemHeader Content="Devices" />
-                <NavigationViewItem Content="Confirm devices" Tag="devices" x:Name="DevicesNavItem" IsSelected="True">
+                <NavigationViewItem Content="Devices" Tag="devices" x:Name="DevicesNavItem" IsSelected="True">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE772;" />
+                    </NavigationViewItem.Icon>
                     <NavigationViewItem.InfoBadge>
                         <InfoBadge x:Name="WaitingBadge" Value="0" Visibility="Collapsed" />
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Device info" Tag="device" />
-                <NavigationViewItem Content="Find device" Tag="find" />
-                <NavigationViewItem Content="Remote control" Tag="remote" />
-                <NavigationViewItemHeader Content="Share" />
-                <NavigationViewItem Content="File transfer" Tag="files" />
-                <NavigationViewItem Content="Clipboard sync" Tag="clipboard" />
-                <NavigationViewItem Content="Activity handoff" Tag="handoff" />
-                <NavigationViewItem Content="Remote desktop" Tag="desktop" />
-                <NavigationViewItem Content="Virtual display" Tag="display" />
-                <NavigationViewItem Content="Shared pointer" Tag="pointer" />
-                <NavigationViewItem Content="Sound on phone" Tag="sound" />
-                <NavigationViewItemHeader Content="Phone" />
-                <NavigationViewItem Content="Remote camera" Tag="camera" />
-                <NavigationViewItem Content="Remote audio" Tag="microphone" />
-                <NavigationViewItem Content="Photos" Tag="photos" />
-                <NavigationViewItem Content="Contacts" Tag="contacts" />
-                <NavigationViewItem Content="Calendar" Tag="calendar" />
-                <NavigationViewItem Content="Calls &amp; Messages" Tag="calls" />
-                <NavigationViewItem Content="Notifications" Tag="notifications" />
+                <NavigationViewItem Content="Share" Tag="share">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8AB;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Screen" Tag="screen">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE7F4;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Phone" Tag="phone">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8EA;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItemHeader x:Name="MyDevicesHeader" Content="My devices" />
             </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem Content="Settings" Tag="settings" x:Name="SettingsNavItem">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
 
-            <Grid x:Name="Body">
+            <Grid x:Name="Body" Padding="24,16,24,0" MaxWidth="880">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="SideColumn" Width="0" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.ColumnSpan="3">
+                <StackPanel Spacing="8">
                     <InfoBar
                         x:Name="FindPlayingBar"
-                        Margin="16,12,16,0"
                         IsOpen="False"
                         IsClosable="False"
                         Severity="Informational"
@@ -89,423 +114,365 @@
                     </InfoBar>
                     <InfoBar
                         x:Name="PairingCodeBar"
-                        Margin="16,12,16,0"
                         IsOpen="False"
                         IsClosable="True"
                         Severity="Informational"
                         CloseButtonClick="ClosePairingCode" />
                     <InfoBar
                         x:Name="StatusBar"
-                        Margin="16,12,16,0"
                         IsOpen="False"
                         IsClosable="True"
                         Severity="Error"
                         CloseButtonClick="CloseStatus" />
                 </StackPanel>
 
-                <Grid x:Name="SidePane" Grid.Row="1" Visibility="Collapsed" Padding="16,20,16,16" RowSpacing="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock
-                            x:Name="SectionCaption"
-                            Text="Confirm devices"
-                            VerticalAlignment="Center"
-                            TextTrimming="CharacterEllipsis"
-                            Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <Button
-                            x:Name="RefreshButton"
-                            Grid.Column="1"
-                            Click="RefreshCurrent"
-                            ToolTipService.ToolTip="Refresh"
-                            AutomationProperties.Name="Refresh"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Padding="8"
-                            MinWidth="0">
-                            <FontIcon Glyph="&#xE72C;" FontSize="14" />
-                        </Button>
-                    </Grid>
-                    <SelectorBar x:Name="FileTabs" Grid.Row="1" SelectionChanged="FileTabChanged">
-                        <SelectorBarItem x:Name="NearbyTab" Text="Devices" IsSelected="True" />
-                        <SelectorBarItem x:Name="LogTab" Text="Log" />
-                    </SelectorBar>
-                    <ListView x:Name="DeviceList" Grid.Row="2" SelectionChanged="DeviceSelected" />
-                    <ListView x:Name="LogList" Grid.Row="2" Visibility="Collapsed" SelectionMode="None" />
-                    <ListView x:Name="DesktopList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DesktopSelected" />
-                    <ListView x:Name="DisplayList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="DisplaySelected" />
-                    <ListView x:Name="ClipboardList" Grid.Row="2" Visibility="Collapsed" />
-                    <ListView x:Name="PointerList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="PointerSelected" />
-                    <ListView x:Name="CameraList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="CameraSelected" />
-                    <ListView x:Name="MicrophoneList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="MicrophoneSelected" />
-                    <ListView x:Name="FindList" Grid.Row="2" Visibility="Collapsed" SelectionChanged="FindSelected" />
-                    <StackPanel x:Name="DisplayLocal" Grid.Row="3" Spacing="8" Visibility="Collapsed">
-                        <TextBlock Text="This PC" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock x:Name="DisplayStatus" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <ComboBox x:Name="DisplayRateBox" Header="Refresh rate" HorizontalAlignment="Stretch" SelectedIndex="1" SelectionChanged="DisplayRateChanged">
-                            <ComboBoxItem Content="60 Hz" />
-                            <ComboBoxItem Content="120 Hz" />
-                        </ComboBox>
-                        <TextBlock x:Name="DisplayDriverHint" Text="A virtual display needs the Nexus display driver. Windows asks for an administrator once." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <Button x:Name="DisplayInstallButton" Content="Install driver" Click="InstallDisplayDriver" HorizontalAlignment="Stretch" />
-                        <Button x:Name="DisplayOfferButton" Content="Add display" Click="OfferDisplay" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}" />
-                        <Button x:Name="DisplayStopButton" Content="Stop" Click="StopDisplay" HorizontalAlignment="Stretch" Visibility="Collapsed" />
+                <!-- The big page title, and at its right the one device menu of the section. -->
+                <Grid x:Name="PageHeader" Grid.Row="1" ColumnSpacing="12" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <HyperlinkButton x:Name="BackLink" Click="BackToDevices" Padding="0,2" Visibility="Collapsed" AutomationProperties.Name="Back to Devices">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                                <TextBlock Text="Devices" />
+                            </StackPanel>
+                        </HyperlinkButton>
+                        <TextBlock x:Name="PageTitleText" Text="Devices" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
-                    <StackPanel x:Name="DesktopLocal" Grid.Row="3" Spacing="8" Visibility="Collapsed">
-                        <TextBlock Text="This PC" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock x:Name="DesktopStatus" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <ComboBox x:Name="FrameRateBox" Header="Frame rate" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="FrameRateChanged">
-                            <ComboBoxItem Content="60 fps" />
-                            <ComboBoxItem Content="120 fps" />
-                        </ComboBox>
-                        <ComboBox x:Name="MonitorBox" Header="Monitor" HorizontalAlignment="Stretch" SelectionChanged="MonitorChanged" />
-                        <ComboBox x:Name="ResolutionBox" Header="Resolution" HorizontalAlignment="Stretch" SelectionChanged="ResolutionChanged" />
-                        <Button x:Name="ShareButton" Content="Share screen" Click="ShareScreen" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}" />
-                        <Button x:Name="StopShareButton" Content="Stop sharing" Click="StopSharing" HorizontalAlignment="Stretch" Visibility="Collapsed" />
-                    </StackPanel>
+                    <DropDownButton
+                        x:Name="DeviceMenu"
+                        Grid.Column="1"
+                        VerticalAlignment="Bottom"
+                        MaxWidth="260"
+                        Visibility="Collapsed"
+                        AutomationProperties.Name="The device this section works with"
+                        ToolTipService.ToolTip="The device this section works with">
+                        <DropDownButton.Content>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon x:Name="DeviceMenuGlyph" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock x:Name="DeviceMenuText" TextTrimming="CharacterEllipsis" MaxWidth="180" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DropDownButton.Content>
+                        <DropDownButton.Flyout>
+                            <MenuFlyout x:Name="DeviceMenuFlyout" Placement="BottomEdgeAlignedRight" />
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
                 </Grid>
 
-                <Border
-                    x:Name="Splitter"
-                    Grid.Row="1"
-                    Visibility="Collapsed"
-                    Grid.Column="1"
-                    Width="6"
-                    Background="Transparent"
-                    PointerPressed="SplitterPressed"
-                    PointerMoved="SplitterMoved"
-                    PointerReleased="SplitterReleased"
-                    PointerCanceled="SplitterReleased">
-                    <Rectangle Width="1" HorizontalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                </Border>
+                <SelectorBar x:Name="SectionTabs" Grid.Row="2" Margin="-8,4,0,4" SelectionChanged="SectionTabChanged" />
 
-                <Grid x:Name="Detail" Grid.Row="1" Grid.Column="2" Padding="32,24,32,24">
-                    <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                        <TextBlock x:Name="EmptyTitle" Text="Confirmed devices" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                        <TextBlock x:Name="EmptyHint" Text="Select a computer to send files." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-                    <Grid x:Name="DeviceState" Visibility="Collapsed" RowSpacing="16">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" MinHeight="240" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="PeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="PeerDetail" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="SendButton" Content="Send files" Click="SendFiles" Style="{StaticResource AccentButtonStyle}" />
-                            <Button x:Name="SendFolderButton" Content="Send folder" Click="SendFolder" />
-                            <Button Content="Block" Click="BlockSelected" />
-                        </StackPanel>
-                        <Grid
-                            x:Name="DropZone"
-                            Grid.Row="2"
-                            MinHeight="240"
-                            AllowDrop="True"
-                            DragOver="OnDragOver"
-                            DragLeave="OnDragLeave"
-                            Drop="OnDrop">
-                            <Rectangle
-                                RadiusX="16"
-                                RadiusY="16"
-                                Stroke="{ThemeResource AccentFillColorDefaultBrush}"
-                                StrokeThickness="1.5"
-                                StrokeDashArray="5,3" />
-                            <Rectangle
-                                x:Name="DropFill"
-                                RadiusX="16"
-                                RadiusY="16"
-                                Fill="{ThemeResource AccentFillColorDefaultBrush}"
-                                Opacity="0" />
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                                <TextBlock Text="Drop files or a folder" FontSize="20" HorizontalAlignment="Center" />
-                                <TextBlock Text="Or paste with Ctrl+V. They go to the selected computer." Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
+                <Grid x:Name="Detail" Grid.Row="3" Margin="0,8,0,0">
+                    <!-- Devices -->
+                    <ScrollViewer x:Name="DevicesDetail" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24" SizeChanged="DevicesSized">
+                        <StackPanel x:Name="DevicesPanel" Spacing="4" />
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="DeviceDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel x:Name="DevicePagePanel" Spacing="4" />
+                    </ScrollViewer>
+
+                    <!-- Share › Files -->
+                    <ScrollViewer x:Name="FilesDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel Spacing="12">
+                            <TextBlock x:Name="FilesEmpty" Visibility="Collapsed" Text="Add a device on the Devices page. It shows up here when it is nearby." Style="{StaticResource RowCaption}" FontSize="14" />
+                            <StackPanel x:Name="DeviceState" Spacing="12">
+                                <TextBlock x:Name="SendTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                <Grid
+                                    x:Name="DropZone"
+                                    MinHeight="180"
+                                    AllowDrop="True"
+                                    DragOver="OnDragOver"
+                                    DragLeave="OnDragLeave"
+                                    Drop="OnDrop">
+                                    <Rectangle RadiusX="8" RadiusY="8" Fill="{ThemeResource CardBackgroundFillColorDefaultBrush}" Stroke="{ThemeResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="1.5" StrokeDashArray="5,3" />
+                                    <Rectangle x:Name="DropFill" RadiusX="8" RadiusY="8" Fill="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0" />
+                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Padding="16">
+                                        <FontIcon Glyph="&#xE898;" FontSize="30" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="Drop files here or press Ctrl+V" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="WrapWholeWords" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                            <Button x:Name="SendButton" Content="Send files…" Click="SendFiles" Style="{StaticResource AccentButtonStyle}" />
+                                            <Button x:Name="PasteButton" Content="Paste" Click="PasteClicked" ToolTipService.ToolTip="Sends the files copied in Explorer" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="TransfersTitle" Text="Transfers" Style="{StaticResource GroupTitle}" Visibility="Collapsed" />
+                                <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" Spacing="4" />
                             </StackPanel>
-                        </Grid>
-                        <ScrollViewer Grid.Row="3" MaxHeight="220" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" Spacing="12" />
-                        </ScrollViewer>
-                        <TextBlock x:Name="ErrorText" Grid.Row="4" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" />
-                    </Grid>
-                    <ScrollViewer x:Name="SettingsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
-                            <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" />
-                            <TextBlock Text="This PC" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <Border Style="{StaticResource SettingsCard}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="Other devices see this name." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="NameBox" AutomationProperties.Name="Device name" />
-                                        <Button Grid.Column="1" Content="Save name" Click="SaveName" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-                            <TextBlock Text="Startup" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,12,0,0" />
-                            <Border Style="{StaticResource SettingsCard}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Start with Windows" />
-                                        <TextBlock Text="Nexus opens when you sign in." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="AutostartEnabled" Grid.Column="1" IsOn="True" Toggled="AutostartChanged" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Start with Windows" />
-                                </Grid>
-                            </Border>
-                            <TextBlock Text="Files" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,12,0,0" />
-                            <Border Style="{StaticResource SettingsCard}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Save folder" />
-                                        <TextBlock x:Name="SaveFolderPath" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Content="Choose folder" Click="ChooseSaveFolder" VerticalAlignment="Center" />
-                                </Grid>
-                            </Border>
-                            <StackPanel x:Name="SettingsExtra" Spacing="8" />
-                            <TextBlock Text="Feedback" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,12,0,0" />
-                            <Border Style="{StaticResource SettingsCard}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="Found a bug or have an idea? Write to us. Say which devices you use and what happened." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="FeedbackAddress" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                        <Button x:Name="CopyFeedbackButton" Grid.Column="1" Content="Copy address" Click="CopyFeedbackAddress" />
-                                        <Button Grid.Column="2" Content="Write an email" Click="WriteFeedback" Style="{StaticResource AccentButtonStyle}" />
-                                    </Grid>
-                                    <TextBlock x:Name="FeedbackNote" Visibility="Collapsed" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                </StackPanel>
-                            </Border>
-                            <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,12,0,0" />
-                            <Border Style="{StaticResource SettingsCard}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="Nexus is free. If it helps you, you can support its development." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Support Nexus" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                        <Button x:Name="BoostyButton" Grid.Column="1" Click="OpenBoosty" Style="{StaticResource AccentButtonStyle}" />
-                                        <Button x:Name="TributeButton" Grid.Column="2" Click="OpenTribute" />
-                                    </Grid>
-                                    <TextBlock x:Name="DonateNote" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                </StackPanel>
-                            </Border>
-                            <TextBlock x:Name="AppVersionText" HorizontalAlignment="Center" Margin="0,16,0,8" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <TextBlock x:Name="ErrorText" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" />
                         </StackPanel>
                     </ScrollViewer>
-                    <Grid x:Name="LogDetail" Visibility="Collapsed">
+
+                    <!-- Share › Clipboard -->
+                    <Grid x:Name="ClipboardDetail" Visibility="Collapsed" RowSpacing="8">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="Log" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" />
-                        <ListView x:Name="LogView" Grid.Row="1" SelectionMode="None" />
-                    </Grid>
-                    <Grid x:Name="ClipboardDetail" Visibility="Collapsed">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Spacing="8" Margin="0,0,0,16">
-                            <ToggleSwitch x:Name="ClipboardEnabled" Header="Sync clipboard" IsOn="True" Toggled="ClipboardEnabledChanged" />
-                            <TextBlock x:Name="ClipboardOffNote" Text="Clipboard sync is off. Copies stay on this computer." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
-                        </StackPanel>
-                        <StackPanel x:Name="ClipboardEmpty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                            <TextBlock Text="Clipboard sync" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="Confirm a device on the Confirm devices page. A copy on this computer then goes to its clipboard." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
-                        </StackPanel>
-                        <Grid x:Name="ClipboardPeerPanel" Grid.Row="1" Visibility="Collapsed" RowSpacing="12">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-                            <StackPanel Spacing="8">
-                                <TextBlock x:Name="ClipboardPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                                <TextBlock x:Name="ClipboardHint" Text="Recent copies stay here. Copy puts that item back on this computer." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                                <TextBlock x:Name="ClipboardHistoryNote" Text="Nothing copied yet." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            </StackPanel>
-                            <ListView x:Name="ClipboardHistory" Grid.Row="1" SelectionMode="None">
+                        <Border Style="{StaticResource Row}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="Sync clipboard" Style="{StaticResource RowTitle}" />
+                                    <TextBlock x:Name="ClipboardPeersText" Style="{StaticResource RowCaption}" />
+                                    <TextBlock x:Name="ClipboardOffNote" Text="Clipboard sync is off. Copies stay on this computer." Style="{StaticResource RowCaption}" Visibility="Collapsed" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ClipboardEnabled" Grid.Column="1" IsOn="True" Toggled="ClipboardEnabledChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Sync clipboard" />
+                            </Grid>
+                        </Border>
+                        <Grid Grid.Row="1" ColumnSpacing="12" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="History" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <AutoSuggestBox x:Name="ClipboardSearch" Grid.Column="1" Width="220" PlaceholderText="Search history" QueryIcon="Find" TextChanged="ClipboardSearchChanged" AutomationProperties.Name="Search history" />
+                        </Grid>
+                        <Grid Grid.Row="2">
+                            <TextBlock x:Name="ClipboardHistoryNote" Text="Nothing copied yet." Style="{StaticResource RowCaption}" FontSize="14" />
+                            <ListView x:Name="ClipboardHistory" SelectionMode="None" Padding="0,0,0,16">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0,0,0,4" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="local:ClipboardEntry">
-                                        <Grid Padding="0,8" ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Spacing="6">
-                                                <Image
-                                                    MaxHeight="120"
-                                                    MaxWidth="280"
-                                                    Stretch="Uniform"
-                                                    HorizontalAlignment="Left"
-                                                    Source="{x:Bind Photo, Mode=OneWay}"
-                                                    Visibility="{x:Bind PhotoVisibility, Mode=OneWay}" />
-                                                <TextBlock Text="{x:Bind Preview}" TextWrapping="WrapWholeWords" MaxLines="4" TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
-                                            <Button Grid.Column="1" Content="Copy" VerticalAlignment="Center" Click="CopyClipboardEntry" Tag="{x:Bind Id}" />
-                                        </Grid>
+                                        <Border Style="{StaticResource Row}" MinHeight="0">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="6">
+                                                    <Image
+                                                        MaxHeight="120"
+                                                        MaxWidth="280"
+                                                        Stretch="Uniform"
+                                                        HorizontalAlignment="Left"
+                                                        Source="{x:Bind Photo, Mode=OneWay}"
+                                                        Visibility="{x:Bind PhotoVisibility, Mode=OneWay}" />
+                                                    <TextBlock Text="{x:Bind Preview}" TextWrapping="WrapWholeWords" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Content="Copy" VerticalAlignment="Center" Click="CopyClipboardEntry" Tag="{x:Bind Id}" />
+                                            </Grid>
+                                        </Border>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
                             </ListView>
                         </Grid>
                     </Grid>
-                    <Grid x:Name="PointerDetail" Visibility="Collapsed">
-                        <StackPanel Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
-                            <TextBlock Text="Shared pointer" Style="{StaticResource TitleTextBlockStyle}" />
-                            <ToggleSwitch x:Name="PointerEnabled" Header="Share pointer" IsOn="False" Toggled="PointerEnabledChanged" />
-                            <ToggleSwitch x:Name="KeyboardEnabled" Header="Shared Keyboard" IsOn="False" Visibility="Collapsed" Toggled="KeyboardEnabledChanged" />
-                            <TextBlock x:Name="PointerOffNote" Text="Shared pointer is off. The pointer stays on this computer." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="PointerHint" Text="" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="PointerAwayNote" Text="The pointer is on the other computer." Visibility="Collapsed" TextWrapping="WrapWholeWords" />
-                        </StackPanel>
-                    </Grid>
-                    <Grid x:Name="CameraDetail" Visibility="Collapsed">
-                        <StackPanel x:Name="CameraEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                            <TextBlock Text="Remote camera" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="No trusted phone is on this network." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
-                        </StackPanel>
-                        <Grid x:Name="CameraPanel" Visibility="Collapsed" RowSpacing="12">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-                            <StackPanel Spacing="8">
-                                <TextBlock x:Name="CameraPhoneName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                                <TextBlock x:Name="CameraConnectionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                                <TextBlock x:Name="CameraStateText" TextWrapping="WrapWholeWords" />
-                                <TextBlock x:Name="CameraNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="CameraStartButton" Content="Start" Click="StartCamera" Style="{StaticResource AccentButtonStyle}" />
-                                    <Button x:Name="CameraStopButton" Content="Stop" Click="StopCamera" />
-                                    <Button x:Name="CameraPreviewButton" Content="Show preview" Click="ToggleCameraPreview" />
-                                </StackPanel>
-                            </StackPanel>
-                            <TextBlock
-                                x:Name="CameraPreviewNote"
-                                Grid.Row="1"
-                                Visibility="Collapsed"
-                                Text="Preview is off. Apps that use Nexus Camera still get the picture."
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                TextWrapping="WrapWholeWords" />
-                            <Grid x:Name="CameraHost" Grid.Row="1" MinHeight="280" SizeChanged="FitCamera">
-                                <SwapChainPanel x:Name="CameraView" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Grid>
-                        </Grid>
-                    </Grid>
-                    <Grid x:Name="MicrophoneDetail" Visibility="Collapsed">
-                        <StackPanel x:Name="MicrophoneEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                            <TextBlock Text="Remote audio" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="No trusted phone is on this network." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
-                        </StackPanel>
-                        <StackPanel x:Name="MicrophonePanel" Visibility="Collapsed" Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
-                            <TextBlock x:Name="MicrophonePhoneName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="MicrophoneConnectionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="MicrophoneStateText" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="MicrophoneNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" />
-                            <Grid x:Name="LevelTrack" Height="12" SizeChanged="LevelTrackSized">
-                                <Border Background="{ThemeResource ControlFillColorDefaultBrush}" CornerRadius="6" />
-                                <Border x:Name="LevelFill" HorizontalAlignment="Left" Width="0" CornerRadius="6" />
-                            </Grid>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button x:Name="MicrophoneStartButton" Content="Start" Click="StartMicrophone" Style="{StaticResource AccentButtonStyle}" />
-                                <Button x:Name="MicrophoneStopButton" Content="Stop" Click="StopMicrophone" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Grid>
-                    <Grid x:Name="DisplayDetail" Visibility="Collapsed">
-                        <StackPanel x:Name="DisplayEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                            <TextBlock Text="Virtual display" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="Select a computer that wants an extra display, or add a display to this PC." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
-                        </StackPanel>
-                        <StackPanel x:Name="DisplayPeerPanel" Visibility="Collapsed" Spacing="12">
-                            <TextBlock x:Name="DisplayPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="DisplayPeerHost" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <TextBlock Text="This screen fills with the other computer's new display. Press Ctrl+Alt+Shift+D to leave." TextWrapping="WrapWholeWords" />
-                            <Button x:Name="UseDisplayButton" Content="Use as display" Click="UseDisplay" Style="{StaticResource AccentButtonStyle}" />
-                        </StackPanel>
-                    </Grid>
-                    <Grid x:Name="DesktopDetail" Visibility="Collapsed">
-                        <StackPanel x:Name="DesktopEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                            <TextBlock Text="Remote desktop" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="Select a computer that is sharing its screen." HorizontalAlignment="Center" />
-                        </StackPanel>
-                        <StackPanel x:Name="DesktopPeerPanel" Visibility="Collapsed" Spacing="12">
-                            <TextBlock x:Name="DesktopPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="DesktopPeerHost" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <Button x:Name="ViewButton" Content="View desktop" Click="ViewDesktop" Style="{StaticResource AccentButtonStyle}" />
-                        </StackPanel>
-                    </Grid>
-                    <ScrollViewer x:Name="DevicesDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
-                            <TextBlock Text="Confirm devices" Style="{StaticResource TitleTextBlockStyle}" />
-                            <TextBlock Text="Confirm a device here before using it from the other pages. Trust follows the key, not the display name." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <TextBlock x:Name="DevicesStatus" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
-                            <StackPanel x:Name="DevicesPanel" Spacing="12" />
-                        </StackPanel>
-                    </ScrollViewer>
-                    <ScrollViewer x:Name="DeviceDetail" Visibility="Collapsed">
-                        <StackPanel Spacing="16">
-                            <TextBlock Text="Device info" Style="{StaticResource TitleTextBlockStyle}" />
-                            <TextBlock Text="Model, system, and battery of this PC and of paired devices nearby." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" MaxWidth="640" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel x:Name="DeviceCards" Spacing="12" />
-                            </Grid>
-                        </StackPanel>
-                    </ScrollViewer>
-                    <ScrollViewer x:Name="NotificationsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
-                            <TextBlock Text="Notifications" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,4" />
-                            <TextBlock Text="Notifications of your phones show here and as Windows notifications: messages, calls, and the apps. A code from a text message comes with Paste and Copy. An iPhone sends them over Bluetooth, the way an accessory gets them, and Nexus does not need to run on it. An Android phone shares them through Nexus." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,0,0,8" />
-                            <TextBlock Text="iPhone" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <Border Style="{StaticResource SettingsCard}">
+
+                    <!-- Screen › Remote desktop -->
+                    <ScrollViewer x:Name="DesktopDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel Spacing="4">
+                            <Border Style="{StaticResource Row}" Padding="16">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE7F4;" FontSize="24" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="DesktopPeerName" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                                        <TextBlock x:Name="DesktopPeerHost" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <Button x:Name="ViewButton" Grid.Column="2" Content="View desktop" Click="ViewDesktop" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <TextBlock Text="Share this PC" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Show iPhone notifications" />
-                                        <TextBlock x:Name="PhoneNotificationsStatus" TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Share screen" Style="{StaticResource RowTitle}" />
+                                        <TextBlock x:Name="DesktopStatus" Style="{StaticResource RowCaption}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="PhoneNotificationsEnabled" Grid.Column="1" Toggled="PhoneNotificationsToggled" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Show iPhone notifications" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="ShareButton" Content="Share screen" Click="ShareScreen" Style="{StaticResource AccentButtonStyle}" />
+                                        <Button x:Name="StopShareButton" Content="Stop sharing" Click="StopSharing" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
-                            <Border Style="{StaticResource SettingsCard}">
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Frame rate" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="FrameRateBox" Grid.Column="1" MinWidth="160" SelectedIndex="0" SelectionChanged="FrameRateChanged" VerticalAlignment="Center" AutomationProperties.Name="Frame rate">
+                                        <ComboBoxItem Content="60 fps" />
+                                        <ComboBoxItem Content="120 fps" />
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Monitor" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="MonitorBox" Grid.Column="1" MinWidth="160" MaxWidth="260" SelectionChanged="MonitorChanged" VerticalAlignment="Center" AutomationProperties.Name="Monitor" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Resolution" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="ResolutionBox" Grid.Column="1" MinWidth="160" SelectionChanged="ResolutionChanged" VerticalAlignment="Center" AutomationProperties.Name="Resolution" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Screen › Display -->
+                    <ScrollViewer x:Name="DisplayDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel Spacing="4">
+                            <Border Style="{StaticResource Row}" Padding="16">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="24" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="DisplayPeerName" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
+                                        <TextBlock x:Name="DisplayPeerHost" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <Button x:Name="UseDisplayButton" Grid.Column="2" Content="Use as display" Click="UseDisplay" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <TextBlock Text="This screen fills with the other computer's new display. Press Ctrl+Alt+Shift+D to leave." Style="{StaticResource RowCaption}" Margin="2,4,0,0" />
+                            <TextBlock Text="This PC as a display" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Add display" Style="{StaticResource RowTitle}" />
+                                        <TextBlock x:Name="DisplayStatus" Style="{StaticResource RowCaption}" />
+                                        <TextBlock x:Name="DisplayDriverHint" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button x:Name="DisplayInstallButton" Content="Install driver" Click="InstallDisplayDriver" />
+                                        <Button x:Name="DisplayOfferButton" Content="Add display" Click="OfferDisplay" Style="{StaticResource AccentButtonStyle}" />
+                                        <Button x:Name="DisplayStopButton" Content="Stop" Click="StopDisplay" Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Refresh rate" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="DisplayRateBox" Grid.Column="1" MinWidth="160" SelectedIndex="1" SelectionChanged="DisplayRateChanged" VerticalAlignment="Center" AutomationProperties.Name="Refresh rate">
+                                        <ComboBoxItem Content="60 Hz" />
+                                        <ComboBoxItem Content="120 Hz" />
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Screen › Pointer -->
+                    <ScrollViewer x:Name="PointerDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel Spacing="4">
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Share pointer" Style="{StaticResource RowTitle}" />
+                                        <TextBlock x:Name="PointerOffNote" Text="Shared pointer is off. The pointer stays on this computer." Style="{StaticResource RowCaption}" />
+                                        <TextBlock x:Name="PointerHint" Style="{StaticResource RowCaption}" />
+                                        <TextBlock x:Name="PointerAwayNote" Text="The pointer is on the other computer." Visibility="Collapsed" Style="{StaticResource RowCaption}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PointerEnabled" Grid.Column="1" IsOn="False" Toggled="PointerEnabledChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Share pointer" />
+                                </Grid>
+                            </Border>
+                            <Border x:Name="KeyboardRow" Style="{StaticResource Row}" Visibility="Collapsed">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Shared Keyboard" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <ToggleSwitch x:Name="KeyboardEnabled" Grid.Column="1" IsOn="False" Toggled="KeyboardEnabledChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Shared Keyboard" />
+                                </Grid>
+                            </Border>
+                            <TextBlock Text="Arrangement" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Other computer stands" Style="{StaticResource RowTitle}" />
+                                        <TextBlock x:Name="PointerSideNote" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="PointerSideBox" Grid.Column="1" MinWidth="170" VerticalAlignment="Center" SelectionChanged="PointerSideChanged" AutomationProperties.Name="Other computer stands" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}" Padding="16,24">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                    <Border x:Name="LeftScreen" Width="110" Height="64" CornerRadius="6" BorderThickness="1.5" BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" VerticalAlignment="Center" Padding="6">
+                                        <TextBlock x:Name="LeftScreenText" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="WrapWholeWords" MaxLines="2" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </Border>
+                                    <Border Width="130" Height="74" CornerRadius="6" BorderThickness="2" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                        <TextBlock Text="This PC" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    </Border>
+                                    <Border x:Name="RightScreen" Width="110" Height="64" CornerRadius="6" BorderThickness="1.5" BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" VerticalAlignment="Center" Padding="6">
+                                        <TextBlock x:Name="RightScreenText" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="WrapWholeWords" MaxLines="2" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Phone › Notifications -->
+                    <ScrollViewer x:Name="NotificationsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Notifications from an Android phone show here and as a banner." Style="{StaticResource RowCaption}" FontSize="14" Margin="2,0,0,8" />
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Show iPhone notifications" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="An iPhone sends them over Bluetooth, as to an accessory." Style="{StaticResource RowCaption}" />
+                                        <TextBlock x:Name="PhoneNotificationsStatus" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PhoneNotificationsEnabled" Grid.Column="1" Toggled="PhoneNotificationsToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Show iPhone notifications" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock Text="iPhone" />
-                                    <TextBlock x:Name="PhonePickerHint" Text="Pick the iPhone. One that is not paired yet shows up while Nexus is open on it." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <TextBlock Text="iPhone" Style="{StaticResource RowTitle}" />
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -521,64 +488,298 @@
                                     <TextBlock x:Name="PhonePairText" TextWrapping="WrapWholeWords" Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="Android" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
-                            <Border Style="{StaticResource SettingsCard}">
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="Notifications of an Android phone" />
-                                    <TextBlock Text="On the Android phone, open Nexus › Settings › Share from this phone, turn on Notifications, and allow notification access. Messages, incoming calls, and app notifications then come here while the phone and this PC are on the same network. Nexus has to run on the phone; turn on background work in its settings to keep them coming while it is closed." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                    <TextBlock x:Name="AndroidNotificationsStatus" TextWrapping="WrapWholeWords" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Border Style="{StaticResource Row}">
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="Android" Style="{StaticResource RowTitle}" />
+                                    <TextBlock x:Name="AndroidNotificationsStatus" Style="{StaticResource RowCaption}" />
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="On this PC" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
-                            <Border Style="{StaticResource SettingsCard}">
+                            <TextBlock Text="On this PC" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Show as Windows notifications" />
-                                        <TextBlock Text="A new notification from an iPhone or an Android phone also pops up on this PC. An iPhone's comes with its buttons, such as Answer and Decline." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="PhoneToastsEnabled" Grid.Column="1" IsOn="True" Toggled="PhoneToastsToggled" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Show as Windows notifications" />
+                                    <TextBlock Text="Show as Windows notifications" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <ToggleSwitch x:Name="PhoneToastsEnabled" Grid.Column="1" IsOn="True" Toggled="PhoneToastsToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Show as Windows notifications" />
                                 </Grid>
                             </Border>
-                            <Border Style="{StaticResource SettingsCard}">
+                            <Border Style="{StaticResource Row}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Copy codes at once" />
-                                        <TextBlock Text="A one-time code goes to the clipboard as soon as it comes. It stays out of the clipboard history and is not sent to your other devices; after two minutes what was copied before comes back." TextWrapping="WrapWholeWords" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Copy codes at once" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="Two minutes later the clipboard goes back." Style="{StaticResource RowCaption}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="PhoneCopyCodes" Grid.Column="1" IsOn="True" Toggled="PhoneCopyCodesToggled" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Copy codes at once" />
+                                    <ToggleSwitch x:Name="PhoneCopyCodes" Grid.Column="1" IsOn="True" Toggled="PhoneCopyCodesToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Copy codes at once" />
                                 </Grid>
                             </Border>
-                            <Grid Margin="0,12,0,0">
+                            <Grid Margin="0,12,0,4">
                                 <TextBlock Text="Received" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                 <Button x:Name="PhoneNotificationsClear" Content="Clear" Click="ClearPhoneNotifications" HorizontalAlignment="Right" Visibility="Collapsed" />
                             </Grid>
-                            <TextBlock x:Name="PhoneNotificationsEmpty" Text="No notifications yet." Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <StackPanel x:Name="PhoneNotificationCards" Spacing="8" />
+                            <TextBlock x:Name="PhoneNotificationsEmpty" Text="No notifications yet." Style="{StaticResource RowCaption}" FontSize="14" />
+                            <StackPanel x:Name="PhoneNotificationCards" Spacing="4" />
                         </StackPanel>
                     </ScrollViewer>
-                    <Grid x:Name="FeatureHost" Visibility="Collapsed" />
-                    <Grid x:Name="FindDetail" Visibility="Collapsed">
-                        <StackPanel x:Name="FindEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                            <TextBlock Text="Find device" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="No trusted device is on this network." HorizontalAlignment="Center" TextWrapping="WrapWholeWords" />
+
+                    <!-- Phone › Camera and sound -->
+                    <ScrollViewer x:Name="MediaDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="MediaEmpty" Visibility="Collapsed" Text="Add a device on the Devices page. It shows up here." Style="{StaticResource RowCaption}" FontSize="14" Margin="2,0,0,8" />
+                            <Border Style="{StaticResource Row}">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE722;" FontSize="20" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="Camera" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="CameraStateText" Style="{StaticResource RowCaption}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                            <ToggleSwitch x:Name="CameraPreviewSwitch" Header="" OnContent="Preview" OffContent="Preview" MinWidth="0" Toggled="CameraPreviewToggled" AutomationProperties.Name="Preview" />
+                                            <Button x:Name="CameraStartButton" Content="Start" Click="StartCamera" Style="{StaticResource AccentButtonStyle}" />
+                                            <Button x:Name="CameraStopButton" Content="Stop" Click="StopCamera" Visibility="Collapsed" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock x:Name="CameraNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" Margin="36,0,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE720;" FontSize="20" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                            <TextBlock Text="Microphone" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="MicrophoneStateText" Style="{StaticResource RowCaption}" />
+                                            <StackPanel x:Name="LevelBlocks" Orientation="Horizontal" Spacing="2" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Button x:Name="CableInstallButton" Content="Install" Click="InstallCable" Visibility="Collapsed" ToolTipService.ToolTip="Opens the Virtual Audio Cable page" />
+                                            <Button x:Name="MicrophoneStartButton" Content="Start" Click="StartMicrophone" Style="{StaticResource AccentButtonStyle}" />
+                                            <Button x:Name="MicrophoneStopButton" Content="Stop" Click="StopMicrophone" Visibility="Collapsed" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock x:Name="MicrophoneNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" Margin="36,0,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE767;" FontSize="20" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="PC sound → phone" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="StreamText" Style="{StaticResource RowCaption}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="StreamPlayButton" Content="Play" Click="StreamPlay" Style="{StaticResource AccentButtonStyle}" />
+                                            <Button x:Name="StreamStopButton" Content="Stop" Click="StreamStop" Visibility="Collapsed" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock x:Name="StreamNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" Margin="36,0,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE74F;" FontSize="20" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="Mute this PC while the phone plays" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <ToggleSwitch x:Name="StreamMute" Grid.Column="2" Toggled="StreamMuteToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Mute this PC while the phone plays" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE7F6;" FontSize="20" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="Phone sound → PC" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="HearingText" Style="{StaticResource RowCaption}" />
+                                        </StackPanel>
+                                        <Button x:Name="HearingStopButton" Grid.Column="2" Content="Stop" Click="HearingStop" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                    <TextBlock x:Name="HearingNotice" Style="{StaticResource RowCaption}" Margin="36,0,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="Camera and microphone share one session: stopping one leaves the other running." Style="{StaticResource RowCaption}" Margin="2,6,0,0" />
+                            <Grid x:Name="CameraHost" MinHeight="280" Margin="0,12,0,0" Visibility="Collapsed" SizeChanged="FitCamera">
+                                <SwapChainPanel x:Name="CameraView" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
                         </StackPanel>
-                        <StackPanel x:Name="FindPanel" Visibility="Collapsed" Spacing="12" MaxWidth="560" HorizontalAlignment="Left">
-                            <TextBlock x:Name="FindPeerName" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="WrapWholeWords" />
-                            <TextBlock Text="Play a sound on that device, or stop it. This PC plays a sound only while Nexus is open." Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="WrapWholeWords" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="Play" Click="PlayFind" Style="{StaticResource AccentButtonStyle}" />
-                                <Button Content="Stop" Click="StopFind" />
-                            </StackPanel>
-                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Phone › Phone data: Photos, Contacts, Calendar under a second SelectorBar -->
+                    <Grid x:Name="DataDetail" Visibility="Collapsed" RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <SelectorBar x:Name="DataTabs" Margin="-8,0,0,0" SelectionChanged="DataTabChanged">
+                            <SelectorBarItem Text="Photos" Tag="photos" />
+                            <SelectorBarItem Text="Contacts" Tag="contacts" />
+                            <SelectorBarItem Text="Calendar" Tag="calendar" />
+                        </SelectorBar>
+                        <Grid x:Name="DataHost" Grid.Row="1" />
                     </Grid>
+
+                    <!-- Share › Handoff and Phone › Calls: pages built in code -->
+                    <Grid x:Name="FeatureHost" Visibility="Collapsed" />
+
+                    <!-- Settings -->
+                    <ScrollViewer x:Name="SettingsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
+                        <StackPanel Spacing="4">
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Name of this PC" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="Other devices see this name." Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBox x:Name="NameBox" Width="180" AutomationProperties.Name="Device name" />
+                                        <Button Content="Save name" Click="SaveName" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Start with Windows" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="Nexus opens when you sign in." Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutostartEnabled" Grid.Column="1" IsOn="True" Toggled="AutostartChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Start with Windows" />
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Save folder" Style="{StaticResource RowTitle}" />
+                                        <TextBlock x:Name="SaveFolderPath" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="Choose folder" Click="ChooseSaveFolder" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <StackPanel x:Name="SettingsLanguage" Spacing="4" />
+                            <TextBlock Text="Lock when away" Style="{StaticResource GroupTitle}" />
+                            <StackPanel x:Name="SettingsAway" Spacing="4" />
+                            <TextBlock Text="Security" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Windows Hello" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="Asked for each new device you confirm." Style="{StaticResource RowCaption}" />
+                                        <TextBlock x:Name="HelloNote" Style="{StaticResource RowCaption}" Visibility="Collapsed" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="HelloState" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </Grid>
+                            </Border>
+                            <TextBlock Text="Remote control" Style="{StaticResource GroupTitle}" />
+                            <StackPanel x:Name="SettingsRemote" Spacing="4" />
+                            <TextBlock Text="Drivers and plug-ins" Style="{StaticResource GroupTitle}" />
+                            <StackPanel x:Name="SettingsDrivers" Spacing="4" />
+                            <TextBlock Text="Feedback" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Found a bug or have an idea? Write to us. Say which devices you use and what happened." Style="{StaticResource RowCaption}" FontSize="14" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="FeedbackAddress" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        <Button x:Name="CopyFeedbackButton" Grid.Column="1" Content="Copy address" Click="CopyFeedbackAddress" />
+                                        <Button Grid.Column="2" Content="Write an email" Click="WriteFeedback" Style="{StaticResource AccentButtonStyle}" />
+                                    </Grid>
+                                    <TextBlock x:Name="FeedbackNote" Visibility="Collapsed" Style="{StaticResource RowCaption}" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="About" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="Support Nexus" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="Nexus is free. If it helps you, you can support its development." Style="{StaticResource RowCaption}" />
+                                        </StackPanel>
+                                        <Button x:Name="BoostyButton" Grid.Column="1" Click="OpenBoosty" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
+                                        <Button x:Name="TributeButton" Grid.Column="2" Click="OpenTribute" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock x:Name="DonateNote" Visibility="Collapsed" IsTextSelectionEnabled="True" Style="{StaticResource RowCaption}" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Version" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="AppVersionText" Grid.Column="1" IsTextSelectionEnabled="True" VerticalAlignment="Center" Style="{StaticResource RowCaption}" FontSize="14" />
+                                </Grid>
+                            </Border>
+                            <TextBlock Text="Log" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Log" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="Events from discovery, pairing, and transfers." Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="Show Log" Click="ShowLog" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Grid>
             </Grid>
         </NavigationView>
@@ -588,7 +789,7 @@
             x:Name="PaneHandle"
             Grid.Row="1"
             Width="8"
-            Margin="236,0,0,0"
+            Margin="256,0,0,0"
             HorizontalAlignment="Left"
             Background="Transparent"
             PointerPressed="PaneHandlePressed"

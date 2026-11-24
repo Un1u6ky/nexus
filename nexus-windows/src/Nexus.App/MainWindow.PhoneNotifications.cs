@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Nexus.ClipboardSync;
 using Nexus.Localization;
+using Nexus.Pairing;
 using Nexus.PhoneNotifications;
 using Nexus.Protocol;
 
@@ -301,8 +302,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        mode = "notifications";
-        settingsOpen = false;
+        Go("notifications");
         AppWindow.Show();
         Activate();
         Render();
@@ -318,8 +318,23 @@ public sealed partial class MainWindow
         });
     }
 
+    /// The trusted iPhone whose notifications come over Bluetooth: the one with the paired iPhone's name, or
+    /// the only trusted iPhone. Null when it cannot be told, and then nothing is held back.
+    private Guid? AncsOwner()
+    {
+        var iphones = model.Trusted.Where(record => record.State == TrustState.Trusted && record.Platform == DevicePlatform.Ios).ToList();
+        var named = iphones.Where(record => string.Equals(record.DeviceName, phoneSettings.DeviceName, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        return named.Count == 1 ? named[0].DeviceId : iphones.Count == 1 ? iphones[0].DeviceId : null;
+    }
+
     private void PhonePosted(PhoneNotification item)
     {
+        // Notifications on this PC is off on that iPhone's page: its notifications are not shown here.
+        if (AncsOwner() is Guid owner && !hub.Permissions.Allows(DevicePermissions.Kind.Notifications, owner))
+        {
+            return;
+        }
+
         var fresh = phoneNotifications.Put(item);
         // The code is ready to paste before the notification is read, as on the Mac.
         if (fresh && item.Code is { } code)

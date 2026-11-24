@@ -42,6 +42,7 @@ public sealed class FeatureHub : IDisposable
         Remote = new RemoteControlModel(dataDirectory);
         Streaming = new MediaStreamingModel(dataDirectory);
         Away = AwaySettings.Load(dataDirectory);
+        Permissions = DevicePermissions.Load(PermissionsFile);
 
         Action<TimeSpan, Action> after = Later;
         Action<string, Guid> send = (json, id) => session.SendFeature(id, json);
@@ -106,6 +107,30 @@ public sealed class FeatureHub : IDisposable
     public PresenceBook Presence { get; } = new();
     public AwaySettings Away { get; }
     public Guid? CallPhone { get; set; }
+
+    /// What each confirmed device may do with this PC, from its page under Devices. This PC checks it here.
+    public DevicePermissions Permissions { get; }
+
+    string PermissionsFile => Path.Combine(dataDirectory, "device-permissions.json");
+
+    /// Runs after a device's permissions change, so the window can drop or take that device.
+    public event Action? PermissionsChanged;
+
+    public void SetPermission(DevicePermissions.Kind kind, Guid id, bool allowed)
+    {
+        Permissions.Set(kind, id, allowed);
+        Permissions.Save(PermissionsFile);
+        PermissionsChanged?.Invoke();
+        Changed?.Invoke();
+    }
+
+    /// A removed device starts again with everything on when it is added back.
+    public void ForgetPermissions(Guid id)
+    {
+        Permissions.Forget(id);
+        Permissions.Save(PermissionsFile);
+        PermissionsChanged?.Invoke();
+    }
 
     /// A notification arrived (to show as a toast) or went away.
     public event Action<ReceivedNotification>? NotificationPosted;
@@ -288,9 +313,14 @@ public sealed class FeatureHub : IDisposable
         switch (feature)
         {
             case FeatureName.Handoff:
-                Handoff.Receive(json, sender);
+                Handoff.Receive(json, sender, Permissions.Allows(DevicePermissions.Kind.Links, id));
                 break;
             case FeatureName.Notifications:
+                if (!Permissions.Allows(DevicePermissions.Kind.Notifications, id))
+                {
+                    break;
+                }
+
                 var (posted, removed) = Notifications.Receive(json, sender, id);
                 if (Notifications.Note is { } note)
                 {
@@ -379,9 +409,15 @@ public sealed class FeatureHub : IDisposable
             return;
         }
 
+        if (!Permissions.Allows(DevicePermissions.Kind.Remote, id))
+        {
+            Send(FeatureError.Make(feature, null, L.T("This PC does not take remote commands from this phone. Turn it on in Nexus › Devices.")), id);
+            return;
+        }
+
         if (!Remote.Allowed)
         {
-            Send(FeatureError.Make(feature, null, L.T("This PC does not take remote commands. Turn it on in Nexus › Remote control.")), id);
+            Send(FeatureError.Make(feature, null, L.T("This PC does not take remote commands. Turn it on in Nexus › Settings › Remote control.")), id);
             return;
         }
 

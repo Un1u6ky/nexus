@@ -39,8 +39,10 @@ public sealed class SessionModel : IDisposable
     public string StatusMessage { get; private set; } = "";
     public string DeviceName { get; private set; } = "";
     public Guid LocalId { get; private set; }
-    public event Action<string>? ClipboardArrived;
-    public event Action<string>? ClipboardImageArrived;
+    /// A copy from another device: the sender and the text.
+    public event Action<Guid, string>? ClipboardArrived;
+    /// A copied photo from another device: the sender and the file it was saved to.
+    public event Action<Guid, string>? ClipboardImageArrived;
     /// Files dragged over with Shared pointer are stored: the computer and the dragged items.
     public event Action<Guid, string[]>? DragFilesArrived;
     /// The devices trusted now, after the trust list changed (a pairing, Remove, Block, or another device
@@ -722,7 +724,7 @@ public sealed class SessionModel : IDisposable
         switch (ev)
         {
             case NexusEvent.DeviceFound found:
-                Note($"[DISCOVERY] {found.Name} · {found.Platform}");
+                Detail($"[DISCOVERY] {found.Name} · {found.Platform}");
                 dispatcher.TryEnqueue(() =>
                 {
                     Refresh();
@@ -733,7 +735,7 @@ public sealed class SessionModel : IDisposable
                 FeatureArrived?.Invoke(feature.PeerId, feature.Name, feature.Json);
                 break;
             case NexusEvent.DeviceLost:
-                Note("[DISCOVERY] a device left");
+                Detail("[DISCOVERY] a device left");
                 dispatcher.TryEnqueue(Refresh);
                 break;
             case NexusEvent.PairingCompleted completed:
@@ -867,7 +869,7 @@ public sealed class SessionModel : IDisposable
                 dispatcher.TryEnqueue(() => Finish(cancelled.TransferId, TransferPhase.Cancelled, "Cancelled"));
                 break;
             case NexusEvent.Clipboard clipboard when clipboard.Text.Length > 0:
-                dispatcher.TryEnqueue(() => ClipboardArrived?.Invoke(clipboard.Text));
+                dispatcher.TryEnqueue(() => ClipboardArrived?.Invoke(clipboard.Id, clipboard.Text));
                 break;
             case NexusEvent.Find find when find.Packet.Length > 0:
                 ReceiveFind(find.Packet);
@@ -877,7 +879,7 @@ public sealed class SessionModel : IDisposable
                 DragFilesArrived?.Invoke(drag.PeerId, drag.Paths);
                 break;
             case NexusEvent.ClipboardImage image when image.Path.Length > 0:
-                dispatcher.TryEnqueue(() => ClipboardImageArrived?.Invoke(image.Path));
+                dispatcher.TryEnqueue(() => ClipboardImageArrived?.Invoke(image.Id, image.Path));
                 break;
             case NexusEvent.DeviceStatusRequested requested:
                 ReplyDeviceStatus(requested.Id);
@@ -1388,14 +1390,14 @@ public sealed class SessionModel : IDisposable
         {
             if (seenDevices.Add(device.DeviceId))
             {
-                Note($"Found {device.DeviceName} · {device.Summary}");
+                Detail($"Found {device.DeviceName} · {device.Summary}");
             }
         }
 
         foreach (var id in seenDevices.Where(id => found.All(device => device.DeviceId != id)).ToArray())
         {
             seenDevices.Remove(id);
-            Note($"Lost {peerNames.GetValueOrDefault(id, "device")}");
+            Detail($"Lost {peerNames.GetValueOrDefault(id, "device")}");
         }
     }
 
@@ -1407,6 +1409,49 @@ public sealed class SessionModel : IDisposable
         || message.Contains("разорвал", StringComparison.OrdinalIgnoreCase);
 
     void Note(string message) => Append(message, false);
+
+    /// Discovery chatter: kept in the log only while Verbose is on in Settings › Log.
+    void Detail(string message)
+    {
+        if (Verbose)
+        {
+            Append(message, false);
+        }
+    }
+
+    static string VerboseFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "log-verbose.txt");
+
+    bool? verbose;
+
+    /// The Verbose switch of the log window: devices found and lost are logged too. Kept between runs.
+    public bool Verbose
+    {
+        get
+        {
+            if (verbose is null)
+            {
+                try { verbose = File.Exists(VerboseFile) && File.ReadAllText(VerboseFile).Trim() == "on"; }
+                catch (Exception) { verbose = false; }
+            }
+
+            return verbose.Value;
+        }
+        set
+        {
+            verbose = value;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(VerboseFile)!);
+                File.WriteAllText(VerboseFile, value ? "on" : "off");
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    /// The model, the system, and the battery a device last told this PC, or null before it did.
+    public DeviceDetail? DetailOf(Guid id) => details?.Get(id);
 
     void Post(string message) => Append(message, true);
 

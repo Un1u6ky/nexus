@@ -65,6 +65,7 @@ public sealed class PointerEngine : IDisposable
     readonly HashSet<ushort> swallowUp = new();
     volatile bool away;
     bool exitedLeft;
+    PointerSide side;
     volatile bool receiving;
     int generation;
     bool cursorHidden;
@@ -172,6 +173,15 @@ public sealed class PointerEngine : IDisposable
             neighbors.Clear();
             heard.Clear();
             Publish();
+        }
+    }
+
+    /// Which edge of this screen leads to the other computer. A pointer already there stays until it comes back.
+    public void SetSide(PointerSide value)
+    {
+        lock (gate)
+        {
+            side = value;
         }
     }
 
@@ -696,8 +706,8 @@ public sealed class PointerEngine : IDisposable
             var localX = point.X - screen.X;
             var localY = point.Y - screen.Y;
             var onScreen = localY >= 0 && localY < screen.Height;
-            var leavingLeft = onScreen && localX <= 1 && dx < 0;
-            var leavingRight = onScreen && localX >= screen.Width - 1 && dx > 0;
+            var leavingLeft = onScreen && localX <= 1 && dx < 0 && side.Allows(true);
+            var leavingRight = onScreen && localX >= screen.Width - 1 && dx > 0 && side.Allows(false);
             if (leavingLeft || leavingRight)
             {
                 spot = new PointerSpot(false, leavingLeft ? 0 : Math.Max(screen.Width - 1, 0), Clamp(localY, 0, screen.Height - 1));

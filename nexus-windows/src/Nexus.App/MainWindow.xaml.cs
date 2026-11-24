@@ -57,18 +57,18 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<DesktopPeer> displayPeers = new();
     private Guid? selectedDisplay;
     private bool displayHelloOpen;
-    private bool syncingDisplay;
     private bool displayDriverChecked;
     bool fillingMonitors;
     bool fillingResolutions;
     bool monitorsFilled;
     private readonly ClipboardBoard clipboard = new();
     private readonly PointerEngine pointer = new();
-    private readonly ObservableCollection<PointerPeer> pointerPeers = new();
+    private readonly List<PointerPeer> pointerPeers = new();
     private readonly HashSet<Guid> pointerSeen = new();
     private readonly HashSet<Guid> pointerFound = new();
-    private readonly ObservableCollection<ClipboardPeer> clipboardPeers = new();
     private readonly ObservableCollection<ClipboardEntry> clipboardHistory = new();
+    /// The history as the search box lets it show.
+    private readonly ObservableCollection<ClipboardEntry> clipboardShown = new();
     private readonly object clipboardHistoryGate = new();
     private (string? Text, byte[]? Png)[]? pendingClipboardHistory;
     private bool clipboardHistoryWriting;
@@ -76,30 +76,18 @@ public sealed partial class MainWindow : Window
     public bool HasTray => tray is not null;
     private bool exitRequested;
     private int shownLogLines;
-    private string section = "nearby";
-    private string mode = "devices";
-    private readonly ObservableCollection<NearbyDevice> sendDevices = new();
-    private bool syncingSend;
-    private string devicesShown = "";
-    private readonly ObservableCollection<PhoneRow> cameraPhones = new();
-    private readonly ObservableCollection<PhoneRow> microphonePhones = new();
     private readonly CameraSurface camera = new();
     private readonly WifiStreaming wifi = new();
     private bool mediaLive;
-    private bool syncingPhones;
     private double microphoneLevel;
     private bool cameraLive;
     private bool cameraPreview;
-    private bool settingsOpen;
     private bool syncingNav;
     private bool syncingTabs;
-    private double sideWidth = 320;
     private Guid? selectedPointer;
     private bool pointerAway;
-    private bool syncingPointer;
     private Guid? selectedDesktop;
     private bool desktopHelloOpen;
-    private bool syncingDesktop;
     private bool windowReady;
     private bool desktopStoppedOpen;
     private readonly ObservableCollection<DesktopPeer> desktopPeers = new();
@@ -113,16 +101,14 @@ public sealed partial class MainWindow : Window
         AppVersionText.Text = L.F("Version {0}", AppVersion);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
-        {
-            if (item.Tag is string page && item.Content is string title)
-            {
-                DressNavItem(item, title, page);
-            }
-        }
-        DressNavGroups();
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1120, 760));
+        // Below this the rows of a page run into each other next to the always open pane.
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.PreferredMinimumWidth = 880;
+            presenter.PreferredMinimumHeight = 600;
+        }
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "Nexus.ico");
         if (File.Exists(icon))
         {
@@ -137,13 +123,11 @@ public sealed partial class MainWindow : Window
 
         model = new SessionModel(DispatcherQueue);
         phone = new PhoneMedia(model, DispatcherQueue);
-        var logTemplate = LogTemplate();
-        LogList.ItemTemplate = logTemplate;
-        LogView.ItemTemplate = logTemplate;
         tray = NexusTray.TryCreate(icon, ShowFromTray, ExitFromTray);
         AppWindow.Closing += HideToTray;
         Closed += (_, _) =>
         {
+            logWindow?.Close();
             tray?.Dispose();
             desktop.Dispose();
             display.Dispose();
@@ -178,32 +162,21 @@ public sealed partial class MainWindow : Window
         Application.Current.Resources[PlatformLook.Key] = new PlatformLook();
         PlatformLook.Lookup = id => model.Devices.FirstOrDefault(item => item.DeviceId == id)?.Platform
             ?? model.Trusted.FirstOrDefault(item => item.DeviceId == id)?.Platform;
-        DisplayList.ItemTemplate = RowTemplate();
-        ClipboardList.ItemTemplate = RowTemplate();
-        PointerList.ItemTemplate = RowTemplate();
-        FindList.ItemTemplate = RowTemplate();
-        CameraList.ItemTemplate = RowTemplate();
-        MicrophoneList.ItemTemplate = RowTemplate();
-        DisplayList.ItemsSource = displayPeers;
         DisplayRateBox.SelectedIndex = display.FramesPerSecond >= 120 ? 1 : 0;
         NearbyDevice.Translate = L.T;
         IphoneCandidate.Translate = L.T;
-        DeviceList.ItemTemplate = DeviceTemplate();
-        DesktopList.ItemTemplate = DesktopTemplate();
-        DesktopList.ItemsSource = desktopPeers;
-        ClipboardList.ItemsSource = clipboardPeers;
-        ClipboardHistory.ItemsSource = clipboardHistory;
+        ClipboardHistory.ItemsSource = clipboardShown;
         LoadClipboardHistory();
-        PointerList.ItemsSource = pointerPeers;
-        CameraList.ItemsSource = cameraPhones;
-        MicrophoneList.ItemsSource = microphonePhones;
         LoadClipboardSwitch();
         LoadAutostart();
         LoadPointerSwitch();
         LoadKeyboardSwitch();
+        LoadPointerSide();
         LoadPaneWidth();
         LoadFeatures();
         LoadPhoneNotifications();
+        LoadShell();
+        BuildLevelBlocks();
         UiText.Attach(Root);
         FindTone.Changed += () => DispatcherQueue.TryEnqueue(ShowFindPlaying);
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
@@ -226,9 +199,10 @@ public sealed partial class MainWindow : Window
         clipboard.SetWatching(ClipboardEnabled.IsOn);
         clipboard.LocalCopy += SendLocalClipboard;
         clipboard.LocalImage += SendLocalImage;
-        model.ClipboardArrived += text =>
+        model.ClipboardArrived += (sender, text) =>
         {
-            if (!ClipboardEnabled.IsOn)
+            // A device whose clipboard is turned off on its page is not heard here.
+            if (!ClipboardEnabled.IsOn || !hub.Permissions.Allows(DevicePermissions.Kind.Clipboard, sender))
             {
                 return;
             }
@@ -236,9 +210,9 @@ public sealed partial class MainWindow : Window
             clipboard.Receive(text);
             DispatcherQueue.TryEnqueue(() => ShowClipboardText(text));
         };
-        model.ClipboardImageArrived += path =>
+        model.ClipboardImageArrived += (sender, path) =>
         {
-            if (!ClipboardEnabled.IsOn)
+            if (!ClipboardEnabled.IsOn || !hub.Permissions.Allows(DevicePermissions.Kind.Clipboard, sender))
             {
                 TryDelete(path);
                 return;
@@ -371,6 +345,7 @@ public sealed partial class MainWindow : Window
 
     private readonly Dictionary<Guid, ProgressRow> progressRows = new();
 
+    /// Draws the window from the session. Each section draws only while it shows; the rest waits.
     private void Render()
     {
         if (NameBox.FocusState == FocusState.Unfocused && NameBox.Text != model.DeviceName)
@@ -378,132 +353,103 @@ public sealed partial class MainWindow : Window
             NameBox.Text = model.DeviceName;
         }
 
-        if (!ReferenceEquals(DeviceList.ItemsSource, sendDevices))
+        model.DevicePageOpen = section == "devices";
+        var waiting = model.Devices.Count(item => item.Trust == TrustState.Unknown && item.Online);
+        WaitingBadge.Value = waiting;
+        WaitingBadge.Visibility = waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
+        RenderShell();
+        ShowPanels();
+        SyncScreenPeers();
+        SyncClipboard();
+        SyncPointer();
+        switch (mode)
         {
-            DeviceList.ItemsSource = sendDevices;
+            case "devices":
+                RenderDevicesHome();
+                break;
+            case "device":
+                RenderDevicePage();
+                break;
+            case "files":
+                RenderFiles();
+                break;
+            case "desktop":
+                RenderDesktop();
+                break;
+            case "display":
+                RenderDisplay();
+                break;
+            case "media":
+                RenderMedia();
+                break;
+            case "settings":
+                RefreshSaveFolder();
+                break;
         }
 
-        SyncSendDevices();
+        RenderPhoneNotifications();
+        RenderFeatures();
+        RenderSettingsExtra();
+        RenderStatus();
+        RenderPairingCode();
+        RenderLog();
+    }
 
-        if (!ReferenceEquals(LogList.ItemsSource, model.Lines))
-        {
-            LogList.ItemsSource = model.Lines;
-            LogView.ItemsSource = model.Lines;
-        }
-
-        if (model.Lines.Count != shownLogLines)
-        {
-            shownLogLines = model.Lines.Count;
-            if (shownLogLines > 0)
-            {
-                var last = model.Lines[shownLogLines - 1];
-                LogList.ScrollIntoView(last);
-                LogView.ScrollIntoView(last);
-            }
-        }
-
-        var device = model.Selected is { Trust: TrustState.Trusted } chosen ? chosen : null;
-        var files = mode == "files";
-        var devicesMode = mode == "devices";
-        var desktopMode = mode == "desktop";
-        var displayMode = mode == "display";
-        var clipboardMode = mode == "clipboard";
-        var pointerMode = mode == "pointer";
-        var cameraMode = mode == "camera";
-        var microphoneMode = mode == "microphone";
-        var deviceMode = mode == "device";
-        var findMode = mode == "find";
-        var notificationsMode = mode == "notifications";
-        var featureMode = FeatureMode;
-        model.DevicePageOpen = deviceMode;
-        var showDevice = !settingsOpen && files && section == "nearby" && device is not null && string.IsNullOrEmpty(model.StartupError);
-        EmptyState.Visibility = !settingsOpen && files && section == "nearby" && device is null ? Visibility.Visible : Visibility.Collapsed;
-        EmptyTitle.Text = sendDevices.Count == 0 ? "No confirmed devices" : "Confirmed devices";
-        EmptyHint.Text = sendDevices.Count == 0
-            ? "Confirm a device on the Confirm devices page. It shows up here when it is nearby."
-            : "Select a computer to send files.";
-        DeviceState.Visibility = showDevice ? Visibility.Visible : Visibility.Collapsed;
-        DevicesDetail.Visibility = !settingsOpen && devicesMode ? Visibility.Visible : Visibility.Collapsed;
-        LogDetail.Visibility = !settingsOpen && files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsDetail.Visibility = settingsOpen ? Visibility.Visible : Visibility.Collapsed;
-        if (settingsOpen)
-        {
-            RefreshSaveFolder();
-        }
-        DeviceList.Visibility = files && section == "nearby" ? Visibility.Visible : Visibility.Collapsed;
-        LogList.Visibility = files && section == "log" ? Visibility.Visible : Visibility.Collapsed;
-        FileTabs.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
-        DesktopList.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardList.Visibility = clipboardMode ? Visibility.Visible : Visibility.Collapsed;
-        PointerList.Visibility = pointerMode ? Visibility.Visible : Visibility.Collapsed;
-        DesktopLocal.Visibility = desktopMode ? Visibility.Visible : Visibility.Collapsed;
-        if (desktopMode && !monitorsFilled)
+    /// Shows the panel of the current section and tab and hides the rest.
+    private void ShowPanels()
+    {
+        static Visibility When(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
+        DevicesDetail.Visibility = When(mode == "devices");
+        DeviceDetail.Visibility = When(mode == "device");
+        FilesDetail.Visibility = When(mode == "files");
+        ClipboardDetail.Visibility = When(mode == "clipboard");
+        DesktopDetail.Visibility = When(mode == "desktop");
+        DisplayDetail.Visibility = When(mode == "display");
+        PointerDetail.Visibility = When(mode == "pointer");
+        NotificationsDetail.Visibility = When(mode == "notifications");
+        MediaDetail.Visibility = When(mode == "media");
+        DataDetail.Visibility = When(mode is "photos" or "contacts" or "calendar");
+        SettingsDetail.Visibility = When(mode == "settings");
+        if (mode == "desktop" && !monitorsFilled)
         {
             monitorsFilled = true;
             FillMonitors();
         }
-        else if (!desktopMode)
+        else if (mode != "desktop")
         {
             monitorsFilled = false;
         }
-        DesktopDetail.Visibility = !settingsOpen && desktopMode ? Visibility.Visible : Visibility.Collapsed;
-        DisplayList.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
-        DisplayLocal.Visibility = displayMode ? Visibility.Visible : Visibility.Collapsed;
-        DisplayDetail.Visibility = !settingsOpen && displayMode ? Visibility.Visible : Visibility.Collapsed;
-        if (displayMode && !displayDriverChecked)
+
+        if ((mode == "display" || mode == "settings") && !displayDriverChecked)
         {
             displayDriverChecked = true;
             ThreadPool.QueueUserWorkItem(_ => display.CheckDriver());
         }
-        ClipboardDetail.Visibility = !settingsOpen && clipboardMode ? Visibility.Visible : Visibility.Collapsed;
-        PointerDetail.Visibility = !settingsOpen && pointerMode ? Visibility.Visible : Visibility.Collapsed;
-        CameraList.Visibility = cameraMode ? Visibility.Visible : Visibility.Collapsed;
-        MicrophoneList.Visibility = microphoneMode ? Visibility.Visible : Visibility.Collapsed;
-        CameraDetail.Visibility = !settingsOpen && cameraMode ? Visibility.Visible : Visibility.Collapsed;
-        MicrophoneDetail.Visibility = !settingsOpen && microphoneMode ? Visibility.Visible : Visibility.Collapsed;
-        DeviceDetail.Visibility = !settingsOpen && deviceMode ? Visibility.Visible : Visibility.Collapsed;
-        FindDetail.Visibility = !settingsOpen && findMode ? Visibility.Visible : Visibility.Collapsed;
-        FindList.Visibility = findMode ? Visibility.Visible : Visibility.Collapsed;
-        NotificationsDetail.Visibility = !settingsOpen && notificationsMode ? Visibility.Visible : Visibility.Collapsed;
-        // Settings, Confirm devices, Device info, and Notifications use the whole width.
-        var sideList = !settingsOpen && !devicesMode && !deviceMode && !notificationsMode && !featureMode;
-        SidePane.Visibility = sideList ? Visibility.Visible : Visibility.Collapsed;
-        Splitter.Visibility = SidePane.Visibility;
-        SideColumn.Width = new GridLength(sideList ? sideWidth : 0);
-        SyncNav();
-        var waiting = model.Devices.Count(item => item.Trust == TrustState.Unknown);
-        WaitingBadge.Value = waiting;
-        WaitingBadge.Visibility = waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (!ReferenceEquals(FindList.ItemsSource, model.FindPeers))
+    }
+
+    /// Share › Files: the drop zone and the transfers for the device in the menu.
+    private void RenderFiles()
+    {
+        var device = Chosen("share");
+        if (device is not null && model.Selected?.DeviceId != device.DeviceId)
         {
-            FindList.ItemsSource = model.FindPeers;
+            model.Select(device);
         }
 
-        RenderDevice();
-        RenderTrust();
-        RenderFind();
-        RenderDesktop();
-        RenderPhone();
-        RenderPhoneNotifications();
-        RenderFeatures();
-        RenderSettingsExtra();
-        if (device is not null && showDevice)
+        FilesEmpty.Visibility = device is null ? Visibility.Visible : Visibility.Collapsed;
+        DeviceState.Visibility = device is null ? Visibility.Collapsed : Visibility.Visible;
+        if (device is not null)
         {
-            if ((DeviceList.SelectedItem as NearbyDevice)?.DeviceId != device.DeviceId)
-            {
-                DeviceList.SelectedItem = device;
-            }
-
-            PeerName.Text = device.DeviceName;
-            PeerDetail.Text = Subtitle(device);
+            SendTitle.Text = L.F("Send to {0}", device.DeviceName);
             SendButton.IsEnabled = device.CanSendFiles;
-            SendFolderButton.IsEnabled = device.CanSendFiles;
+            PasteButton.IsEnabled = device.CanSendFiles;
         }
 
         SyncProgress();
-        ErrorText.Text = model.StartupError;
-        RenderStatus();
-        RenderPairingCode();
+        if (model.StartupError.Length > 0)
+        {
+            ErrorText.Text = model.StartupError;
+        }
     }
 
     private string statusShown = "";
@@ -521,8 +467,6 @@ public sealed partial class MainWindow : Window
         statusShown = text;
         StatusBar.Title = L.T(text);
         StatusBar.IsOpen = text.Length > 0;
-        // The Confirm devices page already says it in its own line.
-        StatusBar.Visibility = mode == "devices" && !settingsOpen ? Visibility.Collapsed : Visibility.Visible;
         statusTimer?.Stop();
         if (text.Length == 0)
         {
@@ -612,18 +556,21 @@ public sealed partial class MainWindow : Window
             row.Speed.Text = $"Speed: {ByteFormat.FormatSpeed(transfer.SpeedBytesPerSecond)}    ETA: {ByteFormat.FormatEta(transfer.EtaSeconds)}";
             row.Status.Text = transfer.StatusText;
             var finished = transfer.Phase.IsTerminal();
+            row.Bar.Visibility = finished ? Visibility.Collapsed : Visibility.Visible;
+            row.Speed.Visibility = finished ? Visibility.Collapsed : Visibility.Visible;
             row.Cancel.Visibility = finished ? Visibility.Collapsed : Visibility.Visible;
             row.Dismiss.Visibility = finished ? Visibility.Visible : Visibility.Collapsed;
             row.Reveal.Visibility = transfer.CanReveal ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        var showProgress = mode == "files" && section == "nearby" && model.Transfers.Count > 0;
+        var showProgress = model.Transfers.Count > 0;
         ProgressPanel.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
+        TransfersTitle.Visibility = ProgressPanel.Visibility;
     }
 
     private sealed class ProgressRow
     {
-        public required StackPanel Panel { get; init; }
+        public required Border Panel { get; init; }
         public required TextBlock Name { get; init; }
         public required ProgressBar Bar { get; init; }
         public required TextBlock Bytes { get; init; }
@@ -633,57 +580,45 @@ public sealed partial class MainWindow : Window
         public required Button Dismiss { get; init; }
         public required Button Reveal { get; init; }
 
+        /// One transfer as a card: the file icon, the name, the bar, the bytes and speed, and Cancel, Show in
+        /// Explorer, or × on the right.
         public static ProgressRow Create(Guid id, RoutedEventHandler cancel, RoutedEventHandler dismiss, RoutedEventHandler reveal)
         {
-            var name = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords };
-            var bar = new ProgressBar { Maximum = 100 };
-            var bytes = new TextBlock();
-            var speed = new TextBlock();
-            var status = new TextBlock();
-            var button = new Button { Content = "Cancel", Tag = id };
+            var name = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+            var bar = new ProgressBar { Maximum = 100, Margin = new Thickness(0, 4, 0, 2) };
+            var bytes = Small();
+            var speed = Small();
+            var status = Small();
+            var button = new Button { Content = "Cancel", Tag = id, VerticalAlignment = VerticalAlignment.Center };
             button.Click += cancel;
-            var close = new Button { Content = "\u00D7", Tag = id, Visibility = Visibility.Collapsed, Padding = new Thickness(10, 2, 10, 2) };
+            var close = new Button { Content = "\u00D7", Tag = id, Visibility = Visibility.Collapsed, Padding = new Thickness(10, 2, 10, 2), VerticalAlignment = VerticalAlignment.Center };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, "Dismiss");
             close.Click += dismiss;
-            var header = new Grid { ColumnSpacing = 10 };
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            // A document glyph on a small accent tile, as each transfer row on the Mac starts with the file's icon.
-            var icon = new Border
-            {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(6),
-                Background = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new FontIcon
-                {
-                    Glyph = "\uE8A5",
-                    FontSize = 14,
-                    Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
-            };
-            header.Children.Add(icon);
-            Grid.SetColumn(name, 1);
-            header.Children.Add(name);
-            Grid.SetColumn(close, 2);
-            header.Children.Add(close);
-            var panel = new StackPanel { Spacing = 4 };
-            panel.Children.Add(header);
-            panel.Children.Add(bar);
-            panel.Children.Add(bytes);
-            panel.Children.Add(speed);
-            panel.Children.Add(status);
-            panel.Children.Add(button);
-            var show = new Button { Content = "Show in Explorer", Tag = id, Visibility = Visibility.Collapsed };
+            var show = new Button { Content = "Show in Explorer", Tag = id, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
             show.Click += reveal;
-            panel.Children.Add(show);
+            var text = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(name);
+            text.Children.Add(bar);
+            text.Children.Add(bytes);
+            text.Children.Add(speed);
+            text.Children.Add(status);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            buttons.Children.Add(button);
+            buttons.Children.Add(show);
+            buttons.Children.Add(close);
+            var row = new Grid { ColumnSpacing = 16 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new FontIcon { Glyph = "\uE8A5", FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            Grid.SetColumn(buttons, 2);
+            row.Children.Add(buttons);
             return new ProgressRow
             {
                 Reveal = show,
-                Panel = panel,
+                Panel = RowCard(row),
                 Name = name,
                 Bar = bar,
                 Bytes = bytes,
@@ -722,278 +657,6 @@ public sealed partial class MainWindow : Window
             exitRequested = true;
             Close();
         });
-    }
-
-    private void FileTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        if (syncingTabs || !windowReady)
-        {
-            return;
-        }
-
-        Show(ReferenceEquals(sender.SelectedItem, LogTab) ? "log" : "nearby");
-    }
-
-    private void Show(string next)
-    {
-        section = next;
-        DeviceList.Visibility = next == "nearby" ? Visibility.Visible : Visibility.Collapsed;
-        LogList.Visibility = next == "log" ? Visibility.Visible : Visibility.Collapsed;
-        syncingTabs = true;
-        FileTabs.SelectedItem = next == "log" ? LogTab : NearbyTab;
-        syncingTabs = false;
-        Render();
-    }
-
-    private void NavSelected(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
-    {
-        if (syncingNav || !windowReady)
-        {
-            return;
-        }
-
-        if (args.IsSettingsSelected)
-        {
-            settingsOpen = true;
-            Render();
-            return;
-        }
-
-        if (args.SelectedItem is not NavigationViewItem { Tag: string next })
-        {
-            return;
-        }
-
-        mode = next;
-        settingsOpen = false;
-        Render();
-        if (next is "devices" or "device")
-        {
-            model.Refresh();
-        }
-    }
-
-    /// Colour and Segoe glyph of each page tile. The colours are the Mac sidebar's, so both apps look alike.
-    static (Windows.UI.Color Color, string Glyph) NavTile(string page) => page switch
-    {
-        "devices" => (Rgb(52, 199, 89), "\uEA18"),
-        "device" => (Rgb(142, 142, 147), "\uE946"),
-        "find" => (Rgb(255, 149, 0), "\uE767"),
-        "files" => (Rgb(0, 122, 255), "\uE8AB"),
-        "clipboard" => (Rgb(48, 176, 199), "\uE77F"),
-        "desktop" => (Rgb(88, 86, 214), "\uE7F4"),
-        "display" => (Rgb(48, 176, 199), "\uE8A7"),
-        "pointer" => (Rgb(175, 82, 222), "\uE7C9"),
-        "camera" => (Rgb(255, 45, 85), "\uE722"),
-        "microphone" => (Rgb(255, 59, 48), "\uE720"),
-        "notifications" => (Rgb(255, 59, 48), "\uEA8F"),
-        "remote" => (Rgb(88, 86, 214), "\uE8B0"),
-        "handoff" => (Rgb(0, 122, 255), "\uE8A7"),
-        "sound" => (Rgb(255, 45, 85), "\uE767"),
-        "photos" => (Rgb(255, 149, 0), "\uEB9F"),
-        "contacts" => (Rgb(162, 132, 94), "\uE77B"),
-        "calendar" => (Rgb(255, 59, 48), "\uE787"),
-        "calls" => (Rgb(52, 199, 89), "\uE717"),
-        _ => (Rgb(142, 142, 147), "\uE713"),
-    };
-
-    static Windows.UI.Color Rgb(byte r, byte g, byte b) => Windows.UI.Color.FromArgb(255, r, g, b);
-
-    /// A white glyph on a small coloured tile, then the page name, as in the Mac sidebar.
-    private static string NavGroupsFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "collapsed-groups.txt");
-
-    /// Makes the group headers of the sidebar (Devices, Share, Phone) fold their pages away on a click, as
-    /// the Mac sidebar does. Which groups are folded is remembered. A system header draws only plain text
-    /// and takes no click, so each one is replaced by a row of its own that cannot be selected.
-    private void DressNavGroups()
-    {
-        var collapsed = NavGroups.Read(NavGroupsFile);
-        var groups = new List<(int Index, string Name, List<NavigationViewItem> Pages)>();
-        for (var index = 0; index < Nav.MenuItems.Count; index++)
-        {
-            if (Nav.MenuItems[index] is NavigationViewItemHeader { Content: string name })
-            {
-                groups.Add((index, name, new List<NavigationViewItem>()));
-            }
-            else if (Nav.MenuItems[index] is NavigationViewItem page && groups.Count > 0)
-            {
-                groups[^1].Pages.Add(page);
-            }
-        }
-
-        var toggles = new Dictionary<NavigationViewItem, Action>();
-        foreach (var (index, name, pages) in groups)
-        {
-            var (row, toggle) = NavGroupRow(name, pages, collapsed);
-            Nav.MenuItems[index] = row;
-            toggles[row] = toggle;
-        }
-
-        // A click and Enter or Space on the row both arrive here.
-        Nav.ItemInvoked += (_, args) =>
-        {
-            if (args.InvokedItemContainer is NavigationViewItem row && toggles.TryGetValue(row, out var toggle))
-            {
-                toggle();
-            }
-        };
-    }
-
-    private static (NavigationViewItem Row, Action Toggle) NavGroupRow(string name, List<NavigationViewItem> pages, HashSet<string> collapsed)
-    {
-        var label = new TextBlock
-        {
-            Text = name,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-        };
-        var arrow = new FontIcon { FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 };
-        Grid.SetColumn(arrow, 1);
-        var content = new Grid { ColumnSpacing = 8 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.Children.Add(label);
-        content.Children.Add(arrow);
-        var row = new NavigationViewItem { Content = content, SelectsOnInvoked = false, Margin = new Thickness(0, 8, 0, 0) };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, name);
-        void Apply()
-        {
-            var folded = collapsed.Contains(name);
-            arrow.Glyph = folded ? "\uE76C" : "\uE70D";
-            foreach (var page in pages)
-            {
-                page.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
-            }
-        }
-
-        void Toggle()
-        {
-            if (!collapsed.Remove(name))
-            {
-                collapsed.Add(name);
-            }
-
-            Apply();
-            NavGroups.Write(NavGroupsFile, collapsed);
-        }
-
-        Apply();
-        return (row, Toggle);
-    }
-
-    static void DressNavItem(NavigationViewItem item, string title, string page)
-    {
-        var (color, glyph) = NavTile(page);
-        var light = Windows.UI.Color.FromArgb(255, (byte)(color.R + (255 - color.R) / 5), (byte)(color.G + (255 - color.G) / 5), (byte)(color.B + (255 - color.B) / 5));
-        var fill = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
-        fill.GradientStops.Add(new GradientStop { Color = light, Offset = 0 });
-        fill.GradientStops.Add(new GradientStop { Color = color, Offset = 1 });
-        var tile = new Border
-        {
-            Width = 22,
-            Height = 22,
-            CornerRadius = new CornerRadius(6),
-            Background = fill,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = 13,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-        var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        Grid.SetColumn(label, 1);
-        var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(tile);
-        row.Children.Add(label);
-        item.Icon = null;
-        item.Content = row;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, title);
-    }
-
-    /// The Settings item exists only once the pane is built.
-    private void NavLoaded(object sender, RoutedEventArgs e)
-    {
-        if (Nav.SettingsItem is NavigationViewItem settings)
-        {
-            DressNavItem(settings, "Settings", "settings");
-            UiText.Translate(settings);
-        }
-    }
-
-    /// Keeps the highlighted page in step when the code switches pages, for example on an incoming file.
-    private void SyncNav()
-    {
-        object? want = settingsOpen
-            ? Nav.SettingsItem
-            : Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == mode);
-        if (want is null || ReferenceEquals(Nav.SelectedItem, want))
-        {
-            return;
-        }
-
-        syncingNav = true;
-        Nav.SelectedItem = want;
-        syncingNav = false;
-    }
-
-    private void RefreshCurrent(object sender, RoutedEventArgs e)
-    {
-        switch (mode)
-        {
-            case "desktop":
-                desktop.Refresh();
-                break;
-            case "display":
-                display.Desktop.Refresh();
-                ThreadPool.QueueUserWorkItem(_ => display.CheckDriver());
-                break;
-            default:
-                model.Refresh();
-                break;
-        }
-    }
-
-    private void DeviceSelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (syncingSend)
-        {
-            return;
-        }
-
-        model.Select(DeviceList.SelectedItem as NearbyDevice);
-    }
-
-    /// File transfer lists only confirmed devices. The rest wait on the Confirm devices page.
-    private void SyncSendDevices()
-    {
-        var incoming = model.Devices.Where(item => item.Trust == TrustState.Trusted).ToList();
-        if (incoming.Count == sendDevices.Count && incoming.Select((item, index) => ReferenceEquals(item, sendDevices[index])).All(same => same))
-        {
-            return;
-        }
-
-        syncingSend = true;
-        try
-        {
-            sendDevices.Clear();
-            foreach (var item in incoming)
-            {
-                sendDevices.Add(item);
-            }
-
-            DeviceList.SelectedItem = sendDevices.FirstOrDefault(item => item.DeviceId == model.Selected?.DeviceId);
-        }
-        finally
-        {
-            syncingSend = false;
-        }
     }
 
     private void SaveName(object sender, RoutedEventArgs e) => model.Rename(NameBox.Text);
@@ -1061,7 +724,6 @@ public sealed partial class MainWindow : Window
         await model.SendAsync(files.Select(file => file.Path).ToArray());
     }
 
-    private bool splitting;
     private bool paneResizing;
     private const double PaneMin = 180;
     private const double PaneMax = 420;
@@ -1123,34 +785,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SplitterPressed(object sender, PointerRoutedEventArgs e)
-    {
-        splitting = true;
-        Splitter.CapturePointer(e.Pointer);
-    }
-
-    private void SplitterMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (!splitting)
-        {
-            return;
-        }
-
-        sideWidth = Math.Clamp(e.GetCurrentPoint(Body).Position.X, 240, 640);
-        SideColumn.Width = new GridLength(sideWidth);
-    }
-
-    private void SplitterReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (!splitting)
-        {
-            return;
-        }
-
-        splitting = false;
-        Splitter.ReleasePointerCapture(e.Pointer);
-    }
-
     private void OnDragOver(object sender, DragEventArgs e)
     {
         e.AcceptedOperation = e.DataView.Contains(StandardDataFormats.StorageItems)
@@ -1208,18 +842,6 @@ public sealed partial class MainWindow : Window
         SaveFolderPath.Text = path;
     }
 
-    private async void SendFolder(object sender, RoutedEventArgs e)
-    {
-        var picker = new FolderPicker();
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null)
-        {
-            await model.SendAsync(new[] { folder.Path });
-        }
-    }
-
     private async void PasteFiles(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (Root.XamlRoot is not null && FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox)
@@ -1239,6 +861,25 @@ public sealed partial class MainWindow : Window
         }
 
         args.Handled = true;
+        await model.SendAsync(paths);
+    }
+
+    /// The Paste button next to the drop zone: sends what Ctrl+C copied in Explorer.
+    private async void PasteClicked(object sender, RoutedEventArgs e)
+    {
+        if (model.Selected is not { CanSendFiles: true, Trust: TrustState.Trusted })
+        {
+            return;
+        }
+
+        var paths = CopiedFiles();
+        if (paths.Length == 0)
+        {
+            ErrorText.Text = L.T("Copy files in Explorer first.");
+            return;
+        }
+
+        ErrorText.Text = "";
         await model.SendAsync(paths);
     }
 
@@ -1263,14 +904,6 @@ public sealed partial class MainWindow : Window
         if (sender is Button { Tag: Guid id })
         {
             model.DismissTransfer(id);
-        }
-    }
-
-    private void BlockSelected(object sender, RoutedEventArgs e)
-    {
-        if (model.Selected is not null)
-        {
-            model.Block(model.Selected.DeviceId);
         }
     }
 
@@ -1344,9 +977,7 @@ public sealed partial class MainWindow : Window
 
     private async Task<IncomingDecision> ShowIncomingAsync(IncomingOffer offer)
     {
-        mode = "files";
-        settingsOpen = false;
-        Show("nearby");
+        Go("files");
         if (!AppWindow.IsVisible)
         {
             AppWindow.Show();
@@ -1389,17 +1020,6 @@ public sealed partial class MainWindow : Window
         Activate();
     }
 
-    private static string Subtitle(NearbyDevice device)
-    {
-        var parts = new List<string> { device.Platform.ToWire() };
-        if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add("LAN");
-        if (device.Transports.Contains(TransportKind.Bluetooth)) parts.Add("BLE");
-        if (device.Trust == TrustState.Trusted) parts.Add("Trusted");
-        if (device.Trust == TrustState.Blocked) parts.Add("Blocked");
-        if (!device.Online) parts.Add("Offline");
-        return string.Join(" · ", parts);
-    }
-
     private static DataTemplate LogTemplate()
     {
         var xaml = """
@@ -1410,166 +1030,6 @@ public sealed partial class MainWindow : Window
         return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
     }
 
-    private static DataTemplate DeviceTemplate()
-    {
-        var xaml = """
-            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <Grid Padding="0,8" ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid Width="36" Height="36" VerticalAlignment="Center">
-                        <Ellipse Fill="{Binding Platform, Converter={StaticResource PlatformLook}, ConverterParameter=brush}" Opacity="{Binding TileOpacity}" />
-                        <FontIcon Glyph="{Binding Platform, Converter={StaticResource PlatformLook}}" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <Ellipse Width="11" Height="11" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-1,-1"
-                                 Fill="#34C759" Stroke="{ThemeResource SolidBackgroundFillColorBaseBrush}" StrokeThickness="2" Opacity="{Binding OnlineDot}" />
-                    </Grid>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Text="{Binding Caption}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                </Grid>
-            </DataTemplate>
-            """;
-        return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
-    }
-
-
-    private void RenderDesktop()
-    {
-        SectionCaption.Text = mode switch
-        {
-            "desktop" => "Remote desktop",
-            "display" => "Virtual display",
-            "clipboard" => "Clipboard sync",
-            "pointer" => "Shared pointer",
-            "camera" => "Remote camera",
-            "microphone" => "Remote audio",
-            "devices" => "Confirm devices",
-            "device" => "Device info",
-            "find" => "Find device",
-            "notifications" => "Notifications",
-            "remote" => "Remote control",
-            "handoff" => "Activity handoff",
-            "sound" => "Sound on phone",
-            "photos" => "Photos",
-            "contacts" => "Contacts",
-            "calendar" => "Calendar",
-            "calls" => "Calls & Messages",
-            _ => "File transfer",
-        };
-        SyncDesktopPeers();
-        DesktopStatus.Text = desktop.Status;
-        if (desktop.Status == "The other computer stopped sharing.")
-        {
-            if (!desktopStoppedOpen)
-            {
-                desktopStoppedOpen = true;
-                _ = ShowDesktopStoppedAsync();
-            }
-        }
-        else
-        {
-            desktopStoppedOpen = false;
-        }
-        ShareButton.Visibility = desktop.Sharing ? Visibility.Collapsed : Visibility.Visible;
-        StopShareButton.Visibility = desktop.Sharing ? Visibility.Visible : Visibility.Collapsed;
-        var peer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
-        DesktopEmpty.Visibility = mode == "desktop" && peer is null ? Visibility.Visible : Visibility.Collapsed;
-        DesktopPeerPanel.Visibility = mode == "desktop" && peer is not null ? Visibility.Visible : Visibility.Collapsed;
-        if (peer is not null)
-        {
-            DesktopPeerName.Text = peer.Name;
-            DesktopPeerHost.Text = $"On the local network · {peer.Host}";
-            ViewButton.IsEnabled = !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
-        }
-
-        RenderDisplay();
-        SyncClipboard();
-        SyncPointer();
-    }
-
-    private void RenderDisplay()
-    {
-        SyncDisplayPeers();
-        var host = display.Desktop;
-        DisplayStatus.Text = host.Status;
-        var driverReady = display.DriverInstalled && !display.DriverOutdated;
-        DisplayInstallButton.Content = display.Installing ? "Installing…" : display.DriverOutdated ? "Update driver" : "Install driver";
-        DisplayInstallButton.IsEnabled = !display.Installing;
-        DisplayInstallButton.Visibility = driverReady ? Visibility.Collapsed : Visibility.Visible;
-        DisplayDriverHint.Visibility = driverReady ? Visibility.Collapsed : Visibility.Visible;
-        DisplayDriverHint.Text = display.DriverHint;
-        DisplayOfferButton.Visibility = host.Sharing ? Visibility.Collapsed : Visibility.Visible;
-        DisplayOfferButton.IsEnabled = driverReady;
-        DisplayStopButton.Visibility = host.Sharing ? Visibility.Visible : Visibility.Collapsed;
-        var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
-        DisplayEmpty.Visibility = mode == "display" && peer is null ? Visibility.Visible : Visibility.Collapsed;
-        DisplayPeerPanel.Visibility = mode == "display" && peer is not null ? Visibility.Visible : Visibility.Collapsed;
-        if (peer is not null)
-        {
-            DisplayPeerName.Text = peer.Name;
-            DisplayPeerHost.Text = $"On the local network · {peer.Host}";
-            UseDisplayButton.IsEnabled = !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
-        }
-    }
-
-    private void SyncDisplayPeers()
-    {
-        display.Desktop.SetComputers(model.Devices
-            .Where(device => device.Trust == TrustState.Trusted)
-            .Select(device => new DesktopComputer
-            {
-                Id = device.DeviceId,
-                Name = device.DeviceName,
-                Host = device.Lan?.Host ?? "",
-                Online = device.Online,
-                Phone = device.Platform is DevicePlatform.Ios or DevicePlatform.Android,
-            })
-            .ToArray());
-        var incoming = display.Desktop.Peers;
-        if (incoming.Count == displayPeers.Count && incoming.Zip(displayPeers).All(pair => pair.First.Id == pair.Second.Id && pair.First.Host == pair.Second.Host && pair.First.Name == pair.Second.Name))
-        {
-            return;
-        }
-
-        syncingDisplay = true;
-        try
-        {
-            displayPeers.Clear();
-            foreach (var item in incoming)
-            {
-                displayPeers.Add(item);
-            }
-
-            if (selectedDisplay is Guid selected && displayPeers.All(item => item.Id != selected))
-            {
-                selectedDisplay = null;
-            }
-
-            DisplayList.SelectedItem = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
-        }
-        finally
-        {
-            syncingDisplay = false;
-        }
-    }
-
-    private void DisplaySelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (syncingDisplay)
-        {
-            return;
-        }
-
-        if (DisplayList.SelectedItem is DesktopPeer peer)
-        {
-            selectedDisplay = peer.Id;
-        }
-
-        Render();
-    }
 
     private void DisplayRateChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -1640,16 +1100,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void FindSelected(object sender, SelectionChangedEventArgs e) => Render();
-
-    private void PlayFind(object sender, RoutedEventArgs e)
-    {
-        if (FindList.SelectedItem is FindPeer peer)
-        {
-            model.PlayFind(peer.Id);
-        }
-    }
-
     /// Stops the sound another device started on this PC.
     private void StopFindHere(object sender, RoutedEventArgs e)
     {
@@ -1659,92 +1109,6 @@ public sealed partial class MainWindow : Window
     private void ShowFindPlaying()
     {
         FindPlayingBar.IsOpen = FindTone.Playing;
-    }
-
-    private void StopFind(object sender, RoutedEventArgs e)
-    {
-        if (FindList.SelectedItem is FindPeer peer)
-        {
-            model.StopFind(peer.Id);
-        }
-    }
-
-    private void RenderDevice()
-    {
-        if (mode != "device")
-        {
-            return;
-        }
-
-        DeviceCards.Children.Clear();
-        foreach (var card in model.DeviceCards())
-        {
-            DeviceCards.Children.Add(DeviceInfoCard(card));
-        }
-
-        UiText.Translate(DeviceCards);
-    }
-
-    /// One device on the Device info page: the platform mark, the name, the battery on the right, and the
-    /// model and the system under a thin line. A device with no details yet shows one line instead.
-    private static Border DeviceInfoCard(DeviceCard card)
-    {
-        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-        var mark = new Grid { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center };
-        mark.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Fill = PlatformLook.BrushFor(card.Platform) });
-        mark.Children.Add(new FontIcon
-        {
-            Glyph = PlatformLook.Glyph(card.Platform),
-            FontSize = 17,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var name = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        name.Children.Add(new TextBlock { Text = card.Title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
-        var caption = string.Join(" · ", new[] { PlatformName(card.Platform), L.T(card.Caption) }.Where(part => part.Length > 0));
-        name.Children.Add(new TextBlock { Text = caption, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = secondary, TextTrimming = TextTrimming.CharacterEllipsis });
-
-        var header = new Grid { ColumnSpacing = 12 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(mark);
-        Grid.SetColumn(name, 1);
-        header.Children.Add(name);
-
-        var body = new StackPanel { Spacing = 12 };
-        body.Children.Add(header);
-        if (card.Note.Length > 0)
-        {
-            body.Children.Add(new TextBlock { Text = card.Note, Foreground = secondary, TextWrapping = TextWrapping.WrapWholeWords });
-        }
-        else
-        {
-            var battery = DeviceBattery(card.Percent, card.State);
-            Grid.SetColumn(battery, 2);
-            header.Children.Add(battery);
-            body.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"] });
-            var facts = new Grid { ColumnSpacing = 24 };
-            facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            facts.Children.Add(DeviceFact("Model", card.Model));
-            var system = DeviceFact("Operating system", card.SystemName);
-            Grid.SetColumn(system, 1);
-            facts.Children.Add(system);
-            body.Children.Add(facts);
-        }
-
-        return new Border
-        {
-            Child = body,
-            Padding = new Thickness(16),
-            CornerRadius = new CornerRadius(8),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            BorderThickness = new Thickness(1),
-        };
     }
 
     /// The battery of a device at the right of its card: the picture and the percent, the state under them.
@@ -1798,106 +1162,7 @@ public sealed partial class MainWindow : Window
         return panel;
     }
 
-    private void RenderTrust()
-    {
-        if (mode != "devices")
-        {
-            devicesShown = "";
-            return;
-        }
-
-        DevicesStatus.Text = model.StatusMessage;
-        DevicesStatus.Visibility = string.IsNullOrEmpty(model.StatusMessage) ? Visibility.Collapsed : Visibility.Visible;
-        var waiting = model.Devices
-            .Where(item => item.Trust == TrustState.Unknown && item.Online)
-            .OrderBy(item => item.DeviceName, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var confirmed = model.Trusted
-            .Where(record => record.State == TrustState.Trusted)
-            .OrderBy(record => record.DeviceName, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var blocked = model.Trusted
-            .Where(record => record.State == TrustState.Blocked)
-            .OrderBy(record => record.DeviceName, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var shown = string.Join("|", waiting.Select(item => $"w{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{string.Join(",", Reach(item))}"))
-            + string.Join("|", confirmed.Select(record => $"c{record.DeviceId}{record.DeviceName}{Online(record.DeviceId)}{string.Join(",", Reach(model.Devices.FirstOrDefault(item => item.DeviceId == record.DeviceId)))}{hub.Presence.Label(record.DeviceId)}"))
-            + string.Join("|", blocked.Select(record => $"b{record.DeviceId}{record.DeviceName}"))
-            + model.Trusting;
-        if (shown == devicesShown)
-        {
-            return;
-        }
-
-        devicesShown = shown;
-        DevicesPanel.Children.Clear();
-        DevicesPanel.Children.Add(SectionTitle("Waiting"));
-        if (waiting.Length == 0)
-        {
-            DevicesPanel.Children.Add(Note("Devices on this network that still need confirmation show up here."));
-        }
-
-        foreach (var item in waiting)
-        {
-            var confirm = new Button
-            {
-                Content = model.Trusting == item.DeviceId ? "Waiting" : "Confirm",
-                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
-                IsEnabled = item.CanSendFiles && model.Trusting is null,
-            };
-            var id = item.DeviceId;
-            confirm.Click += (_, _) => model.TrustDevice(id);
-            DevicesPanel.Children.Add(Card(item.DeviceName, $"{PlatformName(item.Platform)} · {Presence(item)}", confirm));
-        }
-
-        DevicesPanel.Children.Add(SectionTitle("Confirmed"));
-        if (confirmed.Length == 0)
-        {
-            DevicesPanel.Children.Add(Note("Confirmed devices can be used from the other pages."));
-        }
-
-        foreach (var record in confirmed)
-        {
-            var id = record.DeviceId;
-            var remove = new Button { Content = "Remove" };
-            remove.Click += (_, _) => model.RemoveTrusted(id);
-            var block = new Button { Content = "Block" };
-            block.Click += (_, _) => model.Block(id);
-            var reach = Online(id) ? Reach(model.Devices.FirstOrDefault(item => item.DeviceId == id)) : new List<string>();
-            var caption = string.Join(" · ", reach.Prepend(PlatformName(record.Platform))) + (Online(id) ? " · Online" : " · Offline");
-            if (Online(id) && hub.Presence.Label(id) is { Length: > 0 } presence)
-            {
-                caption += " · " + presence;
-            }
-            DevicesPanel.Children.Add(Card(record.DeviceName, caption, remove, block));
-        }
-
-        DevicesPanel.Children.Add(SectionTitle("Blocked"));
-        if (blocked.Length == 0)
-        {
-            DevicesPanel.Children.Add(Note("Blocked devices stay off the other pages."));
-        }
-
-        foreach (var record in blocked)
-        {
-            var id = record.DeviceId;
-            var unblock = new Button { Content = "Unblock" };
-            unblock.Click += (_, _) => model.RemoveTrusted(id);
-            var name = string.IsNullOrWhiteSpace(record.DeviceName) ? "Blocked device" : record.DeviceName;
-            DevicesPanel.Children.Add(Card(name, PlatformName(record.Platform), unblock));
-        }
-
-        UiText.Translate(DevicesPanel);
-    }
-
     private bool Online(Guid id) => model.Devices.Any(item => item.DeviceId == id && item.Online);
-
-    private static TextBlock SectionTitle(string text) => new()
-    {
-        Text = text,
-        Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"],
-        Margin = new Thickness(0, 8, 0, 0),
-    };
 
     private static TextBlock Note(string text) => new()
     {
@@ -1905,39 +1170,6 @@ public sealed partial class MainWindow : Window
         TextWrapping = TextWrapping.WrapWholeWords,
         Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
     };
-
-    private static Border Card(string title, string caption, params Button[] actions)
-    {
-        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.WrapWholeWords });
-        text.Children.Add(new TextBlock
-        {
-            Text = caption,
-            TextWrapping = TextWrapping.WrapWholeWords,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-        });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var action in actions)
-        {
-            buttons.Children.Add(action);
-        }
-
-        var row = new Grid { ColumnSpacing = 16 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(text);
-        Grid.SetColumn(buttons, 1);
-        row.Children.Add(buttons);
-        return new Border
-        {
-            Child = row,
-            Padding = new Thickness(16),
-            CornerRadius = new CornerRadius(8),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            BorderThickness = new Thickness(1),
-        };
-    }
 
     private static string PlatformName(DevicePlatform platform) => platform switch
     {
@@ -1948,13 +1180,6 @@ public sealed partial class MainWindow : Window
         DevicePlatform.Linux => "Linux",
         _ => "Computer",
     };
-
-    private static string Presence(NearbyDevice device)
-    {
-        var parts = Reach(device);
-        parts.Add(device.Online ? "Online" : "Offline");
-        return string.Join(" · ", parts);
-    }
 
     /// How a device is reached now, as the phones show it: LAN, BLE, or both. Empty when it is not in sight.
     private static List<string> Reach(NearbyDevice? device)
@@ -1969,141 +1194,6 @@ public sealed partial class MainWindow : Window
         if (device.Transports.Contains(TransportKind.Bluetooth)) parts.Add("BLE");
         return parts;
     }
-
-    private void RenderFind()
-    {
-        var peer = FindList.SelectedItem as FindPeer;
-        var show = mode == "find" && peer is not null;
-        FindEmpty.Visibility = mode == "find" && peer is null ? Visibility.Visible : Visibility.Collapsed;
-        FindPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (peer is not null)
-        {
-            FindPeerName.Text = peer.Name;
-        }
-    }
-
-    private void RenderPhone()
-    {
-        SyncPhones(cameraPhones, CameraList, phone.CameraSelection);
-        SyncPhones(microphonePhones, MicrophoneList, phone.AudioSelection);
-        var phones = phone.Phones;
-        var cameraPhone = phones.FirstOrDefault(item => item.DeviceId == phone.CameraSelection) ?? (phones.Count == 1 ? phones[0] : null);
-        var audioPhone = phones.FirstOrDefault(item => item.DeviceId == phone.AudioSelection) ?? (phones.Count == 1 ? phones[0] : null);
-        CameraEmpty.Visibility = cameraPhone is null ? Visibility.Visible : Visibility.Collapsed;
-        CameraPanel.Visibility = cameraPhone is null ? Visibility.Collapsed : Visibility.Visible;
-        MicrophoneEmpty.Visibility = audioPhone is null ? Visibility.Visible : Visibility.Collapsed;
-        MicrophonePanel.Visibility = audioPhone is null ? Visibility.Collapsed : Visibility.Visible;
-        if (cameraPhone is not null)
-        {
-            CameraPhoneName.Text = cameraPhone.DeviceName;
-            CameraConnectionText.Text = L.F("Connection: {0}", L.T(phone.CameraConnection));
-            CameraStateText.Text = L.T(phone.CameraState);
-            CameraNotice.Text = phone.Notice;
-            CameraStartButton.IsEnabled = phone.CanStartCamera;
-            CameraStopButton.IsEnabled = phone.CanStopCamera;
-        }
-
-        if (audioPhone is not null)
-        {
-            MicrophonePhoneName.Text = audioPhone.DeviceName;
-            MicrophoneConnectionText.Text = L.F("Connection: {0}", L.T(phone.AudioConnection));
-            var input = phone.Sound.SystemInput;
-            MicrophoneStateText.Text = input.Length == 0 ? L.T(phone.MicrophoneState) : $"{L.T(phone.MicrophoneState)}\n{L.F("System input: {0}", input)}";
-            MicrophoneNotice.Text = phone.Notice;
-            MicrophoneStartButton.IsEnabled = phone.CanStartAudio;
-            MicrophoneStopButton.IsEnabled = phone.CanStopAudio;
-            ShowMicrophoneLevel(microphoneLevel);
-        }
-
-        var cameraOn = phone.CameraConnection == "Connected";
-        CameraHost.Visibility = cameraOn && cameraPreview ? Visibility.Visible : Visibility.Collapsed;
-        CameraPreviewNote.Visibility = cameraOn && !cameraPreview ? Visibility.Visible : Visibility.Collapsed;
-        CameraPreviewButton.IsEnabled = cameraOn;
-        CameraPreviewButton.Content = cameraPreview ? "Hide preview" : "Show preview";
-        if (cameraOn)
-        {
-            cameraLive = true;
-            PlaceCamera();
-        }
-        else if (cameraLive)
-        {
-            cameraLive = false;
-            camera.Reset();
-        }
-    }
-
-    private void SyncPhones(ObservableCollection<PhoneRow> rows, ListView list, Guid? selected)
-    {
-        var incoming = phone.Phones;
-        syncingPhones = true;
-        try
-        {
-            for (var index = rows.Count - 1; index >= 0; index--)
-            {
-                if (incoming.All(item => item.DeviceId != rows[index].Id))
-                {
-                    rows.RemoveAt(index);
-                }
-            }
-
-            foreach (var item in incoming)
-            {
-                var current = rows.FirstOrDefault(row => row.Id == item.DeviceId);
-                if (current is null)
-                {
-                    rows.Add(new PhoneRow { Id = item.DeviceId, Name = item.DeviceName });
-                }
-                else if (current.Name != item.DeviceName)
-                {
-                    var index = rows.IndexOf(current);
-                    rows[index] = new PhoneRow { Id = item.DeviceId, Name = item.DeviceName };
-                }
-            }
-
-            var pick = selected ?? (rows.Count == 1 ? rows[0].Id : (Guid?)null);
-            list.SelectedItem = pick is Guid id ? rows.FirstOrDefault(row => row.Id == id) : null;
-        }
-        finally
-        {
-            syncingPhones = false;
-        }
-    }
-
-    private void CameraSelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (syncingPhones || CameraList.SelectedItem is not PhoneRow row)
-        {
-            return;
-        }
-
-        phone.SelectCamera(row.Id);
-    }
-
-    private void MicrophoneSelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (syncingPhones || MicrophoneList.SelectedItem is not PhoneRow row)
-        {
-            return;
-        }
-
-        phone.SelectAudio(row.Id);
-    }
-
-    private void StartCamera(object sender, RoutedEventArgs e) => phone.StartCamera();
-
-    // The preview in this window is off until asked for. The camera keeps running for apps that use Nexus Camera.
-    private void ToggleCameraPreview(object sender, RoutedEventArgs e)
-    {
-        cameraPreview = !cameraPreview;
-        camera.SetPreview(cameraPreview);
-        Render();
-    }
-
-    private void StopCamera(object sender, RoutedEventArgs e) => phone.StopCamera();
-
-    private void StartMicrophone(object sender, RoutedEventArgs e) => phone.StartAudio();
-
-    private void StopMicrophone(object sender, RoutedEventArgs e) => phone.StopAudio();
 
     private void FitCamera(object sender, SizeChangedEventArgs e) => PlaceCamera();
 
@@ -2140,21 +1230,6 @@ public sealed partial class MainWindow : Window
 
     void AttachCamera(IntPtr chain) => CameraView.As<ISwapChainPanelNative>().SetSwapChain(chain);
 
-    private void LevelTrackSized(object sender, SizeChangedEventArgs e) => ShowMicrophoneLevel(microphoneLevel);
-
-    private void ShowMicrophoneLevel(double level)
-    {
-        microphoneLevel = Math.Clamp(level, 0, 1);
-        var width = LevelTrack.ActualWidth * microphoneLevel;
-        LevelFill.Width = double.IsFinite(width) ? width : 0;
-        LevelFill.Background = microphoneLevel > 0.85
-            ? levelLoudBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Red)
-            : levelBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Green);
-    }
-
-    private SolidColorBrush? levelBrush;
-    private SolidColorBrush? levelLoudBrush;
-
 
     private void PointerEnabledChanged(object sender, RoutedEventArgs e)
     {
@@ -2181,18 +1256,6 @@ public sealed partial class MainWindow : Window
 
         SaveKeyboardSwitch();
         pointer.SetKeyboard(PointerEnabled.IsOn && KeyboardEnabled.IsOn);
-    }
-
-    private void PointerSelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (syncingPointer || PointerList.SelectedItem is not PointerPeer peer)
-        {
-            return;
-        }
-
-        selectedPointer = peer.Id;
-        pointer.SetTarget(peer.Id);
-        ShowPointerPanel();
     }
 
     private static string PointerSwitchPath()
@@ -2279,81 +1342,6 @@ public sealed partial class MainWindow : Window
         }
 
         ShowPointerPanel();
-    }
-
-    private void SyncPointer()
-    {
-        var peers = model.Devices
-            .Where(device => device.Trust == TrustState.Trusted && device.Platform != DevicePlatform.Ios && device.Platform != DevicePlatform.Android)
-            .OrderBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase)
-            .Select(device => new PointerPeer { Id = device.DeviceId, Name = device.DeviceName })
-            .ToArray();
-        syncingPointer = true;
-        pointerPeers.Clear();
-        foreach (var peer in peers)
-        {
-            pointerPeers.Add(peer);
-        }
-
-        if (selectedPointer is null || peers.All(peer => peer.Id != selectedPointer))
-        {
-            selectedPointer = peers.Length == 1 ? peers[0].Id : null;
-        }
-
-        PointerList.SelectedItem = pointerPeers.FirstOrDefault(peer => peer.Id == selectedPointer);
-        syncingPointer = false;
-        pointer.SetTrusted(peers.Select(peer => peer.Id));
-        pointer.SetNaturalScroll(model.Devices
-            .Where(device => device.Trust == TrustState.Trusted && device.Platform == DevicePlatform.Macos)
-            .Select(device => device.DeviceId));
-        var deviceKey = model.DevicePublicKey();
-        if (deviceKey is { Length: 65 })
-        {
-            desktop.SetIdentity(deviceKey, model.AgreeUdp);
-            display.Desktop.SetIdentity(deviceKey, model.AgreeUdp);
-            pointer.SetCipher(deviceKey, model.AgreeUdp);
-            desktop.Presence ??= model.PresenceId;
-            desktop.Resolve ??= model.ResolvePresence;
-            display.Desktop.Presence ??= model.PresenceId;
-            display.Desktop.Resolve ??= model.ResolvePresence;
-            pointer.Presence ??= model.PresenceId;
-            pointer.Resolve ??= model.ResolvePresence;
-        }
-        pointer.SetHosts(model.Devices
-            .Where(device => device.Trust == TrustState.Trusted && device.Platform != DevicePlatform.Ios && device.Platform != DevicePlatform.Android && !string.IsNullOrWhiteSpace(device.Lan?.Host))
-            .Select(device => (device.DeviceId, device.Lan!.Host!)));
-        pointer.SetTarget(selectedPointer);
-        if (windowReady && model.LocalId != Guid.Empty)
-        {
-            pointer.SetEnabled(PointerEnabled.IsOn, model.LocalId, model.DeviceName);
-            pointer.SetKeyboard(PointerEnabled.IsOn && KeyboardEnabled.IsOn);
-        }
-
-        ShowPointerPanel();
-    }
-
-    private void ShowPointerPanel()
-    {
-        var on = PointerEnabled.IsOn;
-        KeyboardEnabled.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        PointerOffNote.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-        PointerAwayNote.Visibility = on && pointerAway ? Visibility.Visible : Visibility.Collapsed;
-        var peer = pointerPeers.FirstOrDefault(item => item.Id == selectedPointer);
-        if (!on)
-        {
-            PointerHint.Text = "";
-            return;
-        }
-
-        if (peer is null)
-        {
-            PointerHint.Text = pointerPeers.Count == 0
-                ? "Confirm a device on the Confirm devices page. The pointer can then leave either side of this screen."
-                : "Select the computer that sits to the right of this screen.";
-            return;
-        }
-
-        PointerHint.Text = PointerStatus.Text(peer.Name, pointerFound.Contains(peer.Id), pointerSeen.Contains(peer.Id));
     }
 
 
@@ -2494,6 +1482,7 @@ public sealed partial class MainWindow : Window
     /// "not on this network" while the copy had reached the others.
     private Guid[] ClipboardPeers() => model.Devices
         .Where(device => device.Trust == TrustState.Trusted && device.Online && device.Transports.Contains(TransportKind.LocalNetwork))
+        .Where(device => hub.Permissions.Allows(DevicePermissions.Kind.Clipboard, device.DeviceId))
         .Select(device => device.DeviceId)
         .ToArray();
 
@@ -2588,7 +1577,7 @@ public sealed partial class MainWindow : Window
             clipboardHistory.RemoveAt(clipboardHistory.Count - 1);
         }
 
-        ShowClipboardPanel();
+        ShowClipboardHistory();
         SaveClipboardHistory();
     }
 
@@ -2641,6 +1630,7 @@ public sealed partial class MainWindow : Window
         {
             clipboardHistory.RemoveAt(index);
             clipboardHistory.Insert(0, entry);
+            ShowClipboardHistory();
             SaveClipboardHistory();
         }
 
@@ -2705,7 +1695,7 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-            ShowClipboardPanel();
+            ShowClipboardHistory();
         }
         catch (Exception)
         {
@@ -2803,58 +1793,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SyncClipboard()
-    {
-        var incoming = model.Devices
-            .Where(device => device.Trust == TrustState.Trusted)
-            .OrderBy(device => device.DeviceName, StringComparer.OrdinalIgnoreCase)
-            .Select(device => new ClipboardPeer { Id = device.DeviceId, Name = device.DeviceName })
-            .ToList();
-        for (var index = clipboardPeers.Count - 1; index >= 0; index--)
-        {
-            if (incoming.All(item => item.Id != clipboardPeers[index].Id))
-            {
-                clipboardPeers.RemoveAt(index);
-            }
-        }
-
-        foreach (var item in incoming)
-        {
-            var index = clipboardPeers.ToList().FindIndex(current => current.Id == item.Id);
-            if (index < 0)
-            {
-                clipboardPeers.Add(item);
-            }
-            else if (clipboardPeers[index].Name != item.Name)
-            {
-                clipboardPeers[index] = item;
-            }
-        }
-
-        ShowClipboardPanel();
-        clipboard.SetWatching(ClipboardEnabled.IsOn);
-    }
-
-    private void ShowClipboardPanel()
-    {
-        var clipboardOn = ClipboardEnabled.IsOn;
-        var ready = clipboardPeers.Count > 0;
-        var hasHistory = clipboardHistory.Count > 0;
-        ClipboardOffNote.Visibility = clipboardOn ? Visibility.Collapsed : Visibility.Visible;
-        ClipboardHint.Visibility = clipboardOn ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardHistoryNote.Visibility = hasHistory ? Visibility.Collapsed : Visibility.Visible;
-        ClipboardEmpty.Visibility = mode == "clipboard" && !ready && !hasHistory ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardPeerPanel.Visibility = mode == "clipboard" && (ready || hasHistory) ? Visibility.Visible : Visibility.Collapsed;
-        if (ready)
-        {
-            ClipboardPeerName.Text = clipboardPeers.Count == 1 ? clipboardPeers[0].Name : "Trusted computers";
-        }
-        else if (hasHistory)
-        {
-            ClipboardPeerName.Text = "Clipboard";
-        }
-    }
-
     private void FrameRateChanged(object sender, SelectionChangedEventArgs e)
     {
         if (FrameRateBox.SelectedIndex < 0)
@@ -2940,87 +1878,6 @@ public sealed partial class MainWindow : Window
     private void StopSharing(object sender, RoutedEventArgs e) => desktop.StopSharing();
 
 
-    private void SyncDesktopPeers()
-    {
-        desktop.SetComputers(model.Devices
-            .Where(device => device.Trust == TrustState.Trusted)
-            .Select(device => new DesktopComputer
-            {
-                Id = device.DeviceId,
-                Name = device.DeviceName,
-                Host = device.Lan?.Host ?? "",
-                Online = device.Online,
-                Phone = device.Platform is DevicePlatform.Ios or DevicePlatform.Android,
-            })
-            .ToArray());
-        var incoming = desktop.Peers;
-        syncingDesktop = true;
-        try
-        {
-            for (var index = desktopPeers.Count - 1; index >= 0; index--)
-            {
-                var current = desktopPeers[index];
-                var match = incoming.FirstOrDefault(item => item.Id == current.Id);
-                if (match is null)
-                {
-                    desktopPeers.RemoveAt(index);
-                    continue;
-                }
-
-                if (match.Name != current.Name || match.Host != current.Host || match.Port != current.Port)
-                {
-                    desktopPeers[index] = match;
-                }
-            }
-
-            foreach (var item in incoming)
-            {
-                if (desktopPeers.Any(current => current.Id == item.Id))
-                {
-                    continue;
-                }
-
-                var insertAt = 0;
-                while (insertAt < desktopPeers.Count && string.Compare(desktopPeers[insertAt].Name, item.Name, StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    insertAt++;
-                }
-
-                desktopPeers.Insert(insertAt, item);
-            }
-
-            if (selectedDesktop is Guid selected && desktopPeers.All(item => item.Id != selected))
-            {
-                selectedDesktop = null;
-            }
-
-            var selectedPeer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
-            if (!ReferenceEquals(DesktopList.SelectedItem, selectedPeer))
-            {
-                DesktopList.SelectedItem = selectedPeer;
-            }
-        }
-        finally
-        {
-            syncingDesktop = false;
-        }
-    }
-
-    private void DesktopSelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (syncingDesktop)
-        {
-            return;
-        }
-
-        if (DesktopList.SelectedItem is DesktopPeer peer)
-        {
-            selectedDesktop = peer.Id;
-        }
-
-        Render();
-    }
-
     private void ViewDesktop(object sender, RoutedEventArgs e)
     {
         var peer = desktopPeers.FirstOrDefault(item => item.Id == selectedDesktop);
@@ -3088,50 +1945,6 @@ public sealed partial class MainWindow : Window
         {
             desktopStoppedOpen = false;
         }
-    }
-
-    /// One row with the device's platform icon and the item's Name, for the lists that only show a name.
-    private static DataTemplate RowTemplate()
-    {
-        var xaml = """
-            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <Grid Padding="0,10" ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid Width="36" Height="36" VerticalAlignment="Center">
-                        <Ellipse Fill="{Binding Id, Converter={StaticResource PlatformLook}, ConverterParameter=brush}" />
-                        <FontIcon Glyph="{Binding Id, Converter={StaticResource PlatformLook}}" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Grid>
-                    <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </Grid>
-            </DataTemplate>
-            """;
-        return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
-    }
-
-    private static DataTemplate DesktopTemplate()
-    {
-        var xaml = """
-            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <Grid Padding="0,8" ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid Width="36" Height="36" VerticalAlignment="Center">
-                        <Ellipse Fill="{Binding Id, Converter={StaticResource PlatformLook}, ConverterParameter=brush}" />
-                        <FontIcon Glyph="{Binding Id, Converter={StaticResource PlatformLook}}" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Grid>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding Host}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                </Grid>
-            </DataTemplate>
-            """;
-        return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
     }
 
     static string[] CopiedFiles()

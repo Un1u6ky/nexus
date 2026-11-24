@@ -182,6 +182,31 @@ public static class SystemMicrophone
         CaptureName = "";
     }
 
+    /// Whether a virtual microphone (Virtual Audio Cable, VB-CABLE, or VoiceMeeter) is installed, for the
+    /// Install button under the phone microphone and in Settings.
+    public static bool CableInstalled()
+    {
+        lock (gate)
+        {
+            if (opened)
+            {
+                return true;
+            }
+
+            CoInitializeEx(IntPtr.Zero, 0);
+            if (!EnsureEnumerator() || !TryRenderDevice(out var found, out _))
+            {
+                return false;
+            }
+
+            Release(found);
+            return true;
+        }
+    }
+
+    /// Where a virtual microphone is downloaded from. Nexus has no microphone driver of its own on Windows.
+    public const string CablePage = "https://vb-audio.com/Cable/";
+
     static bool TryRenderDevice(out IntPtr found, out string name)
     {
         found = IntPtr.Zero;

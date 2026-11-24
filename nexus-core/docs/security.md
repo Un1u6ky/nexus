@@ -42,6 +42,8 @@ Nexus соединяет устройства одного человека. Ч�
 
 На Mac у каждого подтверждённого устройства на его странице есть «Разрешения»: общий буфер, у телефона — пульт, у телефона на Android — уведомления, у компьютера — общий курсор и открытие ссылок. Выключенное право Mac проверяет у себя: такому устройству он не шлёт буфер и отбрасывает его буфер, команды пульта и уведомления. Выключенный курсор убирает компьютер из общего курсора в обе стороны, а его ссылки ложатся в буфер, а не открываются. Права на файлы и экран этим не меняются; чтобы отрезать устройство целиком, его удаляют или блокируют.
 
+На Windows то же самое: «Разрешения» на странице устройства в разделе «Устройства» — общий буфер у любого устройства, у телефона пульт и уведомления на этом ПК (у iPhone они приходят по Bluetooth, ANCS, и ПК просто не показывает их), у компьютера общий курсор и открытие ссылок. Выключенное право ПК проверяет у себя: такому устройству он не шлёт буфер и отбрасывает его буфер, команды пульта отклоняет с ошибкой «Этот ПК не принимает команды пульта с этого телефона. Включите это в Nexus › Устройства.», его уведомления не показывает, его ссылки кладёт в буфер, а не открывает, и убирает его из общего курсора в обе стороны (курсор, если был там, возвращается домой). Хранятся только выключенные права (`%LOCALAPPDATA%\Nexus\device-permissions.json`); «Убрать» и «Заблокировать» сбрасывают права устройства.
+
 ### Посторонний в той же сети
 
 Кто угодно в той же Wi-Fi или в той же сети Tailscale:
@@ -143,6 +145,8 @@ Trust in Nexus is broad: by confirming a device, a person lets it into almost ev
 So trust only your own devices, and remove the ones you no longer need.
 
 On the Mac every confirmed device has Permissions on its page: the shared clipboard, the remote for a phone, notifications for an Android phone, and the shared pointer and opening links for a computer. The Mac checks a permission that is off on its own side: it sends that device no clipboard and drops its clipboard, remote commands, and notifications. A pointer that is off takes the computer out of the shared pointer both ways, and links that are off land on the clipboard instead of opening. Files and the screen are not affected; to cut a device off completely, remove or block it.
+
+Windows does the same: Permissions on a device's page under Devices — the shared clipboard for any device, the remote and notifications on this PC for a phone (an iPhone's come over Bluetooth, ANCS, and the PC just does not show them), and the shared pointer and opening links for a computer. The PC checks a permission that is off on its own side: it sends that device no clipboard and drops its clipboard, turns its remote commands down with "This PC does not take remote commands from this phone. Turn it on in Nexus › Devices.", does not show its notifications, puts its links on the clipboard instead of opening them, and takes it out of the shared pointer both ways (a pointer that was there comes home). Only the permissions that are off are kept (`%LOCALAPPDATA%\Nexus\device-permissions.json`); Remove and Block reset a device's permissions.
 
 ### A stranger on the same network
 

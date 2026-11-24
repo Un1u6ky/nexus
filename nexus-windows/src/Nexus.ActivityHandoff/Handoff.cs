@@ -101,7 +101,9 @@ public sealed class HandoffModel
         }
     }
 
-    public void Receive(string json, string from)
+    /// <paramref name="linksAllowed"/> is false when the sender's links are turned off on its device page:
+    /// its link then goes to the clipboard, whatever Open links right away says.
+    public void Receive(string json, string from, bool linksAllowed = true)
     {
         if (FeatureWire.Decode<HandoffOpen>(json) is not { } message)
         {
@@ -109,7 +111,7 @@ public sealed class HandoffModel
         }
 
         Remember(new HandoffItem(from, true, message.Url, message.Text, DateTimeOffset.Now));
-        switch (HandoffRule.Action(message, OpenLinks))
+        switch (HandoffRule.Action(message, OpenLinks && linksAllowed))
         {
             case HandoffAction.Open open:
                 OpenLink?.Invoke(open.Url);
