@@ -10,18 +10,17 @@
 
 ### Что умеет
 
-- **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Страница Confirm devices: подтвердить, заблокировать или убрать устройство. Под именем видно, как устройство достижимо сейчас: LAN, BLE или «Не в сети». Новое сопряжение подтверждается Touch ID или паролем Mac. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
+- **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Раздел Devices: этот Mac, свои устройства карточками с батареей, Add device (устройства, которые ждут подтверждения в этой сети) и Blocked. Карточка открывает страницу устройства: модель, система, батарея, в сети ли оно и как (LAN, BLE), плитки Find, Files, камера и микрофон телефона или экран и курсор компьютера, разрешения (общий буфер, пульт, уведомления с Android, у компьютера общий курсор и открытие ссылок — для каждого устройства отдельно), Remove и Block. Новое сопряжение подтверждается Touch ID или паролем Mac. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
 - **Файлы.** Один или несколько файлов и папка, в обе стороны. Приём в «Загрузки» или в выбранную папку. Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`. У полученного файла кнопка Show in Finder открывает Finder с ним.
 - **Буфер обмена** с доверенным компьютером, iPhone и Android: текст и фото. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer.
 - **Удалённый стол** с ПК на Windows и Linux в обе стороны: Mac показывает свой экран или смотрит экран другого компьютера. Картинка в HEVC, управление мышью и клавиатурой.
 - **Виртуальный монитор** с ПК на Windows или Linux в обе стороны. Mac получает ещё один монитор, который другой компьютер показывает на весь экран, или сам становится его монитором. Монитор делает частный `CGVirtualDisplay`, без драйвера. Размер — как экран зрителя, частота 60 или 120 Гц. Выйти из полного экрана: Control-Option-Shift-D, на любой раскладке.
-- **Общий курсор** с ПК на Windows и Linux: мышь и клавиатура уходят за край экрана. Файл или папку можно перетащить курсором на другой компьютер и бросить в любое приложение под курсором. Можно и забрать файл с экрана ПК к себе.
+- **Общий курсор** с ПК на Windows и Linux: мышь и клавиатура уходят за край экрана. В Arrangement можно оставить «Определять самому» (курсор уходит с любой стороны, как раньше) или указать, слева или справа стоит другой компьютер: тогда курсор уходит только с этой стороны. Файл или папку можно перетащить курсором на другой компьютер и бросить в любое приложение под курсором. Можно и забрать файл с экрана ПК к себе.
 - **Микрофон телефона.** С iPhone или Android: шкала уровня и системный вход Nexus Microphone для других программ. В колонки звук не идёт.
-- **Камера телефона в OBS.** Источник Nexus Camera, 1920×1080, 60 кадров. Системной камеры для других программ нет: для неё нужен платный Apple Developer Program, поэтому пункт Remote camera в меню скрыт.
-- **Найти устройство.** Mac пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
-- **Device.** Модель, система и батарея этого Mac и доверенных устройств рядом.
+- **Камера телефона в OBS.** Источник Nexus Camera, 1920×1080, 60 кадров. Плагин лежит в бандле и ставится кнопкой в Settings › Drivers and plug-ins, рядом с драйвером Nexus Microphone; пароль не нужен. Системной камеры для других программ нет: для неё нужен платный Apple Developer Program, поэтому пункт Remote camera в меню скрыт.
+- **Найти устройство.** Mac пищит по команде с другого устройства и сам вызывает звук на другом (Play Sound на странице устройства). Команда идёт по Bluetooth и по сети.
 - **Activity handoff.** Ссылка или текст на другое устройство, в том числе адрес передней вкладки Safari, Chrome, Arc или Edge (страница Activity handoff и меню строки меню). Ссылка с iPhone открывается в браузере Mac, текст ложится в буфер. Список Recent хранит последние 5 ссылок и текстов и остаётся после перезапуска.
-- **Remote control.** iPhone или телефон на Android — пульт этого Mac: блокировка, сон, сон дисплея, выключение, громкость, Mute и медиаклавиши для любого плеера. Выключение идёт как из меню Apple: программы могут попросить сохранить данные, а macOS один раз спросит, можно ли Nexus управлять System Events. Страница Remote control включает и выключает пульт.
+- **Remote control.** iPhone или телефон на Android — пульт этого Mac: блокировка, сон, сон дисплея, выключение, громкость, Mute и медиаклавиши для любого плеера. Выключение идёт как из меню Apple: программы могут попросить сохранить данные, а macOS один раз спросит, можно ли Nexus управлять System Events. Settings › Remote control включает и выключает пульт.
 - **Фото, контакты и календарь телефона.** Страницы Photos (миниатюры, Download присылает оригиналы), Contacts (поиск, Call и Message) и Calendar (14 дней). Работают с iPhone и с телефоном на Android, пока на телефоне работает Nexus и там включён нужный раздел.
 - **Calls & Messages.** Номер или готовое сообщение уходят на iPhone, а Call и Send нажимают на телефоне. Nexus можно выбрать для ссылок `tel:` и `sms:`.
 - **Notifications.** Уведомления с телефона баннером и списком. Mac их только принимает. Одноразовый код из сообщения сразу копируется в буфер обмена, его остаётся вставить. Код не попадает в историю буфера и не уходит на другие устройства через синхронизацию буфера, а через две минуты в буфер возвращается то, что было до него; выключается переключателем «Сразу копировать коды». На сообщение с телефона на Android, у которого приложение даёт ответ текстом, можно ответить полем «Ответить» в баннере или кнопкой «Ответить» в списке; на уведомления iPhone ответить нельзя.
@@ -68,12 +67,12 @@ open ./App/Nexus.app
 
 Сборка из исходников (`./Scripts/package-app.sh`) этого не требует: она не скачана из интернета.
 
-Для разработки окно можно запустить без бандла: `swift run Nexus`. Плагин OBS отдельно, если OBS поставили позже: `./Scripts/install-obs-plugin.sh`.
+Для разработки окно можно запустить без бандла: `swift run Nexus`. `./Scripts/package-app.sh` собирает плагин OBS в бандл (`Contents/Resources/nexus-camera.plugin`) и, если OBS уже есть, сразу ставит его. Если OBS поставили позже, плагин ставит Settings › Drivers and plug-ins › Install или `./Scripts/install-obs-plugin.sh`.
 
 Камера в OBS:
 
 1. Полностью закройте OBS и откройте снова: Nexus Camera появляется только после перезапуска.
-2. В Nexus выберите Remote camera, доверенный телефон и Start.
+2. В Nexus откройте Phone › Camera and sound, выберите телефон в панели инструментов и нажмите Start у камеры.
 3. В OBS: «Настройки → Видео», базовое разрешение `1920×1080`, частота `60`.
 4. В сцене: «Источники → + → Nexus Camera». Пока телефон не передаёт картинку, источник чёрный.
 
@@ -104,7 +103,7 @@ swift run nexus-handoff-tests   # и так же notifications, calls, messages,
 
 ### Полезно знать
 
-- Окно: слева боковая панель со страницами по группам Devices, Share и Phone. Группа Coming later появляется, только когда в ней есть заглушка. В File transfer файлы можно бросить прямо на плитку устройства. Имя Mac, запуск при входе и папка для файлов — на странице Settings: последний пункт боковой панели, как на Windows и Linux; Nexus → Settings… (⌘,) открывает её же.
+- Окно: в боковой панели пять разделов — Devices, Share (Files, Clipboard, Handoff), Screen (Remote desktop, Display, Pointer), Phone (Notifications, Calls, Camera and sound, Phone data) и Settings, а под ними My devices: свои устройства с батареей, каждое открывает свою страницу. Вкладки раздела — переключатель вверху страницы, а справа в панели инструментов меню устройства: его выбирают один раз на раздел, и все вкладки работают с ним; Camera and sound — один список с камерой, микрофоном и звуком в обе стороны, в Phone data есть ещё один переключатель на странице (Photos, Contacts, Calendar). Группа Coming later появляется, только когда в ней есть заглушка. В Files файлы можно бросить в поле или вставить ⌘V: скопированные в Finder файлы уходят на устройство из меню. Имя Mac, запуск при входе, папка для файлов, Remote control, драйверы и плагины, обратная связь и лог (последней группой) — в Settings: последний пункт боковой панели, как на Windows и Linux; Nexus → Settings… (⌘,) открывает её же.
 - При входе в систему окно не открывается, Nexus остаётся в строке меню.
 - Вторая сторона для проверки — ПК на Windows или команда `nexus` из корня ([README.md](../README.md#ядро-и-cli)). Без окна есть и своя проверка: `swift run nexus-cli listen --dir ~/Downloads` и `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Перетаскиваемые курсором файлы ждут в `~/Library/Application Support/Nexus/pointer-drop` и удаляются через час.
@@ -119,18 +118,17 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 
 ### What it does
 
-- **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Confirm devices page trusts, blocks, or removes a device. Under its name it shows how the device is reached right now: LAN, BLE, or Offline. A new pairing is confirmed with Touch ID or the Mac password. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
+- **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Devices section shows this Mac, your devices as cards with their battery, Add device (the devices waiting to be confirmed on this network), and Blocked. A card opens the device's page: model, system, battery, whether and how it is online (LAN, BLE), the Find and Files tiles, the phone's camera and microphone or the computer's screen and pointer, permissions (shared clipboard, the remote, notifications from Android, and for a computer the shared pointer and opening links — for each device on its own), Remove, and Block. A new pairing is confirmed with Touch ID or the Mac password. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
 - **Files.** One or more files and a folder, both ways. Saves to Downloads or a chosen folder. Size and SHA-256 checks, cancel, and rejection of names such as `../../file`. A received file has Show in Finder, which opens Finder on it.
 - **Clipboard** with a trusted computer, an iPhone, and an Android phone: text and photos. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer.
 - **Remote desktop** with a Windows PC or Linux both ways: the Mac shares its screen or views the other computer. HEVC picture, mouse and keyboard control.
 - **Virtual display** with a Windows or Linux PC both ways. The Mac gets one more monitor that the other computer shows full screen, or the Mac becomes its monitor. The private `CGVirtualDisplay` makes the monitor, with no driver. It has the viewer's screen size and runs at 60 or 120 Hz. Press Control-Option-Shift-D to leave full screen, on any keyboard layout.
-- **Shared pointer** with a Windows PC or Linux: the mouse and keyboard move past the screen edge. A file or folder can be dragged to the other computer with the pointer and dropped into any app under it. A file on the PC's screen can be brought back too.
+- **Shared pointer** with a Windows PC or Linux: the mouse and keyboard move past the screen edge. Under Arrangement, Find out myself lets the pointer leave by either side, as before, or you say whether the other computer stands on the left or on the right: then the pointer leaves only by that side. A file or folder can be dragged to the other computer with the pointer and dropped into any app under it. A file on the PC's screen can be brought back too.
 - **Phone microphone.** From an iPhone or Android phone: a level meter and the Nexus Microphone input for other apps. The sound is not played through the speakers.
-- **Phone camera in OBS.** The Nexus Camera source, 1920×1080 at 60 fps. There is no system camera for other apps: that needs a paid Apple Developer Program membership, so the Remote camera item is hidden in the menu.
-- **Find device.** The Mac beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network.
-- **Device.** Model, system, and battery of this Mac and of trusted devices nearby.
+- **Phone camera in OBS.** The Nexus Camera source, 1920×1080 at 60 fps. The plug-in sits in the bundle and Settings › Drivers and plug-ins installs it, next to the Nexus Microphone driver; no password is needed. There is no system camera for other apps: that needs a paid Apple Developer Program membership, so the Remote camera item is hidden in the menu.
+- **Find device.** The Mac beeps on another device's command and rings other devices (Play Sound on the device's page). The command goes over Bluetooth and over the network.
 - **Activity handoff.** A link or text to another device, including the front tab of Safari, Chrome, Arc, or Edge (the Activity handoff page and the menu-bar menu). A link from the iPhone opens in the Mac's browser; text goes to the clipboard. The Recent list keeps the last 5 links and texts and is still there after a restart.
-- **Remote control.** An iPhone or an Android phone is this Mac's remote: lock, sleep, display sleep, shut down, volume, Mute, and media keys for any player. Shut down works as the Apple menu does: apps may ask to save first, and macOS asks once whether Nexus may control System Events. The Remote control page turns the remote on and off.
+- **Remote control.** An iPhone or an Android phone is this Mac's remote: lock, sleep, display sleep, shut down, volume, Mute, and media keys for any player. Shut down works as the Apple menu does: apps may ask to save first, and macOS asks once whether Nexus may control System Events. Settings › Remote control turns the remote on and off.
 - **The phone's photos, contacts, and calendar.** The Photos (thumbnails, Download brings the originals), Contacts (search, Call and Message), and Calendar (14 days) pages. They work with an iPhone and an Android phone while Nexus runs on the phone and the matching switch is on there.
 - **Calls & Messages.** A number or a ready message goes to the iPhone, and Call and Send are tapped on the phone. Nexus can be chosen for `tel:` and `sms:` links.
 - **Notifications.** A phone's notifications as banners and a list. The Mac only receives them. A one-time code from a text message is copied to the clipboard at once, ready to paste. The code stays out of clipboard history and clipboard sync, and after two minutes what was copied before comes back; Copy codes at once turns this off. A message from an Android phone whose app takes a typed answer can be answered with the Reply field in the banner or the Reply button in the list; an iPhone's notifications cannot be answered.
@@ -177,12 +175,12 @@ A build from GitHub is not notarized by Apple, so macOS will not open it at firs
 
 A build from source (`./Scripts/package-app.sh`) needs neither: it was not downloaded from the internet.
 
-During development the window can run without a bundle: `swift run Nexus`. The OBS plugin alone, when OBS came later: `./Scripts/install-obs-plugin.sh`.
+During development the window can run without a bundle: `swift run Nexus`. `./Scripts/package-app.sh` builds the OBS plug-in into the bundle (`Contents/Resources/nexus-camera.plugin`) and installs it at once when OBS is there. When OBS came later, Settings › Drivers and plug-ins › Install or `./Scripts/install-obs-plugin.sh` installs it.
 
 The camera in OBS:
 
 1. Quit OBS completely and open it again: Nexus Camera is listed only after the restart.
-2. In Nexus choose Remote camera, a trusted phone, and Start.
+2. In Nexus open Phone › Camera and sound, pick the phone in the toolbar, and press Start on the camera row.
 3. In OBS: Settings → Video, base resolution `1920×1080`, frame rate `60`.
 4. In the scene: Sources → + → Nexus Camera. The source stays black until the phone is sending video.
 
@@ -213,7 +211,7 @@ swift run nexus-handoff-tests   # and likewise notifications, calls, messages, d
 
 ### Good to know
 
-- The window has a sidebar with the pages in the Devices, Share, and Phone groups. The Coming later group shows only while it holds a stub. In File transfer, files can be dropped straight on a device tile. The Mac name, launch at login, and the save folder are on the Settings page: the last row of the sidebar, as on Windows and Linux; Nexus → Settings… (⌘,) opens it too.
+- The window's sidebar has five sections — Devices, Share (Files, Clipboard, Handoff), Screen (Remote desktop, Display, Pointer), Phone (Notifications, Calls, Camera and sound, Phone data), and Settings — and under them My devices: your devices with their battery, each opening its own page. A section's tabs are a segmented control at the top of the page, with the device menu at the right of the toolbar: the device is picked once per section and every tab works with it; Camera and sound is one list with the camera, the microphone, and sound both ways, and Phone data has one more switch on the page (Photos, Contacts, Calendar). The Coming later group shows only while it holds a stub. In Files, files can be dropped on the area or pasted with ⌘V: files copied in Finder go to the device from the menu. The Mac name, launch at login, the save folder, Remote control, drivers and plug-ins, feedback, and the log (the last group) are in Settings: the last row of the sidebar, as on Windows and Linux; Nexus → Settings… (⌘,) opens it too.
 - A login launch does not open the window; Nexus stays in the menu bar.
 - The other side for a check can be a Windows PC or the `nexus` command from the root ([README.md](../README.md#core-and-cli)). There is also a check without the window: `swift run nexus-cli listen --dir ~/Downloads` and `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Files dragged with the pointer wait in `~/Library/Application Support/Nexus/pointer-drop` and are removed after an hour.

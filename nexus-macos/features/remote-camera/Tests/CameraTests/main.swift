@@ -48,4 +48,10 @@ do {
     try? FileManager.default.removeItem(atPath: folder.path)
 }
 
+check(ObsPlugin.status(bundled: nil, installed: Data([1])) == .notBundled, "a build without the OBS plug-in says so")
+check(ObsPlugin.status(bundled: Data([1, 2]), installed: nil) == .notInstalled, "no plug-in in OBS yet")
+check(ObsPlugin.status(bundled: Data([1, 2]), installed: Data([1, 3])) == .outdated, "a different plug-in in OBS is offered an update")
+check(ObsPlugin.status(bundled: Data([1, 2]), installed: Data([1, 2])) == .installed, "the same plug-in counts as installed")
+check(ObsPlugin.destination.path.hasSuffix("Library/Application Support/obs-studio/plugins/nexus-camera.plugin"), "the plug-in goes into this user's OBS plug-in folder")
+
 print("remote camera tests passed")

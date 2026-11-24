@@ -130,7 +130,7 @@ check(ClipboardCopy.photoFile(["/tmp/report.pdf"]) == nil, "another file is not 
 check(ClipboardCopy.photoFile(["/tmp/a.png", "/tmp/b.png"]) == nil, "several files are not one photo")
 
 check(ClipboardCopy.explanation(enabled: false, peerNames: ["Mac"]) == "Clipboard sync is off. Copies stay on this Mac.", "clipboard sync off stays on this Mac")
-check(ClipboardCopy.explanation(enabled: true, peerNames: []).contains("Confirm devices"), "clipboard sync waits for a trusted device")
+check(ClipboardCopy.explanation(enabled: true, peerNames: []).contains("Devices page"), "clipboard sync waits for a trusted device")
 check(ClipboardCopy.explanation(enabled: true, peerNames: ["iPhone"]).contains("iPhone"), "one computer is named in the clipboard hint")
 check(ClipboardCopy.thumbnail(Data()) == nil, "an empty photo has no thumbnail")
 

@@ -4,21 +4,23 @@ import SwiftUI
 public struct RemoteDesktopView: View {
     @ObservedObject var desktop: DesktopController
     var identity: () -> (id: UUID, name: String)?
+    /// The computer chosen in the toolbar: only it is listed. Nil lists every computer found.
+    var only: (id: UUID, name: String)?
 
-    public init(desktop: DesktopController, identity: @escaping () -> (id: UUID, name: String)?) {
+    public init(desktop: DesktopController, identity: @escaping () -> (id: UUID, name: String)?, only: (id: UUID, name: String)? = nil) {
         self.desktop = desktop
         self.identity = identity
+        self.only = only
+    }
+
+    private var shown: [DesktopPeer] {
+        guard let only else { return desktop.peers }
+        return desktop.peers.filter { $0.id == only.id }
     }
 
     public var body: some View {
         detail
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button("Refresh", systemImage: "arrow.clockwise") { desktop.refreshList() }
-                    .help("Look for shared screens again")
-            }
-        }
         .task {
             desktop.onHostStopped = { DesktopWindow.presentHostStopped() }
             desktop.onViewerDismissed = { DesktopWindow.closeQuietly() }
@@ -47,18 +49,18 @@ public struct RemoteDesktopView: View {
     private var detail: some View {
         Form {
             Section {
-                if desktop.peers.isEmpty {
+                if shown.isEmpty {
                     HStack(spacing: 12) {
                         Image(systemName: "display")
                             .font(.title2)
                             .foregroundStyle(.secondary)
                             .symbolEffect(.pulse)
-                        Text("Looking for computers that share their screen on this network…")
+                        Text(only.map { String(localized: "Waiting for \($0.name) to share its screen…") } ?? String(localized: "Looking for computers that share their screen on this network…"))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
                 } else {
-                    ForEach(desktop.peers) { peer in
+                    ForEach(shown) { peer in
                         HStack(spacing: 12) {
                             Image(systemName: "display")
                                 .font(.system(size: 15, weight: .semibold))

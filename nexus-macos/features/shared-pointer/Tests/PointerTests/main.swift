@@ -157,4 +157,9 @@ do {
     check(taken <= 4, "a damaged or replayed sealed packet is never taken: \(taken)")
 }
 
+
+check(PointerSide.automatic.allows(leftEdge: true) && PointerSide.automatic.allows(leftEdge: false), "automatic lets the pointer leave by either side")
+check(PointerSide.left.allows(leftEdge: true) && !PointerSide.left.allows(leftEdge: false), "a computer on the left takes the pointer only from the left edge")
+check(PointerSide.right.allows(leftEdge: false) && !PointerSide.right.allows(leftEdge: true), "a computer on the right takes the pointer only from the right edge")
+check(PointerSide(rawValue: "left") == .left && PointerSide(rawValue: "middle") == nil, "the stored side reads back, an unknown one does not")
 print("shared pointer tests passed")

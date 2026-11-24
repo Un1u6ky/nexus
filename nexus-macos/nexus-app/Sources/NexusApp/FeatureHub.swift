@@ -27,6 +27,15 @@ final class FeatureHub: ObservableObject {
     let streaming = MediaStreamingModel()
     @Published var presence = PresenceBook()
     @Published var callPhone: UUID?
+    /// What each confirmed device may do with this Mac, from its page under Devices.
+    @Published var permissions = DevicePermissions(stored: UserDefaults.standard.dictionary(forKey: "Nexus.devicePermissions") as? [String: [String]] ?? [:]) {
+        didSet {
+            UserDefaults.standard.set(permissions.stored, forKey: "Nexus.devicePermissions")
+            onPermissions?()
+        }
+    }
+    /// Runs after a device's permissions change, so the shared pointer can drop or take that computer.
+    var onPermissions: (() -> Void)?
     /// Lock this Mac when the chosen phone goes away.
     @Published var lockWhenAway: Bool {
         didSet {
@@ -181,8 +190,9 @@ final class FeatureHub: ObservableObject {
         let request = FeatureWire.envelope(json)
         switch feature {
         case FeatureName.handoff:
-            handoff.receive(json, from: sender)
+            handoff.receive(json, from: sender, linksAllowed: permissions.allows(.links, id))
         case FeatureName.notifications:
+            guard permissions.allows(.notifications, id) else { break }
             notifications.receive(json, from: sender, id: id)
         case FeatureName.calls:
             // A Mac places a call through its own iPhone with FaceTime, which asks first.
@@ -227,6 +237,10 @@ final class FeatureHub: ObservableObject {
 
     private func control(_ json: String, kind: String?, feature: String, from id: UUID, name: String) {
         guard kind == "command" || kind == "state-request" else { return }
+        guard permissions.allows(.remote, id) else {
+            send(FeatureError(feature: feature, requestId: nil, reason: String(localized: "This Mac does not take remote commands from this phone. Turn it on in Nexus › Devices.")), to: id)
+            return
+        }
         guard remote.allowed else {
             send(FeatureError(feature: feature, requestId: nil, reason: String(localized: "This Mac does not take remote commands. Turn it on in Nexus › Remote control.")), to: id)
             return

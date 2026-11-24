@@ -139,11 +139,13 @@ public struct ContactsScreen: View {
     private var page: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("Phone", selection: Binding(get: { model.phone ?? phones.first?.id }, set: { if let id = $0 { model.load(from: id) } })) {
-                    ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
+                if phones.count > 1 {
+                    Picker("Phone", selection: Binding(get: { model.phone ?? phones.first?.id }, set: { if let id = $0 { model.load(from: id) } })) {
+                        ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    .frame(maxWidth: 260)
+                    .disabled(phones.isEmpty)
                 }
-                .frame(maxWidth: 260)
-                .disabled(phones.isEmpty)
                 Spacer()
                 if model.loading { ProgressView().controlSize(.small) }
                 if let updated = model.updated {

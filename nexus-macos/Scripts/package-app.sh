@@ -9,6 +9,17 @@ ICONS="$ROOT/assets/macos"
 swift build -c release --product Nexus
 BIN_DIR="$(swift build -c release --show-bin-path)"
 APP="App/Nexus.app"
+# A running Nexus keeps the old binary open; replacing the bundle under it leaves the old window running.
+# It quits first, and the new bundle is opened by hand afterwards.
+if pgrep -x Nexus >/dev/null 2>&1; then
+    osascript -e 'tell application id "local.nexus.macos" to quit' >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+        pgrep -x Nexus >/dev/null 2>&1 || break
+        sleep 0.5
+    done
+    pkill -x Nexus >/dev/null 2>&1 || true
+    echo "Quit the running Nexus."
+fi
 # The app installs an agent that removes Nexus Microphone once the bundle is gone. Deleting the bundle
 # below would start it in the middle of this install, so it stays off until the new app starts it again.
 launchctl bootout "gui/$(id -u)/local.nexus.macos.remove-microphone" >/dev/null 2>&1 || true
@@ -149,7 +160,16 @@ clang -bundle -O2 -Wno-deprecated-declarations -framework CoreMedia -framework C
 cp features/remote-camera/camera-plugin/Info.plist "$DAL/Info.plist"
 codesign --force --sign "$SIGN" "App/NexusCamera.plugin"
 
+# The OBS source rides in the bundle; Settings › OBS plug-in copies it into OBS on any Mac.
+NEXUS_SIGN="$SIGN" ./Scripts/install-obs-plugin.sh --bundle "$APP/Contents/Resources" \
+    || echo "The OBS plug-in was not built into the bundle: Settings will say so."
 codesign --force --sign "$SIGN" --entitlements App/Nexus.entitlements "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R "$APP" || true
 echo "Built $APP"
-./Scripts/install-obs-plugin.sh || echo "OBS plugin was not installed. Install OBS, then run ./Scripts/install-obs-plugin.sh"
+OBS_PLUGIN="${HOME}/Library/Application Support/obs-studio/plugins/nexus-camera.plugin"
+if [ -d "/Applications/OBS.app" ] && [ -d "$APP/Contents/Resources/nexus-camera.plugin" ]; then
+    mkdir -p "$(dirname "$OBS_PLUGIN")"
+    rm -rf "$OBS_PLUGIN"
+    cp -R "$APP/Contents/Resources/nexus-camera.plugin" "$OBS_PLUGIN"
+    echo "Installed Nexus Camera for OBS. Quit OBS and open it again."
+fi

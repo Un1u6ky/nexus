@@ -29,6 +29,8 @@ struct ContentView: View {
     let virtualDisplay: VirtualDisplayController
 
     @State private var plannedExpanded = false
+    /// The tab each section showed last, so a section opens where it was left.
+    @State private var lastArea: [AppSection: AppArea] = [:]
 
     var body: some View {
         NavigationSplitView {
@@ -36,7 +38,8 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: Self.sidebarMinWidth, ideal: 220, max: 300)
         } detail: {
             detail
-                .navigationTitle(LocalizedStringKey(paneTitle))
+                .navigationTitle(paneTitle)
+                .toolbar { deviceMenu }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.dismissStatus, model.clearStatus)
@@ -105,17 +108,27 @@ struct ContentView: View {
         }
     }
 
+    private var section: AppSection { AppSection.of(model.area) }
+
     private var paneTitle: String {
         if let feature = model.plannedFeature { return feature.title }
-        return model.area.rawValue
+        if section == .devices, let id = model.deviceDetail, let record = model.trusted.first(where: { $0.deviceId == id }) {
+            return record.deviceName
+        }
+        return String(localized: String.LocalizationValue(section.rawValue))
     }
 
     private var selection: Binding<SidebarItem?> {
         Binding(
-            get: { model.plannedFeature.map(SidebarItem.planned) ?? .area(model.area) },
+            get: {
+                if let feature = model.plannedFeature { return .planned(feature) }
+                if section == .devices, let id = model.deviceDetail { return .device(id) }
+                return .section(section)
+            },
             set: { item in
                 switch item {
-                case .area(let area): model.selectArea(area)
+                case .section(let value): open(value)
+                case .device(let id): model.openDevice(id)
                 case .planned(let feature): model.selectPlanned(feature)
                 case nil: break
                 }
@@ -123,35 +136,59 @@ struct ContentView: View {
         )
     }
 
+    private func open(_ value: AppSection) {
+        if value == section, model.deviceDetail == nil { return }
+        model.selectArea(lastArea[value] ?? value.tabs.first?.areas.first ?? .devices)
+    }
+
+    private func show(_ area: AppArea) {
+        lastArea[AppSection.of(area)] = area
+        model.selectArea(area)
+    }
+
     private var waitingCount: Int {
         model.devices.filter { $0.trust == .unknown }.count
     }
 
+    private var myDevices: [TrustedDeviceRecord] {
+        model.trusted.filter { $0.state == .trusted }
+    }
+
     private var sidebar: some View {
         List(selection: selection) {
-            Section("Devices") {
-                areaRow(.devices, badge: waitingCount)
-                areaRow(.device)
-                areaRow(.findDevice)
-                areaRow(.remoteControl)
+            Section {
+                ForEach(AppSection.allCases.filter { $0 != .settings }, id: \.self) { value in
+                    sectionRow(value, badge: value == .devices ? waitingCount : 0)
+                }
             }
-            Section("Share") {
-                areaRow(.fileTransfer)
-                areaRow(.clipboardSync)
-                areaRow(.handoff)
-                areaRow(.remoteDesktop)
-                areaRow(.virtualDisplay)
-                areaRow(.sharedPointer)
-                areaRow(.mediaStreaming)
-            }
-            Section("Phone") {
-                areaRow(.remoteCamera)
-                areaRow(.remoteAudio)
-                areaRow(.photos)
-                areaRow(.contacts)
-                areaRow(.calendar)
-                areaRow(.callsMessages)
-                areaRow(.notifications)
+            if !myDevices.isEmpty {
+                Section("My devices") {
+                    ForEach(myDevices) { record in
+                        let online = model.devices.contains { $0.deviceId == record.deviceId && $0.online }
+                        HStack(spacing: 8) {
+                            Label {
+                                Text(record.deviceName)
+                                    .lineLimit(1)
+                            } icon: {
+                                PlatformMark(record.platform)
+                                    .frame(width: 16, height: 16)
+                                    .overlay(alignment: .bottomTrailing) {
+                                        StatusDot(online: online)
+                                            .scaleEffect(0.8)
+                                            .offset(x: 3, y: 3)
+                                    }
+                            }
+                            Spacer(minLength: 4)
+                            if let percent = model.deviceDetails[record.deviceId]?.percent {
+                                Text(verbatim: "\(percent)%")
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .tag(SidebarItem.device(record.deviceId))
+                    }
+                }
             }
             if !PlannedFeature.all.isEmpty {
             Section("Coming later", isExpanded: $plannedExpanded) {
@@ -167,7 +204,7 @@ struct ContentView: View {
             }
             }
             Section {
-                areaRow(.settings)
+                sectionRow(.settings)
             }
         }
         .listStyle(.sidebar)
@@ -179,14 +216,98 @@ struct ContentView: View {
     private static let sidebarMinWidth: CGFloat = 190
 
     /// The badge goes on before the tag: a tag under another modifier is lost to the list selection.
-    private func areaRow(_ area: AppArea, badge: Int = 0) -> some View {
+    private func sectionRow(_ value: AppSection, badge: Int = 0) -> some View {
         Label {
-            Text(LocalizedStringKey(area.rawValue))
+            Text(LocalizedStringKey(value.rawValue))
         } icon: {
-            SidebarIcon(symbol: areaIcon(area), color: areaColor(area))
+            SidebarIcon(symbol: value.symbol, color: value.color)
         }
         .badge(badge)
-            .tag(SidebarItem.area(area))
+            .tag(SidebarItem.section(value))
+    }
+
+    /// The section's tabs as a segmented control at the top of the page. The toolbar keeps only the title and
+    /// the device menu: on macOS 26 two toolbar controls side by side run into one another in a narrow window.
+    @ViewBuilder
+    private var sectionTabs: some View {
+        if model.plannedFeature == nil, section.tabs.count > 1 {
+            Picker("Page", selection: Binding(
+                get: { section.tabs.firstIndex { $0.areas.contains(model.area) } ?? 0 },
+                set: { index in
+                    let tab = section.tabs[index]
+                    show(lastInner[tab.title] ?? tab.areas[0])
+                }
+            )) {
+                ForEach(Array(section.tabs.enumerated()), id: \.offset) { index, tab in
+                    Text(LocalizedStringKey(tab.title)).tag(index)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .controlSize(.large)
+            .padding(.top, 12)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    /// The device menu at the right of the toolbar: one choice for every tab of the section.
+    @ToolbarContentBuilder
+    private var deviceMenu: some ToolbarContent {
+        if let choices = targetChoices, !choices.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("Device", selection: Binding(
+                        get: { target?.deviceId },
+                        set: { if let id = $0 { model.sectionTargets[section.rawValue] = id } }
+                    )) {
+                        ForEach(choices) { record in
+                            Text(isOnline(record.deviceId) ? record.deviceName : String(localized: "\(record.deviceName) · Offline"))
+                                .tag(Optional(record.deviceId))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    if let target {
+                        HStack(spacing: 7) {
+                            DeviceTileIcon(platform: target.platform, size: 20, online: nil)
+                            Text(target.deviceName)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .menuIndicator(.visible)
+                .fixedSize()
+                .help("The device this section works with")
+            }
+        }
+    }
+
+    /// The tab inside a tab (Camera, Microphone, Sound), each one's last choice.
+    @State private var lastInner: [String: AppArea] = [:]
+
+    @ViewBuilder
+    private func inner(_ content: some View) -> some View {
+        if let tab = section.tabs.first(where: { $0.areas.contains(model.area) }), tab.inner, tab.areas.count > 1 {
+            VStack(spacing: 0) {
+                Picker("Page", selection: Binding(get: { model.area }, set: { area in
+                    lastInner[tab.title] = area
+                    show(area)
+                })) {
+                    ForEach(tab.areas, id: \.self) { area in
+                        Text(LocalizedStringKey(area.innerTitle)).tag(area)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .padding(.top, 12)
+                content
+            }
+        } else {
+            content
+        }
     }
 
     @ViewBuilder
@@ -194,31 +315,135 @@ struct ContentView: View {
         if let feature = model.plannedFeature {
             PlannedFeatureView(feature: feature)
         } else {
+            VStack(spacing: 0) {
+                sectionTabs
+                inner(page)
+            }
+                .task(id: "\(model.area.rawValue)|\(target?.deviceId.uuidString ?? "")") { applyTarget() }
+        }
+    }
+
+    // MARK: The device a section works with
+
+    private func isPhone(_ platform: DevicePlatform) -> Bool { platform == .ios || platform == .android }
+
+    private func isOnline(_ id: UUID) -> Bool { model.devices.contains { $0.deviceId == id && $0.online } }
+
+    /// The devices the toolbar menu offers for the open page, or nil when the page works with no single device
+    /// (Clipboard syncs with all of them, Notifications come from every phone).
+    private var targetChoices: [TrustedDeviceRecord]? {
+        guard model.plannedFeature == nil else { return nil }
+        switch model.area {
+        case .clipboardSync, .notifications, .settings, .devices: return nil
+        default: break
+        }
+        switch section {
+        case .share: return myDevices
+        case .screen: return myDevices.filter { !isPhone($0.platform) }
+        case .phone: return myDevices.filter { isPhone($0.platform) }
+        case .devices, .settings: return nil
+        }
+    }
+
+    /// The device picked for this section, or the first one online when none was picked or it is gone.
+    private var target: TrustedDeviceRecord? {
+        guard let choices = targetChoices, !choices.isEmpty else { return nil }
+        if let id = model.sectionTargets[section.rawValue], let record = choices.first(where: { $0.deviceId == id }) {
+            return record
+        }
+        return choices.first { isOnline($0.deviceId) } ?? choices.first
+    }
+
+    /// Only the picked device, for a page that would otherwise list them all.
+    private func only<Peer: Identifiable>(_ peers: [Peer]) -> [Peer] where Peer.ID == UUID {
+        guard let id = target?.deviceId else { return peers }
+        return peers.filter { $0.id == id }
+    }
+
+    /// Hands the picked device to the open page's own model, so starting, sending, or loading goes to it.
+    private func applyTarget() {
+        guard let id = target?.deviceId else { return }
+        switch model.area {
+        case .fileTransfer: model.selectedID = id
+        case .sharedPointer: if model.pointerTarget != id { model.selectPointer(id) }
+        case .callsMessages: hub.callPhone = id
+        case .remoteCamera, .remoteAudio, .mediaStreaming:
+            model.cameraSelection = id
+            model.audioSelection = id
+            if hub.streaming.playing == nil { hub.streaming.phone = id }
+        case .photos: if hub.photos.phone != id { hub.photos.open(id) }
+        case .contacts: if hub.contacts.phone != id { hub.contacts.load(from: id) }
+        case .calendar: if hub.calendar.phone != id { hub.calendar.load(from: id) }
+        default: break
+        }
+    }
+
+    @ViewBuilder
+    private var page: some View {
             switch model.area {
             case .devices:
-                DevicesScreen(
-                    devices: model.devices,
-                    trusted: model.trusted,
-                    statusMessage: model.statusMessage,
-                    trusting: model.trusting,
-                    trust: model.trustDevice,
-                    removeTrusted: model.removeTrusted,
-                    blockTrusted: model.blockTrusted,
-                    presenceLabels: presenceLabels
-                )
-            case .remoteControl:
-                RemoteControlScreen(model: hub.remote, phones: hub.peers(FeatureName.deviceControl, phonesOnly: true))
+                if let id = model.deviceDetail, let record = model.trusted.first(where: { $0.deviceId == id && $0.state == .trusted }) {
+                    DeviceDetailScreen(
+                        record: record,
+                        device: model.devices.first { $0.deviceId == id },
+                        details: model.deviceDetails[id],
+                        presence: presenceLabels[id],
+                        hub: hub,
+                        back: { model.deviceDetail = nil },
+                        play: { model.playFind(id) },
+                        stopSound: { model.stopRemoteFind(id) },
+                        sendFiles: { model.sendFiles(to: id) },
+                        openArea: { area in
+                            switch area {
+                            case .remoteCamera: model.cameraSelection = id
+                            case .remoteAudio: model.audioSelection = id
+                            case .sharedPointer: model.selectPointer(id)
+                            default: break
+                            }
+                            show(area)
+                        },
+                        remove: {
+                            model.deviceDetail = nil
+                            model.removeTrusted(id)
+                        },
+                        block: {
+                            model.deviceDetail = nil
+                            model.blockTrusted(id)
+                        }
+                    )
+                } else {
+                    DevicesScreen(
+                        localName: model.deviceName,
+                        local: model.localDevice,
+                        devices: model.devices,
+                        trusted: model.trusted,
+                        details: model.deviceDetails,
+                        statusMessage: model.statusMessage,
+                        trusting: model.trusting,
+                        findPlayingHere: model.findPlaying,
+                        presenceLabels: presenceLabels,
+                        trust: model.trustDevice,
+                        removeTrusted: model.removeTrusted,
+                        open: model.openDevice,
+                        stopFindHere: model.stopLocalFind
+                    )
+                }
             case .handoff:
-                HandoffScreen(peers: hub.peers(FeatureName.handoff), model: hub.handoff) { message, peer in
+                HandoffScreen(peers: only(hub.peers(FeatureName.handoff)), model: hub.handoff) { message, peer in
                     hub.send(message, to: peer.id)
                 }
-            case .mediaStreaming:
-                MediaStreamingScreen(phones: hub.peers(FeatureName.mediaStreaming, phonesOnly: true), model: hub.streaming)
+            case .remoteCamera, .remoteAudio, .mediaStreaming:
+                CameraSoundPage(
+                    model: model,
+                    streaming: hub.streaming,
+                    phone: target,
+                    phoneTakesSound: !only(hub.peers(FeatureName.mediaStreaming, phonesOnly: true)).isEmpty
+                )
             case .photos:
-                PhotoBrowserScreen(phones: hub.peers(FeatureName.photos, phonesOnly: true), model: hub.photos)
+                PhotoBrowserScreen(phones: only(hub.peers(FeatureName.photos, phonesOnly: true)), model: hub.photos)
             case .contacts:
                 ContactsScreen(
-                    phones: hub.peers(FeatureName.contacts, phonesOnly: true),
+                    phones: only(hub.peers(FeatureName.contacts, phonesOnly: true)),
                     model: hub.contacts,
                     call: { number, name in hub.dial(number, name: name) },
                     message: { number in
@@ -227,24 +452,20 @@ struct ContentView: View {
                     }
                 )
             case .calendar:
-                CalendarScreen(phones: hub.peers(FeatureName.calendar, phonesOnly: true), model: hub.calendar)
+                CalendarScreen(phones: only(hub.peers(FeatureName.calendar, phonesOnly: true)), model: hub.calendar)
             case .callsMessages:
-                CallsMessagesPage(hub: hub)
+                CallsMessagesPage(hub: hub, only: target?.deviceId)
             case .notifications:
                 NotificationsScreen(model: hub.notifications)
             case .fileTransfer:
                 FileTransferScreen(
-                    section: $model.section,
                     devices: model.devices,
                     selectedID: $model.selectedID,
-                    logs: model.logs,
-                    verbose: Binding(get: { model.verboseLogs }, set: { model.setVerbose($0) }),
                     startupError: model.startupError,
                     selected: model.selectedDevice,
                     transfers: model.visibleTransfers,
                     dropTargeted: $model.dropTargeted,
                     statusMessage: model.statusMessage,
-                    refresh: model.refresh,
                     send: { model.importing = true },
                     paste: model.pasteCopiedFiles,
                     cancel: model.cancel,
@@ -253,145 +474,35 @@ struct ContentView: View {
                     watchPaste: model.watchFilePaste
                 )
             case .remoteDesktop:
-                RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() })
+                RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) })
             case .virtualDisplay:
-                VirtualDisplayView(model: virtualDisplay, identity: { model.localIdentity() })
+                VirtualDisplayView(model: virtualDisplay, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) })
             case .clipboardSync:
                 ClipboardSyncView(
-                    peers: model.devices.filter { $0.trust == .trusted }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
+                    peers: model.devices.filter { $0.trust == .trusted && hub.permissions.allows(.clipboard, $0.deviceId) }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
                     enabled: $model.clipboardEnabled,
                     history: model.clipboardHistory,
                     status: model.statusMessage,
-                    refresh: model.refresh,
                     copy: model.copyClipboardItem,
                     appear: model.syncClipboardWatch
                 )
-            case .remoteCamera:
-                RemoteCameraView(
-                    phones: model.cameraPhones,
-                    selection: model.cameraSelection,
-                    connection: model.cameraConnection,
-                    camera: model.cameraState,
-                    canStart: model.canStartCamera,
-                    canStop: model.canStopCamera,
-                    picture: model.cameraPlayback,
-                    select: { model.cameraSelection = $0 },
-                    start: model.startRemoteCamera,
-                    stop: model.stopRemoteCamera
-                )
-            case .findDevice:
-                FindDeviceScreen(
-                    peers: model.findPeers,
-                    playingHere: model.findPlaying,
-                    play: model.playFind,
-                    stopRemote: model.stopRemoteFind,
-                    stopHere: model.stopLocalFind
-                )
-            case .remoteAudio:
-                RemoteAudioView(
-                    phones: model.audioPhones,
-                    selection: model.audioSelection,
-                    connection: model.audioConnection,
-                    microphone: model.microphoneState,
-                    level: model.microphoneLevel,
-                    canStart: model.canStartAudio,
-                    canStop: model.canStopAudio,
-                    select: { model.audioSelection = $0 },
-                    start: model.startRemoteAudio,
-                    stop: model.stopRemoteAudio,
-                    driver: model.microphoneDriver,
-                    installingDriver: model.installingMicrophoneDriver,
-                    driverError: model.microphoneDriverError,
-                    installDriver: model.installMicrophoneDriver
-                )
-                .onAppear { model.microphoneDriver = MicrophoneDriver.currentStatus() }
             case .settings:
                 SettingsView(model: model)
-            case .device:
-                DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: String(localized: "This Mac"))
             case .sharedPointer:
                 SharedPointerView(
-                    peers: model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },
+                    peers: only(model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) }),
                     enabled: $model.sharedPointerEnabled,
                     keyboard: $model.sharedKeyboardEnabled,
+                    side: $model.pointerSide,
                     target: model.pointerTarget,
                     neighborIDs: Set(model.pointerNeighbors.map(\.id)),
                     announced: model.pointerAnnounced,
                     away: model.pointerAway,
                     needsAccessibility: model.pointerNeedsAccessibility,
-                    refresh: model.refresh,
                     select: model.selectPointer,
                     appear: model.syncPointer
                 )
             }
-        }
-    }
-
-    private func areaColor(_ area: AppArea) -> Color {
-        switch area {
-        case .devices: return .green
-        case .device: return .gray
-        case .findDevice: return .orange
-        case .fileTransfer: return .blue
-        case .clipboardSync: return .teal
-        case .remoteDesktop: return .indigo
-        case .virtualDisplay: return .teal
-        case .sharedPointer: return .purple
-        case .remoteCamera: return .pink
-        case .remoteAudio: return .red
-        case .remoteControl: return .indigo
-        case .handoff: return .blue
-        case .mediaStreaming: return .pink
-        case .photos: return .orange
-        case .contacts: return .brown
-        case .calendar: return .red
-        case .callsMessages: return .green
-        case .notifications: return .red
-        case .settings: return .gray
-        }
-    }
-
-    private func areaIcon(_ area: AppArea) -> String {
-        switch area {
-        case .devices:
-            return "checkmark.shield.fill"
-        case .fileTransfer:
-            return "arrow.left.arrow.right"
-        case .remoteDesktop:
-            return "display"
-        case .virtualDisplay:
-            return "rectangle.on.rectangle"
-        case .clipboardSync:
-            return "doc.on.clipboard.fill"
-        case .sharedPointer:
-            return "cursorarrow.motionlines"
-        case .remoteCamera:
-            return "camera.fill"
-        case .remoteAudio:
-            return "mic.fill"
-        case .findDevice:
-            return "speaker.wave.3.fill"
-        case .device:
-            return "info"
-        case .remoteControl:
-            return "av.remote.fill"
-        case .handoff:
-            return "arrow.up.forward.app.fill"
-        case .mediaStreaming:
-            return "hifispeaker.fill"
-        case .photos:
-            return "photo.on.rectangle"
-        case .contacts:
-            return "person.crop.circle.fill"
-        case .calendar:
-            return "calendar"
-        case .callsMessages:
-            return "phone.fill"
-        case .notifications:
-            return "bell.badge.fill"
-        case .settings:
-            return "gearshape.fill"
-        }
     }
 
     private var hub: FeatureHub { model.features }
@@ -431,10 +542,90 @@ private struct SidebarIcon: View {
     }
 }
 
-/// One row of the window sidebar: a working page or a planned one.
+/// One row of the window sidebar: a section, one of my devices, or a planned page.
 enum SidebarItem: Hashable {
-    case area(AppArea)
+    case section(AppSection)
+    case device(UUID)
     case planned(PlannedFeature)
+}
+
+/// The five parts of the window. Each one but Devices and Settings has its pages as tabs in the toolbar.
+enum AppSection: String, CaseIterable, Hashable {
+    case devices = "Devices"
+    case share = "Share"
+    case screen = "Screen"
+    case phone = "Phone"
+    case settings = "Settings"
+
+    struct Tab {
+        /// English, translated where it is drawn; also the key for the tab's last inner page.
+        let title: String
+        let areas: [AppArea]
+        /// False when the tab draws all its pages on one page, so no switch is shown inside it.
+        var inner = true
+    }
+
+    var tabs: [Tab] {
+        switch self {
+        case .devices: return [Tab(title: "Devices", areas: [.devices])]
+        case .share: return [
+            Tab(title: "Files", areas: [.fileTransfer]),
+            Tab(title: "Clipboard", areas: [.clipboardSync]),
+            Tab(title: "Handoff", areas: [.handoff]),
+        ]
+        case .screen: return [
+            Tab(title: "Remote desktop", areas: [.remoteDesktop]),
+            Tab(title: "Display", areas: [.virtualDisplay]),
+            Tab(title: "Pointer", areas: [.sharedPointer]),
+        ]
+        case .phone: return [
+            Tab(title: "Notifications", areas: [.notifications]),
+            Tab(title: "Calls", areas: [.callsMessages]),
+            Tab(title: "Camera and sound", areas: [.remoteCamera, .remoteAudio, .mediaStreaming], inner: false),
+            Tab(title: "Phone data", areas: [.photos, .contacts, .calendar]),
+        ]
+        case .settings: return [Tab(title: "Settings", areas: [.settings])]
+        }
+    }
+
+    static func of(_ area: AppArea) -> AppSection {
+        allCases.first { $0.tabs.contains { $0.areas.contains(area) } } ?? .devices
+    }
+
+    var symbol: String {
+        switch self {
+        case .devices: return "macbook.and.iphone"
+        case .share: return "arrow.left.arrow.right"
+        case .screen: return "rectangle.on.rectangle"
+        case .phone: return "iphone.gen3.radiowaves.left.and.right"
+        case .settings: return "gearshape.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .devices: return .blue
+        case .share: return .green
+        case .screen: return .indigo
+        case .phone: return .orange
+        case .settings: return .gray
+        }
+    }
+}
+
+extension AppArea {
+    /// The name on the small switch inside a tab that holds more than one page.
+    var innerTitle: String {
+        switch self {
+        case .remoteCamera: return "Camera"
+        case .remoteAudio: return "Microphone"
+        case .mediaStreaming: return "Sound"
+        case .photos: return "Photos"
+        case .contacts: return "Contacts"
+        case .calendar: return "Calendar"
+        default: return rawValue
+        }
+    }
 }
 
 private struct PlannedFeatureView: View {
@@ -519,16 +710,18 @@ private struct PairingCodeSheet: View {
 /// Calls and messages through a trusted phone, on one page.
 private struct CallsMessagesPage: View {
     @ObservedObject var hub: FeatureHub
+    /// The phone picked in the toolbar.
+    var only: UUID?
 
     var body: some View {
-        let phones = hub.peers(FeatureName.calls, phonesOnly: true)
+        let phones = hub.peers(FeatureName.calls, phonesOnly: true).filter { only == nil || $0.id == only }
         Form {
             CallsSection(phones: phones, model: hub.calls, phone: $hub.callPhone) { dial, phone in
                 hub.send(dial, to: phone.id)
                 hub.calls.dialed(dial, on: phone.name)
             }
             MessagesSection(
-                phone: hub.peers(FeatureName.messages, phonesOnly: true).first { $0.id == hub.callPhone } ?? hub.peers(FeatureName.messages, phonesOnly: true).first,
+                phone: hub.peers(FeatureName.messages, phonesOnly: true).first { $0.id == (only ?? hub.callPhone) } ?? (only == nil ? hub.peers(FeatureName.messages, phonesOnly: true).first : nil),
                 model: hub.messages
             ) { compose, phone in
                 hub.send(compose, to: phone.id)

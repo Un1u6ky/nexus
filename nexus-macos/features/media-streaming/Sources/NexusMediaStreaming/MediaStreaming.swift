@@ -335,10 +335,12 @@ public struct MediaStreamingScreen: View {
                     Label("No trusted phone is nearby.", systemImage: "iphone.slash")
                         .foregroundStyle(.secondary)
                 } else {
-                    Picker("Phone", selection: Binding(get: { chosen?.id }, set: { model.phone = $0 })) {
-                        ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
+                    if phones.count > 1 {
+                        Picker("Phone", selection: Binding(get: { chosen?.id }, set: { model.phone = $0 })) {
+                            ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
+                        }
+                        .disabled(model.playing != nil)
                     }
-                    .disabled(model.playing != nil)
                     HStack {
                         if model.playing != nil {
                             Label("Playing on \(chosen?.name ?? "the phone")", systemImage: "speaker.wave.3.fill")
@@ -358,6 +360,12 @@ public struct MediaStreamingScreen: View {
                 }
                 if let status = model.status {
                     Text(status).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("Mute this Mac while the phone plays", isOn: $model.muteHere)
+                    Text("The volume comes back when the stream stops.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Sound on the phone")
@@ -385,13 +393,6 @@ public struct MediaStreamingScreen: View {
                 Text("Phone sound on this Mac")
             } footer: {
                 Text("On an iPhone or an Android phone, open the Media tab in Nexus, pick this Mac, and start sending. The sound of the phone's apps plays here. iOS keeps Apple Music, Netflix, and other protected sound out of it; Android sends only apps that allow it.")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Section {
-                Toggle("Mute this Mac while the phone plays", isOn: $model.muteHere)
-            } footer: {
-                Text("The volume comes back when the stream stops.")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

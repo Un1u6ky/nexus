@@ -1,0 +1,207 @@
+import NexusCore
+import NexusMediaStreaming
+import NexusRemoteAudio
+import NexusRemoteCamera
+import SwiftUI
+
+/// Phone › Camera and sound: the phone's camera and microphone, this Mac's sound on the phone, and the phone's
+/// sound here, in one list for the phone picked in the toolbar.
+struct CameraSoundPage: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var streaming: MediaStreamingModel
+    /// The phone from the toolbar, nil when no trusted phone is known.
+    var phone: TrustedDeviceRecord?
+    /// The phone can play this Mac's sound right now.
+    var phoneTakesSound: Bool
+
+    @State private var preview = false
+
+    var body: some View {
+        Form {
+            Section {
+                cameraRow
+                microphoneRow
+                soundRow
+                hearingRow
+            } footer: {
+                Text("Camera and microphone share one session: stopping one leaves the other running.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if preview && model.canStopCamera {
+                Section("Preview") {
+                    CameraPreview(playback: model.cameraPlayback)
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
+        .onAppear { model.microphoneDriver = MicrophoneDriver.currentStatus() }
+    }
+
+    private var cameraRow: some View {
+        HStack(spacing: 12) {
+            RowIcon(symbol: "camera.fill", color: .pink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Camera")
+                Text(model.cameraState)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                RowError(text: model.cameraError)
+            }
+            Spacer()
+            if model.canStopCamera {
+                HStack(spacing: 6) {
+                    Text("Preview")
+                        .foregroundStyle(.secondary)
+                    Toggle("Preview", isOn: $preview)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                }
+                Button("Stop", action: model.stopRemoteCamera)
+            } else {
+                Button("Start", action: model.startRemoteCamera)
+            }
+        }
+    }
+
+    private var microphoneRow: some View {
+        HStack(spacing: 12) {
+            RowIcon(symbol: "mic.fill", color: .red)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: "\(String(localized: "Microphone")) → Nexus Microphone")
+                if model.canStopAudio {
+                    LevelDots(level: model.microphoneLevel)
+                } else if model.microphoneDriver == .missing || model.microphoneDriver == .outdated {
+                    Text(model.microphoneDriver == .missing
+                        ? String(localized: "Nexus Microphone is not installed.")
+                        : String(localized: "This copy of Nexus has a newer Nexus Microphone."))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    Text(model.microphoneState)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                RowError(text: model.microphoneError)
+            }
+            Spacer()
+            if model.microphoneDriver == .missing || model.microphoneDriver == .outdated, !model.canStopAudio {
+                Button(model.microphoneDriver == .missing ? LocalizedStringKey("Install") : LocalizedStringKey("Update"), action: model.installMicrophoneDriver)
+                    .disabled(model.installingMicrophoneDriver)
+            }
+            if model.canStopAudio {
+                Button("Stop", action: model.stopRemoteAudio)
+            } else {
+                Button("Start", action: model.startRemoteAudio)
+            }
+        }
+    }
+
+    private var soundRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                RowIcon(symbol: "speaker.wave.2.fill", color: .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mac sound → phone")
+                    Text(streaming.status ?? (streaming.playing != nil
+                        ? String(localized: "Playing on \(phone?.deviceName ?? String(localized: "the phone"))")
+                        : String(localized: "The phone and its headphones work as a speaker.")))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if streaming.playing != nil {
+                    Button("Stop", action: streaming.stop)
+                } else {
+                    Button("Start") {
+                        if let id = phone?.deviceId { streaming.start(id) }
+                    }
+                    .disabled(!phoneTakesSound)
+                }
+            }
+            Toggle("Mute this Mac while the phone plays", isOn: $streaming.muteHere)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .padding(.leading, 40)
+        }
+    }
+
+    private var hearingRow: some View {
+        HStack(spacing: 12) {
+            RowIcon(symbol: "headphones", color: .indigo)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Phone sound → Mac")
+                if let status = streaming.hearingStatus {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if let name = streaming.hearing {
+                Text("Playing the sound of \(name)")
+                    .foregroundStyle(.secondary)
+                Button("Stop", action: streaming.stopHearing)
+            } else {
+                Text("Nothing is playing")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// A white symbol on a small coloured tile, as in System Settings.
+private struct RowIcon: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 28, height: 28)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+/// The microphone level as a row of small squares: green, then orange near the top.
+private struct LevelDots: View {
+    var level: Double
+    private let count = 24
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<count, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(color(index))
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .animation(.easeOut(duration: 0.08), value: level)
+        .accessibilityLabel("Microphone level")
+    }
+
+    private func color(_ index: Int) -> Color {
+        let lit = Int((min(1, max(0, level)) * Double(count)).rounded())
+        guard index < lit else { return Color.primary.opacity(0.12) }
+        if index >= count - 4 { return .red }
+        return index >= count - 10 ? .orange : .green
+    }
+}
+
+/// Why a row's action did not work, in red under its state.
+private struct RowError: View {
+    let text: String?
+
+    var body: some View {
+        if let text {
+            Label(text, systemImage: "exclamationmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
+    }
+}

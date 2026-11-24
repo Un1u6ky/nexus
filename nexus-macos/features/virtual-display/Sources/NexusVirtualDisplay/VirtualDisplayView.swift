@@ -5,28 +5,36 @@ public struct VirtualDisplayView: View {
     @ObservedObject var model: VirtualDisplayController
     @ObservedObject var desktop: DesktopController
     var identity: () -> (id: UUID, name: String)?
+    /// The computer chosen in the toolbar: only it is listed. Nil lists every computer found.
+    var only: (id: UUID, name: String)?
 
-    public init(model: VirtualDisplayController, identity: @escaping () -> (id: UUID, name: String)?) {
+    public init(model: VirtualDisplayController, identity: @escaping () -> (id: UUID, name: String)?, only: (id: UUID, name: String)? = nil) {
         self.model = model
         self.desktop = model.desktop
         self.identity = identity
+        self.only = only
+    }
+
+    private var shown: [DesktopPeer] {
+        guard let only else { return desktop.peers }
+        return desktop.peers.filter { $0.id == only.id }
     }
 
     public var body: some View {
         Form {
             Section {
-                if desktop.peers.isEmpty {
+                if shown.isEmpty {
                     HStack(spacing: 12) {
                         Image(systemName: "rectangle.on.rectangle")
                             .font(.title2)
                             .foregroundStyle(.secondary)
                             .symbolEffect(.pulse)
-                        Text("Looking for computers that want an extra display…")
+                        Text(only.map { String(localized: "Waiting for \($0.name) to offer itself as a display…") } ?? String(localized: "Looking for computers that want an extra display…"))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
                 } else {
-                    ForEach(desktop.peers) { peer in
+                    ForEach(shown) { peer in
                         HStack(spacing: 12) {
                             Image(systemName: "rectangle.on.rectangle")
                                 .font(.system(size: 14, weight: .semibold))
@@ -93,12 +101,6 @@ public struct VirtualDisplayView: View {
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button("Refresh", systemImage: "arrow.clockwise") { desktop.refreshList() }
-                    .help("Look for computers again")
-            }
-        }
         .task {
             desktop.onHostStopped = { DesktopWindow.presentHostStopped() }
             desktop.onViewerDismissed = { DesktopWindow.closeQuietly() }

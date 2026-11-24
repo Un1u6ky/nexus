@@ -57,33 +57,35 @@ public struct RemoteCameraView: View {
     public var body: some View {
         HStack(spacing: 0) {
             Form {
-                Section("Phone") {
-                    if phones.isEmpty {
-                        Label("No trusted phone is on this network.", systemImage: "iphone.slash")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(phones) { phone in
-                            Button {
-                                select(phone.id)
-                            } label: {
-                                HStack {
-                                    Label {
-                                Text(phone.name)
-                            } icon: {
-                                PlatformMark(phone.platform)
-                                    .frame(width: 18, height: 18)
-                                    .foregroundStyle(.tint)
-                            }
-                                    Spacer()
-                                    if selection == phone.id {
-                                        Image(systemName: "checkmark")
-                                            .fontWeight(.semibold)
-                                            .foregroundStyle(.tint)
-                                    }
+                if phones.count != 1 {
+                    Section("Phone") {
+                        if phones.isEmpty {
+                            Label("No trusted phone is on this network.", systemImage: "iphone.slash")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(phones) { phone in
+                                Button {
+                                    select(phone.id)
+                                } label: {
+                                    HStack {
+                                        Label {
+                                    Text(phone.name)
+                                } icon: {
+                                    PlatformMark(phone.platform)
+                                        .frame(width: 18, height: 18)
+                                        .foregroundStyle(.tint)
                                 }
-                                .contentShape(Rectangle())
+                                        Spacer()
+                                        if selection == phone.id {
+                                            Image(systemName: "checkmark")
+                                                .fontWeight(.semibold)
+                                                .foregroundStyle(.tint)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -125,6 +127,20 @@ public struct RemoteCameraView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+}
+
+/// The phone camera's live picture, for a page that shows a preview of its own.
+public struct CameraPreview: View {
+    let playback: RemoteCameraPlayback
+
+    public init(playback: RemoteCameraPlayback) {
+        self.playback = playback
+    }
+
+    public var body: some View {
+        CameraPicture(playback: playback)
+            .background(Color.black)
     }
 }
 

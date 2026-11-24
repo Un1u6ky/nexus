@@ -16,8 +16,7 @@ import ServiceManagement
 import SwiftUI
 
 enum AppArea: String, CaseIterable, Identifiable {
-    case devices = "Confirm devices"
-    case remoteControl = "Remote control"
+    case devices = "Devices"
     case handoff = "Activity handoff"
     case mediaStreaming = "Sound on phone"
     case photos = "Photos"
@@ -32,8 +31,6 @@ enum AppArea: String, CaseIterable, Identifiable {
     case sharedPointer = "Shared pointer"
     case remoteCamera = "Remote camera"
     case remoteAudio = "Remote audio"
-    case findDevice = "Find device"
-    case device = "Device info"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -90,8 +87,18 @@ final class AppModel: ObservableObject {
     @Published var saveDirectory: URL
     @Published var deviceName = ""
     @Published var nameDraft = ""
-    @Published var section: SidebarSection = .nearby
     @Published var area: AppArea = .devices
+    /// The device open on the Devices page, or nil for the list of devices.
+    @Published var deviceDetail: UUID?
+    /// The device each section works with, picked in the toolbar ("share", "screen", "phone"). Kept across launches.
+    @Published var sectionTargets: [String: UUID] = AppModel.storedTargets() {
+        didSet { UserDefaults.standard.set(sectionTargets.mapValues(\.uuidString), forKey: "Nexus.sectionTargets") }
+    }
+
+    private static func storedTargets() -> [String: UUID] {
+        let stored = UserDefaults.standard.dictionary(forKey: "Nexus.sectionTargets") as? [String: String] ?? [:]
+        return stored.compactMapValues(UUID.init(uuidString:))
+    }
     @Published var trusting: UUID?
     @Published var plannedFeature: PlannedFeature?
     @Published var clipboardText = ""
@@ -109,6 +116,13 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(sharedPointerEnabled, forKey: "Nexus.sharedPointerEnabled")
             if !sharedPointerEnabled { sharedKeyboardEnabled = false }
             syncPointer()
+        }
+    }
+    /// Where the other computer stands next to this screen, kept across launches.
+    @Published var pointerSide: PointerSide = PointerSide(rawValue: UserDefaults.standard.string(forKey: "Nexus.pointerSide") ?? "") ?? .automatic {
+        didSet {
+            UserDefaults.standard.set(pointerSide.rawValue, forKey: "Nexus.pointerSide")
+            pointer.setSide(pointerSide)
         }
     }
     @Published var sharedKeyboardEnabled = false {
@@ -133,6 +147,9 @@ final class AppModel: ObservableObject {
     private var lastVideo = Date.distantPast
     private var cameraSilence: DispatchWorkItem?
     @Published var cameraState = String(localized: "Off")
+    /// Why the camera or the microphone did not start, shown under its row on Camera and sound.
+    @Published var cameraError: String?
+    @Published var microphoneError: String?
     @Published var microphoneState = String(localized: "Off")
     @Published var microphoneLevel = 0.0
     @Published var microphoneDriver = MicrophoneDriver.currentStatus()
@@ -181,6 +198,8 @@ final class AppModel: ObservableObject {
         if UserDefaults.standard.object(forKey: "Nexus.clipboardEnabled") != nil {
             clipboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.clipboardEnabled")
         }
+        pointer.setSide(pointerSide)
+        features.onPermissions = { [weak self] in self?.syncPointer() }
         pointer.onNeighbors = { [weak self] neighbors in
             Task { @MainActor in
                 self?.pointerNeighbors = neighbors
@@ -492,11 +511,11 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.mediaAttempt == attempt else { return }
                 if self.audioWanted, self.audioConnection == String(localized: "Connecting") {
-                    self.statusMessage = String(localized: "The phone did not start the microphone.")
+                    self.microphoneError = String(localized: "The phone did not start the microphone.")
                     self.stopRemoteAudio()
                 }
                 if self.cameraWanted, self.cameraConnection == String(localized: "Connecting") {
-                    self.statusMessage = String(localized: "The phone did not start the camera.")
+                    self.cameraError = String(localized: "The phone did not start the camera.")
                     self.stopRemoteCamera()
                 }
             }
@@ -504,7 +523,11 @@ final class AppModel: ObservableObject {
     }
 
     func startRemoteCamera() {
-        guard let phone = cameraTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else { return }
+        guard let phone = cameraTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else {
+            cameraError = String(localized: "The phone is not on this network.")
+            return
+        }
+        cameraError = nil
         cameraSelection = phone.deviceId
         if audioWanted { audioSelection = phone.deviceId }
         cameraWanted = true
@@ -526,7 +549,11 @@ final class AppModel: ObservableObject {
     }
 
     func startRemoteAudio() {
-        guard let phone = audioTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else { return }
+        guard let phone = audioTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else {
+            microphoneError = String(localized: "The phone is not on this network.")
+            return
+        }
+        microphoneError = nil
         audioSelection = phone.deviceId
         if cameraWanted { cameraSelection = phone.deviceId }
         audioWanted = true
@@ -599,15 +626,17 @@ final class AppModel: ObservableObject {
                 maxFps: cameraWanted ? 60 : 0
             )
         } catch {
+            let message = (error as? NexusError)?.userMessage ?? String(localized: "The phone media could not start.")
             if cameraConnection == String(localized: "Connecting") {
                 cameraWanted = false
                 cameraConnection = String(localized: "Not connected")
+                cameraError = message
             }
             if audioConnection == String(localized: "Connecting") {
                 audioWanted = false
                 audioConnection = String(localized: "Not connected")
+                microphoneError = message
             }
-            statusMessage = (error as? NexusError)?.userMessage ?? String(localized: "The phone media could not start.")
         }
     }
 
@@ -616,7 +645,8 @@ final class AppModel: ObservableObject {
         case .ready(let width, let height, let fps, let sampleRate, let channels):
             if width > 0, height > 0 {
                 cameraConnection = String(localized: "Connected")
-                cameraState = "On · \(width)×\(height) · \(fps) fps"
+                cameraState = String(localized: "On · \(Int(width))×\(Int(height)) · \(Int(fps)) fps")
+                cameraError = nil
                 lastVideo = Date()
                 cameraPlayback.arm()
                 watchCameraSilence()
@@ -628,7 +658,8 @@ final class AppModel: ObservableObject {
             }
             if sampleRate > 0, channels > 0 {
                 audioConnection = String(localized: "Connected")
-                microphoneState = "On · \(sampleRate) Hz"
+                microphoneState = String(localized: "On · \(Int(sampleRate)) Hz")
+                microphoneError = nil
                 SystemMicrophone.claim()
             } else if audioWanted {
                 audioWanted = false
@@ -722,9 +753,22 @@ final class AppModel: ObservableObject {
 
     func selectArea(_ area: AppArea) {
         plannedFeature = nil
+        deviceDetail = nil
         self.area = area
         syncClipboardWatch()
         watchDeviceDetails()
+    }
+
+    /// Opens one device on the Devices page.
+    func openDevice(_ id: UUID) {
+        selectArea(.devices)
+        deviceDetail = id
+    }
+
+    /// Opens File transfer with this device chosen.
+    func sendFiles(to id: UUID) {
+        selectedID = id
+        selectArea(.fileTransfer)
     }
 
     var localDevice: DeviceDetails { DeviceFacts.details() }
@@ -753,7 +797,7 @@ final class AppModel: ObservableObject {
     private func watchDeviceDetails() {
         deviceTimer?.invalidate()
         deviceTimer = nil
-        guard area == .device else { return }
+        guard area == .devices else { return }
         requestDeviceDetails()
         deviceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -845,6 +889,7 @@ final class AppModel: ObservableObject {
     private func clipboardTargets() -> [NearbyDevice] {
         devices.filter { device in
             device.trust == .trusted
+                && features.permissions.allows(.clipboard, device.deviceId)
                 && device.online
                 && device.transports.contains(.localNetwork)
                 && device.lanService?.host?.isEmpty == false
@@ -856,7 +901,7 @@ final class AppModel: ObservableObject {
         if devices.contains(where: { $0.trust == .trusted }) {
             return "No trusted computer is on this network."
         }
-        return String(localized: "Confirm a device on the Confirm devices page first.")
+        return String(localized: "Add a device on the Devices page first.")
     }
 
     func sendClipboard(_ text: String, announce: Bool = true) {
@@ -1299,6 +1344,7 @@ final class AppModel: ObservableObject {
     }
 
     func removeTrusted(_ id: UUID) {
+        features.permissions.forget(id)
         try? client?.removeTrust(id)
         refresh()
     }
@@ -1384,7 +1430,7 @@ final class AppModel: ObservableObject {
     }
 
     var pointerComputers: [NearbyDevice] {
-        devices.filter { $0.trust == .trusted && $0.platform != .ios && $0.platform != .android }
+        devices.filter { $0.trust == .trusted && $0.platform != .ios && $0.platform != .android && features.permissions.allows(.pointer, $0.deviceId) }
     }
 
     func syncPointer() {
@@ -1579,13 +1625,16 @@ final class AppModel: ObservableObject {
             if !message.isEmpty {
                 record("[ERROR] \(message)")
             }
-        case .clipboard(_, let text):
-            guard clipboardEnabled else { break }
+        case .clipboard(let from, let text):
+            guard clipboardEnabled, features.permissions.allows(.clipboard, from) else { break }
             clipboard.receive(text)
             rememberClipboardText(text)
-        case .clipboardImage(_, let path):
-            guard clipboardEnabled else { break }
+        case .clipboardImage(let from, let path):
             let url = URL(fileURLWithPath: path)
+            guard clipboardEnabled, features.permissions.allows(.clipboard, from) else {
+                try? FileManager.default.removeItem(at: url)
+                break
+            }
             if let data = try? Data(contentsOf: url), !data.isEmpty {
                 clipboard.receiveImage(data)
                 rememberClipboardImage(data)

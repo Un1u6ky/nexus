@@ -63,17 +63,19 @@ public struct RemoteAudioView: View {
 
     public var body: some View {
         Form {
-            Section {
-                if phones.isEmpty {
-                    Label("No trusted phone is on this network.", systemImage: "iphone.slash")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(phones) { phone in
-                        PhoneChoice(name: phone.name, platform: phone.platform, selected: selection == phone.id) { select(phone.id) }
+            if phones.count != 1 {
+                Section {
+                    if phones.isEmpty {
+                        Label("No trusted phone is on this network.", systemImage: "iphone.slash")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(phones) { phone in
+                            PhoneChoice(name: phone.name, platform: phone.platform, selected: selection == phone.id) { select(phone.id) }
+                        }
                     }
+                } header: {
+                    Text("Phone")
                 }
-            } header: {
-                Text("Phone")
             }
 
             if driver == .missing || driver == .outdated {

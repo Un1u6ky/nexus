@@ -3,13 +3,6 @@ import NexusCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-public enum SidebarSection: String, CaseIterable, Identifiable {
-    case nearby = "Send"
-    case log = "Log"
-
-    public var id: String { rawValue }
-}
-
 public enum DeviceLink {
     public static func line(lan: Bool, online: Bool = true) -> String {
         if !online {
@@ -47,17 +40,13 @@ public enum DeviceLink {
 }
 
 public struct FileTransferScreen: View {
-    @Binding var section: SidebarSection
     var devices: [NearbyDevice]
     @Binding var selectedID: UUID?
-    var logs: [String]
-    @Binding var verbose: Bool
     var startupError: String?
     var selected: NearbyDevice?
     var transfers: [TransferSnapshot]
     @Binding var dropTargeted: Bool
     var statusMessage: String?
-    var refresh: () -> Void
     var send: () -> Void
     var paste: () -> Void
     var cancel: (UUID) -> Void
@@ -66,17 +55,13 @@ public struct FileTransferScreen: View {
     var watchPaste: (Bool) -> Void
 
     public init(
-        section: Binding<SidebarSection>,
         devices: [NearbyDevice],
         selectedID: Binding<UUID?>,
-        logs: [String],
-        verbose: Binding<Bool>,
         startupError: String?,
         selected: NearbyDevice?,
         transfers: [TransferSnapshot],
         dropTargeted: Binding<Bool>,
         statusMessage: String?,
-        refresh: @escaping () -> Void,
         send: @escaping () -> Void,
         paste: @escaping () -> Void,
         cancel: @escaping (UUID) -> Void,
@@ -84,17 +69,13 @@ public struct FileTransferScreen: View {
         drop: @escaping ([URL]) -> Void,
         watchPaste: @escaping (Bool) -> Void
     ) {
-        _section = section
         self.devices = devices
         _selectedID = selectedID
-        self.logs = logs
-        _verbose = verbose
         self.startupError = startupError
         self.selected = selected
         self.transfers = transfers
         _dropTargeted = dropTargeted
         self.statusMessage = statusMessage
-        self.refresh = refresh
         self.send = send
         self.paste = paste
         self.cancel = cancel
@@ -104,36 +85,8 @@ public struct FileTransferScreen: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            // Send and Log sit on the page, not in the toolbar: next to Settings and
-            // Refresh there the hover highlights ran into each other.
-            Picker("Section", selection: $section) {
-                ForEach(SidebarSection.allCases) { section in
-                    Text(LocalizedStringKey(section.rawValue)).tag(section)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .padding(.top, 14)
-            .padding(.bottom, 2)
-            Group {
-                switch section {
-                case .nearby:
-                    sendPage
-                case .log:
-                    DebugLogView(verbose: $verbose, logs: logs)
-                        .padding(.top, 12)
-                }
-            }
+        sendPage
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
-                    .help("Look for devices again")
-            }
-        }
         .onAppear { watchPaste(true) }
         .onDisappear { watchPaste(false) }
     }
@@ -152,25 +105,12 @@ public struct FileTransferScreen: View {
                 Label("No confirmed devices", systemImage: "antenna.radiowaves.left.and.right")
                     .symbolEffect(.variableColor.iterative.reversing)
             } description: {
-                Text("Confirm a device on the Confirm devices page. It shows up here when it is nearby.")
+                Text("Add a device on the Devices page. It shows up here when it is nearby.")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 16)], alignment: .leading, spacing: 16) {
-                        ForEach(sendable) { device in
-                            DeviceTile(
-                                device: device,
-                                selected: device.deviceId == selectedID,
-                                select: { selectedID = device.deviceId },
-                                drop: { urls in
-                                    selectedID = device.deviceId
-                                    drop(urls)
-                                }
-                            )
-                        }
-                    }
                     if let selected {
                         DeviceDetailView(
                             device: selected,
@@ -184,7 +124,7 @@ public struct FileTransferScreen: View {
                             drop: drop
                         )
                     } else {
-                        Label("Select a device, or drop files straight on it.", systemImage: "hand.point.up.left")
+                        Label("Pick a device in the toolbar.", systemImage: "hand.point.up.left")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -193,65 +133,6 @@ public struct FileTransferScreen: View {
                 .frame(maxWidth: .infinity, alignment: .top)
             }
         }
-    }
-}
-
-/// A device as a large tile, as in AirDrop. Files dropped on it go to that device.
-struct DeviceTile: View {
-    let device: NearbyDevice
-    let selected: Bool
-    let select: () -> Void
-    let drop: ([URL]) -> Void
-    @State private var targeted = false
-
-    var body: some View {
-        let lit = selected || targeted
-        Button(action: select) {
-            VStack(spacing: 10) {
-                Circle()
-                    .fill(device.online ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(Color.gray.opacity(0.5).gradient))
-                    .frame(width: 64, height: 64)
-                    .overlay {
-                        PlatformMark(device.platform)
-                            .frame(width: 28, height: 28)
-                            .foregroundStyle(.white)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        StatusDot(online: device.online)
-                            .scaleEffect(1.5)
-                            .offset(x: -4, y: -4)
-                    }
-                    .shadow(color: device.online ? Color.accentColor.opacity(0.35) : .clear, radius: 8, y: 3)
-                VStack(spacing: 2) {
-                    Text(device.deviceName)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    Text(device.online ? device.platform.label : String(localized: "Offline"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 16)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity)
-            .background(
-                lit ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(lit ? Color.accentColor : Color.clear, lineWidth: 2)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .scaleEffect(targeted ? 1.05 : 1)
-        .animation(.spring(duration: 0.25), value: targeted)
-        .onDrop(of: [.fileURL, .folder], isTargeted: $targeted) { providers in
-            guard device.canSendFiles else { return false }
-            return loadDroppedFiles(providers, deliver: drop)
-        }
-        .help(device.canSendFiles ? String(localized: "Drop files to send them to \(device.deviceName)") : device.deviceName)
     }
 }
 
@@ -366,6 +247,7 @@ public struct DeviceDetailView: View {
                         .keyboardShortcut("o", modifiers: .command)
                         .buttonStyle(.borderedProminent)
                     Button("Paste", systemImage: "doc.on.clipboard", action: paste)
+                        .help("Sends the files copied in Finder")
                 }
                 .controlSize(.large)
             } else if !device.online {
@@ -400,7 +282,7 @@ public struct DeviceDetailView: View {
                     Image(systemName: "arrow.down.doc.fill")
                         .font(.system(size: 30))
                         .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary)
-                    Text("Drop files or a folder")
+                    Text("Drop files here or press ⌘V")
                         .font(.headline)
                     Text("They go to \(device.deviceName) right away.")
                         .font(.callout)
@@ -552,11 +434,17 @@ public struct IncomingSheet: View {
     }
 }
 
-struct DebugLogView: View {
+/// Events from discovery, pairing, and transfers. It opens from Settings › Log.
+public struct DebugLogView: View {
     @Binding var verbose: Bool
     var logs: [String]
 
-    var body: some View {
+    public init(verbose: Binding<Bool>, logs: [String]) {
+        _verbose = verbose
+        self.logs = logs
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Verbose", isOn: $verbose)
                 .padding(.horizontal, 12)

@@ -209,9 +209,12 @@ public struct NotificationsScreen: View {
             Section {
                 Toggle("Show notifications from other devices", isOn: $model.showBanners)
                     .onChange(of: model.showBanners) { _, on in if on { model.askPermission() } }
-                Toggle("Copy codes at once", isOn: $model.copyCodes)
+                Toggle(isOn: $model.copyCodes) {
+                    Text("Copy codes at once")
+                    Text("Two minutes later the clipboard goes back.")
+                }
             } footer: {
-                Text("Notifications that a phone shares show here and as a banner. A code from a text message is copied at once, ready to paste; it stays out of clipboard history and is not sent to your other devices, and after two minutes what was copied before comes back. An Android phone can share the notifications of its apps, and a message from it can be answered with Reply. An iPhone shares none: iOS gives no app the notifications of other apps.")
+                Text("Notifications from an Android phone show here and as a banner.")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

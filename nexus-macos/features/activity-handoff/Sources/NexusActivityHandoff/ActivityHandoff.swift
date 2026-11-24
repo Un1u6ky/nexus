@@ -85,10 +85,11 @@ public final class HandoffModel: ObservableObject {
         history = HandoffHistory.decode(UserDefaults.standard.data(forKey: HandoffHistory.key))
     }
 
-    public func receive(_ json: String, from name: String) {
+    /// `linksAllowed` is the sender's own switch on its device page: off, its links go to the clipboard too.
+    public func receive(_ json: String, from name: String, linksAllowed: Bool = true) {
         guard let message = FeatureWire.decode(HandoffOpen.self, json) else { return }
         remember(HandoffItem(peerName: name, incoming: true, url: message.url, text: message.text))
-        switch HandoffRule.action(for: message, openLinks: openLinks) {
+        switch HandoffRule.action(for: message, openLinks: openLinks && linksAllowed) {
         case .open(let url):
             NSWorkspace.shared.open(url)
         case .copy(let text):
@@ -151,9 +152,11 @@ public struct HandoffScreen: View {
                     Label("No trusted device takes links yet.", systemImage: "antenna.radiowaves.left.and.right.slash")
                         .foregroundStyle(.secondary)
                 } else {
-                    Picker("Device", selection: Binding(get: { chosen?.id }, set: { target = $0 })) {
-                        ForEach(peers) { peer in
-                            Text(peer.name).tag(Optional(peer.id))
+                    if peers.count > 1 {
+                        Picker("Device", selection: Binding(get: { chosen?.id }, set: { target = $0 })) {
+                            ForEach(peers) { peer in
+                                Text(peer.name).tag(Optional(peer.id))
+                            }
                         }
                     }
                     TextField("Link or text", text: $draft, axis: .vertical)
@@ -188,7 +191,7 @@ public struct HandoffScreen: View {
                 }
             }
             Section {
-                Toggle("Open links from trusted devices", isOn: $model.openLinks)
+                Toggle("Open links right away", isOn: $model.openLinks)
             } footer: {
                 Text("When this is off, a link from another device goes to the clipboard instead.")
                     .multilineTextAlignment(.leading)

@@ -61,9 +61,7 @@ private struct SendOfferWindow: View {
             startupError: model.startupError,
             prepare: model.start,
             send: { id, urls in
-                model.selectedID = id
-                model.section = .nearby
-                model.area = .fileTransfer
+                model.sendFiles(to: id)
                 model.send(urls: urls)
             }
         )

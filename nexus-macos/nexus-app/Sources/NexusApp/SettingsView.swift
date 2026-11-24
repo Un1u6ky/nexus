@@ -1,11 +1,16 @@
 import AppKit
 import NexusCore
+import NexusDeviceControl
+import NexusFileTransfer
+import NexusRemoteAudio
+import NexusRemoteCamera
 import SwiftUI
 
 /// The Settings page of the main window: the last row of the sidebar, also Nexus → Settings… (⌘,).
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @State private var choosingFolder = false
+    @State private var showingLog = false
 
     var body: some View {
         Form {
@@ -69,9 +74,22 @@ struct SettingsView: View {
 
             AwayLockSection(hub: model.features, phones: model.trusted.filter { $0.state == .trusted && ($0.platform == .ios || $0.platform == .android) })
 
+            RemoteControlSections(model: model.features.remote, phones: model.features.peers(FeatureName.deviceControl, phonesOnly: true))
+
+            DriversSection(model: model)
+
             FeedbackSection()
 
             AboutSection(version: Self.version)
+
+            Section("Log") {
+                HStack {
+                    Text("Events from discovery, pairing, and transfers.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Show Log") { showingLog = true }
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(maxWidth: 640)
@@ -81,6 +99,9 @@ struct SettingsView: View {
                 _ = url.startAccessingSecurityScopedResource()
                 model.chooseSaveDirectory(url)
             }
+        }
+        .sheet(isPresented: $showingLog) {
+            LogSheet(model: model)
         }
     }
 
@@ -294,5 +315,108 @@ private struct FeedbackSection: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// Settings › Log: the event log in a sheet, with the Verbose switch.
+private struct LogSheet: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Log")
+                .font(.title2.bold())
+                .padding(.horizontal, 12)
+            DebugLogView(verbose: Binding(get: { model.verboseLogs }, set: { model.setVerbose($0) }), logs: model.logs)
+            HStack {
+                Spacer()
+                Button("Close") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.vertical, 16)
+        .frame(width: 640, height: 480)
+    }
+}
+
+/// Settings › Drivers and plug-ins: Nexus Microphone for every app, and Nexus Camera for OBS.
+private struct DriversSection: View {
+    @ObservedObject var model: AppModel
+    @State private var obs = ObsPlugin.currentStatus()
+    @State private var obsError: String?
+    @State private var obsDone = false
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                HStack(spacing: 8) {
+                    if model.installingMicrophoneDriver {
+                        ProgressView().controlSize(.small)
+                    }
+                    switch model.microphoneDriver {
+                    case .current:
+                        Label("Installed", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    case .notBundled:
+                        Text("Not in this build")
+                            .foregroundStyle(.secondary)
+                    case .missing, .outdated:
+                        Button(model.microphoneDriver == .missing ? LocalizedStringKey("Install") : LocalizedStringKey("Update"), action: model.installMicrophoneDriver)
+                            .disabled(model.installingMicrophoneDriver)
+                    }
+                }
+            } label: {
+                Text(verbatim: "Nexus Microphone")
+                Text("The phone's microphone as an input for other apps. macOS asks for an administrator password once.")
+            }
+            if let error = model.microphoneDriverError {
+                Text(error).foregroundStyle(.red)
+            }
+            LabeledContent {
+                HStack(spacing: 8) {
+                    switch obs {
+                    case .installed:
+                        Label("Installed", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    case .notBundled:
+                        Text("Not in this build")
+                            .foregroundStyle(.secondary)
+                    case .notInstalled, .outdated:
+                        Button(obs == .notInstalled ? LocalizedStringKey("Install") : LocalizedStringKey("Update"), action: installObs)
+                    }
+                }
+            } label: {
+                Text("OBS plug-in")
+                Text(ObsPlugin.obsInstalled
+                    ? String(localized: "The phone camera as the Nexus Camera source in OBS.")
+                    : String(localized: "The phone camera as the Nexus Camera source in OBS. OBS is not installed on this Mac yet."))
+            }
+            if obsDone {
+                Text("Quit OBS and open it again: Nexus Camera shows up after a restart.")
+                    .foregroundStyle(.secondary)
+            }
+            if let obsError {
+                Text(obsError).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Drivers and plug-ins")
+        }
+        .onAppear {
+            model.microphoneDriver = MicrophoneDriver.currentStatus()
+            obs = ObsPlugin.currentStatus()
+        }
+    }
+
+    private func installObs() {
+        do {
+            try ObsPlugin.install()
+            obsError = nil
+            obsDone = true
+        } catch {
+            obsError = String(localized: "The OBS plug-in could not be installed.")
+        }
+        obs = ObsPlugin.currentStatus()
     }
 }

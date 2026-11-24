@@ -214,8 +214,28 @@ public struct RemoteControlScreen: View {
 
     public var body: some View {
         Form {
+            RemoteControlSections(model: model, phones: phones)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// The Remote control sections, to sit inside another Form such as Settings.
+public struct RemoteControlSections: View {
+    @ObservedObject var model: RemoteControlModel
+    var phones: [FeaturePeer]
+
+    public init(model: RemoteControlModel, phones: [FeaturePeer]) {
+        self.model = model
+        self.phones = phones
+    }
+
+    public var body: some View {
+        Group {
             Section {
                 Toggle("Let trusted phones control this Mac", isOn: $model.allowed)
+            } header: {
+                Text("Remote control")
             } footer: {
                 Text("The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone.")
                     .multilineTextAlignment(.leading)
@@ -263,7 +283,6 @@ public struct RemoteControlScreen: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear { model.accessibility = MacControl.hasAccessibility }
     }
 }

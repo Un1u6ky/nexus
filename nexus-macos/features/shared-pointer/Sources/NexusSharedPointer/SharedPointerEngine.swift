@@ -85,6 +85,7 @@ public final class SharedPointerEngine {
     private var heard: [UUID: TimeInterval] = [:]
     private var away = false
     private var exitedLeft = false
+    private var side: PointerSide = .automatic
     private var receiving = false
     private var spot = PointerSpot(remote: false, x: 0, y: 0)
     private var buttons: Set<UInt8> = []
@@ -180,6 +181,15 @@ public final class SharedPointerEngine {
             self.neighbors = self.neighbors.filter { ids.contains($0.key) }
             self.publish()
             self.publishAnnounced()
+        }
+    }
+
+    /// Which edge of this screen leads to the other computer. A pointer already there stays until it comes back.
+    public func setSide(_ value: PointerSide) {
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.side = value
         }
     }
 
@@ -289,11 +299,11 @@ public final class SharedPointerEngine {
             if away {
                 drive(dx: dx, dy: dy, screen: screen)
                 swallow = true
-            } else if Self.onScreen(event.location, screen), event.location.x <= screen.minX + 1, dx < 0 {
+            } else if Self.onScreen(event.location, screen), event.location.x <= screen.minX + 1, dx < 0, side.allows(leftEdge: true) {
                 spot = PointerSpot(remote: false, x: 0, y: Self.clamp(Int(event.location.y - screen.minY), 0, screen.height - 1))
                 drive(dx: dx, dy: dy, screen: screen)
                 swallow = away
-            } else if Self.onScreen(event.location, screen), event.location.x >= screen.maxX - 1, dx > 0 {
+            } else if Self.onScreen(event.location, screen), event.location.x >= screen.maxX - 1, dx > 0, side.allows(leftEdge: false) {
                 spot = PointerSpot(remote: false, x: screen.width - 1, y: Self.clamp(Int(event.location.y - screen.minY), 0, screen.height - 1))
                 drive(dx: dx, dy: dy, screen: screen)
                 swallow = away

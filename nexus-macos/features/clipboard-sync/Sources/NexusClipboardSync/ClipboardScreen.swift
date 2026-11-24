@@ -19,7 +19,6 @@ public struct ClipboardSyncView: View {
     @Binding var enabled: Bool
     var history: [ClipboardHistoryItem]
     var status: String?
-    var refresh: () -> Void
     var copy: (UUID) -> Void
     var appear: () -> Void
     @State private var query = ""
@@ -29,7 +28,6 @@ public struct ClipboardSyncView: View {
         enabled: Binding<Bool>,
         history: [ClipboardHistoryItem],
         status: String?,
-        refresh: @escaping () -> Void,
         copy: @escaping (UUID) -> Void,
         appear: @escaping () -> Void
     ) {
@@ -37,47 +35,29 @@ public struct ClipboardSyncView: View {
         _enabled = enabled
         self.history = history
         self.status = status
-        self.refresh = refresh
         self.copy = copy
         self.appear = appear
+    }
+
+    /// One line under the switch: who the clipboard goes to, or why it goes nowhere.
+    private var summary: String {
+        guard enabled, !peers.isEmpty else {
+            return ClipboardCopy.explanation(enabled: enabled, peerNames: peers.map(\.name))
+        }
+        return String(localized: "Syncs with \(ListFormatter.localizedString(byJoining: peers.map(\.name)))")
     }
 
     public var body: some View {
         Form {
             Section {
-                Toggle("Sync clipboard", isOn: $enabled)
-            } footer: {
-                Text(ClipboardCopy.explanation(enabled: enabled, peerNames: peers.map(\.name)))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Toggle(isOn: $enabled) {
+                    Text("Sync clipboard")
+                    Text(summary)
+                }
             }
             if let status, !status.isEmpty {
                 Section {
                     StatusBanner(status)
-                }
-            }
-            Section("Synced with") {
-                if peers.isEmpty {
-                    Label("Confirm a device on the Confirm devices page. It shows up here.", systemImage: "checkmark.shield")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(peers) { device in
-                        HStack {
-                            Label {
-                                Text(device.name)
-                            } icon: {
-                                PlatformMark(device.platform)
-                                    .frame(width: 18, height: 18)
-                                    .foregroundStyle(.tint)
-                            }
-                            Spacer()
-                            if enabled {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                    .foregroundStyle(.teal)
-                                    .help("Syncing")
-                            }
-                        }
-                    }
                 }
             }
             Section {
@@ -136,11 +116,6 @@ public struct ClipboardSyncView: View {
             }
         }
         .formStyle(.grouped)
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
-            }
-        }
         .onAppear(perform: appear)
     }
 

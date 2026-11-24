@@ -215,7 +215,7 @@ public enum ClipboardCopy {
             return String(localized: "Clipboard sync is off. Copies stay on this Mac.")
         }
         if peerNames.isEmpty {
-            return String(localized: "Confirm a device on the Confirm devices page. A copy on this Mac then goes to its clipboard.")
+            return String(localized: "Add a device on the Devices page. A copy on this Mac then goes to its clipboard.")
         }
         if peerNames.count == 1, let name = peerNames.first {
             return String(localized: "Copy text or a photo with Command+C. Paste on \(name) with its usual Paste. Recent copies stay here.")

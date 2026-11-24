@@ -48,8 +48,10 @@ public struct CallsSection: View {
                 Label("No trusted phone is nearby.", systemImage: "iphone.slash")
                     .foregroundStyle(.secondary)
             } else {
-                Picker("Phone", selection: Binding(get: { chosen?.id }, set: { phone = $0 })) {
-                    ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
+                if phones.count > 1 {
+                    Picker("Phone", selection: Binding(get: { chosen?.id }, set: { phone = $0 })) {
+                        ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
+                    }
                 }
                 HStack {
                     TextField("Phone number", text: $number)
