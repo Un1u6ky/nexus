@@ -591,6 +591,16 @@ class FeatureHub(
         inbox = InboxRules.clear(inbox, peer)
     }
 
+    /** The bell opened: nothing is new any more. */
+    fun seenAll() {
+        val next = InboxRules.seenAll(inbox)
+        if (next !== inbox) inbox = next
+    }
+
+    fun clearAll() {
+        inbox = emptyList()
+    }
+
     private fun intentFor(kind: InboxKind): Intent? = when (kind) {
         is InboxKind.Call -> PhoneDial.intent(kind.number)
         is InboxKind.Message -> MessageIntent.of(kind.compose)

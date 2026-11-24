@@ -34,6 +34,20 @@ public static class PcControl
             case "display-sleep":
                 PostMessage(new IntPtr(0xFFFF), 0x0112, new IntPtr(0xF170), new IntPtr(2));
                 return null;
+            case "shutdown":
+                // Windows waits for apps to close as the Start menu's Shut down does; the answer leaves first.
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(500);
+                    try
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false });
+                    }
+                    catch (Exception)
+                    {
+                    }
+                });
+                return null;
             case "volume-up":
             case "volume-down":
                 var now = SystemVolume.Volume ?? 0.5;

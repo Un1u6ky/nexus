@@ -10,6 +10,7 @@ struct RemoteScreen: View {
     var refresh: () -> Void
     @State private var volume = 0.5
     @State private var editing = false
+    @State private var askShutDown = false
 
     private var chosen: FeaturePeer? { computers.first { $0.id == selection } ?? computers.first }
 
@@ -67,17 +68,22 @@ struct RemoteScreen: View {
                     }
                     .buttonStyle(.borderless)
                     .font(.title3)
-                    Button {
-                        command(FeatureName.deviceControl, "mute", nil)
-                    } label: {
-                        Label(state?.muted == true ? String(localized: "Unmute") : String(localized: "Mute"), systemImage: state?.muted == true ? "speaker.slash.fill" : "speaker.fill")
+                    // The level sits in the card, at the end of the mute row.
+                    HStack {
+                        Button {
+                            command(FeatureName.deviceControl, "mute", nil)
+                        } label: {
+                            Label(state?.muted == true ? String(localized: "Unmute") : String(localized: "Mute"), systemImage: state?.muted == true ? "speaker.slash.fill" : "speaker.fill")
+                        }
+                        Spacer(minLength: 8)
+                        if let level = state?.volume {
+                            Text(verbatim: "\(Int((level * 100).rounded())) %" + (state?.muted == true ? " · " + String(localized: "muted") : ""))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
                     Text("Volume")
-                } footer: {
-                    if let level = state?.volume {
-                        Text(verbatim: "\(Int((level * 100).rounded())) %" + (state?.muted == true ? " · " + String(localized: "muted") : ""))
-                    }
                 }
                 Section {
                     HStack(spacing: 0) {
@@ -86,10 +92,19 @@ struct RemoteScreen: View {
                         tile("moon.fill", String(localized: "Sleep"), enabled: can("sleep")) { command(FeatureName.deviceControl, "sleep", nil) }
                     }
                     .padding(.vertical, 6)
+                    // Apart at the bottom, where it is not hit by chance. An older computer refuses the command,
+                    // so the button waits until the computer offers it.
+                    Button(role: .destructive) { askShutDown = true } label: {
+                        Label {
+                            Text("Shut down")
+                        } icon: {
+                            Image(systemName: "power")
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .disabled(state?.actions.contains("shutdown") != true)
                 } header: {
                     Text("Computer")
-                } footer: {
-                    Text("Media keys reach whatever app plays on the computer. The computer does not say what is playing.")
                 }
             }
         }
@@ -100,6 +115,12 @@ struct RemoteScreen: View {
             if let value, !editing { volume = value }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: state)
+        .alert(String(localized: "Shut down \(chosen?.name ?? "")?"), isPresented: $askShutDown) {
+            Button("Shut down", role: .destructive) { command(FeatureName.deviceControl, "shutdown", nil) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Apps on the computer may ask to save first. Nexus on it stops until it is turned on again.")
+        }
     }
 
     private func bigButton(_ symbol: String, label: String, large: Bool = false, action: @escaping () -> Void) -> some View {

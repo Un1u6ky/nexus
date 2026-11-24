@@ -178,7 +178,7 @@ class NexusClient {
             11 -> NexusEvent.PairingCompleted(deviceId)
             21 -> NexusEvent.PairingRejected(deviceId)
             10 -> NexusEvent.TrustChanged(deviceId, message)
-            8 -> NexusEvent.TransferRequested(deviceId, transferId, name, total)
+            8 -> NexusEvent.TransferRequested(deviceId, transferId, name, total, message)
             2 -> NexusEvent.TransferProgress(transferId, deviceId, name, done, total, speed, eta)
             3 -> NexusEvent.TransferCompleted(transferId, sha, message.split('\n').filter { it.isNotEmpty() })
             4 -> NexusEvent.TransferFailed(transferId, sanitize(message, "The transfer failed."))

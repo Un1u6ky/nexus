@@ -2,20 +2,27 @@ package nexus.android.files
 
 import java.util.UUID
 import nexus.android.core.NexusDevice
+import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
+import nexus.android.core.TRUST_UNKNOWN
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class DeviceMenuTest {
+class DeviceLinesTest {
     @Test
-    fun touchAndHoldOffersHistoryThenRemoveThenBlock() {
-        assertEquals(listOf("History", "Remove", "Block"), DeviceMenu.items)
+    fun sendLineSaysWhetherTheComputerIsOnTheNetwork() {
+        assertEquals(listOf("macOS", "Online", "Trusted"), DeviceLines.send(device(online = true)))
+        assertEquals(listOf("macOS", "Offline", "Trusted"), DeviceLines.send(device(online = false)))
     }
 
     @Test
-    fun sendLineSaysWhetherTheComputerIsOnTheNetwork() {
-        assertEquals(listOf("macOS", "Online"), DeviceLines.send(device(online = true)))
-        assertEquals(listOf("macOS", "Offline"), DeviceLines.send(device(online = false)))
+    fun filesOffersConfirmedDevicesFirstThenUnconfirmedOnesOnTheNetwork() {
+        val stranger = device(online = true).copy(id = UUID(0, 2), trust = TRUST_UNKNOWN)
+        val blocked = device(online = true).copy(id = UUID(0, 3), trust = TRUST_BLOCKED)
+        val away = device(online = false).copy(id = UUID(0, 4))
+        val here = device(online = true)
+        assertEquals(listOf(here.id, away.id, stranger.id), sendTargets(listOf(stranger, blocked, away, here)).map { it.id })
+        assertEquals(listOf("macOS", "Online", "Not confirmed"), DeviceLines.send(stranger))
     }
 
     @Test

@@ -47,6 +47,8 @@ pub enum NexusEvent {
     },
     TransferRequested {
         device_id: Uuid,
+        /// The sender's name as it said in its HELLO. A device never confirmed here may not be in the list.
+        device_name: String,
         transfer_id: Uuid,
         name: String,
         bytes: u64,
@@ -56,6 +58,8 @@ pub enum NexusEvent {
         name: String,
     },
     TransferProgress {
+        /// The device on the other end, so a transfer it sent without asking still has its name.
+        device_id: Uuid,
         transfer_id: Uuid,
         name: String,
         bytes_done: u64,

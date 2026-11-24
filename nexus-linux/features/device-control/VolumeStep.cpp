@@ -37,6 +37,7 @@ std::string controlActionName(const std::string& action) {
     if (action == "lock") return "Lock";
     if (action == "sleep") return "Sleep";
     if (action == "display-sleep") return "Display off";
+    if (action == "shutdown") return "Shut down";
     if (action == "volume-up") return "Volume up";
     if (action == "volume-down") return "Volume down";
     if (action == "mute") return "Mute";

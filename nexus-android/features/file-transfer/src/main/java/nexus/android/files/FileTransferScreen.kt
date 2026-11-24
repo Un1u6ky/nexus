@@ -75,6 +75,35 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import nexus.android.core.L
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.LaunchedEffect
+import java.text.DateFormat
+import java.util.Date
+import nexus.android.ui.NavRow
+import nexus.android.ui.OnlineGreen
+import nexus.android.ui.PendingOrange
+import nexus.android.ui.ScanningRow
 import nexus.android.ui.Banner
 import nexus.android.ui.Card
 import nexus.android.ui.Empty
@@ -96,15 +125,23 @@ data class TransferRow(
     val opens: String? = null,
 )
 
+/**
+ * The devices Files can send to: confirmed ones first, then unconfirmed ones that are on this network.
+ * Files are the one thing an unconfirmed device can take; its person is asked first.
+ */
+fun sendTargets(devices: List<NexusDevice>): List<NexusDevice> {
+    val trusted = devices.filter { it.trust == TRUST_TRUSTED }
+    val strangers = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED && it.canSendFiles }
+    return trusted.sortedByDescending { it.online } + strangers
+}
+
 @Composable
 fun FileTransferScreen(
-    section: String,
-    onSection: (String) -> Unit,
-    logs: List<LogLine>,
     devices: List<NexusDevice>,
     selectedId: UUID?,
     onSelect: (UUID) -> Unit,
     transfers: List<TransferRow>,
+    recent: List<TransferRecord>,
     status: String?,
     startupError: String?,
     bluetoothNote: String?,
@@ -113,101 +150,66 @@ fun FileTransferScreen(
     onCancel: (UUID) -> Unit,
     onDismiss: (UUID) -> Unit,
     onOpen: (UUID) -> Unit = {},
+    onAllRecent: () -> Unit = {},
 ) {
-    val nearby = devices.filter { it.trust == TRUST_TRUSTED }
-    val chosen = nearby.firstOrNull { it.id == selectedId }
-    // One scrolling list: the computers, the buttons, then the transfers. New transfers push the page down
-    // and it scrolls, instead of being drawn over the computers.
+    val targets = sendTargets(devices)
+    val chosen = targets.firstOrNull { it.id == selectedId } ?: targets.firstOrNull()
+    // The first device is picked once, when nothing was picked yet, so the buttons have a target.
+    if (chosen != null && chosen.id != selectedId) LaunchedEffect(chosen.id) { onSelect(chosen.id) }
+    // An unconfirmed device takes files only after this phone's person says so here, and its person accepts them there.
+    var asking by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val guarded = { pick: () -> Unit -> if (chosen != null && chosen.trust != TRUST_TRUSTED) asking = pick else pick() }
+    asking?.let { pick ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text(L.t("Send to an unconfirmed device?")) },
+            text = { Text(L.f("%@ is not confirmed. Its person is asked to accept the files. Send only to a device you recognize.", chosen?.name.orEmpty())) },
+            confirmButton = { TextButton(onClick = { asking = null; pick() }) { Text(L.t("Send")) } },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text(L.t("Cancel")) } },
+        )
+    }
+    // One scrolling list: the device, the buttons, the transfers, then recent ones. New transfers push the page down.
     Page {
-        // Send and Log switch at the top of Files, as on the iPhone. The names stay English: they are keys.
-        item {
-            val sections = listOf("Send", "Log")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                sections.forEachIndexed { index, name ->
-                    SegmentedButton(
-                        selected = section == name,
-                        onClick = { onSection(name) },
-                        shape = SegmentedButtonDefaults.itemShape(index, sections.size),
-                        icon = {},
-                    ) { Text(L.t(name)) }
-                }
-            }
-        }
-        if (section == "Log") {
-            if (logs.isEmpty()) {
-                item { Empty(Icons.Filled.Devices, L.t("No messages yet"), L.t("Connection messages will show up here.")) }
-            } else {
-                item {
-                    Card {
-                        // Oldest first, each with its time and what it is about, as on the iPhone.
-                        logs.forEach { line ->
-                            Text(line.head + L.t(line.text), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
-                        }
-                    }
-                }
-            }
-            return@Page
-        }
         if (startupError != null) item { Banner(startupError, error = true) }
         if (bluetoothNote != null) item { Banner(bluetoothNote, error = true) }
         item { Banner(status) }
         item { SectionTitle(L.t("Send to")) }
-        if (nearby.isEmpty()) {
-            item { Empty(Icons.Filled.Devices, L.t("No computer yet"), L.t("Confirm a device on the Devices tab. It shows up here when it is nearby.")) }
+        if (chosen == null) {
+            item { Empty(Icons.Filled.Devices, L.t("No device yet"), L.t("Devices with Nexus on this network show up here.")) }
         } else {
-            item {
-                Group(nearby.size) { index ->
-                    val device = nearby[index]
-                    val selected = device.id == selectedId
-                    ItemRow(
-                        title = device.name,
-                        detail = sendLine(device),
-                        icon = platformIcon(device.platform),
-                        active = selected,
-                        online = device.online,
-                        onClick = { onSelect(device.id) },
-                        trailing = { RadioButton(selected = selected, onClick = { onSelect(device.id) }) },
-                    )
-                }
-            }
-            if (chosen == null) {
-                item { Note(L.t("Choose a computer first.")) }
-            } else {
-                // The chosen computer gets its own part with the buttons, as on the iPhone.
-                item { SectionTitle(L.f("Send to %@", chosen.name)) }
-                if (chosen.canSendFiles) {
-                    item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onSend, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Filled.AttachFile, contentDescription = null)
-                                Text(L.t("Send files"), modifier = Modifier.padding(start = 8.dp))
-                            }
-                            FilledTonalButton(onClick = onSendPhotos, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Filled.Photo, contentDescription = null)
-                                Text(L.t("Send photos"), modifier = Modifier.padding(start = 8.dp))
-                            }
+            item { DevicePicker(targets, chosen, onSelect) }
+            if (chosen.canSendFiles) {
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { guarded(onSend) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.AttachFile, contentDescription = null)
+                            Text(L.t("Files"), modifier = Modifier.padding(start = 8.dp))
+                        }
+                        FilledTonalButton(onClick = { guarded(onSendPhotos) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Photo, contentDescription = null)
+                            Text(L.t("Photos"), modifier = Modifier.padding(start = 8.dp))
                         }
                     }
-                } else {
-                    item {
-                        val away = !chosen.online
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                if (away) Icons.Filled.WifiOff else Icons.Filled.HourglassEmpty,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                if (away) L.t("Offline. Files can be sent when it is back on the network.")
-                                else L.t("This computer is not ready for a file yet."),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
+                }
+            } else {
+                item {
+                    val away = !chosen.online
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (away) Icons.Filled.WifiOff else Icons.Filled.HourglassEmpty,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            if (away) L.t("Offline. Files can be sent when it is back on the network.")
+                            else L.t("This computer is not ready for a file yet."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
                 }
             }
@@ -236,6 +238,219 @@ fun FileTransferScreen(
                 }
             }
         }
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle(L.t("Recent transfers"), Modifier.weight(1f))
+                if (recent.size > TransferHistory.SHOWN) {
+                    TextButton(onClick = onAllRecent, modifier = Modifier.padding(top = 12.dp)) {
+                        Text(L.t("All"))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+        if (recent.isEmpty()) {
+            item { Note(L.t("Files sent and received show up here.")) }
+        } else {
+            item { RecentTransfers(recent.take(TransferHistory.SHOWN)) }
+        }
+    }
+}
+
+/**
+ * The chosen device as a card. A tap drops a rounded panel down under it, as wide as the card: each device with
+ * its icon on a tile, its name, the dot with Online or Offline and Trusted or Not confirmed, and a check on the
+ * chosen one. Confirmed and unconfirmed devices sit under their own small headings.
+ */
+@Composable
+private fun DevicePicker(targets: List<NexusDevice>, chosen: NexusDevice, onSelect: (UUID) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var width by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    val scheme = MaterialTheme.colorScheme
+    val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    Box {
+        Surface(
+            onClick = { open = true },
+            shape = MaterialTheme.shapes.extraLarge,
+            color = scheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth().onSizeChanged { width = it.width },
+        ) {
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                DeviceTile(chosen, selected = false, size = 56)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(chosen.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    PresenceLine(chosen)
+                }
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = L.t("Choose a device"),
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.rotate(turn),
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            offset = DpOffset(0.dp, 8.dp),
+            shape = RoundedCornerShape(28.dp),
+            containerColor = scheme.surfaceContainerHigh,
+            shadowElevation = 12.dp,
+            modifier = Modifier.width(with(density) { width.toDp() }),
+        ) {
+            val confirmed = targets.filter { it.trust == TRUST_TRUSTED }
+            val others = targets.filter { it.trust != TRUST_TRUSTED }
+            listOf("Confirmed" to confirmed, "Unconfirmed" to others).forEach { (heading, devices) ->
+                if (devices.isEmpty()) return@forEach
+                if (others.isNotEmpty()) {
+                    Text(
+                        L.t(heading),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp),
+                    )
+                }
+                devices.forEach { device ->
+                    val picked = device.id == chosen.id
+                    Surface(
+                        onClick = {
+                            open = false
+                            onSelect(device.id)
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (picked) scheme.secondaryContainer else Color.Transparent,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DeviceTile(device, selected = picked, size = 44)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(device.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                PresenceLine(device)
+                            }
+                            if (picked) {
+                                Box(
+                                    Modifier.size(24.dp).clip(CircleShape).background(scheme.primary),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A device's platform icon on a rounded tile; the chosen one in the menu is filled with the primary colour. */
+@Composable
+private fun DeviceTile(device: NexusDevice, selected: Boolean, size: Int) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .size(size.dp)
+            .clip(RoundedCornerShape((size * 0.29f).dp))
+            .background(if (selected) scheme.primary else scheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            platformIcon(device.platform),
+            contentDescription = null,
+            tint = if (selected) scheme.onPrimary else scheme.onSecondaryContainer,
+            modifier = Modifier.size((size * 0.54f).dp),
+        )
+    }
+}
+
+/** Under the name: the dot, Online or Offline, and whether the device is trusted. */
+@Composable
+private fun PresenceLine(device: NexusDevice) {
+    val scheme = MaterialTheme.colorScheme
+    val trusted = device.trust == TRUST_TRUSTED
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(if (!device.online) scheme.onSurfaceVariant else if (trusted) OnlineGreen else PendingOrange),
+        )
+        Text(
+            listOf(if (device.online) "Online" else "Offline", if (trusted) "Trusted" else "Not confirmed").joinToString(" · ") { L.t(it) },
+            color = scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/** Recent transfers as rows: a tile for the kind of file, its name, Sent to or Received from, the time, and a check. */
+@Composable
+fun RecentTransfers(records: List<TransferRecord>) {
+    Group(records.size) { index ->
+        val record = records[index]
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KindTile(FileKinds.of(record.file))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(record.file, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (record.incoming) L.f("Received from %@", record.peer) else L.f("Sent to %@", record.peer),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // The time and a small check share the right edge, so the name and the device keep the room.
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(whenText(record.time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Filled.CheckCircle, contentDescription = L.t("Completed"), tint = OnlineGreen, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/** Today a transfer shows its time; an earlier one its date. */
+private fun whenText(time: Long): String {
+    val day = java.util.Calendar.getInstance()
+    val then = java.util.Calendar.getInstance().apply { timeInMillis = time }
+    val today = day.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) &&
+        day.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR)
+    val format = if (today) DateFormat.getTimeInstance(DateFormat.SHORT) else DateFormat.getDateInstance(DateFormat.SHORT)
+    return format.format(Date(time))
+}
+
+/** A rounded coloured tile: PDF, ZIP, or DOC in letters, or a symbol for pictures, video, sound, and other files. */
+@Composable
+private fun KindTile(kind: FileKind) {
+    val (color, letters, icon) = when (kind) {
+        FileKind.PDF -> Triple(Color(0xFFE5484D), "PDF", null)
+        FileKind.ARCHIVE -> Triple(Color(0xFFF5A524), "ZIP", null)
+        FileKind.DOCUMENT -> Triple(Color(0xFF2F6FEB), "DOC", null)
+        FileKind.IMAGE -> Triple(Color(0xFF3AA0F3), null, Icons.Filled.Image)
+        FileKind.VIDEO -> Triple(Color(0xFF8B5CF6), null, Icons.Filled.Movie)
+        FileKind.AUDIO -> Triple(Color(0xFFEC4899), null, Icons.Filled.MusicNote)
+        FileKind.APP -> Triple(Color(0xFF5E5CE6), null, Icons.Filled.Apps)
+        FileKind.CODE -> Triple(Color(0xFF30B0C7), null, Icons.Filled.Code)
+        FileKind.OTHER -> Triple(Color(0xFF8E8E93), null, Icons.AutoMirrored.Filled.InsertDriveFile)
+    }
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(color),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (letters != null) {
+            Text(letters, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        } else if (icon != null) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        }
     }
 }
 
@@ -248,7 +463,12 @@ fun transferFraction(done: Long, total: Long, state: String): Float {
 @Composable
 private fun TransferMark(row: TransferRow) {
     val fraction = transferFraction(row.done, row.total, row.state)
-    val color = MaterialTheme.colorScheme.primary
+    val color = when (row.state) {
+        "Completed" -> OnlineGreen
+        "Failed" -> MaterialTheme.colorScheme.error
+        "Cancelled" -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.primary
+    }
     val track = MaterialTheme.colorScheme.secondaryContainer
     Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(52.dp)) {
@@ -281,12 +501,22 @@ private fun TransferBar(row: TransferRow) {
             .fillMaxWidth()
             .height(8.dp)
             .clip(RoundedCornerShape(4.dp)),
-        color = MaterialTheme.colorScheme.primary,
+        // A stopped transfer must not look as if it still runs.
+        color = when (row.state) {
+            "Completed" -> OnlineGreen
+            "Failed" -> MaterialTheme.colorScheme.error
+            "Cancelled" -> MaterialTheme.colorScheme.outline
+            else -> MaterialTheme.colorScheme.primary
+        },
         trackColor = MaterialTheme.colorScheme.secondaryContainer,
         drawStopIndicator = {},
     )
 }
 
+/**
+ * The Devices tab: confirmed devices with Remove and Block under each, then the ones waiting on this network,
+ * then the pages Device info, Find device, and Blocked.
+ */
 @Composable
 fun DevicesScreen(
     devices: List<NexusDevice>,
@@ -297,44 +527,19 @@ fun DevicesScreen(
     onRemove: (UUID) -> Unit,
     onBlock: (UUID) -> Unit,
     presence: (UUID) -> String? = { null },
-    unread: (UUID) -> Int = { 0 },
-    onHistory: (TrustedDevice) -> Unit = {},
+    onInfo: () -> Unit = {},
+    onFind: () -> Unit = {},
+    onBlocked: () -> Unit = {},
     top: LazyListScope.() -> Unit = {},
-    afterConfirmed: LazyListScope.() -> Unit = {},
 ) {
     val waiting = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
     val confirmed = trusted.filter { it.trust == TRUST_TRUSTED }
-    val blocked = trusted.filter { it.trust == TRUST_BLOCKED }
+    val blocked = trusted.count { it.trust == TRUST_BLOCKED }
     val online = devices.associateBy { it.id }
     Page {
+        item { Note(L.t("Connect and manage your devices.")) }
         top()
-        item { Note(L.t("Confirm a device here before using it from the other tabs.")) }
         item { Banner(status) }
-        item { SectionTitle(L.t("Waiting")) }
-        if (waiting.isEmpty()) {
-            item { Note(L.t("Devices on this network that still need confirmation show up here.")) }
-        } else {
-            item {
-                Group(waiting.size) { index ->
-                    val device = waiting[index]
-                    ItemRow(
-                        title = device.name,
-                        detail = deviceLine(device),
-                        icon = platformIcon(device.platform),
-                        online = device.online,
-                        trailing = if (device.canSendFiles) {
-                            {
-                                Button(onClick = { onTrust(device.id) }, enabled = trusting != device.id) {
-                                    Text(if (trusting == device.id) L.t("Waiting") else L.t("Confirm"))
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                    )
-                }
-            }
-        }
         item { SectionTitle(L.t("Confirmed")) }
         if (confirmed.isEmpty()) {
             item { Note(L.t("Confirmed devices can be used from the other tabs.")) }
@@ -347,94 +552,107 @@ fun DevicesScreen(
                         live?.let(::deviceLine) ?: L.t(platformLabel(device.platform)),
                         presence(device.id),
                     ).joinToString(" · ")
-                    val count = unread(device.id)
-                    var menu by remember { mutableStateOf(false) }
-                    val haptics = LocalHapticFeedback.current
-                    // Touch and hold opens the menu, as on the iPhone. The row has no button of its own for it.
-                    Box {
+                    Column {
                         ItemRow(
                             title = device.name,
                             detail = line,
                             icon = platformIcon(device.platform),
                             active = live?.online == true,
                             online = live?.online == true,
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menu = true
-                            },
-                            trailing = if (count > 0) {
-                                {
-                                    Surface(
-                                        onClick = { onHistory(device) },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.semantics { contentDescription = L.t("History") },
-                                    ) {
-                                        Text(
-                                            "$count",
-                                            color = MaterialTheme.colorScheme.onError,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
                         )
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DeviceMenu.items.forEach { item ->
-                                DropdownMenuItem(
-                                    text = { Text(L.t(item)) },
-                                    onClick = {
-                                        menu = false
-                                        when (item) {
-                                            DeviceMenu.HISTORY -> onHistory(device)
-                                            DeviceMenu.REMOVE -> onRemove(device.id)
-                                            DeviceMenu.BLOCK -> onBlock(device.id)
-                                        }
-                                    },
-                                )
+                        // Small and quiet, under the name: the device stays what the row is about.
+                        Row(
+                            Modifier.padding(start = 76.dp, end = 16.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val small = Modifier.height(32.dp)
+                            val inner = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
+                            FilledTonalButton(onClick = { onRemove(device.id) }, modifier = small, contentPadding = inner) {
+                                Text(L.t("Remove"), style = MaterialTheme.typography.labelLarge)
                             }
+                            FilledTonalButton(
+                                onClick = { onBlock(device.id) },
+                                modifier = small,
+                                contentPadding = inner,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                            ) { Text(L.t("Block"), style = MaterialTheme.typography.labelLarge) }
                         }
                     }
                 }
             }
-            item { Note(L.t("Touch and hold a device for its history (what it sent to this phone), or to remove or block it.")) }
         }
-        afterConfirmed()
-        item { SectionTitle(L.t("Blocked")) }
-        if (blocked.isEmpty()) {
-            item { Note(L.t("Blocked devices stay off the other tabs.")) }
+        item { SectionTitle(L.t("Waiting")) }
+        if (waiting.isEmpty()) {
+            item { ScanningRow(L.t("Looking for new devices on this network…")) }
         } else {
             item {
-                Group(blocked.size) { index ->
-                    val device = blocked[index]
+                Group(waiting.size) { index ->
+                    val device = waiting[index]
                     ItemRow(
-                        title = device.name.ifBlank { L.t("Blocked device") },
-                        detail = L.t(platformLabel(device.platform)),
+                        title = device.name,
+                        detail = deviceLine(device),
                         icon = platformIcon(device.platform),
-                        trailing = { TextButton(onClick = { onRemove(device.id) }) { Text(L.t("Unblock")) } },
+                        online = device.online,
+                        pending = true,
+                        trailing = if (device.canSendFiles) {
+                            {
+                                Button(onClick = { onTrust(device.id) }, enabled = trusting != device.id) {
+                                    Text(if (trusting == device.id) L.t("Waiting") else L.t("Confirm"))
+                                }
+                            }
+                        } else {
+                            null
+                        },
                     )
+                }
+            }
+            item { Note(L.t("Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed.")) }
+        }
+        item { Box(Modifier.height(4.dp)) }
+        item {
+            Group(3) { index ->
+                when (index) {
+                    0 -> NavRow(L.t("Device info"), Icons.Outlined.Info, onClick = onInfo)
+                    1 -> NavRow(L.t("Find device"), Icons.AutoMirrored.Filled.VolumeUp, onClick = onFind)
+                    else -> NavRow(L.t("Blocked"), Icons.Filled.Block, count = blocked, onClick = onBlocked)
                 }
             }
         }
     }
 }
 
+/** Devices › Blocked: blocked devices stay off every tab until they are unblocked here. */
+@Composable
+fun BlockedScreen(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
+    val blocked = trusted.filter { it.trust == TRUST_BLOCKED }
+    Page {
+        if (blocked.isEmpty()) {
+            item { Empty(Icons.Filled.Block, L.t("No blocked devices"), L.t("Blocked devices stay off the other tabs.")) }
+            return@Page
+        }
+        item {
+            Group(blocked.size) { index ->
+                val device = blocked[index]
+                ItemRow(
+                    title = device.name.ifBlank { L.t("Blocked device") },
+                    detail = L.t(platformLabel(device.platform)),
+                    icon = platformIcon(device.platform),
+                    trailing = { TextButton(onClick = { onUnblock(device.id) }) { Text(L.t("Unblock")) } },
+                )
+            }
+        }
+        item { Note(L.t("Blocked devices stay off the other tabs.")) }
+    }
+}
+
 /** The Devices tab says how a device is reached: over the local network, over Bluetooth, or both. */
 private fun deviceLine(device: NexusDevice): String = DeviceLines.devices(device).joinToString(" · ") { L.t(it) }
 
-/** Files only says what the computer is and whether it is there. */
+/** Files says what the device is, whether it is there, and whether it is trusted. */
 private fun sendLine(device: NexusDevice): String = DeviceLines.send(device).joinToString(" · ") { L.t(it) }
-
-/** What touch and hold on a confirmed device offers, in the order shown. The names are English: they are keys. */
-object DeviceMenu {
-    const val HISTORY = "History"
-    const val REMOVE = "Remove"
-    const val BLOCK = "Block"
-    val items = listOf(HISTORY, REMOVE, BLOCK)
-}
 
 /** The parts of the line under a device name, in English. No address: it is of no use to the person. */
 object DeviceLines {
@@ -445,7 +663,11 @@ object DeviceLines {
         if (device.online) "Online" else "Offline",
     )
 
-    fun send(device: NexusDevice): List<String> = listOf(platformLabel(device.platform), if (device.online) "Online" else "Offline")
+    fun send(device: NexusDevice): List<String> = listOf(
+        platformLabel(device.platform),
+        if (device.online) "Online" else "Offline",
+        if (device.trust == TRUST_TRUSTED) "Trusted" else "Not confirmed",
+    )
 }
 
 fun platformLabel(platform: String): String = when (platform.lowercase()) {

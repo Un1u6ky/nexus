@@ -71,6 +71,18 @@ QString runDeviceAction(const QString& action, std::optional<double> value) {
         }
         return "Linux did not turn the display off.";
     }
+    if (action == "shutdown") {
+        // logind powers the computer off for the user at the seat; the answer leaves first.
+        QTimer::singleShot(500, [] {
+            QDBusMessage off = QDBusMessage::createMethodCall("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PowerOff");
+            off << false;
+            const QDBusMessage reply = QDBusConnection::systemBus().call(off, QDBus::Block, 3000);
+            if (reply.type() != QDBusMessage::ReplyMessage) {
+                QProcess::startDetached("systemctl", {"poweroff"});
+            }
+        });
+        return {};
+    }
     if (action == "volume-up" || action == "volume-down") {
         const double now = readSystemVolume().volume.value_or(0.5);
         return setVolume(nextVolume(now, action == "volume-up")) ? QString() : QString("These speakers have no volume of their own.");

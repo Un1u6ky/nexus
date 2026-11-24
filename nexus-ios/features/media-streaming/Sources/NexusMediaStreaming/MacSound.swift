@@ -36,7 +36,7 @@ struct JitterRule {
 final class MacSoundPlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var source: String?
-    @Published private(set) var detail = String(localized: "A computer starts this from its Sound on phone page.")
+    @Published private(set) var detail = String(localized: "Not playing.")
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private var format: AVAudioFormat?
@@ -110,7 +110,7 @@ final class MacSoundPlayer: ObservableObject {
         if let reason, !reason.isEmpty, reason != "stop" {
             detail = reason
         } else {
-            detail = String(localized: "A computer starts this from its Sound on phone page.")
+            detail = String(localized: "Not playing.")
         }
     }
 }
@@ -145,16 +145,37 @@ struct MacSoundView: View {
     }
 }
 
-/// The system broadcast button, aimed at the Nexus extension: one tap opens iOS's own Start Broadcast sheet.
+/// Holds the system broadcast picker that iOS needs in the window, so a button of Nexus's own can press it.
+/// A see-through picker laid over the button did not get the tap, so the picker stays hidden and is pressed in code.
+@MainActor
+final class BroadcastTrigger: ObservableObject {
+    fileprivate weak var picker: RPSystemBroadcastPickerView?
+
+    /// Opens iOS's own Start Broadcast sheet, aimed at the Nexus extension.
+    func fire() {
+        guard let picker else { return }
+        for case let button as UIButton in picker.subviews {
+            button.sendActions(for: .touchUpInside)
+            return
+        }
+    }
+}
+
+/// The system broadcast picker, aimed at the Nexus extension. It is kept in the window but not seen.
 struct BroadcastButton: UIViewRepresentable {
+    let trigger: BroadcastTrigger
+
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         picker.preferredExtension = (Bundle.main.bundleIdentifier ?? "local.nexus.ios") + ".broadcast"
         picker.showsMicrophoneButton = false
+        trigger.picker = picker
         return picker
     }
 
-    func updateUIView(_ picker: RPSystemBroadcastPickerView, context: Context) {}
+    func updateUIView(_ picker: RPSystemBroadcastPickerView, context: Context) {
+        trigger.picker = picker
+    }
 }
 
 /// The card in the Media tab that sends this iPhone's sound to a computer.
@@ -167,6 +188,7 @@ struct PhoneSoundView: View {
 
     /// The computer the broadcast goes to while it runs: the one the extension was started with.
     var sendingTo: PhoneSoundShare.Target?
+    @StateObject private var trigger = BroadcastTrigger()
 
     private var chosen: FeaturePeer? {
         if sending, let live = computers.first(where: { $0.id == sendingTo?.id }) { return live }
@@ -174,37 +196,47 @@ struct PhoneSoundView: View {
     }
 
     var body: some View {
-        if !sharedData {
-            Label("This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode.", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .font(.subheadline)
-        } else if computers.isEmpty {
-            Label("No trusted computer that plays phone sound is nearby.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
-                .foregroundStyle(.secondary)
-        } else {
-            Picker("Computer", selection: Binding(get: { chosen?.id }, set: { target = $0 })) {
-                ForEach(computers) { Text($0.name).tag(Optional($0.id)) }
-            }
-            // The computer is chosen before the broadcast starts. It can be changed once the broadcast stops.
-            .disabled(sending)
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill((sending ? Color.red : Color.accentColor).gradient)
-                        .frame(width: 48, height: 48)
-                    BroadcastButton()
-                        .frame(width: 48, height: 48)
-                        .colorMultiply(.white)
+        // One card: which computer, Start sending with its button, and the mute switch.
+        Section {
+            if !sharedData {
+                Label("This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode.", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.subheadline)
+            } else if computers.isEmpty {
+                Label("No trusted computer that plays phone sound is nearby.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Computer", selection: Binding(get: { chosen?.id }, set: { target = $0 })) {
+                    ForEach(computers) { Text($0.name).tag(Optional($0.id)) }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sending ? String(localized: "Sending to \(sendingTo?.name ?? chosen?.name ?? "the computer")") : String(localized: "Start sending")).fontWeight(.medium)
-                    Text(sending ? String(localized: "Stop with the red indicator at the top of the screen. The computer can be changed after that.") : String(localized: "Tap the button, then Start Broadcast."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                // The computer is chosen before the broadcast starts. It can be changed once the broadcast stops.
+                .disabled(sending)
+                HStack(spacing: 12) {
+                    Text(sending ? String(localized: "Sending to \(sendingTo?.name ?? chosen?.name ?? "the computer")") : String(localized: "Start sending"))
+                        .fontWeight(.medium)
+                    Spacer(minLength: 8)
+                    // iOS starts and stops a broadcast only from its own picker: the button presses the hidden one.
+                    Button {
+                        trigger.fire()
+                    } label: {
+                        Text(sending ? LocalizedStringKey("Stop") : LocalizedStringKey("Start"))
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(sending ? .red : .accentColor)
+                    .background {
+                        BroadcastButton(trigger: trigger)
+                            .frame(width: 1, height: 1)
+                            .opacity(0.01)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
+                Toggle("Mute this iPhone while sending", isOn: $muteWhileSending)
             }
-            .padding(.vertical, 4)
-            Toggle("Mute this iPhone while sending", isOn: $muteWhileSending)
+        } header: {
+            Text("iPhone sound on a computer")
         }
     }
 }

@@ -42,6 +42,16 @@ class InboxRulesTest {
     }
 
     @Test
+    fun openingTheBellMarksEverythingSeen() {
+        val mac = UUID.randomUUID()
+        var items = InboxRules.add(emptyList(), InboxItem("Mac", InboxKind.Text("a"), peerId = mac))
+        items = InboxRules.add(items, InboxItem("PC", InboxKind.Text("b"), peerId = UUID.randomUUID()))
+        val seen = InboxRules.seenAll(items)
+        assertEquals(0, InboxRules.unread(seen))
+        assertSame(seen, InboxRules.seenAll(seen))
+    }
+
+    @Test
     fun titles() {
         assertEquals("Ann · +1", InboxRules.title(InboxKind.Call("+1", "Ann")))
         assertEquals("+1, +2", InboxRules.title(InboxKind.Message(MessageCompose(listOf("+1", "+2"), "Hi"))))

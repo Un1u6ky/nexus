@@ -28,7 +28,7 @@ Nexus соединяет устройства одного человека. Ч�
 
 Доверие в Nexus широкое: подтверждая устройство, человек пускает его почти во всё, что включено. Доверенное устройство может:
 
-- присылать файлы без вопроса: файлы от доверенного устройства принимаются сразу, файлы от чужого — только после ответа человека;
+- присылать файлы без вопроса: файлы от доверенного устройства принимаются сразу, файлы от чужого — только после ответа человека. Файлы — единственное, что может прислать чужое устройство: буфер обмена (текст и фото), сообщения фич, сведения об устройстве, камеру и микрофон телефона и команду поиска ядро принимает только от доверенного. Телефоны тоже предлагают файлы неподтверждённому устройству только после предупреждения. Такие файлы идут по гостевому соединению без сопряжения: никто не становится доверенным, принимающая сторона спрашивает о каждой передаче, а кроме файлов по этому соединению ничего не принимается;
 - получать и менять буфер обмена, пока синхронизация буфера включена;
 - смотреть экран и управлять мышью и клавиатурой, пока на компьютере включён показ экрана; отдельного вопроса при подключении нет;
 - перетаскивать файлы общим курсором и вести курсор и клавиатуру, пока общий курсор включён;
@@ -128,7 +128,7 @@ Nexus connects one person's devices. Files, the clipboard, a computer's screen a
 
 Trust in Nexus is broad: by confirming a device, a person lets it into almost everything that is turned on. A trusted device can:
 
-- send files without asking: files from a trusted device are accepted at once, files from a stranger only after the person answers;
+- send files without asking: files from a trusted device are accepted at once, files from a stranger only after the person answers. Files are the one thing a stranger can send: the core takes the clipboard (text and photos), feature messages, device details, the phone's camera and microphone, and the find command only from a trusted device. The phones too offer files to an unconfirmed device only after a warning. Such files go over a guest connection without pairing: nobody becomes trusted, the receiving side asks about each transfer, and nothing but files is taken over that connection;
 - receive and change the clipboard while clipboard sync is on;
 - view the screen and control the mouse and keyboard while screen sharing is on on the computer; there is no separate prompt when it connects;
 - drag files with the shared pointer and drive the pointer and keyboard while the shared pointer is on;

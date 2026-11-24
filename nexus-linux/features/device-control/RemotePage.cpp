@@ -88,7 +88,7 @@ void RemotePage::sendState(const QString& peerId) {
     if (now.muted) {
         state.insert("muted", *now.muted);
     }
-    state.insert("actions", QJsonArray{"lock", "sleep", "display-sleep", "volume-up", "volume-down", "mute", "set-volume", "play-pause", "next", "previous"});
+    state.insert("actions", QJsonArray{"lock", "sleep", "display-sleep", "shutdown", "volume-up", "volume-down", "mute", "set-volume", "play-pause", "next", "previous"});
     session_->sendFeature(peerId, wire::encode(state));
 }
 

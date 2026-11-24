@@ -58,6 +58,10 @@ import nexus.android.device.DeviceFacts
 import nexus.android.device.phoneFacts
 import nexus.android.files.TransferChime
 import nexus.android.files.TransferRow
+import nexus.android.files.TransferHistory
+import nexus.android.files.TransferRecord
+import nexus.android.audio.MicLevel
+import androidx.compose.runtime.mutableFloatStateOf
 import nexus.android.find.BluetoothNearby
 import nexus.android.find.FindPeer
 import nexus.android.find.FindTone
@@ -73,7 +77,6 @@ class IncomingFile(val device: UUID, val transfer: UUID, val peer: String, val n
 
 class AppModel(app: Application) : AndroidViewModel(app) {
     var area by mutableStateOf("Confirm devices")
-    var section by mutableStateOf("Send")
     var trusting by mutableStateOf<UUID?>(null)
     var settingsOpen by mutableStateOf(false)
     /** The language in use (en or ru) and what was picked in Settings. The window keys on language. */
@@ -100,6 +103,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var logs by mutableStateOf(listOf<LogLine>())
     var selectedId by mutableStateOf<UUID?>(null)
     var transfers by mutableStateOf(mapOf<UUID, TransferRow>())
+    /** Recent transfers, newest first: at most 25, kept between launches. */
+    var recent by mutableStateOf(
+        TransferHistory.decode(app.getSharedPreferences("nexus", Context.MODE_PRIVATE).getString(RECENT_KEY, null)),
+    )
+        private set
+    /** How loud the microphone hears right now, 0 to 1, while a computer listens. */
+    var micLevel by mutableFloatStateOf(0f)
+        private set
+    private var levelBlocks = 0
     private var statusText by mutableStateOf<String?>(null)
     /** The status line under the tabs. It goes away by itself after a few seconds, as on Mac and Windows. */
     var status: String?
@@ -458,6 +470,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 main.post {
                     trusting = null
                     status = error.userMessage()
+                    log("Pairing failed: ${error.userMessage()}", LogTag.ERROR)
                 }
             }
         }
@@ -494,7 +507,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         confirming = true
-        launch("Allow ${prompt.name} to pair with this phone.")
+        // The system confirmation draws this as it is, so it goes in the window's language.
+        launch(L.f("Allow %@ to pair with this phone.", prompt.name))
     }
 
     fun finishApproval(ok: Boolean, message: String?) {
@@ -503,6 +517,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (message != null) status = message
         if (!ok || prompt == null) return
         runCatching { client?.decidePairing(prompt.id, true) }
+        log("Allowed ${prompt.name} to pair", LogTag.PAIRING)
         dropPairing(prompt.id)
         status = null
     }
@@ -515,6 +530,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun rejectPairing() {
         val prompt = pairing ?: return
         runCatching { client?.decidePairing(prompt.id, false) }
+        log("Declined pairing with ${prompt.name}", LogTag.PAIRING)
         dropPairing(prompt.id)
     }
 
@@ -526,6 +542,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun acceptIncoming() {
         val offer = incoming ?: return
         runCatching { client?.decideTransfer(offer.transfer, true) }
+        log("Accepted ${offer.name} from ${offer.peer}", LogTag.TRANSFER)
         // The row shows from the start: an empty file or a folder of empty folders sends no progress at all.
         if (transfers[offer.transfer] == null) {
             transfers = transfers + (offer.transfer to TransferRow(offer.transfer, offer.peer, offer.name, 0, offer.bytes, 0, "Transferring"))
@@ -536,6 +553,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun declineIncoming() {
         val offer = incoming ?: return
         runCatching { client?.decideTransfer(offer.transfer, false) }
+        log("Declined ${offer.name} from ${offer.peer}", LogTag.TRANSFER)
         incomingTransfers.remove(offer.transfer)
         dropOffer(offer.transfer)
     }
@@ -587,11 +605,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeTrust(id: UUID) {
+        log("Removed ${nameOf(id)}", LogTag.PAIRING)
         runCatching { client?.removeTrust(id) }
         refresh()
     }
 
     fun block(id: UUID) {
+        log("Blocked ${nameOf(id)}", LogTag.PAIRING)
         runCatching { client?.block(id) }
         refresh()
     }
@@ -741,7 +761,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (!(confirming && pairing?.id == event.id)) dropPairing(event.id)
             }
             is NexusEvent.TransferRequested -> {
-                val peer = devices.firstOrNull { it.id == event.device }?.name ?: "A computer"
+                val peer = knownName(event.device) ?: event.peerName.ifBlank { "A device" }
                 incomingTransfers += event.transfer
                 TransferChime.receiving()
                 offers.add(IncomingFile(event.device, event.transfer, peer, event.name.ifBlank { "a file" }, event.bytes))
@@ -751,7 +771,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             is NexusEvent.TransferProgress -> {
                 val existing = transfers[event.transfer]
                 if (existing != null && existing.state != "Transferring") return
-                val peer = devices.firstOrNull { it.id == event.device }?.name?.takeIf { it.isNotEmpty() } ?: existing?.peer ?: ""
+                val peer = knownName(event.device) ?: existing?.peer ?: ""
                 val name = event.name.ifBlank { existing?.file ?: "File" }
                 val total = if (event.total > 0) event.total else existing?.total ?: 0
                 val done = maxOf(event.done, existing?.done ?: 0L)
@@ -759,16 +779,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 transfers = transfers + (event.transfer to TransferRow(event.transfer, peer, name, done, total, event.speed, "Transferring"))
             }
             is NexusEvent.TransferCompleted -> {
-                val incomingFile = incomingTransfers.remove(event.transfer)
+                // A trusted device sends without asking, so no question marked it incoming: saved paths do, as on the iPhone.
+                val incomingFile = incomingTransfers.remove(event.transfer) || event.paths.isNotEmpty()
                 if (incomingFile) TransferChime.received() else TransferChime.sent()
                 val row = transfers[event.transfer]
                 if (row != null) {
                     transfers = transfers + (event.transfer to row.copy(done = row.total, state = "Completed"))
+                    // A trusted device sends without asking, so only the saved paths tell a received transfer.
+                    rememberTransfer(row, incomingFile)
                 }
                 // A sent transfer has no saved paths: there is nothing to copy. A received one is copied even
                 // without a row, or its files stayed in Nexus's own folder where nothing can open them.
                 if (event.paths.isNotEmpty()) copyIntoFolder(event.transfer, event.paths.map(::File))
-                log("Transfer completed", LogTag.TRANSFER)
+                val finished = row?.file ?: "file"
+                log("Transfer completed: $finished", LogTag.TRANSFER)
             }
             is NexusEvent.TransferFailed -> {
                 withdrawOffer(event.transfer)
@@ -781,15 +805,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 withdrawOffer(event.transfer)
                 val row = transfers[event.transfer]
                 if (row != null) transfers = transfers + (event.transfer to row.copy(state = "Cancelled"))
-                log("Transfer cancelled", LogTag.TRANSFER)
+                val stopped = row?.file ?: "file"
+                log("Transfer cancelled: $stopped", LogTag.TRANSFER)
             }
             is NexusEvent.Clipboard -> {
+                log("Clipboard from ${nameOf(event.device)}", LogTag.FEATURE)
                 val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(ClipData.newPlainText("Nexus", event.text))
                 rememberText(event.text)
             }
             is NexusEvent.ClipboardImage -> rememberIncomingImage(event.path)
-            is NexusEvent.Find -> receiveFind(event.packet)
+            is NexusEvent.Find -> {
+                log("Find device signal", LogTag.FEATURE)
+                receiveFind(event.packet)
+            }
             is NexusEvent.DeviceStatusRequested -> replyStatus(event.device)
             is NexusEvent.DeviceStatus -> {
                 val percent = if (event.percent < 0) -1 else event.percent
@@ -828,6 +857,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun beginPhoneMedia(video: Boolean, audioWanted: Boolean, maxWidth: Int, maxHeight: Int, maxFps: Int) {
         releaseCaptures(refresh = false)
+        when {
+            video && audioWanted -> log("A computer asked for the camera and the microphone", LogTag.FEATURE)
+            video -> log("A computer asked for the camera", LogTag.FEATURE)
+            audioWanted -> log("A computer asked for the microphone", LogTag.FEATURE)
+        }
         expectVideo = video
         expectAudio = audioWanted
         pendingVideo = null
@@ -858,7 +892,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         if (audioWanted) {
             audioCapture = AudioCapture(
-                send = { timestamp, bytes -> runCatching { core?.sendMedia(false, 0, timestamp, bytes) } },
+                send = { timestamp, bytes ->
+                    runCatching { core?.sendMedia(false, 0, timestamp, bytes) }
+                    // Five 20 ms blocks a reading: the bar moves ten times a second without redrawing on every block.
+                    if (++levelBlocks % 5 == 0) {
+                        val level = MicLevel.of(bytes)
+                        main.post { if (run == mediaRun) micLevel = level }
+                    }
+                },
                 ready = {
                     main.post {
                         if (run != mediaRun) return@post
@@ -946,6 +987,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun stopMicrophoneSide(detail: String = "Stopped.") {
         audio?.stop()
         audio = null
+        micLevel = 0f
         microphoneOn = false
         microphoneConnected = false
         audioDetail = detail
@@ -959,6 +1001,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun stopPhoneMedia(detail: String = "Stopped.") {
         val live = camera != null || audio != null || cameraConnected || microphoneConnected
         releaseCaptures()
+        micLevel = 0f
         cameraOn = false
         microphoneOn = false
         cameraConnected = false
@@ -1296,6 +1339,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val core = client ?: return
         status = null
         val token = sendToken
+        val count = uris.size
+        val name = device.name
+        if (device.trust == TRUST_TRUSTED) {
+            log("Sending $count item(s) to $name", LogTag.TRANSFER)
+        } else {
+            log("Sending $count item(s) to $name, not confirmed", LogTag.TRANSFER)
+        }
         val folder = File(getApplication<Application>().cacheDir, "send/${UUID.randomUUID()}")
         io.execute {
             try {
@@ -1305,7 +1355,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     main.post { status = "That file could not be read." }
                     return@execute
                 }
-                send(core, files, id, token)
+                send(core, files, id, token, confirmed = device.trust == TRUST_TRUSTED)
             } finally {
                 folder.deleteRecursively()
             }
@@ -1313,7 +1363,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Sends on the transfer thread, one file after another. */
-    private fun send(core: NexusClient, files: List<File>, id: UUID, token: Int) {
+    private fun send(core: NexusClient, files: List<File>, id: UUID, token: Int, confirmed: Boolean) {
         for (file in files) {
             if (token != sendToken) return
             try {
@@ -1321,13 +1371,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     TransferChime.sending()
                     core.sendFile(id, file.absolutePath)
                 } catch (error: NexusException) {
-                    if (token != sendToken || !error.reconnect()) throw error
+                    // Connecting again would ask an unconfirmed device to pair; its files go without pairing.
+                    if (token != sendToken || !confirmed || !error.reconnect()) throw error
                     val peer = core.connectDevice(id)
                     core.sendFile(peer, file.absolutePath)
                 }
             } catch (error: NexusException) {
                 if (token != sendToken) return
-                main.post { status = error.userMessage() }
+                main.post {
+                    status = error.userMessage()
+                    log("Sending ${file.name} failed: ${error.userMessage()}", LogTag.ERROR)
+                }
                 return
             }
         }
@@ -1474,6 +1528,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return uri.lastPathSegment
     }
 
+    /** A finished transfer goes to Recent transfers: from which device to which, and when. */
+    private fun rememberTransfer(row: TransferRow, incoming: Boolean) {
+        val here = deviceName.ifBlank { "This phone" }
+        val peer = row.peer.ifBlank { "Device" }
+        recent = TransferHistory.add(
+            recent,
+            TransferRecord(row.id, row.file, if (incoming) peer else here, if (incoming) here else peer, System.currentTimeMillis(), incoming),
+        )
+        val text = TransferHistory.encode(recent)
+        getApplication<Application>().getSharedPreferences("nexus", Context.MODE_PRIVATE).edit().putString(RECENT_KEY, text).apply()
+    }
+
+    private fun nameOf(id: UUID): String = knownName(id) ?: "a device"
+
+    /** A device's name from the list on screen, then from the confirmed ones, which keep it while the device is away. */
+    private fun knownName(id: UUID): String? =
+        devices.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() }
+            ?: nearby.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() }
+            ?: trusted.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() }
+
     private fun log(message: String, tag: LogTag) {
         logs = LogBook.add(logs, LogLine(LogBook.clock(System.currentTimeMillis()), tag, message))
     }
@@ -1533,3 +1607,6 @@ fun downloadRelative(root: File, file: File): String {
 
 /** Shared preference for background work. */
 const val BACKGROUND_KEY = "background"
+
+/** Shared preference for Recent transfers. */
+private const val RECENT_KEY = "recentTransfers"

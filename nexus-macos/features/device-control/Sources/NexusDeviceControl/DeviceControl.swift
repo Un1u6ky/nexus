@@ -98,6 +98,8 @@ public enum MacControl {
             return pmset("sleepnow", failure: String(localized: "macOS did not put this Mac to sleep."))
         case "display-sleep":
             return pmset("displaysleepnow", failure: String(localized: "macOS did not turn off the display."))
+        case "shutdown":
+            return shutDown()
         case "volume-up", "volume-down":
             let now = SystemVolume.volume ?? 0.5
             return SystemVolume.setVolume(VolumeStep.next(now, up: command.action == "volume-up")) ? nil : String(localized: "These speakers have no volume of their own.")
@@ -134,6 +136,20 @@ public enum MacControl {
             muted: SystemVolume.muted,
             actions: ControlCommand.deviceActions + ControlCommand.mediaActions
         )
+    }
+
+    /// Shuts the Mac down as the Apple menu does: apps may still ask to save. macOS asks once whether Nexus
+    /// may control System Events.
+    public static func shutDown() -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", "delay 0.5", "-e", "tell application \"System Events\" to shut down"]
+        do {
+            try process.run()
+            return nil
+        } catch {
+            return String(localized: "macOS did not shut this Mac down.")
+        }
     }
 
     private static func pmset(_ verb: String, failure: String) -> String? {

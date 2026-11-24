@@ -66,6 +66,10 @@ pub struct PairRequestBody {
     /// SHA-256 over the client's pairing-code nonce, sent before it sees the server's. Empty from an older client.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub commitment: String,
+    /// The client only wants to send files and does not ask to pair. A device that does not trust it answers with
+    /// `guest` instead of asking its person to pair; an older device ignores this and asks to pair as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub files_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +94,10 @@ pub struct PairResponseBody {
     /// The server's presence key, only in an accepted response. The client answers with its own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub presence: String,
+    /// With `accepted` false, to a `files_only` request: the connection goes on untrusted, for files only, and
+    /// each transfer asks the person here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guest: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -41,7 +41,7 @@ fun ComputerSoundCard(playing: Boolean, source: String?, detail: String?, onStop
                     when {
                         playing && source != null -> L.f("Playing the sound of %@.", source)
                         detail != null -> L.t(detail)
-                        else -> L.t("A computer starts this from its Sound on phone page.")
+                        else -> L.t("Not playing.")
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
@@ -52,7 +52,10 @@ fun ComputerSoundCard(playing: Boolean, source: String?, detail: String?, onStop
     }
 }
 
-/** This phone's own sound on a computer. Android asks before it starts. */
+/**
+ * This phone's own sound on a computer, in one card: which computer, Start sending with its button on the right,
+ * and Mute this phone while sending. Android asks before it starts.
+ */
 @Composable
 fun PhoneSoundCard(
     supported: Boolean,
@@ -68,23 +71,25 @@ fun PhoneSoundCard(
     val chosen = computers.firstOrNull { it.id == target } ?: computers.firstOrNull()
     Card {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBadge(Icons.Filled.CastConnected, active = sending, size = 52)
+            IconBadge(Icons.Filled.CastConnected, active = sending, size = 48)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(L.t("Phone sound on a computer"), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    when {
-                        !supported -> L.t("Needs Android 10 or newer.")
-                        sending && chosen != null -> L.f("Sending to %@.", chosen.name)
-                        computers.isEmpty() -> L.t("No trusted computer that plays phone sound is nearby.")
-                        else -> L.t("Music and video apps play on the computer. Calls and apps that block it stay on the phone.")
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                when {
+                    !supported -> L.t("Needs Android 10 or newer.")
+                    computers.isEmpty() -> L.t("No trusted computer that plays phone sound is nearby.")
+                    sending && chosen != null -> L.f("Sending to %@", chosen.name)
+                    else -> null
+                }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
+            }
+            if (supported && computers.isNotEmpty()) {
+                if (sending) {
+                    OutlinedButton(onClick = onStop) { Text(L.t("Stop")) }
+                } else {
+                    Button(onClick = onStart, enabled = chosen != null) { Text(L.t("Start")) }
+                }
             }
         }
         if (supported && computers.isNotEmpty()) {
-            Text(L.t("Send to"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 computers.forEach { peer ->
                     FilterChip(
@@ -101,22 +106,8 @@ fun PhoneSoundCard(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(L.t("Mute this phone while sending"), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        L.t("The volume goes to zero while the sound plays on the computer and comes back afterwards."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(L.t("Mute this phone while sending"), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Switch(checked = muteWhileSending, onCheckedChange = onMute)
-            }
-        }
-        if (supported) {
-            if (sending) {
-                OutlinedButton(onClick = onStop) { Text(L.t("Stop")) }
-            } else {
-                Button(onClick = onStart, enabled = chosen != null) { Text(L.t("Start")) }
             }
         }
     }

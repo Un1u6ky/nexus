@@ -21,4 +21,11 @@ class RemoteTextTest {
         assertFalse(RemoteText.can(ControlState(null, null, listOf("mute")), "lock"))
         assertTrue(RemoteText.can(ControlState(null, null, listOf("lock")), "lock"))
     }
+
+    @Test
+    fun shutDownWaitsForTheComputerToOfferIt() {
+        assertFalse(RemoteText.canShutDown(null))
+        assertFalse(RemoteText.canShutDown(ControlState(null, null, listOf("lock"))))
+        assertTrue(RemoteText.canShutDown(ControlState(null, null, listOf("lock", "shutdown"))))
+    }
 }

@@ -101,6 +101,16 @@ final class InboxStore: ObservableObject {
         items.removeAll { $0.peerId == peer }
     }
 
+    /// The bell opened: everything is looked at.
+    func seenAll() {
+        guard items.contains(where: \.unread) else { return }
+        for index in items.indices { items[index].unread = false }
+    }
+
+    func clearAll() {
+        items.removeAll()
+    }
+
     func seen(from peer: UUID) {
         guard items.contains(where: { $0.peerId == peer && $0.unread }) else { return }
         for index in items.indices where items[index].peerId == peer {
@@ -167,22 +177,19 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
-/// The history of one device: what it sent to this iPhone.
+/// What computers sent to this iPhone, from the bell at the top of every tab.
 struct InboxView: View {
     @ObservedObject var store: InboxStore
-    var peer: UUID
     var act: (InboxItem) -> Void
 
-    private var items: [InboxItem] { store.items(from: peer) }
+    private var items: [InboxItem] { store.items }
 
     var body: some View {
         List {
             if items.isEmpty {
                 Section {
-                    Label("Nothing from this device yet.", systemImage: "tray")
+                    Label("No notifications yet.", systemImage: "tray")
                         .foregroundStyle(.secondary)
-                } footer: {
-                    Text("A computer can send a notification, a number to call, or a message to write. A call or a message waits here for your tap: iOS lets no app call or send by itself. Links are under Share › Links.")
                 }
             } else {
                 Section {
@@ -202,7 +209,7 @@ struct InboxView: View {
                                             .foregroundStyle(.secondary)
                                             .lineLimit(3)
                                     }
-                                    Text(item.date.formatted(date: .abbreviated, time: .shortened))
+                                    Text(verbatim: item.peerName + " · " + item.date.formatted(date: .abbreviated, time: .shortened))
                                         .font(.caption)
                                         .foregroundStyle(.tertiary)
                                 }
@@ -218,8 +225,6 @@ struct InboxView: View {
                             Button("Delete", role: .destructive) { store.remove(item.id) }
                         }
                     }
-                } footer: {
-                    Text("Tap a call or a message to open it. Swipe left to delete.")
                 }
             }
         }
@@ -227,12 +232,12 @@ struct InboxView: View {
         .toolbar {
             if !items.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Clear") { store.clear(from: peer) }
+                    Button("Clear") { store.clearAll() }
                 }
             }
         }
-        .onAppear { store.seen(from: peer) }
-        .onChange(of: items.count) { _, _ in store.seen(from: peer) }
+        .onAppear { store.seenAll() }
+        .onChange(of: items.count) { _, _ in store.seenAll() }
     }
 
     private func actionTitle(_ item: InboxItem) -> String? {

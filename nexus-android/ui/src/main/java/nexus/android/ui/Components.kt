@@ -18,14 +18,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -127,6 +140,8 @@ fun ItemRow(
     active: Boolean = false,
     /** Green or grey dot on the icon. Null leaves the icon without one, as for a row that is not a device. */
     online: Boolean? = null,
+    /** An online device that still waits for confirmation: its dot is orange, not green. */
+    pending: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
@@ -140,7 +155,7 @@ fun ItemRow(
     ListItem(
         headlineContent = { Text(title, style = MaterialTheme.typography.titleMedium) },
         supportingContent = detail?.let { { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
-        leadingContent = leading ?: icon?.let { { MarkedIcon(it, active, online) } },
+        leadingContent = leading ?: icon?.let { { MarkedIcon(it, active, online, pending) } },
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = modifier,
@@ -162,21 +177,21 @@ fun ToggleRow(title: String, detail: String?, checked: Boolean, enabled: Boolean
 
 /** The platform icon, with a presence dot when this row is a device. */
 @Composable
-private fun MarkedIcon(icon: ImageVector, active: Boolean, online: Boolean?) {
+private fun MarkedIcon(icon: ImageVector, active: Boolean, online: Boolean?, pending: Boolean) {
     if (online == null) {
         IconBadge(icon, active)
         return
     }
     Box {
         IconBadge(icon, active)
-        StatusDot(online, Modifier.align(Alignment.BottomEnd))
+        StatusDot(online, Modifier.align(Alignment.BottomEnd), pending)
     }
 }
 
 /** Green when the device answers on the network, grey when it is away. Same mark as on iPhone. */
 @Composable
-fun StatusDot(online: Boolean, modifier: Modifier = Modifier) {
-    val label = if (online) L.t("Online") else L.t("Offline")
+fun StatusDot(online: Boolean, modifier: Modifier = Modifier, pending: Boolean = false) {
+    val label = if (pending && online) L.t("Waiting for confirmation") else if (online) L.t("Online") else L.t("Offline")
     Box(
         modifier
             .size(12.dp)
@@ -189,12 +204,72 @@ fun StatusDot(online: Boolean, modifier: Modifier = Modifier) {
             Modifier
                 .size(8.dp)
                 .clip(CircleShape)
-                .background(if (online) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant),
+                .background(if (!online) MaterialTheme.colorScheme.onSurfaceVariant else if (pending) PendingOrange else OnlineGreen),
         )
     }
 }
 
-private val OnlineGreen = Color(0xFF34C759)
+val OnlineGreen = Color(0xFF34C759)
+val PendingOrange = Color(0xFFFF9500)
+
+/** A row that opens a page: icon, title, an optional count, and a chevron. */
+@Composable
+fun NavRow(title: String, icon: ImageVector, count: Int? = null, detail: String? = null, onClick: () -> Unit) {
+    ItemRow(
+        title = title,
+        detail = detail,
+        icon = icon,
+        onClick = onClick,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (count != null) {
+                    Text("$count", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
+}
+
+/** The waves that breathe while Nexus looks for new devices, with the line beside them. */
+@Composable
+fun ScanningRow(text: String) {
+    val pulse = rememberInfiniteTransition(label = "scan")
+    val alpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "alpha",
+    )
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.WifiTethering, contentDescription = null, tint = OnlineGreen, modifier = Modifier.size(26.dp).alpha(alpha))
+            Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+/** A bar that follows the microphone: how loud the phone hears it right now, from 0 to 1. */
+@Composable
+fun LevelBar(level: Float, modifier: Modifier = Modifier) {
+    val shown by animateFloatAsState(level.coerceIn(0f, 1f), animationSpec = tween(90), label = "level")
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(scheme.secondaryContainer),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(shown)
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (shown > 0.85f) PendingOrange else OnlineGreen),
+        )
+    }
+}
 
 /** A round tonal badge for a row icon. It fills in while the thing it stands for is on. */
 @Composable
@@ -254,4 +329,48 @@ fun Empty(icon: ImageVector, title: String, detail: String? = null) {
             )
         }
     }
+}
+
+/**
+ * A camera or microphone a computer can use: its name, Connected or Not connected under it, and Stop on the
+ * right, which lights up while a computer is connected. Extra content (the microphone level) goes underneath.
+ */
+@Composable
+fun CaptureCard(
+    icon: ImageVector,
+    title: String,
+    on: Boolean,
+    connected: Boolean,
+    onStop: () -> Unit,
+    /** What went wrong last, shown under the state. The usual lines (Connected., Starting…) are left out. */
+    note: String? = null,
+    extra: @Composable ColumnScope.() -> Unit = {},
+) {
+    Card {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(icon, active = on, size = 48)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(L.t(title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (connected) L.t("Connected") else L.t("Not connected"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (note != null && note !in CaptureLines.usual) {
+                    Text(L.t(note), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (connected) {
+                Button(onClick = onStop) { Text(L.t("Stop")) }
+            } else {
+                OutlinedButton(onClick = onStop, enabled = false) { Text(L.t("Stop")) }
+            }
+        }
+        extra()
+    }
+}
+
+/** The everyday state lines a capture keeps. The cards already say these with Connected or Not connected. */
+object CaptureLines {
+    val usual = setOf("Not connected.", "Connected.", "Starting…", "Waiting for a PC.", "Stopped.")
 }

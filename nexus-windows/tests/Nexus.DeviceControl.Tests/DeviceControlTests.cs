@@ -29,7 +29,7 @@ public class DeviceControlTests
     public void OutOfRangeVolumeIsClamped() => Assert.Equal(1, ControlState.Make(3, null, Array.Empty<string>()).Volume);
 
     [Fact]
-    public void UnknownCommandIsRefused() => Assert.NotNull(PcControl.Run(new ControlCommand { Action = "shutdown" }));
+    public void UnknownCommandIsRefused() => Assert.NotNull(PcControl.Run(new ControlCommand { Action = "self-destruct" }));
 
     [Fact]
     public void StateEncodesWithoutMissingFields()

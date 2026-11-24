@@ -3,55 +3,70 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FileTransferView: View {
-    @Binding var section: SidebarSection
     var startupError: String?
     var devices: [NearbyDevice]
     @Binding var selectedID: UUID?
-    var sendShared: (UUID) -> Void
     var refresh: () -> Void
-    var logs: [String]
-    var selectedDevice: NearbyDevice?
     var setImporting: () -> Void
     @Binding var statusMessage: String?
     var send: ([URL]) -> Void
     var transfers: [TransferSnapshot]
     var cancel: (UUID) -> Void
     var dismiss: (UUID) -> Void
+    var recent: [TransferRecord]
     @State private var photoItems: [PhotosPickerItem] = []
+    @State private var choosingPhotos = false
+    @State private var showingAll = false
+    /// What the warning about an unconfirmed device goes on to: the file importer or the photo picker.
+    @State private var asking: Pick?
+
+    private enum Pick: Identifiable {
+        case files, photos
+        var id: Self { self }
+    }
 
     var body: some View {
         List {
-            Section {
-                Picker("Section", selection: $section) {
-                    ForEach(SidebarSection.allCases) { section in
-                        Text(LocalizedStringKey(section.rawValue)).tag(section)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+            deviceSection
+            if let device = chosen {
+                sendSection(device)
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-
-            switch section {
-            case .nearby:
-                deviceSection
-                if let device = selectedDevice {
-                    sendSection(device)
-                }
-                if !transfers.isEmpty {
-                    Section("Transfers") {
-                        ForEach(transfers) { transfer in
-                            TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
-                        }
+            if !transfers.isEmpty {
+                Section("Transfers") {
+                    ForEach(transfers) { transfer in
+                        TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
                     }
                 }
-            case .log:
-                logSection
+            }
+            Section {
+                if recent.isEmpty {
+                    Text("Files sent and received show up here.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(recent.prefix(TransferHistory.shown)) { RecentTransferRow(record: $0) }
+                }
+            } header: {
+                HStack {
+                    Text("Recent transfers")
+                    Spacer()
+                    if recent.count > TransferHistory.shown {
+                        Button { showingAll = true } label: {
+                            HStack(spacing: 2) {
+                                Text("All")
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+                        .font(.subheadline)
+                        .textCase(nil)
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
         .refreshable { refresh() }
+        .photosPicker(isPresented: $choosingPhotos, selection: $photoItems, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             let chosen = items
@@ -59,16 +74,57 @@ struct FileTransferView: View {
             Task {
                 let urls = await LibraryExport.files(from: chosen)
                 if urls.isEmpty {
-                    statusMessage = "Those photos could not be opened."
+                    statusMessage = String(localized: "Those photos could not be opened.")
                 } else {
                     send(urls)
                 }
             }
         }
+        .onAppear(perform: pickFirst)
+        .onChange(of: targets.map(\.deviceId)) { _, _ in pickFirst() }
+        .alert(String(localized: "Send to an unconfirmed device?"), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { pick in
+            Button("Send") { open(pick) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("\(chosen?.deviceName ?? "") is not confirmed. Its person is asked to accept the files. Send only to a device you recognize.")
+        }
+        .sheet(isPresented: $showingAll) {
+            NavigationStack {
+                List(recent) { RecentTransferRow(record: $0) }
+                    .navigationTitle("Recent transfers")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showingAll = false } }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 
-    private var trustedDevices: [NearbyDevice] {
-        devices.filter { $0.trust == .trusted }
+    /// Confirmed devices first, then unconfirmed ones on this network: files are the one thing they can take.
+    private var targets: [NearbyDevice] {
+        let trusted = devices.filter { $0.trust == .trusted }.sorted { $0.online && !$1.online }
+        let strangers = devices.filter { $0.trust == .unknown && $0.canSendFiles }
+        return trusted + strangers
+    }
+
+    private var chosen: NearbyDevice? {
+        targets.first { $0.deviceId == selectedID } ?? targets.first
+    }
+
+    private func pickFirst() {
+        if let first = chosen, first.deviceId != selectedID { selectedID = first.deviceId }
+    }
+
+    private func guarded(_ pick: Pick) {
+        if chosen?.trust == .trusted { open(pick) } else { asking = pick }
+    }
+
+    private func open(_ pick: Pick) {
+        switch pick {
+        case .files: setImporting()
+        case .photos: choosingPhotos = true
+        }
     }
 
     @ViewBuilder
@@ -78,49 +134,37 @@ struct FileTransferView: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
             }
-        } else if trustedDevices.isEmpty {
+        } else if let device = chosen {
             Section {
-                ContentUnavailableView {
-                    Label("No confirmed devices", systemImage: "antenna.radiowaves.left.and.right")
-                        .symbolEffect(.variableColor.iterative.reversing)
-                } description: {
-                    Text("Confirm a device on the Devices tab. It shows up here when it is nearby.")
-                }
-            }
-        } else {
-            Section {
-                ForEach(trustedDevices) { device in
-                    Button {
-                        selectedID = device.deviceId
-                        sendShared(device.deviceId)
-                    } label: {
-                        HStack {
-                            DeviceRow(device: device)
-                            if selectedID == device.deviceId {
-                                Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(.tint)
+                Menu {
+                    Picker("Send to", selection: Binding(get: { device.deviceId }, set: { selectedID = $0 })) {
+                        ForEach(targets) { target in
+                            Label {
+                                Text(target.deviceName)
+                                Text(DeviceLink.summary(target))
+                            } icon: {
+                                Image(systemName: platformSymbol(target.platform) ?? "desktopcomputer")
                             }
+                            .tag(target.deviceId)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    ChosenDeviceCard(device: device)
                 }
+                .buttonStyle(.plain)
             } header: {
                 Text("Send to")
             }
-        }
-    }
-
-    private var logSection: some View {
-        Section {
-            if logs.isEmpty {
-                ContentUnavailableView("No messages yet", systemImage: "list.bullet.rectangle", description: Text("Connection messages will show up here."))
-            } else {
-                ForEach(Array(logs.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.caption.monospaced())
+        } else {
+            Section {
+                ContentUnavailableView {
+                    Label("No device yet", systemImage: "antenna.radiowaves.left.and.right")
+                        .symbolEffect(.variableColor.iterative.reversing)
+                } description: {
+                    Text("Devices with Nexus on this network show up here.")
                 }
+            } header: {
+                Text("Send to")
             }
         }
     }
@@ -129,27 +173,31 @@ struct FileTransferView: View {
         Section {
             if device.canSendFiles {
                 HStack(spacing: 10) {
-                    Button(action: setImporting) {
+                    Button { guarded(.files) } label: {
+                        // Icon and text drawn side by side: a Label in a list row can show its title only.
                         HStack(spacing: 8) {
                             Image(systemName: "folder.fill")
                                 .accessibilityHidden(true)
                             Text("Files")
                         }
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    PhotosPicker(
-                        selection: $photoItems,
-                        matching: .any(of: [.images, .videos]),
-                        preferredItemEncoding: .current
-                    ) {
-                        Label("Photos", systemImage: "photo.on.rectangle")
-                            .frame(maxWidth: .infinity)
+                    Button { guarded(.photos) } label: {
+                        // Icon and text drawn side by side: a Label in a list row can show its title only.
+                        HStack(spacing: 8) {
+                            Image(systemName: "photo.on.rectangle")
+                                .accessibilityHidden(true)
+                            Text("Photos")
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                 }
                 .controlSize(.large)
-                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                // Straight under the device card, on the page itself rather than a card of their own.
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
             } else {
                 Label(device.online ? String(localized: "This computer is not ready for a file yet.") : String(localized: "Offline. Files can be sent when it is back on the network."), systemImage: device.online ? "hourglass" : "wifi.slash")
                     .foregroundStyle(.secondary)
@@ -159,8 +207,140 @@ struct FileTransferView: View {
                     .font(.callout)
                     .foregroundStyle(.red)
             }
-        } header: {
-            Text("Send to \(device.deviceName)")
+        }
+    }
+}
+
+/// The chosen device as a card: its icon on a tile, its name, the dot with Online or Offline, and a chevron.
+private struct ChosenDeviceCard: View {
+    let device: NearbyDevice
+
+    var body: some View {
+        HStack(spacing: 14) {
+            PlatformMark(device.platform)
+                .frame(width: 30, height: 30)
+                .foregroundStyle(.tint)
+                .frame(width: 52, height: 52)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(device.deviceName)
+                    .font(.headline)
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(!device.online ? Color.secondary.opacity(0.6) : device.trust == .trusted ? Color.green : Color.orange)
+                        .frame(width: 9, height: 9)
+                    Text(presence)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.down")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Text("Choose a device"))
+    }
+
+    private var presence: String {
+        let online = device.online ? String(localized: "Online") : String(localized: "Offline")
+        // As on Android: whether it is there, then whether it is trusted.
+        return online + " · " + (device.trust == .trusted ? String(localized: "Trusted") : String(localized: "Not confirmed"))
+    }
+}
+
+/// One finished transfer: a tile for the kind of file, its name, Sent to or Received from, the time, and a check.
+struct RecentTransferRow: View {
+    let record: TransferRecord
+
+    var body: some View {
+        HStack(spacing: 12) {
+            KindTile(kind: FileKind(fileName: record.file))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.file)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(record.incoming ? String(localized: "Received from \(record.peer)") : String(localized: "Sent to \(record.peer)"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 4)
+            // The time and a small check share the right edge, so the name and the device keep the room.
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(Calendar.current.isDateInToday(record.date) ? record.date.formatted(date: .omitted, time: .shortened) : record.date.formatted(date: .numeric, time: .omitted))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Completed")
+            }
+            .fixedSize()
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// A rounded coloured tile: PDF, ZIP, or DOC in letters, or a symbol for pictures, video, sound, and other files.
+private struct KindTile: View {
+    let kind: FileKind
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(color.gradient)
+            if let letters {
+                Text(verbatim: letters)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 40, height: 40)
+        .accessibilityHidden(true)
+    }
+
+    private var letters: String? {
+        switch kind {
+        case .pdf: return "PDF"
+        case .archive: return "ZIP"
+        case .document: return "DOC"
+        default: return nil
+        }
+    }
+
+    private var symbol: String {
+        switch kind {
+        case .image: return "photo"
+        case .video: return "play.rectangle.fill"
+        case .audio: return "music.note"
+        case .app: return "app.badge.fill"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        default: return "doc.fill"
+        }
+    }
+
+    private var color: Color {
+        switch kind {
+        case .pdf: return .red
+        case .archive: return .orange
+        case .document: return .blue
+        case .image: return .cyan
+        case .video: return .purple
+        case .audio: return .pink
+        case .app: return .indigo
+        case .code: return .teal
+        case .other: return .gray
         }
     }
 }
@@ -230,17 +410,19 @@ struct PlatformMark: View {
 /// Green when the device answers on the network, grey when it is away.
 struct StatusDot: View {
     let online: Bool
+    /// An online device that still waits for confirmation: orange instead of green.
+    var pending = false
 
     var body: some View {
         Circle()
-            .fill(online ? Color.green : Color.secondary.opacity(0.6))
+            .fill(!online ? Color.secondary.opacity(0.6) : pending ? Color.orange : Color.green)
             .frame(width: 9, height: 9)
             .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
-            .accessibilityLabel(online ? String(localized: "Online") : String(localized: "Offline"))
+            .accessibilityLabel(!online ? String(localized: "Offline") : pending ? String(localized: "Waiting for confirmation") : String(localized: "Online"))
     }
 }
 
-private func platformSymbol(_ platform: DevicePlatform) -> String? {
+func platformSymbol(_ platform: DevicePlatform) -> String? {
     switch platform {
     case .macos: return "laptopcomputer"
     case .windows: return "pc"
@@ -286,7 +468,7 @@ enum DeviceLink {
         switch device.trust {
         case .trusted: parts.append(String(localized: "Trusted"))
         case .blocked: parts.append(String(localized: "Blocked"))
-        case .unknown: break
+        case .unknown: parts.append(String(localized: "Not confirmed"))
         }
         return parts.joined(separator: " · ")
     }
@@ -296,6 +478,15 @@ struct TransferProgressView: View {
     let snapshot: TransferSnapshot
     let cancel: () -> Void
     let dismiss: () -> Void
+
+    private var barColor: Color {
+        switch snapshot.phase {
+        case .completed: return .green
+        case .failed, .rejected: return .red
+        case .cancelled: return .gray
+        default: return .accentColor
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -316,6 +507,8 @@ struct TransferProgressView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ProgressView(value: snapshot.fraction)
+                // A stopped transfer must not look as if it still runs.
+                .tint(barColor)
             Text("\(ByteFormat.format(snapshot.bytesDone)) / \(ByteFormat.format(snapshot.bytesTotal)) · \(snapshot.statusText)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -334,6 +527,8 @@ struct TransferProgressView: View {
 
 struct IncomingSheet: View {
     let offer: IncomingOffer
+    /// False for a device that was never confirmed here: files are the one thing it may send, after this question.
+    var confirmed = true
     let directory: URL
     let accept: () -> Void
     let decline: () -> Void
@@ -345,6 +540,10 @@ struct IncomingSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("\(offer.peerName) wants to send \(offer.files.first?.filename ?? "a file").")
                     .font(.title3)
+                if !confirmed {
+                    Label("This device is not confirmed. Accept only if you know it.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
                 Text("Save to \(directory.lastPathComponent)")
                     .foregroundStyle(.secondary)
                 Button("Choose folder") { choosing = true }

@@ -2314,6 +2314,10 @@ mod tests {
         assert!(count(&client) <= most, "sender: {} events in {seconds:.1} s", count(&client));
         assert!(count(&server) <= most, "receiver: {} events in {seconds:.1} s", count(&server));
         assert!(client.events().iter().any(|event| matches!(event, NexusEvent::TransferProgress { bytes_done, bytes_total, .. } if bytes_done == bytes_total && *bytes_total > 0)));
+        // Each side names the other: a trusted sender does not ask first, so this is where the receiver learns who it is.
+        let sender = client.identity().device_id;
+        assert!(server.events().iter().all(|event| !matches!(event, NexusEvent::TransferProgress { device_id, .. } if *device_id != sender)));
+        assert!(client.events().iter().all(|event| !matches!(event, NexusEvent::TransferProgress { device_id, .. } if *device_id != id)));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
@@ -2498,6 +2502,112 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_clipboard_from_a_device_that_is_not_trusted_is_dropped() {
+        let server = temp_node("clip-stranger-s", true);
+        server.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+        let port = server.start().unwrap();
+        let client = temp_node("clip-stranger-c", true);
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        server.remove_trust(client.identity().device_id).unwrap();
+        let _ = client.send_clipboard(id, "from a stranger");
+        let got = server.wait_for(Duration::from_millis(400), |event| matches!(event, NexusEvent::ClipboardReceived { .. }));
+        assert!(matches!(got, Err(NexusError::Timeout)));
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    /// Opens the camera session from `client` to `server` and says whether the phone end opened it.
+    fn media_opens(trusted: bool, tag: &str) -> bool {
+        let server = temp_node(&format!("media-{tag}-s"), true);
+        let port = server.start().unwrap();
+        let opened = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&opened);
+        server.set_media_hook(Some(Arc::new(move |notice| {
+            if matches!(notice, MediaNotice::Opened { .. }) {
+                flag.store(true, Ordering::SeqCst);
+            }
+        })));
+        let client = temp_node(&format!("media-{tag}-c"), true);
+        client.connect("127.0.0.1", port).unwrap();
+        if !trusted {
+            // A stranger that may still send a file: no longer trusted, and not paired again on its own.
+            server.set_auto_accept_pairing(false);
+            server.remove_trust(client.identity().device_id).unwrap();
+        }
+        client.open_media("127.0.0.1", port, false, true, 0, 0, 0).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < deadline && !opened.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        client.stop_media_with("stop");
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+        opened.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn the_camera_and_microphone_open_only_for_a_trusted_computer() {
+        assert!(media_opens(true, "trusted"));
+        assert!(!media_opens(false, "stranger"));
+    }
+
+    /// A sender that knows `receiver` only from the network, as a phone that sees a device it never confirmed.
+    fn stranger_pair(tag: &str) -> (NexusNode, NexusNode, u16) {
+        let receiver = temp_node(&format!("guest-{tag}-r"), false);
+        let port = receiver.start().unwrap();
+        let sender = temp_node(&format!("guest-{tag}-s"), false);
+        let info = receiver.identity();
+        sender.note_observed(info.device_id, "Desk", "macos", &info.public_key_fingerprint, "127.0.0.1", port, SightSource::Lan);
+        (sender, receiver, port)
+    }
+
+    #[test]
+    fn files_to_a_device_that_is_not_confirmed_ask_for_the_files_not_for_pairing() {
+        let (sender, receiver, _) = stranger_pair("files");
+        let file = sender.inner.config.data_dir.join("note.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let target = receiver.identity().device_id;
+        std::thread::scope(|scope| {
+            let sending = scope.spawn(|| sender.send_file(target, &file));
+            let asked = receiver
+                .wait_for(Duration::from_secs(10), |event| matches!(event, NexusEvent::TransferRequested { .. }))
+                .unwrap();
+            let NexusEvent::TransferRequested { transfer_id, device_id, device_name, .. } = asked else { unreachable!() };
+            assert_eq!(device_id, sender.identity().device_id);
+            assert_eq!(device_name, sender.identity().device_name, "the receiver learns who sends, without a list entry");
+            receiver.decide_transfer(transfer_id, true).unwrap();
+            sending.join().unwrap().unwrap();
+        });
+        receiver.wait_for(Duration::from_secs(10), |event| matches!(event, NexusEvent::TransferCompleted { .. })).unwrap();
+        let paired = |node: &NexusNode| node.events().iter().any(|event| matches!(event, NexusEvent::PairingRequested { .. } | NexusEvent::PairingCode { .. } | NexusEvent::PairingCompleted { .. }));
+        assert!(!paired(&sender) && !paired(&receiver), "no pairing question on either side");
+        assert!(sender.trusted().is_empty() && receiver.trusted().is_empty(), "nobody became trusted");
+        let _ = std::fs::remove_dir_all(&sender.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&receiver.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_declined_file_from_a_device_that_is_not_confirmed_does_not_arrive() {
+        let (sender, receiver, _) = stranger_pair("declined");
+        let file = sender.inner.config.data_dir.join("note.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let target = receiver.identity().device_id;
+        std::thread::scope(|scope| {
+            let sending = scope.spawn(|| sender.send_file(target, &file));
+            let asked = receiver
+                .wait_for(Duration::from_secs(10), |event| matches!(event, NexusEvent::TransferRequested { .. }))
+                .unwrap();
+            let NexusEvent::TransferRequested { transfer_id, .. } = asked else { unreachable!() };
+            receiver.decide_transfer(transfer_id, false).unwrap();
+            assert!(sending.join().unwrap().is_err());
+        });
+        assert!(!receiver.events().iter().any(|event| matches!(event, NexusEvent::TransferCompleted { .. })));
+        let _ = std::fs::remove_dir_all(&sender.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&receiver.inner.config.data_dir);
     }
 
     #[test]

@@ -57,14 +57,14 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// The Share page on screen. It lives here, not in the app model, so a switch redraws only this tab.
     @State private var shareShown: SharePage = .files
-    /// The confirmed device whose history is open: what it sent to this iPhone.
-    @State private var historyOf: TrustedDeviceRecord?
+    /// What computers sent, behind the bell at the top of every tab.
+    @State private var inboxOpen = false
 
     var body: some View {
         TabView(selection: tab) {
             page(String(localized: "Devices")) { devicesPage }
                 .tabItem { Label("Devices", systemImage: "checkmark.shield") }
-                .badge(waitingCount + model.features.inbox.unread)
+                .badge(waitingCount)
                 .tag(AppTab.devices)
             page(String(localized: "Share")) { sharePage }
                 .tabItem { Label("Share", systemImage: "arrow.up.arrow.down.circle") }
@@ -76,14 +76,14 @@ struct RootView: View {
                 .tabItem { Label("Remote", systemImage: "av.remote") }
                 .tag(AppTab.remote)
         }
-        .sheet(item: $historyOf) { record in
+        .sheet(isPresented: $inboxOpen) {
             NavigationStack {
-                InboxView(store: model.features.inbox, peer: record.deviceId, act: actFromHistory)
-                    .navigationTitle(record.deviceName)
+                InboxView(store: model.features.inbox, act: actFromInbox)
+                    .navigationTitle("Notifications")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { historyOf = nil }
+                            Button("Done") { inboxOpen = false }
                         }
                     }
             }
@@ -117,7 +117,7 @@ struct RootView: View {
             SaveFolderSheet(choose: model.chooseSaveDirectory, keep: model.keepSaveFolder)
         }
         .sheet(item: $model.incomingOffer) { offer in
-            IncomingSheet(offer: offer, directory: model.saveDirectory, accept: model.acceptIncoming, decline: model.declineIncoming, chooseDirectory: model.chooseSaveDirectory)
+            IncomingSheet(offer: offer, confirmed: model.trusted.contains { $0.deviceId == offer.peerId && $0.state == .trusted }, directory: model.saveDirectory, accept: model.acceptIncoming, decline: model.declineIncoming, chooseDirectory: model.chooseSaveDirectory)
         }
         .fileImporter(isPresented: $model.importing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
@@ -148,13 +148,13 @@ struct RootView: View {
         )
     }
 
-    /// A message to write opens its own sheet, so the history closes first: iOS shows one sheet at a time.
-    private func actFromHistory(_ item: InboxItem) {
+    /// A message to write opens its own sheet, so the notifications close first: iOS shows one sheet at a time.
+    private func actFromInbox(_ item: InboxItem) {
         guard case .message = item.kind else {
             model.features.act(item)
             return
         }
-        historyOf = nil
+        inboxOpen = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.features.act(item) }
     }
 
@@ -162,13 +162,28 @@ struct RootView: View {
         model.devices.filter { $0.trust == .unknown }.count
     }
 
-    /// One tab: its own navigation stack, a large title, and the Settings button.
+    /// One tab: its own navigation stack, a large title on the same line as the bell and Settings buttons.
     private func page<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             content()
                 .navigationTitle(LocalizedStringKey(title))
+                .toolbarTitleDisplayMode(.inlineLarge)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button {
+                            inboxOpen = true
+                        } label: {
+                            Image(systemName: "bell")
+                                .overlay(alignment: .topTrailing) {
+                                    if model.features.inbox.unread > 0 {
+                                        Circle()
+                                            .fill(.red)
+                                            .frame(width: 8, height: 8)
+                                            .offset(x: 2, y: -1)
+                                    }
+                                }
+                        }
+                        .accessibilityLabel("Notifications")
                         Button {
                             model.settingsOpen = true
                         } label: {
@@ -191,8 +206,6 @@ struct RootView: View {
             blockTrusted: model.blockTrusted,
             refresh: model.refresh,
             presenceLabels: presenceLabels,
-            unread: { model.features.inbox.unread(from: $0) },
-            showHistory: { historyOf = $0 },
             findPlaying: model.findPlaying,
             stopFind: model.stopLocalFind,
             find: { findPage }
@@ -210,35 +223,33 @@ struct RootView: View {
     private var presenceLabels: [UUID: String] {
         var labels: [UUID: String] = [:]
         for record in model.trusted {
-            if let label = model.features.presence.label(for: record.deviceId) { labels[record.deviceId] = label }
+            // "Online" already says a device is there; only Locked or In background add something to it.
+            if let label = model.features.presence.label(for: record.deviceId), label != String(localized: "Active") { labels[record.deviceId] = label }
         }
         return labels
     }
 
     private var sharePage: some View {
-        // A paged TabView: a sideways swipe moves between Files, Clipboard, and Links, as the control at the top does.
-        TabView(selection: $shareShown.animation(.easeInOut(duration: 0.25))) {
-            filesPage.tag(SharePage.files)
-            clipboardPage.tag(SharePage.clipboard)
-            LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
-                model.features.sendHandoff(message, to: peer)
+        // The title Share stays on the left as on the other tabs; Files, Clipboard, and Links switch under it.
+        VStack(spacing: 0) {
+            Picker("Page", selection: $shareShown.animation(.easeInOut(duration: 0.25))) {
+                ForEach(SharePage.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
             }
-            .tag(SharePage.links)
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .navigationBarTitleDisplayMode(.inline)
-        // The bar stays clear: while one page slides into the next, iOS would otherwise flash its background.
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                // The system segmented control is Liquid Glass on iOS 26 and slides on its own, as Send and Log do.
-                Picker("Page", selection: $shareShown) {
-                    ForEach(SharePage.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            // A paged TabView: a sideways swipe moves between Files, Clipboard, and Links, as the control does.
+            TabView(selection: $shareShown.animation(.easeInOut(duration: 0.25))) {
+                filesPage.tag(SharePage.files)
+                clipboardPage.tag(SharePage.clipboard)
+                LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
+                    model.features.sendHandoff(message, to: peer)
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
+                .tag(SharePage.links)
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
         }
+        .background(Color(.systemGroupedBackground))
         .onAppear {
             if let page = SharePage(model.area) { shareShown = page }
         }
@@ -265,26 +276,23 @@ struct RootView: View {
 
     private var filesPage: some View {
         FileTransferView(
-            section: $model.section,
             startupError: model.startupError,
             devices: model.devices,
             selectedID: $model.selectedID,
-            sendShared: { model.sendShared(to: $0) },
             refresh: model.refresh,
-            logs: model.logs,
-            selectedDevice: model.selectedDevice,
             setImporting: { model.importing = true },
             statusMessage: $model.statusMessage,
             send: { model.send(urls: $0) },
             transfers: model.visibleTransfers,
             cancel: model.cancel,
-            dismiss: model.dismiss
+            dismiss: model.dismiss,
+            recent: model.recentTransfers
         )
     }
 
     private var clipboardPage: some View {
         ClipboardSyncView(
-            peerNames: model.devices.filter { $0.trust == .trusted }.map(\.deviceName),
+            peerNames: model.devices.filter { $0.trust == .trusted && $0.online }.map(\.deviceName),
             enabled: $model.clipboardEnabled,
             status: model.statusMessage,
             history: model.clipboardHistory,
@@ -297,35 +305,23 @@ struct RootView: View {
         List {
             Section {
                 CameraStatusView(detail: model.cameraDetail, cameraOn: model.cameraOn, connected: model.cameraConnected, stop: { model.stopCamera() })
-            }
-            Section {
-                AudioStatusView(detail: model.audioDetail, microphoneOn: model.microphoneOn, connected: model.microphoneConnected, stop: { model.stopMicrophone() })
+                AudioStatusView(detail: model.audioDetail, microphoneOn: model.microphoneOn, connected: model.microphoneConnected, level: model.micLevel, stop: { model.stopMicrophone() })
             } header: {
-                Text("Camera & Mic for a computer")
-            } footer: {
-                Text("A Mac, a Windows PC, or a Linux computer turns these on while Nexus is open on this iPhone. The microphone keeps going when Nexus leaves the screen or the iPhone is locked. iOS stops the camera there.")
+                Text("Camera and microphone")
             }
             Section {
                 MacSoundView(player: model.features.sound, stop: model.features.stopSound)
             } header: {
-                Text("Sound from a computer")
-            } footer: {
-                Text("A computer plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the computer.")
+                Text("Sound")
             }
-            Section {
-                PhoneSoundView(
-                    computers: model.features.computers(FeatureName.mediaStreaming),
-                    target: Binding(get: { model.features.soundTarget }, set: { model.features.soundTarget = $0 }),
-                    sharedData: PhoneSoundShare.container != nil,
-                    sending: model.features.sendingSound,
-                    muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
-                    sendingTo: model.features.sendingSound ? PhoneSoundShare.target : nil
-                )
-            } header: {
-                Text("iPhone sound on a computer")
-            } footer: {
-                Text("iOS sends the sound of the apps on screen through its own screen broadcast, so a red indicator shows while it runs. Mute this iPhone turns its volume to zero and brings it back when the broadcast stops and Nexus is on screen. You can also start it from Control Center: touch and hold Screen Recording, choose Nexus. iOS keeps Apple Music, Netflix, and other protected sound out of it, and Nexus does not use the picture.")
-            }
+            PhoneSoundView(
+                computers: model.features.computers(FeatureName.mediaStreaming),
+                target: Binding(get: { model.features.soundTarget }, set: { model.features.soundTarget = $0 }),
+                sharedData: PhoneSoundShare.container != nil,
+                sending: model.features.sendingSound,
+                muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
+                sendingTo: model.features.sendingSound ? PhoneSoundShare.target : nil
+            )
         }
         .listStyle(.insetGrouped)
     }
@@ -375,9 +371,6 @@ private struct DevicesPage<Find: View, Info: View>: View {
     var blockTrusted: (UUID) -> Void
     var refresh: () -> Void
     var presenceLabels: [UUID: String] = [:]
-    /// How many new items a device sent. Shown as a count on its row.
-    var unread: (UUID) -> Int = { _ in 0 }
-    var showHistory: (TrustedDeviceRecord) -> Void = { _ in }
     var findPlaying = false
     var stopFind: () -> Void = {}
     @ViewBuilder var find: () -> Find
@@ -385,6 +378,14 @@ private struct DevicesPage<Find: View, Info: View>: View {
 
     var body: some View {
         List {
+            Section {
+                EmptyView()
+            } header: {
+                Text("Connect and manage your devices.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .textCase(nil)
+            }
             if findPlaying {
                 Section {
                     HStack {
@@ -397,6 +398,76 @@ private struct DevicesPage<Find: View, Info: View>: View {
                     }
                 }
             }
+
+            if let statusMessage {
+                Section {
+                    Label(statusMessage, systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section {
+                if confirmedRecords.isEmpty {
+                    Text("Confirmed devices can be used from the other tabs.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(confirmedRecords) { record in
+                        VStack(alignment: .leading, spacing: 8) {
+                            DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, devices.first { $0.deviceId == record.deviceId }, label: presenceLabels[record.deviceId]), online: isOnline(record.deviceId)) {
+                                EmptyView()
+                            }
+                            // Small and quiet, under the name: the device stays what the row is about.
+                            HStack(spacing: 8) {
+                                Button("Remove") { removeTrusted(record.deviceId) }
+                                    .tint(.secondary)
+                                Button("Block", role: .destructive) { blockTrusted(record.deviceId) }
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.mini)
+                            .font(.caption.weight(.medium))
+                            .padding(.leading, 44)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            } header: {
+                Text("Confirmed")
+            }
+
+            Section {
+                if waitingDevices.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.title3)
+                            .foregroundStyle(.green)
+                            .symbolEffect(.variableColor.iterative.reversing)
+                        Text("Looking for new devices on this network…")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    ForEach(waitingDevices) { device in
+                        DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online, pending: true) {
+                            if device.canSendFiles {
+                                Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
+                                    trust(device.deviceId)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(trusting != nil)
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Waiting")
+            } footer: {
+                if !waitingDevices.isEmpty {
+                    Text("Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed.")
+                }
+            }
+
             Section {
                 NavigationLink {
                     info()
@@ -418,101 +489,16 @@ private struct DevicesPage<Find: View, Info: View>: View {
                         TileIcon(symbol: "speaker.wave.3.fill", color: .orange)
                     }
                 }
-            } footer: {
-                Text("Model, system, and battery of this iPhone and of paired devices nearby, and a sound to find one.")
-            }
-
-            if let statusMessage {
-                Section {
-                    Label(statusMessage, systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Section {
-                if waitingDevices.isEmpty {
-                    HStack(spacing: 12) {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .font(.title3)
-                            .foregroundStyle(.green)
-                            .symbolEffect(.variableColor.iterative.reversing)
-                        Text("Looking for new devices on this network…")
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                } else {
-                    ForEach(waitingDevices) { device in
-                        DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online) {
-                            if device.canSendFiles {
-                                Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
-                                    trust(device.deviceId)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .disabled(trusting != nil)
-                            }
-                        }
-                    }
-                }
-            } header: {
-                Text("Waiting")
-            } footer: {
-                Text("Confirm a device here before using it from the other tabs.")
-            }
-
-            Section {
-                if confirmedRecords.isEmpty {
-                    Text("Confirmed devices can be used from the other tabs.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(confirmedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, devices.first { $0.deviceId == record.deviceId }, label: presenceLabels[record.deviceId]), online: isOnline(record.deviceId)) {
-                            let new = unread(record.deviceId)
-                            if new > 0 {
-                                Button {
-                                    showHistory(record)
-                                } label: {
-                                    Text("\(new)")
-                                        .font(.caption.weight(.semibold).monospacedDigit())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(.red, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("History")
-                            }
-                        }
-                        .swipeActions {
-                            Button("Block", role: .destructive) { blockTrusted(record.deviceId) }
-                            Button("Remove") { removeTrusted(record.deviceId) }
-                                .tint(.gray)
-                        }
-                        .contextMenu {
-                            Button("History", systemImage: "clock.arrow.circlepath") { showHistory(record) }
-                            Button("Remove", systemImage: "minus.circle") { removeTrusted(record.deviceId) }
-                            Button("Block", systemImage: "hand.raised", role: .destructive) { blockTrusted(record.deviceId) }
-                        }
-                    }
-                }
-            } header: {
-                Text("Confirmed")
-            } footer: {
-                if !confirmedRecords.isEmpty {
-                    Text("Swipe left on a device to remove or block it. Touch and hold it for its history: what it sent to this iPhone.")
-                }
-            }
-
-            Section("Blocked") {
-                if blockedRecords.isEmpty {
-                    Text("Blocked devices stay off the other tabs.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(blockedRecords) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? String(localized: "Blocked device") : record.deviceName, detail: platformName(record.platform), online: nil) {
-                            Button("Unblock") { removeTrusted(record.deviceId) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                NavigationLink {
+                    BlockedList(records: blockedRecords, unblock: removeTrusted)
+                } label: {
+                    LabeledContent {
+                        Text(verbatim: "\(blockedRecords.count)")
+                    } label: {
+                        Label {
+                            Text("Blocked")
+                        } icon: {
+                            TileIcon(symbol: "hand.raised.fill", color: .red)
                         }
                     }
                 }
@@ -546,18 +532,49 @@ private struct DevicesPage<Find: View, Info: View>: View {
             if device.transports.contains(.bluetooth) { parts.append("BLE") }
         }
         let online = device?.online == true
-        parts.append(online ? label ?? String(localized: "Online") : String(localized: "Offline"))
+        parts.append(online ? String(localized: "Online") : String(localized: "Offline"))
+        if online, let label { parts.append(label) }
         return parts.joined(separator: " · ")
     }
+}
 
-    private func platformName(_ platform: DevicePlatform) -> String {
-        switch platform {
-        case .macos: return "Mac"
-        case .windows: return "Windows"
-        case .linux: return String(localized: "Linux")
-        case .ios: return "iOS"
-        case .android: return "Android"
+fileprivate func platformName(_ platform: DevicePlatform) -> String {
+    switch platform {
+    case .macos: return "Mac"
+    case .windows: return "Windows"
+    case .linux: return String(localized: "Linux")
+    case .ios: return "iOS"
+    case .android: return "Android"
+    }
+}
+
+/// Devices › Blocked: blocked devices stay off every tab until they are unblocked here.
+private struct BlockedList: View {
+    var records: [TrustedDeviceRecord]
+    var unblock: (UUID) -> Void
+
+    var body: some View {
+        List {
+            Section {
+                if records.isEmpty {
+                    Text("No blocked devices")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(records) { record in
+                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? String(localized: "Blocked device") : record.deviceName, detail: platformName(record.platform), online: nil) {
+                            Button("Unblock") { unblock(record.deviceId) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    }
+                }
+            } footer: {
+                Text("Blocked devices stay off the other tabs.")
+            }
         }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Blocked")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -567,6 +584,8 @@ private struct DeviceLine<Actions: View>: View {
     let name: String
     let detail: String
     let online: Bool?
+    /// An online device that still waits for confirmation: its dot is orange, not green.
+    var pending = false
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
@@ -576,7 +595,7 @@ private struct DeviceLine<Actions: View>: View {
                 .foregroundStyle(.tint)
                 .overlay(alignment: .bottomTrailing) {
                     if let online {
-                        StatusDot(online: online)
+                        StatusDot(online: online, pending: pending)
                             .offset(x: 4, y: 4)
                     }
                 }
@@ -637,7 +656,6 @@ private struct SettingsView: View {
                 } footer: {
                     Text("Incoming files are saved here.")
                 }
-                ShareSettings(hub: model.features)
                 Section {
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -651,6 +669,7 @@ private struct SettingsView: View {
                 } footer: {
                     Text("Opens iOS Settings, where Nexus has its own language.")
                 }
+                ShareSettings(hub: model.features)
                 Section {
                     NavigationLink {
                         FeedbackView()
@@ -672,6 +691,17 @@ private struct SettingsView: View {
                         }
                     }
                     #endif
+                }
+                Section {
+                    NavigationLink {
+                        LogView(lines: model.logs)
+                    } label: {
+                        Label {
+                            Text("Log")
+                        } icon: {
+                            TileIcon(symbol: "list.bullet.rectangle.fill", color: .gray)
+                        }
+                    }
                 } footer: {
                     Text("Version \(Self.version)")
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -688,6 +718,41 @@ private struct SettingsView: View {
             .fileImporter(isPresented: $model.choosingFolder, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result {
                     model.chooseSaveDirectory(url)
+                }
+            }
+        }
+    }
+}
+
+/// Settings › Log: connections, pairings, transfers, and errors, oldest first, with Copy for a bug report.
+private struct LogView: View {
+    let lines: [String]
+    @State private var copied = false
+
+    var body: some View {
+        List {
+            if lines.isEmpty {
+                ContentUnavailableView("No messages yet", systemImage: "list.bullet.rectangle", description: Text("Connections, pairings, transfers, and errors show up here."))
+            } else {
+                Section {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: line)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Log")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !lines.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(copied ? LocalizedStringKey("Log copied") : LocalizedStringKey("Copy log")) {
+                        UIPasteboard.general.string = lines.joined(separator: "\n")
+                        copied = true
+                    }
                 }
             }
         }
@@ -865,9 +930,7 @@ private struct ShareSettings: View {
             Toggle("Contacts", isOn: Binding(get: { hub.shareContacts }, set: { hub.setShare(FeatureName.contacts, $0) }))
             Toggle("Calendar", isOn: Binding(get: { hub.shareCalendar }, set: { hub.setShare(FeatureName.calendar, $0) }))
         } header: {
-            Text("Share from this iPhone")
-        } footer: {
-            Text("A trusted Mac or Windows PC shows these on its Photos, Contacts, and Calendar pages while Nexus is open here. iOS asks once for each. Messages, call history, and other apps' notifications stay private: iOS gives them to no app.")
+            Text("Access for this iPhone")
         }
     }
 }

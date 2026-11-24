@@ -3,6 +3,7 @@
 "%@ (not working)" = "%@ (не работает)";
 "%@ could not be reached: %@" = "%@ недоступен: %@";
 "%@ has shared pointer turned off." = "У %@ выключен общий курсор.";
+"%@ is not confirmed. Its person is asked to accept the files. Send only to a device you recognize." = "%@ не подтверждено. Там спросят, принять ли файлы. Отправляйте только на знакомое устройство.";
 "%@ is on. Waiting for its screen size." = "%@ включён. Жду размер его экрана.";
 "%@ is this Mac's display." = "%@ — монитор этого Mac.";
 "%@ left" = "Осталось %@";
@@ -15,6 +16,7 @@
 "%@ wants to be a display of this Mac" = "%@ хочет стать монитором этого Mac";
 "%@ wants to connect" = "%@ хочет подключиться";
 "%@ wants to send %@" = "%@ хочет отправить %@";
+"%@ wants to send %@." = "%@ хочет отправить %@.";
 "%@ wants to send:" = "%@ хочет отправить:";
 "%@ wants to view this screen" = "%@ хочет посмотреть этот экран";
 "%lld contacts · %@" = "Контактов: %lld · %@";
@@ -35,12 +37,14 @@
 "A computer starts this from its Sound on phone page." = "Компьютер включает это на странице «Звук на телефоне».";
 "A computer with Nexus open shows here. Turn on Remote control on the computer first." = "Здесь появится компьютер, на котором открыт Nexus. Сначала включите на нём «Пульт».";
 "A confirmed computer can view this screen and control the pointer." = "Подтверждённый компьютер может смотреть этот экран и управлять курсором.";
+"A device" = "Устройство";
 "A link opens in the computer's browser. Other text lands on its clipboard. In Shortcuts, the Open on Computer action does the same from the Share sheet." = "Ссылка откроется в браузере компьютера, другой текст попадёт в его буфер. В «Командах» действие «Открыть на компьютере» делает то же из меню «Поделиться».";
 "A link opens on the other device: in its browser, or as a call or message on a phone. Other text arrives on its clipboard." = "Ссылка откроется на другом устройстве: в браузере, а на телефоне — как звонок или сообщение. Другой текст попадёт в его буфер.";
 "A one-time code goes to the clipboard as soon as it comes. It stays out of the clipboard history and is not sent to your other devices; after two minutes what was copied before comes back." = "Одноразовый код попадает в буфер обмена, как только приходит. Он не сохраняется в истории буфера и не уходит на другие ваши устройства; через две минуты в буфер возвращается то, что было скопировано до него.";
 "A trusted Mac or Windows PC shows these on its Photos, Contacts, and Calendar pages while Nexus is open here. iOS asks once for each. Messages, call history, and other apps' notifications stay private: iOS gives them to no app." = "Доверенный Mac или ПК с Windows показывает это на страницах «Фото», «Контакты» и «Календарь», пока здесь открыт Nexus. iOS спросит разрешение один раз для каждого. Сообщения, история звонков и уведомления других приложений остаются закрытыми: iOS не даёт их ни одному приложению.";
 "About" = "О программе";
 "Accept" = "Принять";
+"Access for this iPhone" = "Доступ для этого iPhone";
 "Accessibility is off: the media keys do not work." = "Универсальный доступ выключен: медиаклавиши не работают.";
 "Accessibility is on." = "Универсальный доступ включён.";
 "Active" = "Активен";
@@ -48,6 +52,7 @@
 "Add Display" = "Добавить монитор";
 "Adding the display…" = "Добавляю монитор…";
 "Address copied" = "Адрес скопирован";
+"All" = "Все";
 "All day" = "Весь день";
 "Allow" = "Разрешить";
 "Allow %@ to pair with this Mac." = "Разрешить сопряжение %@ с этим Mac.";
@@ -65,6 +70,7 @@
 "Android lets Nexus use the microphone in the background only after Nexus was open on screen. Open Nexus on this phone and try again." = "Android даёт Nexus микрофон в фоне, только если Nexus перед этим был открыт на экране. Откройте Nexus на телефоне и попробуйте снова.";
 "Another computer's screen becomes a display of this Mac, sized to that screen. It stops screen sharing while it waits." = "Экран другого компьютера становится монитором этого Mac того же размера. Пока он ждёт, показ экрана выключен.";
 "Another device answered at this address." = "По этому адресу ответило другое устройство.";
+"Apps on the computer may ask to save first. Nexus on it stops until it is turned on again." = "Приложения на компьютере могут попросить сохранить данные. Nexus на нём остановится до следующего включения.";
 "Apps that use Nexus Camera still get the picture." = "Приложения с Nexus Camera картинку всё равно получают.";
 "Asked for %lld item(s). They arrive in the save folder." = "Запрошено: %lld. Они придут в папку для файлов.";
 "Asking %@ to share the screen…" = "Прошу %@ показать экран…";
@@ -83,6 +89,7 @@
 "Camera" = "Камера";
 "Camera & Mic for a computer" = "Камера и микрофон для компьютера";
 "Camera access was denied." = "Доступ к камере запрещён.";
+"Camera and microphone" = "Камера и микрофон";
 "Camera is off" = "Камера выключена";
 "Camera permission is missing." = "Нет разрешения на камеру.";
 "Cancel" = "Отменить";
@@ -91,6 +98,7 @@
 "Check that %@ shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place." = "Проверьте, что %@ показывает тот же код, и разрешите сопряжение там. Если коды разные, отклоните его там: вместо этого устройства отвечает другое.";
 "Choose Downloads" = "Выбрать «Загрузки»";
 "Choose a computer on the Media tab in Nexus first." = "Сначала выберите компьютер на вкладке «Медиа» в Nexus.";
+"Choose a device" = "Выбрать устройство";
 "Choose folder" = "Выбрать папку";
 "Choose folder…" = "Выбрать папку…";
 "Choose…" = "Выбрать…";
@@ -108,6 +116,7 @@
 "Confirm" = "Подтвердить";
 "Confirm a device here before using it from the other pages." = "Подтвердите устройство здесь, прежде чем пользоваться им на других страницах.";
 "Confirm a device here before using it from the other tabs." = "Подтвердите устройство здесь, прежде чем пользоваться им на других вкладках.";
+"Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed." = "Подтвердите устройство здесь, прежде чем пользоваться им на других вкладках. На неподтверждённое устройство можно отправить только файлы.";
 "Confirm a device on the Confirm devices page first." = "Сначала подтвердите устройство на странице «Подтверждение устройств».";
 "Confirm a device on the Confirm devices page. A copy on this Mac then goes to its clipboard." = "Подтвердите устройство на странице «Подтверждение устройств». Тогда скопированное на этом Mac попадёт в его буфер.";
 "Confirm a device on the Confirm devices page. It shows up here when it is nearby." = "Подтвердите устройство на странице «Подтверждение устройств». Оно появится здесь, когда будет рядом.";
@@ -119,12 +128,14 @@
 "Confirmed" = "Подтверждённые";
 "Confirmed devices can be used from the other pages." = "Подтверждёнными устройствами можно пользоваться на других страницах.";
 "Confirmed devices can be used from the other tabs." = "Подтверждёнными устройствами можно пользоваться на других вкладках.";
+"Connect and manage your devices." = "Подключайте свои устройства и управляйте ими.";
 "Connected" = "Подключено";
 "Connected over Bluetooth, no signal heard" = "Подключён по Bluetooth, сигнал не слышен";
 "Connected." = "Подключено.";
 "Connecting" = "Подключение";
 "Connection" = "Соединение";
 "Connection messages will show up here." = "Здесь появятся сообщения о соединении.";
+"Connections, pairings, transfers, and errors show up here." = "Здесь появятся подключения, подтверждения, передачи и ошибки.";
 "Contacts" = "Контакты";
 "Contacts are not shared on the phone. Turn on Contacts in Nexus on the phone, under Settings › Share from this phone." = "Телефон не делится контактами. Включите «Контакты» в Nexus на телефоне: Настройки › Доступ с этого телефона.";
 "Continue on a computer" = "Продолжить на компьютере";
@@ -137,6 +148,7 @@
 "Copy address" = "Скопировать адрес";
 "Copy again" = "Скопировать снова";
 "Copy codes at once" = "Сразу копировать коды";
+"Copy log" = "Скопировать лог";
 "Copy text or a photo first, then paste." = "Сначала скопируйте текст или фото, потом вставьте.";
 "Copy text or a photo with Command+C. Paste on %@ with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на %@ обычной вставкой. Недавнее остаётся здесь.";
 "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на доверенном компьютере обычной вставкой. Недавнее остаётся здесь.";
@@ -146,6 +158,7 @@
 "Device" = "Устройство";
 "Device info" = "Об устройствах";
 "Devices" = "Устройства";
+"Devices with Nexus on this network show up here." = "Здесь появятся устройства с Nexus в этой сети.";
 "Devices:" = "Устройства:";
 "Display for %@" = "Монитор для %@";
 "Display off" = "Погасить экран";
@@ -163,6 +176,7 @@
 "File transfer" = "Передача файлов";
 "Files" = "Файлы";
 "Files can be sent when %@ is back on the network." = "Файлы можно будет отправить, когда %@ снова появится в сети.";
+"Files sent and received show up here." = "Здесь появятся отправленные и полученные файлы.";
 "Find" = "Найти";
 "Find device" = "Найти устройство";
 "Folder" = "Папка";
@@ -192,7 +206,8 @@
 "Lock this Mac when my phone goes away" = "Блокировать этот Mac, когда телефон уходит";
 "Lock when away" = "Блокировка при уходе";
 "Locked" = "Заблокирован";
-"Log" = "Журнал";
+"Log" = "Лог";
+"Log copied" = "Лог скопирован";
 "Look for computers again" = "Снова искать компьютеры";
 "Look for devices again" = "Снова искать устройства";
 "Look for shared screens again" = "Снова искать открытые экраны";
@@ -243,8 +258,10 @@
 "Nexus opens in the menu bar when you sign in to this Mac." = "Nexus открывается в строке меню, когда вы входите в этот Mac.";
 "Nexus wants to install Nexus Microphone, so other apps can use the phone microphone." = "Nexus хочет установить Nexus Microphone, чтобы другие программы могли брать микрофон телефона.";
 "No battery" = "Без батареи";
+"No blocked devices" = "Заблокированных устройств нет";
 "No confirmed devices" = "Нет подтверждённых устройств";
 "No contacts yet" = "Контактов пока нет";
+"No device yet" = "Устройств пока нет";
 "No devices nearby" = "Рядом нет устройств";
 "No events" = "Событий нет";
 "No events in the next %lld days." = "В ближайшие %lld дн. событий нет.";
@@ -264,12 +281,14 @@
 "No trusted phone is on this network." = "В этой сети нет доверенного телефона.";
 "No trusted phone with the remote is nearby." = "Рядом нет доверенного телефона с пультом.";
 "Not built yet." = "Пока не сделано.";
+"Not confirmed" = "Не подтверждено";
 "Not connected" = "Не подключено";
 "Not connected." = "Не подключено.";
 "Not heard for %@ s" = "Не слышно %@ с";
 "Not heard for %lld s" = "Не слышно %lld с";
 "Not heard yet" = "Пока не слышно";
 "Not offered as a display." = "Не предлагается как монитор.";
+"Not playing." = "Не играет.";
 "Nothing copied yet." = "Пока ничего не скопировано.";
 "Nothing from this device yet." = "От этого устройства пока ничего нет.";
 "Nothing from your computers yet." = "От компьютеров пока ничего нет.";
@@ -341,9 +360,11 @@
 "Quit Nexus" = "Выйти из Nexus";
 "Received" = "Полученные";
 "Received files" = "Полученные файлы";
+"Received from %@" = "Получено с %@";
 "Receiving" = "Приём";
 "Recent" = "Недавние";
 "Recent commands" = "Недавние команды";
+"Recent transfers" = "Недавние передачи";
 "Refresh" = "Обновить";
 "Refresh rate" = "Частота обновления";
 "Reject" = "Отклонить";
@@ -373,9 +394,11 @@
 "Send Files…" = "Отправить файлы…";
 "Send to" = "Отправить на";
 "Send to %@" = "Отправить на %@";
+"Send to an unconfirmed device?" = "Отправить на неподтверждённое устройство?";
 "Sending" = "Отправка";
 "Sending to %@" = "Передаётся на %@";
 "Sending to %@." = "Отправка на %@.";
+"Sent to %@" = "Отправлено на %@";
 "Sent to %@." = "Отправлено на %@.";
 "Set a device passcode before pairing a new device." = "Задайте код-пароль устройства, прежде чем подключать новое.";
 "Settings" = "Настройки";
@@ -394,9 +417,12 @@
 "Show in Files" = "Показать в «Файлах»";
 "Show in Finder" = "Показать в Finder";
 "Show notifications from other devices" = "Показывать уведомления с других устройств";
+"Shut down" = "Выключить";
+"Shut down %@?" = "Выключить %@?";
 "Signal" = "Сигнал";
 "Sleep" = "Сон";
 "Something went wrong." = "Что-то пошло не так.";
+"Sound" = "Звук";
 "Sound from %@" = "Звук с %@";
 "Sound from a computer" = "Звук с компьютера";
 "Sound on phone" = "Звук на телефоне";
@@ -421,6 +447,7 @@
 "Tap a call or a message to open it. Swipe left to delete." = "Коснитесь звонка или сообщения, чтобы открыть. Смахните влево, чтобы удалить.";
 "Tap the button, then Start Broadcast." = "Нажмите кнопку, затем «Начать трансляцию».";
 "Text on the clipboard" = "Текст в буфере";
+"That device did not take the files. Update Nexus on it, or confirm it on the Devices tab." = "То устройство не приняло файлы. Обновите на нём Nexus или подтвердите его на вкладке «Устройства».";
 "That device is not on this network." = "Этого устройства нет в этой сети.";
 "That file could not be opened." = "Этот файл не открылся.";
 "That photo is too large to sync." = "Это фото слишком большое для синхронизации.";
@@ -495,6 +522,7 @@
 "This device cannot do that." = "Это устройство так не умеет.";
 "This device does not share its details." = "Это устройство не делится сведениями.";
 "This device is blocked." = "Это устройство заблокировано.";
+"This device is not confirmed. Accept only if you know it." = "Это устройство не подтверждено. Принимайте, только если знаете его.";
 "This feature is not available yet." = "Эта функция пока недоступна.";
 "This iPhone" = "Этот iPhone";
 "This iPhone is playing a sound." = "Этот iPhone играет звук.";
@@ -510,6 +538,7 @@
 "Transfers" = "Передачи";
 "Trusted" = "Доверенное";
 "Unblock" = "Разблокировать";
+"Unconfirmed" = "Неподтверждённые";
 "Unknown command." = "Неизвестная команда.";
 "Unknown media key." = "Неизвестная медиаклавиша.";
 "Unmute" = "Включить звук";
@@ -530,6 +559,7 @@
 "Waiting for a computer that can receive this file." = "Жду компьютер, который может принять этот файл.";
 "Waiting for a computer to use as a display." = "Жду компьютер, который станет монитором.";
 "Waiting for a computer. Allow Nexus in Accessibility settings so this Mac accepts the pointer and keyboard." = "Жду компьютер. Разрешите Nexus в настройках Универсального доступа, чтобы этот Mac принимал курсор и клавиатуру.";
+"Waiting for confirmation" = "Ждёт подтверждения";
 "Waiting for details." = "Жду сведения.";
 "Waiting for the other device to allow this connection." = "Жду, пока другое устройство разрешит подключение.";
 "Waiting…" = "Ожидание…";
@@ -542,6 +572,7 @@
 "Write an email" = "Написать письмо";
 "Write an email opens your mail app." = "«Написать письмо» открывает почтовое приложение.";
 "Write on Phone" = "Написать на телефоне";
+"a file" = "файл";
 "connection closed: the other device stopped reading" = "Соединение закрыто: другое устройство перестало принимать данные.";
 "every name for this file is taken" = "Все имена для этого файла уже заняты.";
 "hash mismatch" = "Файл пришёл повреждённым: контрольная сумма не совпала.";
@@ -552,6 +583,7 @@
 "macOS did not allow sound capture. Allow Nexus in System Settings › Privacy & Security › Screen & System Audio Recording." = "macOS не разрешил снимать звук. Разрешите Nexus в Системных настройках › Конфиденциальность и безопасность › Запись экрана и системного звука.";
 "macOS did not allow the install." = "macOS не разрешила установку.";
 "macOS did not put this Mac to sleep." = "macOS не перевела этот Mac в режим сна.";
+"macOS did not shut this Mac down." = "macOS не выключила этот Mac.";
 "macOS did not start the sound." = "macOS не запустил звук.";
 "macOS did not turn off the display." = "macOS не выключила экран.";
 "macOS permission is required." = "Нужно разрешение macOS.";

@@ -44,6 +44,7 @@
 		BB000000000000000000050C /* TransferStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000213 /* TransferStateMachine.swift */; };
 		BB000000000000000000050D /* ClipboardBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000214 /* ClipboardBoard.swift */; };
 		BB000000000000000000050E /* CameraStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000228 /* CameraStatus.swift */; };
+		BB00000000000000000005AA /* AudioStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000229 /* AudioStatus.swift */; };
 		BB000000000000000000050F /* TransferChime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000221 /* TransferChime.swift */; };
 		BB0000000000000000000115 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000215 /* Assets.xcassets */; };
 		BC0000000000000000000002 /* FeatureHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000001 /* FeatureHub.swift */; };
@@ -773,6 +774,7 @@
 				BB000000000000000000059A /* SavedFiles.swift in Sources */,
 				BB000000000000000000050D /* ClipboardBoard.swift in Sources */,
 				BB000000000000000000050E /* CameraStatus.swift in Sources */,
+				BB00000000000000000005AA /* AudioStatus.swift in Sources */,
 				BB000000000000000000050F /* TransferChime.swift in Sources */,
 				BD0000000000000000000017 /* PhoneSoundShare.swift in Sources */,
 				BC00000000000000000000FF /* ProtocolConstants.swift in Sources */,

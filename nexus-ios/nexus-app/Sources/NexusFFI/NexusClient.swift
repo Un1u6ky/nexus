@@ -70,7 +70,8 @@ public enum NexusEventModel: Sendable, Equatable {
     /// A pairing ended without trust. Hide the code.
     case pairingRejected(UUID)
     case trustChanged(UUID, String)
-    case transferRequested(UUID, UUID, String, UInt64)
+    /// The device, the transfer, the file name, the size, and the sender's own name.
+    case transferRequested(UUID, UUID, String, UInt64, String)
     case transferProgress(NexusTransfer)
     /// The transfer, its seal, and where a received transfer was saved (empty for a sent one).
     case transferCompleted(UUID, String, [String])
@@ -723,7 +724,7 @@ public final class NexusClient: @unchecked Sendable {
         case NEXUS_EVENT_TRUST_CHANGED:
             return .trustChanged(device, message)
         case NEXUS_EVENT_TRANSFER_REQUESTED:
-            return .transferRequested(device, transfer, name, event.bytes_total)
+            return .transferRequested(device, transfer, name, event.bytes_total, message)
         case NEXUS_EVENT_TRANSFER_PROGRESS, NEXUS_EVENT_OTHER:
             if event.kind == NEXUS_EVENT_TRANSFER_PROGRESS {
                 return .transferProgress(NexusTransfer(

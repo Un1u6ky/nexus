@@ -223,7 +223,20 @@ struct VerifiedPeer {
     /// On an incoming connection: what the device announced before it, to put back if this one turns out to be
     /// a camera or sound connection from a helper that announces less.
     announced: Option<(Vec<String>, Vec<String>)>,
+    /// A device that is not trusted, let in only to send files: every transfer asks the person here, and nothing
+    /// else it sends is taken.
+    guest: bool,
 }
+
+/// How a handshake ended: the device is trusted, let in for files only, or turned away.
+enum Admission {
+    Trusted,
+    Guest,
+    Refused,
+}
+
+/// What a device that did not take files from an unconfirmed one says. An older Nexus there only knows pairing.
+pub const FILES_REFUSED: &str = "That device did not take the files. Update Nexus on it, or confirm it on the Devices tab.";
 
 #[allow(clippy::too_many_arguments)]
 pub async fn client_session(
@@ -236,7 +249,7 @@ pub async fn client_session(
     expect: Option<Uuid>,
     ready: oneshot::Sender<Result<Uuid, NexusError>>,
 ) {
-    let peer = match handshake(&mut link, tls_fp, &shared, true, expect).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, true, expect, false).await {
         Ok(peer) => peer,
         Err(err) => {
             (shared.emit)(NexusEvent::Error { message: err.to_string() });
@@ -252,7 +265,7 @@ pub async fn client_session(
 }
 
 pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Shared>) {
-    let peer = match handshake(&mut link, tls_fp, &shared, false, None).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, false, None, false).await {
         Ok(peer) => peer,
         Err(err) => {
             (shared.emit)(NexusEvent::Error { message: err.to_string() });
@@ -276,7 +289,8 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     // so a file can start as soon as the peer is visible. A second connection does
     // not replace that channel until it proves it is another file session.
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
-    let published = {
+    // A guest only sends files here: nothing goes back to it over this connection.
+    let published = !peer.guest && {
         let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
         match links.entry(peer.info.device_id) {
             std::collections::hash_map::Entry::Occupied(_) => false,
@@ -303,7 +317,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
             stream_server(&mut link, &shared, &peer, open).await;
         }
         Ok(Some(message)) => {
-            if !published {
+            if !published && !peer.guest {
                 shared.links.lock().unwrap_or_else(PoisonError::into_inner).insert(peer.info.device_id, cmd_tx.clone());
             }
             file_server(&mut link, &shared, &peer, &cmd_tx, &mut cmd_rx, Some(message)).await;
@@ -311,7 +325,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
         Ok(None) => {
             // Silence is no proof of a file session: a camera or sound connection over a slow link speaks later.
             // It takes the channel only from a session that has ended, never from the device's live one.
-            if !published {
+            if !published && !peer.guest {
                 let mut links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
                 if links.get(&peer.info.device_id).is_none_or(|current| current.is_closed()) {
                     links.insert(peer.info.device_id, cmd_tx.clone());
@@ -372,7 +386,7 @@ pub async fn media_client_session(
     generation: u64,
 ) {
     link.low_latency();
-    let peer = match handshake(&mut link, tls_fp, &shared, true, None).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, true, None, false).await {
         Ok(peer) => peer,
         Err(err) => {
             if shared.media_generation.load(Ordering::SeqCst) == generation {
@@ -463,6 +477,11 @@ pub async fn media_client_session(
 
 async fn media_server(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, open: MediaOpenBody) {
     link.low_latency();
+    // The camera and the microphone go only to a trusted computer, never to one that may only send a file.
+    if !peer_trusted(shared, peer) {
+        let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "Confirm this computer on the phone first.".into() })).await;
+        return;
+    }
     if open.version != 1 {
         let _ = send_msg(link, ProtocolMessage::MediaStop(MediaStopBody { reason: "The phone did not accept the camera session.".into() })).await;
         if shared.media.lock().unwrap_or_else(PoisonError::into_inner).is_none() {
@@ -602,7 +621,7 @@ pub async fn stream_client_session(
 ) {
     link.low_latency();
     let current = |shared: &Shared| shared.stream_generation.load(Ordering::SeqCst) == generation;
-    let peer = match handshake(&mut link, tls_fp, &shared, true, None).await {
+    let peer = match handshake(&mut link, tls_fp, &shared, true, None, false).await {
         Ok(peer) => peer,
         Err(err) => {
             if clear_stream(&shared, &tx) && current(&shared) {
@@ -1419,7 +1438,7 @@ pub async fn transfer_session(
     drag: Option<Uuid>,
     expect: Option<Uuid>,
 ) -> Result<String, NexusError> {
-    let peer = handshake(&mut link, tls_fp, &shared, true, expect).await?;
+    let peer = handshake(&mut link, tls_fp, &shared, true, expect, true).await?;
     remember(&shared, &peer, &host, port);
     retain(&shared, peer.info.device_id);
     let result = send_path(&mut link, &shared, &peer, &paths, drag).await;
@@ -1512,7 +1531,8 @@ fn check_expected(shared: &Shared, remote: &VerifiedPeer, expected: Uuid) -> Res
     Err(NexusError::Protocol(OTHER_DEVICE.into()))
 }
 
-async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>) -> Result<VerifiedPeer, NexusError> {
+/// `files_only` is for a client that only sends files: to a device it does not trust it asks for no pairing.
+async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>, files_only: bool) -> Result<VerifiedPeer, NexusError> {
     let peer = if client {
         send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
         let remote = expect_hello(link, tls_fp).await?;
@@ -1538,13 +1558,17 @@ async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client
         device_id: peer.info.device_id,
         common: peer.info.common.clone(),
     });
-    let accepted = decide_pair(link, shared, &peer, client).await?;
-    if !accepted {
-        (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
-        return Err(NexusError::Rejected);
+    match decide_pair(link, shared, &peer, client, files_only).await? {
+        Admission::Trusted => {
+            (shared.emit)(NexusEvent::PairingCompleted { device_id: peer.info.device_id });
+            Ok(peer)
+        }
+        Admission::Guest => Ok(VerifiedPeer { guest: true, ..peer }),
+        Admission::Refused => {
+            (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
+            Err(NexusError::Rejected)
+        }
     }
-    (shared.emit)(NexusEvent::PairingCompleted { device_id: peer.info.device_id });
-    Ok(peer)
 }
 
 fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>) -> VerifiedPeer {
@@ -1554,11 +1578,13 @@ fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>
     peer
 }
 
-async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, client: bool) -> Result<bool, NexusError> {
+async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, client: bool, files_only: bool) -> Result<Admission, NexusError> {
+    let admitted = |yes: bool| if yes { Admission::Trusted } else { Admission::Refused };
     if client {
+        let local = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint);
         // A device blocked here is not asked to pair, whatever it would answer.
-        if shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Blocked {
-            return Ok(false);
+        if local == TrustDecision::Blocked {
+            return Ok(Admission::Refused);
         }
         let nonce: [u8; 16] = random_bytes();
         let code_nonce: [u8; 16] = random_bytes();
@@ -1568,6 +1594,30 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
         }
         let message = canonical_pair_request(shared.identity.device_id, &nonce);
         let signature = sign_p256(&shared.identity.signing, &message);
+        // Files to a device that is not trusted here go without pairing: no commitment, so an older device that
+        // only knows pairing refuses at once instead of showing a pairing code, and nothing gets trusted.
+        if files_only && local == TrustDecision::Unknown && !shared.auto_accept_pairing {
+            send_msg(
+                link,
+                ProtocolMessage::PairRequest(PairRequestBody {
+                    device_id: shared.identity.device_id,
+                    nonce: b64(&nonce),
+                    signature: b64(&signature),
+                    commitment: String::new(),
+                    files_only: true,
+                }),
+            )
+            .await?;
+            let ProtocolMessage::PairResponse(body) = answer_or_refusal(link, &mut None, &mut false).await? else {
+                return Err(NexusError::Protocol("expected pair response".into()));
+            };
+            verify_pair_response(peer, &body, &nonce)?;
+            // An older device that trusts this one says accepted; it then takes the files as from a trusted one.
+            if body.guest || body.accepted {
+                return Ok(Admission::Guest);
+            }
+            return Err(NexusError::InvalidArgument(FILES_REFUSED.into()));
+        }
         send_msg(
             link,
             ProtocolMessage::PairRequest(PairRequestBody {
@@ -1575,6 +1625,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
                 nonce: b64(&nonce),
                 signature: b64(&signature),
                 commitment: b64(&pair_commitment(&code_nonce)),
+                files_only: false,
             }),
         )
         .await?;
@@ -1585,7 +1636,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
             drop_waiters(shared, peer);
             (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
         }
-        return outcome;
+        return outcome.map(admitted);
     }
 
     let ProtocolMessage::PairRequest(body) = recv_handshake(link).await? else {
@@ -1603,6 +1654,25 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
         trust.remember_nonce(&body.nonce)?;
     }
     let decision = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint);
+    // A device that only sends files is let in untrusted, without a pairing question: each transfer asks instead.
+    // Trust does not change here, so a trusted device that asks this way is let in the same way.
+    if body.files_only && decision != TrustDecision::Blocked && !shared.auto_accept_pairing {
+        let message = canonical_pair_response(shared.identity.device_id, false, &nonce);
+        let signature = sign_p256(&shared.identity.signing, &message);
+        send_msg(
+            link,
+            ProtocolMessage::PairResponse(PairResponseBody {
+                device_id: shared.identity.device_id,
+                accepted: false,
+                nonce: body.nonce,
+                signature: b64(&signature),
+                presence: String::new(),
+                guest: true,
+            }),
+        )
+        .await?;
+        return Ok(Admission::Guest);
+    }
     let accepted = match decision {
         TrustDecision::Blocked => false,
         TrustDecision::Trusted => true,
@@ -1653,6 +1723,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
             nonce: body.nonce,
             signature: b64(&signature),
             presence: if accepted { b64(&current_presence(shared)) } else { String::new() },
+            guest: false,
         }),
     )
     .await?;
@@ -1679,7 +1750,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
             }
         }
     }
-    Ok(accepted)
+    Ok(admitted(accepted))
 }
 
 /// Adds a waiter for the person's answer about `peer`. `Some(true)` for the first waiter, which shows the question.
@@ -1989,6 +2060,7 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
         },
         public_key,
         announced: None,
+        guest: false,
     })
 }
 
@@ -2041,6 +2113,11 @@ async fn push_feature(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
     send_msg(link, ProtocolMessage::Feature(json)).await
 }
 
+/// Whether this device trusts the peer now, by its id and the key it paired with. Everything but files needs it.
+fn peer_trusted(shared: &Shared, peer: &VerifiedPeer) -> bool {
+    shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted
+}
+
 fn device_status_allowed(shared: &Shared, peer: &VerifiedPeer) -> bool {
     if !peer.info.capabilities.iter().any(|item| item == "device-context") {
         return false;
@@ -2078,8 +2155,9 @@ pub(crate) fn accepted_status(body: DeviceStatusBody) -> Option<DeviceStatusBody
 async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, message: ProtocolMessage) -> Result<(), NexusError> {
     match message {
         ProtocolMessage::Ping(body) => send_msg(link, ProtocolMessage::Pong(body)).await,
+        // The clipboard comes only from a trusted device: a stranger that may send a file cannot write to it.
         ProtocolMessage::ClipboardText(body) => {
-            if peer.info.common.iter().any(|item| item == "clipboard") {
+            if peer.info.common.iter().any(|item| item == "clipboard") && peer_trusted(shared, peer) {
                 let mut parts = shared.clipboard_texts.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(text) = absorb_clipboard_text(&mut parts, peer.info.device_id, body) {
                     drop(parts);
@@ -2092,7 +2170,7 @@ async fn handle_side(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, m
             Ok(())
         }
         ProtocolMessage::ClipboardImage(chunk) => {
-            if peer.info.common.iter().any(|item| item == "clipboard") {
+            if peer.info.common.iter().any(|item| item == "clipboard") && peer_trusted(shared, peer) {
                 let mut parts = shared.clipboard_images.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(bytes) = absorb_clipboard_image(&mut parts, peer.info.device_id, chunk) {
                     drop(parts);
@@ -2156,6 +2234,15 @@ async fn handle_server_message(
     message: ProtocolMessage,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> Result<(), NexusError> {
+    // A guest that is not trusted may only send files (and keep the link alive): anything else closes it.
+    if peer.guest
+        && !matches!(
+            message,
+            ProtocolMessage::Ping(_) | ProtocolMessage::FileTransferRequest(_) | ProtocolMessage::FileChunk(_) | ProtocolMessage::FileTransferCancel(_)
+        )
+    {
+        return Err(NexusError::Protocol("a device that is not confirmed may only send files".into()));
+    }
     if matches!(
         message,
         ProtocolMessage::Ping(_)
@@ -2315,6 +2402,7 @@ async fn begin_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, pa
     (shared.emit)(NexusEvent::TransferStarted { transfer_id, name: label.clone() });
     let pace = std::time::Instant::now();
     (shared.emit)(NexusEvent::TransferProgress {
+        device_id: peer.info.device_id,
         transfer_id,
         name: label.clone(),
         bytes_done: 0,
@@ -2442,6 +2530,7 @@ async fn step_file(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, sen
         if progress_due(&mut sending.reported, sending.done, sending.total) {
             let (speed_bps, eta_ms) = pace_of(sending.pace, sending.done, sending.total);
             (shared.emit)(NexusEvent::TransferProgress {
+                device_id: peer.info.device_id,
                 transfer_id: sending.transfer_id,
                 name: sending.label.clone(),
                 bytes_done: sending.done,
@@ -2675,7 +2764,8 @@ async fn receive_one(
     }
     let label = metas.first().map(|m| m.filename.clone()).unwrap_or_default();
     let decision = shared.trust.lock().unwrap_or_else(PoisonError::into_inner).evaluate(peer.info.device_id, &peer.info.fingerprint);
-    let trusted = shared.auto_accept_files || decision == TrustDecision::Trusted;
+    // A guest's files always ask the person here, even from a device trusted here.
+    let trusted = !peer.guest && (shared.auto_accept_files || decision == TrustDecision::Trusted);
     let accept = if request.drag_id.is_some() {
         // A drag has no one to ask: it lands under the cursor. Only a confirmed computer may drag files in.
         trusted && !stop_requested(shared, request.transfer_id, epoch)
@@ -2684,6 +2774,7 @@ async fn receive_one(
     } else {
         (shared.emit)(NexusEvent::TransferRequested {
             device_id: peer.info.device_id,
+            device_name: peer.info.name.clone(),
             transfer_id: request.transfer_id,
             name: label,
             bytes: request.total_bytes,
@@ -2837,6 +2928,7 @@ async fn receive_one(
                     if progress_due(&mut reported, done, request.total_bytes) {
                         let (speed_bps, eta_ms) = pace_of(pace, done, request.total_bytes);
                         (shared.emit)(NexusEvent::TransferProgress {
+                            device_id: peer.info.device_id,
                             transfer_id: request.transfer_id,
                             name: label.clone(),
                             bytes_done: done,

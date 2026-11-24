@@ -11,7 +11,15 @@ struct ClipboardSyncView: View {
     var body: some View {
         List {
             Section {
-                Toggle("Sync clipboard", isOn: $enabled)
+                // The computers that get the clipboard right now, as on Android.
+                Toggle(isOn: $enabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Sync clipboard")
+                        Text(peerNames.isEmpty ? String(localized: "No trusted computer is on this network.") : peerNames.joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Button {
                     paste()
                 } label: {

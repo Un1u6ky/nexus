@@ -19,7 +19,9 @@ import nexus.android.ui.Card
 import nexus.android.ui.Group
 import nexus.android.ui.ItemRow
 import nexus.android.ui.Note
-import nexus.android.ui.SectionTitle
+import nexus.android.ui.Empty
+import nexus.android.ui.Page
+import androidx.compose.runtime.Composable
 
 data class FindPeer(val id: UUID, val name: String)
 
@@ -38,29 +40,31 @@ fun LazyListScope.findPlayingItem(playingHere: Boolean, onStopHere: () -> Unit) 
     }
 }
 
-/** Find device as a section of the Devices tab: a sound on a trusted device nearby. */
-fun LazyListScope.findItems(peers: List<FindPeer>, onPlay: (UUID) -> Unit, onStopRemote: (UUID) -> Unit) {
-    item { SectionTitle(L.t("Find device")) }
-    if (peers.isEmpty()) {
-        item { Note(L.t("No trusted device is nearby.")) }
-        return
-    }
-    item {
-        Group(peers.size) { index ->
-            val peer = peers[index]
-            ItemRow(
-                title = peer.name,
-                icon = Icons.AutoMirrored.Filled.VolumeUp,
-                trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilledTonalIconButton(onClick = { onPlay(peer.id) }) {
-                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = L.t("Play sound"))
-                        }
-                        IconButton(onClick = { onStopRemote(peer.id) }) { Icon(Icons.Filled.Stop, contentDescription = L.t("Stop")) }
-                    }
-                },
-            )
+/** Devices › Find device: a sound on a trusted device nearby. */
+@Composable
+fun FindPage(peers: List<FindPeer>, onPlay: (UUID) -> Unit, onStopRemote: (UUID) -> Unit) {
+    Page {
+        if (peers.isEmpty()) {
+            item { Empty(Icons.AutoMirrored.Filled.VolumeUp, L.t("No trusted device is nearby."), L.t("Play a sound on a trusted device that is nearby. This phone does not search for itself.")) }
+            return@Page
         }
+        item {
+            Group(peers.size) { index ->
+                val peer = peers[index]
+                ItemRow(
+                    title = peer.name,
+                    icon = Icons.AutoMirrored.Filled.VolumeUp,
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilledTonalIconButton(onClick = { onPlay(peer.id) }) {
+                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = L.t("Play sound"))
+                            }
+                            IconButton(onClick = { onStopRemote(peer.id) }) { Icon(Icons.Filled.Stop, contentDescription = L.t("Stop")) }
+                        }
+                    },
+                )
+            }
+        }
+        item { Note(L.t("Play a sound on a trusted device that is nearby. This phone does not search for itself.")) }
     }
-    item { Note(L.t("Play a sound on a trusted device that is nearby. This phone does not search for itself.")) }
 }

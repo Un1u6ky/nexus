@@ -20,7 +20,7 @@
 - **Найти устройство.** Linux пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
 - **Device info.** Модель, система и батарея этого компьютера и доверенных устройств рядом, карточками со значком платформы и батареей.
 - **Блокировка при уходе.** Компьютер блокируется, когда выбранный телефон уходит, как динамическая блокировка Windows. Перед блокировкой Nexus закрывает свои открытые меню (иначе GNOME пишет «Не удалось заблокировать») и проверяет, что экран заблокирован. iPhone, сопряжённый для уведомлений, слышен по Bluetooth и при свёрнутом Nexus.
-- **Пульт (Remote control).** Доверенный iPhone или телефон на Android блокирует этот компьютер, усыпляет его или экран, меняет громкость и нажимает пуск, следующий и предыдущий трек. Выключается одним переключателем.
+- **Пульт (Remote control).** Доверенный iPhone или телефон на Android блокирует этот компьютер, усыпляет его или экран, выключает его через logind, меняет громкость и нажимает пуск, следующий и предыдущий трек. Выключается одним переключателем.
 - **Продолжение (Activity handoff).** Ссылка или текст на другое устройство и с него: ссылка открывается в браузере, текст ложится в буфер. Последние пять записей остаются в списке.
 - **Виртуальный монитор.** Этот компьютер получает ещё один монитор, который другой компьютер показывает на весь экран, 60 или 120 Гц, или сам становится монитором другого компьютера. Свой монитор добавляется только в GNOME на Wayland.
 - **Звук на телефоне.** Звук этого компьютера играет на телефоне, а звук телефона — здесь. Один поток в одну сторону.
@@ -135,7 +135,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the
 - **Find device.** Linux beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network.
 - **Device info.** Model, system, and battery of this computer and of trusted devices nearby, as cards with the platform mark and a battery picture.
 - **Lock when away.** The computer locks when the chosen phone goes away, like Windows Dynamic Lock. Before locking Nexus closes its open menus (otherwise GNOME says it was unable to lock) and checks that the screen locked. An iPhone paired for notifications is heard over Bluetooth also while Nexus on it is in the background.
-- **Remote control.** A trusted iPhone or Android phone locks this computer, puts it or its display to sleep, sets the volume, and presses play, next, and previous. One switch turns it off.
+- **Remote control.** A trusted iPhone or Android phone locks this computer, puts it or its display to sleep, shuts it down through logind, sets the volume, and presses play, next, and previous. One switch turns it off.
 - **Activity handoff.** A link or text to another device and from it: a link opens in the browser, text lands on the clipboard. The last five entries stay in the list.
 - **Virtual display.** This computer gets one more monitor that another computer shows full screen at 60 or 120 Hz, or becomes the monitor of another computer. Its own monitor is added only in GNOME on Wayland.
 - **Sound on phone.** This computer's sound plays on the phone, and the phone's sound plays here. One stream, one direction at a time.

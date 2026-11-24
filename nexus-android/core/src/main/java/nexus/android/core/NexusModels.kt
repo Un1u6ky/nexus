@@ -50,7 +50,8 @@ sealed class NexusEvent {
     /** A pairing ended without trust. Hide the code. */
     data class PairingRejected(val id: UUID) : NexusEvent()
     data class TrustChanged(val id: UUID, val message: String) : NexusEvent()
-    data class TransferRequested(val device: UUID, val transfer: UUID, val name: String, val bytes: Long) : NexusEvent()
+    /** peerName is the sender's own name: a device never confirmed here may not be in the list. */
+    data class TransferRequested(val device: UUID, val transfer: UUID, val name: String, val bytes: Long, val peerName: String = "") : NexusEvent()
     data class TransferProgress(val transfer: UUID, val device: UUID, val name: String, val done: Long, val total: Long, val speed: Long, val eta: Long) : NexusEvent()
     /** paths is where a received transfer was saved inside Nexus, one per top-level file or folder. Empty for a sent one. */
     data class TransferCompleted(val transfer: UUID, val sha: String, val paths: List<String> = emptyList()) : NexusEvent()

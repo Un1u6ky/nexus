@@ -405,4 +405,41 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertLessThanOrEqual(SendingMute.quickRetry, 0.3, "the phone goes quiet well within a second of the broadcast starting")
         XCTAssertTrue(PhoneSoundShare.sendingChanged.hasSuffix(".sending"))
     }
+
+    func testRecentTransfersKeepTheNewestTwentyFive() {
+        var list: [TransferRecord] = []
+        for n in 1...30 {
+            list = TransferHistory.add(list, TransferRecord(id: UUID(), file: "f\(n)", from: "iPhone", to: "Desk", date: Date(), incoming: false))
+        }
+        XCTAssertEqual(list.count, TransferHistory.limit)
+        XCTAssertEqual(list.first?.file, "f30")
+        let again = TransferHistory.add(list, list[3])
+        XCTAssertEqual(again.count, TransferHistory.limit)
+        XCTAssertEqual(again.first?.id, list[3].id)
+        let defaults = UserDefaults(suiteName: "nexus-tests-\(UUID().uuidString)")!
+        TransferHistory.save(list, defaults)
+        XCTAssertEqual(TransferHistory.load(defaults), list)
+    }
+
+    func testMicrophoneLevel() {
+        func block(_ value: Int16) -> Data {
+            var data = Data()
+            for _ in 0..<960 { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+            return data
+        }
+        XCTAssertEqual(MicLevel.of(block(0)), 0)
+        XCTAssertEqual(MicLevel.of(Data()), 0)
+        XCTAssertEqual(MicLevel.of(block(.max)), 1, accuracy: 0.001)
+        XCTAssertGreaterThan(MicLevel.of(block(9000)), MicLevel.of(block(300)))
+        XCTAssertGreaterThan(MicLevel.of(block(300)), 0)
+    }
+
+    func testRecentTransferTileAndPeer() {
+        XCTAssertEqual(FileKind(fileName: "Презентация.PDF"), .pdf)
+        XCTAssertEqual(FileKind(fileName: "Фото_отпуск.jpg"), .image)
+        XCTAssertEqual(FileKind(fileName: "Архив проекта.zip"), .archive)
+        XCTAssertEqual(FileKind(fileName: "Makefile"), .other)
+        XCTAssertEqual(TransferRecord(id: UUID(), file: "a", from: "Desk", to: "iPhone", date: Date(), incoming: true).peer, "Desk")
+        XCTAssertEqual(TransferRecord(id: UUID(), file: "a", from: "iPhone", to: "Desk", date: Date(), incoming: false).peer, "Desk")
+    }
 }

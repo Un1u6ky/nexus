@@ -24,13 +24,6 @@ enum AppArea: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum SidebarSection: String, CaseIterable, Identifiable {
-    case nearby = "Send"
-    case log = "Log"
-
-    var id: String { rawValue }
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     @Published var devices: [NearbyDevice] = []
@@ -68,7 +61,10 @@ final class AppModel: ObservableObject {
     @Published var askSaveFolder = false
     @Published var deviceName = ""
     @Published var nameDraft = ""
-    @Published var section: SidebarSection = .nearby
+    /// Recent transfers, newest first: at most 25, kept between launches.
+    @Published private(set) var recentTransfers: [TransferRecord] = TransferHistory.load()
+    /// How loud the microphone hears right now, 0 to 1, while a computer listens.
+    @Published private(set) var micLevel: Double = 0
     @Published var area: AppArea = .devices
     @Published var trusting: UUID?
     @Published var settingsOpen = false
@@ -630,6 +626,7 @@ final class AppModel: ObservableObject {
     func stopMicrophone(detail: String = String(localized: "Stopped.")) {
         audioCapture?.stop()
         audioCapture = nil
+        micLevel = 0
         microphoneOn = false
         microphoneConnected = false
         audioDetail = detail
@@ -666,6 +663,7 @@ final class AppModel: ObservableObject {
 
     private func beginPhoneMedia(video: Bool, audio: Bool, maxWidth: Int, maxHeight: Int, maxFps: Int) {
         releaseCaptures()
+        record("[FEATURE] \([video ? "camera" : nil, audio ? "microphone" : nil].compactMap { $0 }.joined(separator: " and ")) asked by a computer")
         expectVideo = video
         expectAudio = audio
         pendingVideo = nil
@@ -698,8 +696,15 @@ final class AppModel: ObservableObject {
             microphoneConnected = true
             microphoneOn = false
             audioDetail = String(localized: "Starting…")
-            capture.start(send: { timestamp, bytes in
+            let blocks = LevelTicker()
+            capture.start(send: { [weak self] timestamp, bytes in
                 try? client?.sendMedia(video: false, flags: 0, timestampUs: timestamp, bytes: bytes)
+                // Five 20 ms blocks a reading: the bar moves ten times a second without redrawing on every block.
+                guard blocks.tick() else { return }
+                let level = MicLevel.of(bytes)
+                Task { @MainActor in
+                    if self?.audioCapture === capture { self?.micLevel = level }
+                }
             }, ready: { [weak self] in
                 Task { @MainActor in
                     self?.pendingAudio = true
@@ -740,6 +745,7 @@ final class AppModel: ObservableObject {
         audioCapture = nil
         pendingVideo = nil
         pendingAudio = false
+        micLevel = 0
         updateSleep()
     }
 
@@ -851,6 +857,9 @@ final class AppModel: ObservableObject {
         TransferChime.sending()
         let deviceId = device.deviceId
         let deviceName = device.deviceName
+        // An unconfirmed device takes files without pairing: connecting first would ask both people to pair.
+        let confirmed = device.trust == .trusted
+        record("[TRANSFER] sending \(urls.count) item(s) to \(deviceName)\(device.trust == .trusted ? "" : " (not confirmed)")")
         for url in urls {
             // The importer revokes the file when this function returns, so the
             // access has to start here, before the copy moves to the background.
@@ -878,7 +887,7 @@ final class AppModel: ObservableObject {
                         self?.pendingFileNames.append(fileName)
                         self?.peerNames[deviceId] = deviceName
                     }
-                    let peer = try client.connectDevice(deviceId)
+                    let peer = confirmed ? try client.connectDevice(deviceId) : deviceId
                     _ = try client.sendFile(path: stored.path, to: peer)
                     await MainActor.run {
                         guard let self else { return }
@@ -902,6 +911,7 @@ final class AppModel: ObservableObject {
                             self.transfers[placeholder] = row
                         }
                         self.statusMessage = message
+                        self.record("[ERROR] sending \(fileName) failed: \(message)")
                     }
                 }
             }
@@ -944,6 +954,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     self.trusting = nil
                     self.statusMessage = (error as? NexusError)?.userMessage ?? String(localized: "The device could not be trusted.")
+                    self.record("[ERROR] pairing failed: \((error as? NexusError)?.userMessage ?? "\(error)")")
                 }
             }
         }
@@ -963,6 +974,7 @@ final class AppModel: ObservableObject {
                 self.pairingPrompt = nil
             }
             self.statusMessage = nil
+            self.record("[PAIRING] allowed \(name)")
             try? self.client?.decidePairing(device: id, accept: true)
         }
     }
@@ -974,6 +986,7 @@ final class AppModel: ObservableObject {
 
     func rejectPairing() {
         guard let id = pairingPrompt?.deviceId else { return }
+        record("[PAIRING] declined \(pairingPrompt?.deviceName ?? "a device")")
         pairingPrompt = nil
         try? client?.decidePairing(device: id, accept: false)
     }
@@ -1007,6 +1020,7 @@ final class AppModel: ObservableObject {
 
     func acceptIncoming() {
         guard let id = incomingOffer?.transferId else { return }
+        record("[TRANSFER] accepted \(incomingOffer?.files.first?.filename ?? "file") from \(incomingOffer?.peerName ?? "a device")")
         try? client?.setSaveDirectory(saveDirectory)
         incomingOffer = nil
         try? client?.decideTransfer(id: id, accept: true)
@@ -1014,6 +1028,7 @@ final class AppModel: ObservableObject {
 
     func declineIncoming() {
         guard let id = incomingOffer?.transferId else { return }
+        record("[TRANSFER] declined \(incomingOffer?.files.first?.filename ?? "file") from \(incomingOffer?.peerName ?? "a device")")
         incomingOffer = nil
         try? client?.decideTransfer(id: id, accept: false)
     }
@@ -1035,11 +1050,13 @@ final class AppModel: ObservableObject {
     }
 
     func removeTrusted(_ id: UUID) {
+        record("[PAIRING] removed \(nameOf(id))")
         try? client?.removeTrust(id)
         refresh()
     }
 
     func blockTrusted(_ id: UUID) {
+        record("[PAIRING] blocked \(nameOf(id))")
         try? client?.block(id)
         refresh()
     }
@@ -1123,7 +1140,6 @@ final class AppModel: ObservableObject {
     func acceptShared(_ url: URL) {
         guard url.isFileURL else { return }
         area = .fileTransfer
-        section = .nearby
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let stored = Self.materialize(url)
@@ -1336,9 +1352,9 @@ final class AppModel: ObservableObject {
             if pairingPrompt == nil || pairingPrompt?.deviceId == id, pairings.shown?.deviceId == id {
                 pairingPrompt = pairings.shown
             }
-        case .transferRequested(let peer, let transfer, let fileName, let bytes):
+        case .transferRequested(let peer, let transfer, let fileName, let bytes, let senderName):
             fileNames[transfer] = fileName
-            peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? String(localized: "Device")
+            peerNames[peer] = devices.first { $0.deviceId == peer }?.deviceName ?? peerNames[peer] ?? (senderName.isEmpty ? String(localized: "Device") : senderName)
             record("[TRANSFER] incoming \(fileName)")
             TransferChime.receiving()
             offers.add(IncomingOffer(
@@ -1368,7 +1384,11 @@ final class AppModel: ObservableObject {
             } else {
                 file = existing?.fileName ?? String(localized: "File")
             }
-            let peer = peerNames[progress.peerID].flatMap { $0.isEmpty ? nil : $0 } ?? existing?.peerName ?? ""
+            // A trusted device sends without asking, so its name may not be known yet: the confirmed list keeps it.
+            let known = peerNames[progress.peerID].flatMap { $0.isEmpty ? nil : $0 }
+                ?? devices.first { $0.deviceId == progress.peerID }.map(\.deviceName)
+                ?? trusted.first { $0.deviceId == progress.peerID }.map(\.deviceName)
+            let peer = known.flatMap { $0.isEmpty ? nil : $0 } ?? existing?.peerName ?? ""
             let direction = existing?.direction ?? .outgoing
             transfers[progress.id] = snapshot(
                 id: progress.id,
@@ -1399,6 +1419,7 @@ final class AppModel: ObservableObject {
             }
             let incoming = transfers[id]?.direction == .incoming
             update(id, phase: .completed, status: String(localized: "Completed"))
+            if let finished = transfers[id] { rememberTransfer(finished) }
             if incoming {
                 TransferChime.received()
             } else {
@@ -1427,7 +1448,8 @@ final class AppModel: ObservableObject {
             if !message.isEmpty {
                 record("[ERROR] \(message)")
             }
-        case .clipboard(_, let text):
+        case .clipboard(let id, let text):
+            record("[FEATURE] clipboard from \(nameOf(id))")
             guard clipboardEnabled else { break }
             PasteboardAccess.writeText(text)
             rememberClipboardText(text)
@@ -1459,6 +1481,26 @@ final class AppModel: ObservableObject {
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
+
+    private func nameOf(_ id: UUID) -> String {
+        devices.first { $0.deviceId == id }?.deviceName ?? trusted.first { $0.deviceId == id }?.deviceName ?? "a device"
+    }
+
+    /// A finished transfer goes to Recent transfers: from which device to which, and when.
+    private func rememberTransfer(_ snapshot: TransferSnapshot) {
+        let here = deviceName.isEmpty ? String(localized: "This iPhone") : deviceName
+        let peer = snapshot.peerName.isEmpty ? String(localized: "Device") : snapshot.peerName
+        let incoming = snapshot.direction == .incoming
+        recentTransfers = TransferHistory.add(recentTransfers, TransferRecord(
+            id: snapshot.id,
+            file: snapshot.fileName,
+            from: incoming ? peer : here,
+            to: incoming ? here : peer,
+            date: Date(),
+            incoming: incoming
+        ))
+        TransferHistory.save(recentTransfers)
+    }
 
     private func record(_ line: String) {
         logs.append("\(Self.logClock.string(from: Date()))  \(line)")
@@ -1549,5 +1591,18 @@ final class BackgroundHold {
         guard task != .invalid else { return }
         UIApplication.shared.endBackgroundTask(task)
         task = .invalid
+    }
+}
+
+/// Counts audio blocks off the main thread, so the level is read once every few blocks.
+private final class LevelTicker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func tick() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+        return count % 5 == 0
     }
 }

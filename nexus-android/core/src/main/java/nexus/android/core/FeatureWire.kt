@@ -195,7 +195,7 @@ object Messages {
 // Device control and media control
 
 object Control {
-    val deviceActions = listOf("lock", "sleep", "display-sleep", "volume-up", "volume-down", "mute", "set-volume")
+    val deviceActions = listOf("lock", "sleep", "display-sleep", "shutdown", "volume-up", "volume-down", "mute", "set-volume")
     val mediaActions = listOf("play-pause", "next", "previous")
 
     fun command(feature: String, action: String, value: Double? = null): String =

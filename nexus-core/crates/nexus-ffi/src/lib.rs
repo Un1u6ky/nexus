@@ -351,8 +351,8 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::DeviceFound { device_id, name, platform } => {
             (*device_id, Uuid::nil(), name.clone(), platform.clone(), String::new(), String::new(), String::new(), 0, 0, 0, -1)
         }
-        NexusEvent::TransferProgress { transfer_id, name, bytes_done, bytes_total, speed_bps, eta_ms } => {
-            (Uuid::nil(), *transfer_id, name.clone(), String::new(), String::new(), String::new(), String::new(), *bytes_done, *bytes_total, *speed_bps, *eta_ms)
+        NexusEvent::TransferProgress { device_id, transfer_id, name, bytes_done, bytes_total, speed_bps, eta_ms } => {
+            (*device_id, *transfer_id, name.clone(), String::new(), String::new(), String::new(), String::new(), *bytes_done, *bytes_total, *speed_bps, *eta_ms)
         }
         NexusEvent::TransferCompleted { transfer_id, sha256, paths } => {
             (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), sha256.clone(), paths.join("\n"), 0, 0, 0, -1)
@@ -360,8 +360,8 @@ fn deliver(callback: &Callback, event: NexusEvent) {
         NexusEvent::TransferFailed { transfer_id, message } => {
             (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), message.clone(), 0, 0, 0, -1)
         }
-        NexusEvent::TransferRequested { device_id, transfer_id, name, bytes } => {
-            (*device_id, *transfer_id, name.clone(), String::new(), String::new(), String::new(), String::new(), 0, *bytes, 0, -1)
+        NexusEvent::TransferRequested { device_id, device_name, transfer_id, name, bytes } => {
+            (*device_id, *transfer_id, name.clone(), String::new(), String::new(), String::new(), device_name.clone(), 0, *bytes, 0, -1)
         }
         NexusEvent::TransferCancelled { transfer_id } => {
             (Uuid::nil(), *transfer_id, String::new(), String::new(), String::new(), String::new(), String::new(), 0, 0, 0, -1)

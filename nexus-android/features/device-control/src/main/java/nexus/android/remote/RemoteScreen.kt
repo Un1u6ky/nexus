@@ -17,12 +17,16 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material.icons.filled.DesktopAccessDisabled
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -67,6 +71,9 @@ object RemoteText {
 
     /** A computer that sent no state yet allows everything; one that did lists what it can do. */
     fun can(state: ControlState?, action: String): Boolean = state?.actions?.contains(action) ?: true
+
+    /** Shut down only once the computer said it can: an older one refuses the command. */
+    fun canShutDown(state: ControlState?): Boolean = state?.actions?.contains("shutdown") == true
 }
 
 /** The Remote tab: this phone controls a trusted computer. Nothing here controls the phone itself. */
@@ -85,6 +92,21 @@ fun RemoteScreen(
     var volume by remember { mutableFloatStateOf(0.5f) }
     var dragging by remember { mutableStateOf(false) }
     LaunchedEffect(state?.volume) { val level = state?.volume; if (level != null && !dragging) volume = level.toFloat() }
+    var askShutDown by remember { mutableStateOf(false) }
+    if (askShutDown && chosen != null) {
+        AlertDialog(
+            onDismissRequest = { askShutDown = false },
+            title = { Text(L.f("Shut down %@?", chosen.name)) },
+            text = { Text(L.t("Apps on the computer may ask to save first. Nexus on it stops until it is turned on again.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    askShutDown = false
+                    command(FeatureName.DEVICE_CONTROL, "shutdown", null)
+                }) { Text(L.t("Shut down")) }
+            },
+            dismissButton = { TextButton(onClick = { askShutDown = false }) { Text(L.t("Cancel")) } },
+        )
+    }
     Page {
         if (computers.isEmpty()) {
             item {
@@ -96,7 +118,6 @@ fun RemoteScreen(
             }
             return@Page
         }
-        item { SectionTitle(L.t("Computer")) }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 computers.forEach { peer ->
@@ -170,17 +191,26 @@ fun RemoteScreen(
                 }
             }
         }
-        item { SectionTitle(L.t("Power")) }
+        item { SectionTitle(L.t("Computer")) }
         item {
             Card {
+                // Three in a row keep "Lock" on one line; Shut down goes apart at the bottom, where it is not hit by chance.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                     Tile(Icons.Filled.Lock, L.t("Lock"), RemoteText.can(state, "lock"), Modifier.weight(1f)) { command(FeatureName.DEVICE_CONTROL, "lock", null) }
                     Tile(Icons.Filled.DesktopAccessDisabled, L.t("Display off"), RemoteText.can(state, "display-sleep"), Modifier.weight(1f)) { command(FeatureName.DEVICE_CONTROL, "display-sleep", null) }
                     Tile(Icons.Filled.Bedtime, L.t("Sleep"), RemoteText.can(state, "sleep"), Modifier.weight(1f)) { command(FeatureName.DEVICE_CONTROL, "sleep", null) }
                 }
+                OutlinedButton(
+                    onClick = { askShutDown = true },
+                    enabled = RemoteText.canShutDown(state),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    Text(L.t("Shut down"), modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
-        item { Note(L.t("Media keys reach whatever app plays on the computer. The computer does not say what is playing.")) }
     }
 }
 

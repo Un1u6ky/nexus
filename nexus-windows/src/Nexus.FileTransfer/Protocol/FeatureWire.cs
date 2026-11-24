@@ -257,7 +257,7 @@ public sealed class ControlCommand
     public string Action { get; set; } = "";
     public double? Value { get; set; }
 
-    public static readonly string[] DeviceActions = { "lock", "sleep", "display-sleep", "volume-up", "volume-down", "mute", "set-volume" };
+    public static readonly string[] DeviceActions = { "lock", "sleep", "display-sleep", "shutdown", "volume-up", "volume-down", "mute", "set-volume" };
     public static readonly string[] MediaActions = { "play-pause", "next", "previous" };
 }
 

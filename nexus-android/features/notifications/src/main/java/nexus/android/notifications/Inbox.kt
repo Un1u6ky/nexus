@@ -72,6 +72,12 @@ object InboxRules {
 
     fun clear(items: List<InboxItem>, peer: UUID): List<InboxItem> = items.filter { it.peerId != peer }
 
+    /** The bell opened: everything is looked at. The same list when nothing was new. */
+    fun seenAll(items: List<InboxItem>): List<InboxItem> {
+        if (items.none { it.unread }) return items
+        return items.map { if (it.unread) it.copy(unread = false) else it }
+    }
+
     fun title(kind: InboxKind): String = when (kind) {
         is InboxKind.Text -> kind.text.lineSequence().take(3).joinToString("\n")
         is InboxKind.Call -> listOfNotNull(kind.name?.takeIf { it.isNotBlank() }, kind.number).joinToString(" · ")
@@ -79,7 +85,7 @@ object InboxRules {
     }
 }
 
-/** The history of one device: what it sent to this phone. Shown in a sheet, so it scrolls on its own. */
+/** What computers sent to this phone, from the bell at the top. Shown in a sheet, so it scrolls on its own. */
 @Composable
 fun InboxScreen(items: List<InboxItem>, onAct: (InboxItem) -> Unit, onClear: () -> Unit) {
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
@@ -92,11 +98,7 @@ fun InboxScreen(items: List<InboxItem>, onAct: (InboxItem) -> Unit, onClear: () 
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (items.isEmpty()) {
-            Empty(
-                Icons.Outlined.Inbox,
-                L.t("Nothing from this device yet."),
-                L.t("A computer can send a number to call or a message to write. While Nexus is on screen it opens at once; otherwise it waits here. Links are under Share › Links."),
-            )
+            Empty(Icons.Outlined.Inbox, L.t("No notifications yet."))
             return@Column
         }
         Group(items.size) { index ->
@@ -109,7 +111,7 @@ fun InboxScreen(items: List<InboxItem>, onAct: (InboxItem) -> Unit, onClear: () 
             }
             ItemRow(
                 title = InboxRules.title(entry.kind),
-                detail = L.f("%@ · %@", kind, time),
+                detail = L.f("%@ · %@ · %@", entry.peer, kind, time),
                 icon = icon,
                 active = !entry.done,
                 onClick = { onAct(entry) },
@@ -123,6 +125,5 @@ fun InboxScreen(items: List<InboxItem>, onAct: (InboxItem) -> Unit, onClear: () 
             )
         }
         TextButton(onClick = onClear) { Text(L.t("Clear")) }
-        Note(L.t("A number opens in the dialer and a message in Messages: you place the call and send the message yourself."))
     }
 }

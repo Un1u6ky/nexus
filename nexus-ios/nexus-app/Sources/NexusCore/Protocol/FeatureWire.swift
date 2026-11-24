@@ -189,7 +189,7 @@ public struct ControlCommand: Codable, Equatable, Sendable {
         self.value = value
     }
 
-    public static let deviceActions = ["lock", "sleep", "display-sleep", "volume-up", "volume-down", "mute", "set-volume"]
+    public static let deviceActions = ["lock", "sleep", "display-sleep", "shutdown", "volume-up", "volume-down", "mute", "set-volume"]
     public static let mediaActions = ["play-pause", "next", "previous"]
 }
 

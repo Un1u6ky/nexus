@@ -42,6 +42,7 @@ int main() {
     std::setlocale(LC_NUMERIC, "C");
 
     expect(controlActionName("display-sleep") == "Display off", "an action has a name");
+    expect(controlActionName("shutdown") == "Shut down", "shutting down has a name");
     std::cout << "device-control tests passed\n";
     return 0;
 }

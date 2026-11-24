@@ -10,6 +10,63 @@ enum CaptureStatus {
     }
 }
 
+/// A camera or microphone a computer can use: its name, Connected or Not connected under it, and Stop on the
+/// right, which lights up while a computer is connected. Extra content (the microphone level) goes underneath.
+struct CaptureCard<Extra: View>: View {
+    var symbol: String
+    var title: LocalizedStringKey
+    var color: Color
+    var detail: String
+    var on: Bool
+    var connected: Bool
+    var stop: () -> Void
+    @ViewBuilder var extra: () -> Extra
+
+    /// The everyday state lines. The card already says these with Connected or Not connected.
+    static var usual: Set<String> {
+        [String(localized: "Waiting for a PC."), String(localized: "Connected."), String(localized: "Starting…"), String(localized: "Not connected."), String(localized: "Stopped.")]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background((on ? color : Color.gray).gradient, in: Circle())
+                    .symbolEffect(.pulse, isActive: on)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.headline)
+                    Text(connected ? String(localized: "Connected") : String(localized: "Not connected"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if !detail.isEmpty, !Self.usual.contains(detail) {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+                Spacer(minLength: 0)
+                if connected {
+                    Button("Stop", role: .destructive, action: stop)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                } else {
+                    Button("Stop", action: stop)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(true)
+                }
+            }
+            extra()
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 struct CameraStatusView: View {
     var detail: String
     var cameraOn: Bool
@@ -17,41 +74,8 @@ struct CameraStatusView: View {
     var stop: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                Image(systemName: cameraOn ? "video.fill" : "video.slash.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background((cameraOn ? Color.pink : Color.gray).gradient, in: Circle())
-                    .symbolEffect(.pulse, isActive: cameraOn)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Camera")
-                        .font(.headline)
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Text(cameraOn ? String(localized: "On") : String(localized: "Off"))
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .foregroundStyle(cameraOn ? Color.pink : Color.secondary)
-                    .background((cameraOn ? Color.pink : Color.secondary).opacity(0.15), in: Capsule())
-            }
-            HStack {
-                Label(connected ? String(localized: "Connected") : String(localized: "Not connected"), systemImage: connected ? "link" : "link.badge.plus")
-                    .font(.subheadline)
-                    .foregroundStyle(connected ? Color.primary : Color.secondary)
-                Spacer()
-                Button("Stop", role: .destructive, action: stop)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!connected)
-            }
+        CaptureCard(symbol: cameraOn ? "video.fill" : "video.slash.fill", title: "Camera", color: .pink, detail: detail, on: cameraOn, connected: connected, stop: stop) {
+            EmptyView()
         }
-        .padding(.vertical, 6)
-        .accessibilityElement(children: .contain)
     }
 }

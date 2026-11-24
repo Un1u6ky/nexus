@@ -260,7 +260,7 @@ fn number_allowed(number: &str) -> bool {
         && number.chars().all(|ch| ch.is_ascii_digit() || " +-().*#,;".contains(ch))
 }
 
-const CONTROL_ACTIONS: &[&str] = &["lock", "sleep", "display-sleep", "volume-up", "volume-down", "mute", "set-volume"];
+const CONTROL_ACTIONS: &[&str] = &["lock", "sleep", "display-sleep", "shutdown", "volume-up", "volume-down", "mute", "set-volume"];
 const MEDIA_ACTIONS: &[&str] = &["play-pause", "next", "previous"];
 
 fn check_list(bytes: &[u8]) -> Result<(), ProtocolError> {
@@ -415,6 +415,7 @@ mod tests {
             r#"{"feature":"calls","kind":"dial","number":"+31 (20) 555-0100","name":"Anna"}"#,
             r#"{"feature":"messages","kind":"compose","recipients":["+31205550100"],"body":"On my way"}"#,
             r#"{"feature":"device-control","kind":"command","action":"set-volume","value":0.5}"#,
+            r#"{"feature":"device-control","kind":"command","action":"shutdown"}"#,
             r#"{"feature":"device-control","kind":"state-request"}"#,
             r#"{"feature":"device-control","kind":"state","volume":0.25,"muted":false,"actions":["lock","play-pause"]}"#,
             r#"{"feature":"media-control","kind":"command","action":"next"}"#,
@@ -446,7 +447,7 @@ mod tests {
             r#"{"feature":"calls","kind":"dial","number":"abc"}"#,
             r#"{"feature":"notifications","kind":"reply","id":"n2","text":"  "}"#,
             r#"{"feature":"notifications","kind":"reply","text":"hi"}"#,
-            r#"{"feature":"device-control","kind":"command","action":"shutdown"}"#,
+            r#"{"feature":"device-control","kind":"command","action":"reboot"}"#,
             r#"{"feature":"device-control","kind":"command","action":"set-volume","value":3}"#,
             r#"{"feature":"photos","kind":"list","requestId":"r","limit":5000}"#,
             r#"{"feature":"unknown","kind":"x"}"#,
