@@ -28,7 +28,7 @@ public struct VirtualDisplayView: View {
                         Image(systemName: "rectangle.on.rectangle")
                             .font(.title2)
                             .foregroundStyle(.secondary)
-                            .symbolEffect(.pulse)
+                            .modifier(WaitingPulse())
                         Text(only.map { String(localized: "Waiting for \($0.name) to offer itself as a display…") } ?? String(localized: "Looking for computers that want an extra display…"))
                             .foregroundStyle(.secondary)
                     }

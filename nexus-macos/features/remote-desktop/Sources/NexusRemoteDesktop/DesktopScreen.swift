@@ -54,7 +54,7 @@ public struct RemoteDesktopView: View {
                         Image(systemName: "display")
                             .font(.title2)
                             .foregroundStyle(.secondary)
-                            .symbolEffect(.pulse)
+                            .modifier(WaitingPulse())
                         Text(only.map { String(localized: "Waiting for \($0.name) to share its screen…") } ?? String(localized: "Looking for computers that share their screen on this network…"))
                             .foregroundStyle(.secondary)
                     }

@@ -124,7 +124,7 @@ struct DevicesScreen: View {
                             Image(systemName: "antenna.radiowaves.left.and.right")
                                 .font(.title3)
                                 .foregroundStyle(.green)
-                                .symbolEffect(.variableColor.iterative.reversing)
+                                .waitingEffect()
                             Text("Looking for new devices on this network…")
                                 .foregroundStyle(.secondary)
                         }

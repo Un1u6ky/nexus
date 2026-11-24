@@ -338,7 +338,7 @@ public sealed partial class MainWindow
         {
             Root = Scrolling(content);
             content.Children.Add(PageTitle("Activity handoff"));
-            content.Children.Add(Note("A link opens on the other device: in its browser, or as a call or message on a phone. Other text arrives on its clipboard."));
+            content.Children.Add(Note("A link opens on the other device. Other text goes to its clipboard."));
             content.Children.Add(Strong("Continue on another device"));
             var buttons = new Grid();
             var tab = new Button { Content = "Send Browser Tab" };
@@ -555,7 +555,7 @@ public sealed partial class MainWindow
             card.Children.Add(empty);
             card.Children.Add(form);
             content.Children.Add(Box(card));
-            content.Children.Add(Small("The phone shows its own Call prompt or dialer and you tap Call there: Nexus places no call by itself, and iOS lets no app do it. Phone numbers clicked in other apps can open Nexus too: pick Nexus for tel: links in Windows Settings › Apps › Default apps."));
+            content.Children.Add(Small("The call starts once you tap Call on the phone."));
             content.Children.Add(Strong("Message from the phone"));
             var message = new StackPanel { Spacing = 8 };
             message.Children.Add(to);
@@ -578,7 +578,7 @@ public sealed partial class MainWindow
                 }
             };
             content.Children.Add(Box(message));
-            content.Children.Add(Small("The phone opens the message ready to send and you tap Send: Nexus sends no SMS by itself, and on an iPhone no app can read SMS and iMessage."));
+            content.Children.Add(Small("The message opens on the phone. Tap Send there."));
         }
 
         public override FrameworkElement Root { get; }

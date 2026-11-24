@@ -370,7 +370,11 @@ impl NexusNode {
         session::clear_old_drags(&config.data_dir.join("pointer-drop"), Duration::from_secs(3600));
         session::clear_old_drags(&config.data_dir.join(CLIPBOARD_DIR), Duration::from_secs(3600));
         clear_partials_later(config.save_dir.clone());
+        // Two workers carry every connection: the node waits on the network almost all the time,
+        // and one worker per core left a dozen idle threads in the app.
         let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("nexus-core")
             .enable_all()
             .build()
             .map_err(|e| NexusError::Io(e.to_string()))?;

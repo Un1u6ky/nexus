@@ -120,7 +120,7 @@ public struct RemoteCameraView: View {
             } else {
                 ContentUnavailableView {
                     Label(canStop ? String(localized: "Preview is off") : String(localized: "Camera is off"), systemImage: canStop ? "eye.slash" : "video.slash")
-                        .symbolEffect(.pulse, isActive: !canStop)
+                        .waitingEffect(pulse: true)
                 } description: {
                     Text(canStop ? String(localized: "Apps that use Nexus Camera still get the picture.") : String(localized: "Pick a phone and press Start to see a preview."))
                 }

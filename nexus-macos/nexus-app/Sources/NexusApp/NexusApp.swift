@@ -19,7 +19,7 @@ struct NexusMain: App {
     var body: some Scene {
         WindowGroup("Nexus", id: "main") {
             ContentView(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
-                .frame(minWidth: 960, minHeight: 560)
+                .frame(minWidth: 1003, minHeight: 653)
                 .background(WindowOpenBridge())
                 .background(WindowCloseGuard())
         }
@@ -242,6 +242,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Whether the main window is on screen. Closing the window only hides it, and a hidden SwiftUI window
+/// still rebuilds and lays out every page on each model change, about once a second. While the window
+/// is closed or in the Dock the pages are taken out of it, so Nexus in the menu bar does next to nothing.
+@MainActor
+final class MainWindowShown: ObservableObject {
+    static let shared = MainWindowShown()
+    @Published var shown = true
+
+    func update(_ window: NSWindow) {
+        let next = window.isVisible && !window.isMiniaturized
+        if next != shown { shown = next }
+    }
+}
+
 @MainActor
 enum MainWindow {
     static var open: () -> Void = {}
@@ -257,6 +271,8 @@ enum MainWindow {
         SendBridge.shared.suppressMain = false
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        // Build the pages before the window reaches the screen, so it does not open blank.
+        MainWindowShown.shared.shown = true
         if let window = NSApp.windows.first(where: isMainWindow) {
             window.makeKeyAndOrderFront(nil)
             return
@@ -286,9 +302,11 @@ private struct WindowCloseGuard: NSViewRepresentable {
             context.coordinator.window = window
             context.coordinator.original = window.delegate
             window.delegate = context.coordinator
+            context.coordinator.watch(window)
             MainActor.assumeIsolated {
                 if SendBridge.shared.hideMain || MainWindow.quietLaunch {
                     window.orderOut(nil)
+                    MainWindowShown.shared.update(window)
                 }
             }
         }
@@ -299,9 +317,31 @@ private struct WindowCloseGuard: NSViewRepresentable {
     final class CloseCoordinator: NSObject, NSWindowDelegate {
         weak var window: NSWindow?
         weak var original: NSWindowDelegate?
+        private var observers: [NSObjectProtocol] = []
+
+        /// Follows whether the window is on screen. Notifications, not delegate methods:
+        /// the delegate methods would no longer reach SwiftUI's own delegate.
+        func watch(_ window: NSWindow) {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+            ].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+                    guard let window else { return }
+                    MainActor.assumeIsolated { MainWindowShown.shared.update(window) }
+                }
+            }
+        }
+
+        deinit {
+            observers.forEach(NotificationCenter.default.removeObserver)
+        }
 
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             sender.orderOut(nil)
+            MainActor.assumeIsolated { MainWindowShown.shared.update(sender) }
             let otherVisible = NSApp.windows.contains { window in
                 window !== sender && window.isVisible && window.level == .normal
             }

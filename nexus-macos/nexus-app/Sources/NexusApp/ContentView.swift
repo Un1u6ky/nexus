@@ -27,19 +27,27 @@ struct ContentView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var desktop: DesktopController
     let virtualDisplay: VirtualDisplayController
+    @ObservedObject private var window = MainWindowShown.shared
 
     @State private var plannedExpanded = false
     /// The tab each section showed last, so a section opens where it was left.
     @State private var lastArea: [AppSection: AppArea] = [:]
 
     var body: some View {
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: Self.sidebarMinWidth, ideal: 220, max: 300)
-        } detail: {
-            detail
-                .navigationTitle(paneTitle)
-                .toolbar { deviceMenu }
+        Group {
+            if window.shown {
+                NavigationSplitView {
+                    sidebar
+                        .navigationSplitViewColumnWidth(Self.sidebarWidth)
+                } detail: {
+                    detail
+                        .navigationTitle(paneTitle)
+                        .toolbar { deviceMenu }
+                }
+            } else {
+                // The window is closed or in the Dock: no pages to rebuild on every model change.
+                Color.clear
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.dismissStatus, model.clearStatus)
@@ -154,76 +162,146 @@ struct ContentView: View {
         model.trusted.filter { $0.state == .trusted }
     }
 
+    /// The window sidebar. Its rows are plain SwiftUI, not a `List`: in a window AppKit widens the column
+    /// frame by frame when the sidebar opens or closes, and a list's row highlight and row text are
+    /// separate AppKit views that move a frame apart, so the sidebar looked squashed. Here the highlight
+    /// and the text are one view. The content keeps its width and is pinned to the column's trailing
+    /// edge, so it slides in and out with that edge.
     private var sidebar: some View {
-        List(selection: selection) {
-            Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
                 ForEach(AppSection.allCases.filter { $0 != .settings }, id: \.self) { value in
                     sectionRow(value, badge: value == .devices ? waitingCount : 0)
                 }
-            }
-            if !myDevices.isEmpty {
-                Section("My devices") {
+                if !myDevices.isEmpty {
+                    sidebarHeader("My devices")
                     ForEach(myDevices) { record in
                         let online = model.devices.contains { $0.deviceId == record.deviceId && $0.online }
-                        HStack(spacing: 8) {
-                            Label {
-                                Text(record.deviceName)
-                                    .lineLimit(1)
-                            } icon: {
-                                PlatformMark(record.platform)
-                                    .frame(width: 16, height: 16)
-                                    .overlay(alignment: .bottomTrailing) {
-                                        StatusDot(online: online)
-                                            .scaleEffect(0.8)
-                                            .offset(x: 3, y: 3)
-                                    }
-                            }
-                            Spacer(minLength: 4)
-                            if let percent = model.deviceDetails[record.deviceId]?.percent {
-                                Text(verbatim: "\(percent)%")
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
+                        sidebarRow(.device(record.deviceId)) {
+                            HStack(spacing: 8) {
+                                Label {
+                                    Text(record.deviceName)
+                                        .lineLimit(1)
+                                } icon: {
+                                    PlatformMark(record.platform)
+                                        .frame(width: 16, height: 16)
+                                        .overlay(alignment: .bottomTrailing) {
+                                            StatusDot(online: online)
+                                                .scaleEffect(0.8)
+                                                .offset(x: 3, y: 3)
+                                        }
+                                }
+                                Spacer(minLength: 4)
+                                if let percent = model.deviceDetails[record.deviceId]?.percent {
+                                    Text(verbatim: "\(percent)%")
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
-                        .tag(SidebarItem.device(record.deviceId))
                     }
                 }
-            }
-            if !PlannedFeature.all.isEmpty {
-            Section("Coming later", isExpanded: $plannedExpanded) {
-                ForEach(PlannedFeature.all) { feature in
-                    Label {
-                        Text(feature.title)
-                            .foregroundStyle(.secondary)
-                    } icon: {
-                        SidebarIcon(symbol: feature.symbol, color: .gray)
+                if !PlannedFeature.all.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { plannedExpanded.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Coming later")
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .rotationEffect(.degrees(plannedExpanded ? 90 : 0))
+                            Spacer()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 12)
+                        .padding(.bottom, 2)
+                        .contentShape(Rectangle())
                     }
-                    .tag(SidebarItem.planned(feature))
+                    .buttonStyle(.plain)
+                    if plannedExpanded {
+                        ForEach(PlannedFeature.all) { feature in
+                            sidebarRow(.planned(feature)) {
+                                Label {
+                                    Text(feature.title)
+                                        .foregroundStyle(.secondary)
+                                } icon: {
+                                    SidebarIcon(symbol: feature.symbol, color: .gray)
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-            }
-            Section {
+                Spacer(minLength: 12)
                 sectionRow(.settings)
             }
+            .padding(.horizontal, 10)
+            .padding(.top, Self.toolbarHeight + 6)
+            .padding(.bottom, 8)
         }
-        .listStyle(.sidebar)
-        // While the column slides open it starts narrow. A fixed minimum keeps the rows
-        // at full width and lets the column clip them, instead of squeezing them.
-        .frame(minWidth: Self.sidebarMinWidth)
+        .scrollIndicators(.never)
+        // Left to itself the scroll view put the rows a whole toolbar lower than a sidebar list does.
+        // It runs to the top of the window instead, and the rows start just under the toolbar.
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(width: Self.sidebarWidth)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+        .clipped()
     }
 
-    private static let sidebarMinWidth: CGFloat = 190
+    private func sidebarHeader(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 2)
+    }
 
-    /// The badge goes on before the tag: a tag under another modifier is lost to the list selection.
-    private func sectionRow(_ value: AppSection, badge: Int = 0) -> some View {
-        Label {
-            Text(LocalizedStringKey(value.rawValue))
-        } icon: {
-            SidebarIcon(symbol: value.symbol, color: value.color)
+    /// One sidebar row: a button with the selection drawn behind it in the same view.
+    private func sidebarRow<Content: View>(_ item: SidebarItem, @ViewBuilder content: () -> Content) -> some View {
+        let selected = selection.wrappedValue == item
+        return Button {
+            selection.wrappedValue = item
+        } label: {
+            content()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(selected ? Color.primary.opacity(0.11) : Color.clear)
+                )
+                .contentShape(Rectangle())
         }
-        .badge(badge)
-            .tag(SidebarItem.section(value))
+        .buttonStyle(.plain)
+    }
+
+    /// The sidebar has one width; it cannot be dragged. The rows are laid out at it even while the
+    /// column animates open or shut, so they slide with the column's edge instead of squeezing.
+    private static let sidebarWidth: CGFloat = 300
+    /// The unified toolbar of the main window.
+    private static let toolbarHeight: CGFloat = 52
+
+    /// A section row, with the count of waiting devices on Devices.
+    private func sectionRow(_ value: AppSection, badge: Int = 0) -> some View {
+        sidebarRow(.section(value)) {
+            HStack {
+                Label {
+                    Text(LocalizedStringKey(value.rawValue))
+                } icon: {
+                    SidebarIcon(symbol: value.symbol, color: value.color)
+                }
+                Spacer(minLength: 4)
+                if badge > 0 {
+                    Text(verbatim: "\(badge)")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     /// The section's tabs as a segmented control at the top of the page. The toolbar keeps only the title and

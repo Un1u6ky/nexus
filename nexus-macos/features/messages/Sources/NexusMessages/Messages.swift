@@ -77,7 +77,7 @@ public struct MessagesSection: View {
         } header: {
             Text("Message from the phone")
         } footer: {
-            Text("The phone opens the message ready to send and you tap Send: Nexus sends no SMS by itself, and on an iPhone no app can read SMS and iMessage.")
+            Text("The message opens on the phone. Tap Send there.")
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

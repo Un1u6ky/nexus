@@ -27,7 +27,7 @@ CallsPage::CallsPage(Session* session, QWidget* parent) : Page(parent), session_
     auto* column = scrollColumn(scroll, parent);
     detail_ = scroll;
     column->addWidget(pageTitle("Calls & Messages"));
-    column->addWidget(noteLabel("The phone shows its own Call prompt or dialer and you tap Call there: Nexus places no call by itself. Phone numbers clicked in other apps can open Nexus too."));
+    column->addWidget(noteLabel("The call starts once you tap Call on the phone."));
     status_ = noteLabel("");
     status_->hide();
     column->addWidget(status_);
@@ -51,7 +51,7 @@ CallsPage::CallsPage(Session* session, QWidget* parent) : Page(parent), session_
     auto* messageTitle = sectionTitle("Message", messageCard);
     messageTitle->setContentsMargins(0, 0, 0, 0);
     messageColumn->addWidget(messageTitle);
-    messageColumn->addWidget(noteLabel("The phone opens the message ready to send and you tap Send: Nexus sends no SMS by itself, and on an iPhone no app can read SMS and iMessage.", messageCard));
+    messageColumn->addWidget(noteLabel("The message opens on the phone. Tap Send there.", messageCard));
     to_ = new QLineEdit(messageCard);
     to_->setPlaceholderText(L::t("To: numbers or email addresses, separated by commas"));
     messageColumn->addWidget(to_);

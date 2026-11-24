@@ -103,7 +103,7 @@ public struct FileTransferScreen: View {
         } else if sendable.isEmpty {
             ContentUnavailableView {
                 Label("No confirmed devices", systemImage: "antenna.radiowaves.left.and.right")
-                    .symbolEffect(.variableColor.iterative.reversing)
+                    .waitingEffect()
             } description: {
                 Text("Add a device on the Devices page. It shows up here when it is nearby.")
             }

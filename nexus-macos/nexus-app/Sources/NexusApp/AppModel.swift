@@ -1112,20 +1112,19 @@ final class AppModel: ObservableObject {
         items.count > 10 ? Array(items.prefix(10)) : items
     }
 
+    /// ⌘V on the File transfer page sends the files copied in Finder.
+    /// The monitor stays installed once the page has been shown and checks the page on each key press:
+    /// removing it on `onDisappear` raced the next page's `onAppear` and left ⌘V dead.
+    /// The V key is matched by its key code, so ⌘V works in the Russian layout too ("м").
     func watchFilePaste(_ on: Bool) {
-        if !on {
-            if let pasteMonitor {
-                NSEvent.removeMonitor(pasteMonitor)
-            }
-            pasteMonitor = nil
-            return
-        }
-        guard pasteMonitor == nil else { return }
+        guard on, pasteMonitor == nil else { return }
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" else { return event }
-            if NSApp.keyWindow?.firstResponder is NSText { return event }
-            self?.pasteCopiedFiles()
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            guard flags == .command, event.keyCode == 9 else { return event }
+            guard let self, self.area == .fileTransfer else { return event }
+            guard let window = event.window ?? NSApp.keyWindow, window.identifier?.rawValue != "send",
+                  !(window.firstResponder is NSText) else { return event }
+            self.pasteCopiedFiles()
             return nil
         }
     }

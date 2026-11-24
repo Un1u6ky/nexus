@@ -188,7 +188,6 @@ RU_LINUX = {
     "Tomorrow": "Завтра",
 
     # Calls and messages
-    "The phone shows its own Call prompt or dialer and you tap Call there: Nexus places no call by itself. Phone numbers clicked in other apps can open Nexus too.": "Телефон показывает своё окно вызова или набор номера, и вы нажимаете «Позвонить» на нём: Nexus сам не звонит. Номера, на которые вы нажимаете в других приложениях, тоже могут открывать Nexus.",
     "Phone number": "Номер телефона",
     "To: numbers or email addresses, separated by commas": "Кому: номера или адреса почты через запятую",
     "Open on the phone": "Открыть на телефоне",

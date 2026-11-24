@@ -180,7 +180,7 @@ public struct HandoffScreen: View {
             } header: {
                 Text("Continue on another device")
             } footer: {
-                Text("A link opens on the other device: in its browser, or as a call or message on a phone. Other text arrives on its clipboard.")
+                Text("A link opens on the other device. Other text goes to its clipboard.")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
