@@ -64,7 +64,6 @@ struct RootView: View {
         TabView(selection: tab) {
             page(String(localized: "Devices")) { devicesPage }
                 .tabItem { Label("Devices", systemImage: "checkmark.shield") }
-                .badge(waitingCount)
                 .tag(AppTab.devices)
             page(String(localized: "Share")) { sharePage }
                 .tabItem { Label("Share", systemImage: "arrow.up.arrow.down.circle") }
@@ -156,10 +155,6 @@ struct RootView: View {
         }
         inboxOpen = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.features.act(item) }
-    }
-
-    private var waitingCount: Int {
-        model.devices.filter { $0.trust == .unknown }.count
     }
 
     /// One tab: its own navigation stack, a large title on the same line as the bell and Settings buttons.
@@ -436,39 +431,28 @@ private struct DevicesPage<Find: View, Info: View>: View {
             }
 
             Section {
-                if waitingDevices.isEmpty {
-                    HStack(spacing: 12) {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .font(.title3)
-                            .foregroundStyle(.green)
-                            .symbolEffect(.variableColor.iterative.reversing)
-                        Text("Looking for new devices on this network…")
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                } else {
-                    ForEach(waitingDevices) { device in
-                        DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online, pending: true) {
-                            if device.canSendFiles {
-                                Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
-                                    trust(device.deviceId)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .disabled(trusting != nil)
-                            }
+                NavigationLink {
+                    AddDevicePage(devices: waitingDevices, trusting: trusting, trust: trust, block: blockTrusted)
+                } label: {
+                    // The count of devices that wait sits here, not on the Devices tab.
+                    LabeledContent {
+                        if !waitingDevices.isEmpty {
+                            Text(verbatim: "\(waitingDevices.count)")
+                                .font(.footnote.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .frame(minWidth: 22, minHeight: 22)
+                                .background(Capsule().fill(.red))
+                        }
+                    } label: {
+                        Label {
+                            Text("Add device")
+                        } icon: {
+                            TileIcon(symbol: "plus", color: .green)
                         }
                     }
                 }
-            } header: {
-                Text("Waiting")
-            } footer: {
-                if !waitingDevices.isEmpty {
-                    Text("Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed.")
-                }
-            }
-
-            Section {
                 NavigationLink {
                     info()
                 } label: {
@@ -523,19 +507,19 @@ private struct DevicesPage<Find: View, Info: View>: View {
     private func isOnline(_ id: UUID) -> Bool {
         devices.contains { $0.deviceId == id && $0.online }
     }
+}
 
-    /// Under the name: what the device is and how it is reached, "Mac · LAN · BLE · Online".
-    private func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil) -> String {
-        var parts = [platformName(platform)]
-        if let device {
-            if device.transports.contains(.localNetwork) { parts.append("LAN") }
-            if device.transports.contains(.bluetooth) { parts.append("BLE") }
-        }
-        let online = device?.online == true
-        parts.append(online ? String(localized: "Online") : String(localized: "Offline"))
-        if online, let label { parts.append(label) }
-        return parts.joined(separator: " · ")
+/// Under the name: what the device is and how it is reached, "Mac · LAN · BLE · Online".
+fileprivate func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil) -> String {
+    var parts = [platformName(platform)]
+    if let device {
+        if device.transports.contains(.localNetwork) { parts.append("LAN") }
+        if device.transports.contains(.bluetooth) { parts.append("BLE") }
     }
+    let online = device?.online == true
+    parts.append(online ? String(localized: "Online") : String(localized: "Offline"))
+    if online, let label { parts.append(label) }
+    return parts.joined(separator: " · ")
 }
 
 fileprivate func platformName(_ platform: DevicePlatform) -> String {
@@ -545,6 +529,72 @@ fileprivate func platformName(_ platform: DevicePlatform) -> String {
     case .linux: return String(localized: "Linux")
     case .ios: return "iOS"
     case .android: return "Android"
+    }
+}
+
+/// Devices › Add device: the search for new devices on this network, and each device that waits, with Confirm
+/// and Block under it. A blocked device moves to Blocked and is not offered here again.
+private struct AddDevicePage: View {
+    var devices: [NearbyDevice]
+    var trusting: UUID?
+    var trust: (UUID) -> Void
+    var block: (UUID) -> Void
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 12) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.title3)
+                        .foregroundStyle(.green)
+                        .symbolEffect(.variableColor.iterative.reversing)
+                    Text("Looking for new devices on this network…")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } footer: {
+                if devices.isEmpty {
+                    Text("Devices on this network that still need confirmation show up here.")
+                }
+            }
+
+            if !devices.isEmpty {
+                Section {
+                    ForEach(devices) { device in
+                        VStack(alignment: .leading, spacing: 8) {
+                            DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online, pending: true) {
+                                EmptyView()
+                            }
+                            HStack(spacing: 8) {
+                                if device.canSendFiles {
+                                    Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
+                                        trust(device.deviceId)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(trusting != nil)
+                                }
+                                Button("Block", role: .destructive) { block(device.deviceId) }
+                                    .buttonStyle(.bordered)
+                                    .disabled(trusting == device.deviceId)
+                            }
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .font(.caption.weight(.medium))
+                            .padding(.leading, 44)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("Waiting")
+                } footer: {
+                    Text("Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed.")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Add device")
+        .navigationBarTitleDisplayMode(.inline)
+        .animation(.default, value: devices.map(\.deviceId))
     }
 }
 
@@ -561,11 +611,19 @@ private struct BlockedList: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(records) { record in
-                        DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? String(localized: "Blocked device") : record.deviceName, detail: platformName(record.platform), online: nil) {
+                        // Unblock sits small under the name, as Remove and Block do on Devices, so the name keeps its line.
+                        VStack(alignment: .leading, spacing: 8) {
+                            DeviceLine(platform: record.platform, name: record.deviceName.isEmpty ? String(localized: "Blocked device") : record.deviceName, detail: platformName(record.platform), online: nil) {
+                                EmptyView()
+                            }
                             Button("Unblock") { unblock(record.deviceId) }
                                 .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.mini)
+                                .font(.caption.weight(.medium))
+                                .padding(.leading, 44)
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             } footer: {

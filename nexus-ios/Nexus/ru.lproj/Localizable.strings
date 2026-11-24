@@ -50,6 +50,7 @@
 "Active" = "Активен";
 "Activity handoff" = "Продолжение";
 "Add Display" = "Добавить монитор";
+"Add device" = "Добавить устройство";
 "Adding the display…" = "Добавляю монитор…";
 "Address copied" = "Адрес скопирован";
 "All" = "Все";
@@ -158,6 +159,7 @@
 "Device" = "Устройство";
 "Device info" = "Об устройствах";
 "Devices" = "Устройства";
+"Devices on this network that still need confirmation show up here." = "Здесь появятся устройства в этой сети, которые ещё нужно подтвердить.";
 "Devices with Nexus on this network show up here." = "Здесь появятся устройства с Nexus в этой сети.";
 "Devices:" = "Устройства:";
 "Display for %@" = "Монитор для %@";
@@ -272,6 +274,7 @@
 "No paired device is nearby." = "Рядом нет подключённых устройств.";
 "No phone nearby" = "Телефона рядом нет";
 "No trusted computer is nearby." = "Рядом нет доверенного компьютера.";
+"No trusted computer is on this network." = "В этой сети нет доверенного компьютера.";
 "No trusted computer takes links yet." = "Пока ни один доверенный компьютер не принимает ссылки.";
 "No trusted computer that plays phone sound is nearby." = "Рядом нет доверенного компьютера, который играет звук телефона.";
 "No trusted computer with a remote is nearby." = "Рядом нет доверенного компьютера с пультом.";

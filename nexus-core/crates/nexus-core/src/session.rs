@@ -1572,6 +1572,14 @@ async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client
 }
 
 fn finish_peer(shared: &Shared, mut peer: VerifiedPeer, remote_caps: Vec<String>) -> VerifiedPeer {
+    // A device blocked while it only had a rotating id is known here by its name and system: the block moves
+    // onto its real id and key, and the pairing question or file that follows is refused.
+    {
+        let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+        if trust.adopt_blocked(peer.info.device_id, &peer.info.fingerprint, &peer.info.name, &peer.info.platform) {
+            let _ = trust.save(&shared.trust_path);
+        }
+    }
     let local = capability_names(&shared.advertised.lock().unwrap_or_else(PoisonError::into_inner));
     peer.info.capabilities = remote_caps.clone();
     peer.info.common = intersection(&local, &remote_caps);

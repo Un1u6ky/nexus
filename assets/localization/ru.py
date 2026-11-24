@@ -272,6 +272,9 @@ RU = {
     "Open a page in Safari or Chrome first.": "Сначала откройте страницу в Safari или Chrome.",
     "There is nothing to open.": "Нечего открывать.",
     "No trusted computer is nearby.": "Рядом нет доверенного компьютера.",
+    "No trusted computer is on this network.": "В этой сети нет доверенного компьютера.",
+    "Add device": "Добавить устройство",
+    "Devices on this network that still need confirmation show up here.": "Здесь появятся устройства в этой сети, которые ещё нужно подтвердить.",
     "Sent to %@.": "Отправлено на %@.",
     "Text on the clipboard": "Текст в буфере",
 

@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -514,19 +515,18 @@ private fun TransferBar(row: TransferRow) {
 }
 
 /**
- * The Devices tab: confirmed devices with Remove and Block under each, then the ones waiting on this network,
- * then the pages Device info, Find device, and Blocked.
+ * The Devices tab: confirmed devices with Remove and Block under each, then the pages Add device, Device info,
+ * Find device, and Blocked. Add device counts the devices on this network that wait for confirmation.
  */
 @Composable
 fun DevicesScreen(
     devices: List<NexusDevice>,
     trusted: List<TrustedDevice>,
     status: String?,
-    trusting: UUID?,
-    onTrust: (UUID) -> Unit,
     onRemove: (UUID) -> Unit,
     onBlock: (UUID) -> Unit,
     presence: (UUID) -> String? = { null },
+    onAdd: () -> Unit = {},
     onInfo: () -> Unit = {},
     onFind: () -> Unit = {},
     onBlocked: () -> Unit = {},
@@ -584,43 +584,81 @@ fun DevicesScreen(
                 }
             }
         }
-        item { SectionTitle(L.t("Waiting")) }
+        item { Box(Modifier.height(4.dp)) }
+        item {
+            Group(4) { index ->
+                when (index) {
+                    0 -> NavRow(L.t("Add device"), Icons.Filled.Add, badge = waiting.size, onClick = onAdd)
+                    1 -> NavRow(L.t("Device info"), Icons.Outlined.Info, onClick = onInfo)
+                    2 -> NavRow(L.t("Find device"), Icons.AutoMirrored.Filled.VolumeUp, onClick = onFind)
+                    else -> NavRow(L.t("Blocked"), Icons.Filled.Block, count = blocked, onClick = onBlocked)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Devices › Add device: the search for new devices on this network, and each device that waits, with Confirm
+ * and Block under it. A blocked device moves to Blocked and is not offered here again.
+ */
+@Composable
+fun AddDeviceScreen(
+    devices: List<NexusDevice>,
+    trusting: UUID?,
+    onTrust: (UUID) -> Unit,
+    onBlock: (UUID) -> Unit,
+) {
+    val waiting = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
+    Page {
+        item { ScanningRow(L.t("Looking for new devices on this network…")) }
         if (waiting.isEmpty()) {
-            item { ScanningRow(L.t("Looking for new devices on this network…")) }
-        } else {
-            item {
-                Group(waiting.size) { index ->
-                    val device = waiting[index]
+            item { Note(L.t("Devices on this network that still need confirmation show up here.")) }
+            return@Page
+        }
+        item { SectionTitle(L.t("Waiting")) }
+        item {
+            Group(waiting.size) { index ->
+                val device = waiting[index]
+                Column {
                     ItemRow(
                         title = device.name,
                         detail = deviceLine(device),
                         icon = platformIcon(device.platform),
                         online = device.online,
                         pending = true,
-                        trailing = if (device.canSendFiles) {
-                            {
-                                Button(onClick = { onTrust(device.id) }, enabled = trusting != device.id) {
-                                    Text(if (trusting == device.id) L.t("Waiting") else L.t("Confirm"))
-                                }
-                            }
-                        } else {
-                            null
-                        },
                     )
+                    Row(
+                        Modifier.padding(start = 76.dp, end = 16.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val small = Modifier.height(32.dp)
+                        val inner = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
+                        if (device.canSendFiles) {
+                            Button(
+                                onClick = { onTrust(device.id) },
+                                enabled = trusting == null,
+                                modifier = small,
+                                contentPadding = inner,
+                            ) {
+                                Text(if (trusting == device.id) L.t("Waiting") else L.t("Confirm"), style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = { onBlock(device.id) },
+                            enabled = trusting != device.id,
+                            modifier = small,
+                            contentPadding = inner,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) { Text(L.t("Block"), style = MaterialTheme.typography.labelLarge) }
+                    }
                 }
             }
-            item { Note(L.t("Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed.")) }
         }
-        item { Box(Modifier.height(4.dp)) }
-        item {
-            Group(3) { index ->
-                when (index) {
-                    0 -> NavRow(L.t("Device info"), Icons.Outlined.Info, onClick = onInfo)
-                    1 -> NavRow(L.t("Find device"), Icons.AutoMirrored.Filled.VolumeUp, onClick = onFind)
-                    else -> NavRow(L.t("Blocked"), Icons.Filled.Block, count = blocked, onClick = onBlocked)
-                }
-            }
-        }
+        item { Note(L.t("Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed.")) }
     }
 }
 
@@ -636,12 +674,19 @@ fun BlockedScreen(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
         item {
             Group(blocked.size) { index ->
                 val device = blocked[index]
-                ItemRow(
-                    title = device.name.ifBlank { L.t("Blocked device") },
-                    detail = L.t(platformLabel(device.platform)),
-                    icon = platformIcon(device.platform),
-                    trailing = { TextButton(onClick = { onUnblock(device.id) }) { Text(L.t("Unblock")) } },
-                )
+                // Unblock sits small under the name, as Remove and Block do on Devices, so a long name keeps its line.
+                Column {
+                    ItemRow(
+                        title = device.name.ifBlank { L.t("Blocked device") },
+                        detail = L.t(platformLabel(device.platform)),
+                        icon = platformIcon(device.platform),
+                    )
+                    FilledTonalButton(
+                        onClick = { onUnblock(device.id) },
+                        modifier = Modifier.padding(start = 76.dp, bottom = 10.dp).height(32.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+                    ) { Text(L.t("Unblock"), style = MaterialTheme.typography.labelLarge) }
+                }
             }
         }
         item { Note(L.t("Blocked devices stay off the other tabs.")) }

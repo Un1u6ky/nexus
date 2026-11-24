@@ -119,7 +119,7 @@ private enum class Tab(val label: String, val icon: ImageVector, val area: Strin
 }
 
 /** Pages that open from Devices with a back arrow. The names stay English: they are keys. */
-private val devicePages = setOf("Device info", "Find device", "Blocked devices")
+private val devicePages = setOf("Add device", "Device info", "Find device", "Blocked devices")
 
 private fun tabOf(area: String): Tab = when (area) {
     "File transfer", "Clipboard sync", "Activity handoff" -> Tab.Share
@@ -150,7 +150,6 @@ fun NexusApp(model: AppModel) {
     }
     val tab = tabOf(model.area)
     val info = model.area in devicePages
-    val waiting = model.nearby.count { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
     var inboxOpen by remember { mutableStateOf(false) }
     var recentOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = info) { model.select("Confirm devices") }
@@ -163,7 +162,15 @@ fun NexusApp(model: AppModel) {
                 topBar = {
                     // A compact bar with a big title: the tab content starts right under the status bar.
                     TopAppBar(
-                        title = { Text(if (info) L.t(if (model.area == "Blocked devices") "Blocked" else model.area) else L.t(tab.label), style = MaterialTheme.typography.headlineMedium) },
+                        // A page opened from Devices has a back arrow beside its title: a smaller title fits on one line.
+                        title = {
+                            Text(
+                                if (info) L.t(if (model.area == "Blocked devices") "Blocked" else model.area) else L.t(tab.label),
+                                style = if (info) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        },
                         navigationIcon = {
                             if (info) {
                                 IconButton(onClick = { model.select("Confirm devices") }) {
@@ -195,16 +202,8 @@ fun NexusApp(model: AppModel) {
                             NavigationBarItem(
                                 selected = tab == item,
                                 onClick = { if (tab != item || info) model.select(item.area) },
-                                icon = {
-                                    val count = if (item == Tab.Devices) waiting else 0
-                                    if (count > 0) {
-                                        BadgedBox(badge = { Badge { Text("$count") } }) {
-                                            Icon(item.icon, contentDescription = null)
-                                        }
-                                    } else {
-                                        Icon(item.icon, contentDescription = null)
-                                    }
-                                },
+                                // The count of devices that wait sits on Devices › Add device, not on the tab.
+                                icon = { Icon(item.icon, contentDescription = null) },
                                 label = { Text(L.t(item.label), maxLines = 1) },
                             )
                         }
@@ -225,16 +224,21 @@ fun NexusApp(model: AppModel) {
                                 devices = model.nearby,
                                 trusted = model.trusted,
                                 status = model.status,
-                                trusting = model.trusting,
-                                onTrust = model::trust,
                                 onRemove = model::removeTrust,
                                 onBlock = model::block,
                                 // "Online" already says a device is there; only Locked, Idle, or In background add something.
                                 presence = { id -> model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label) },
+                                onAdd = { model.select("Add device") },
                                 onInfo = { model.select("Device info") },
                                 onFind = { model.select("Find device") },
                                 onBlocked = { model.select("Blocked devices") },
                                 top = { findPlayingItem(model.findPlaying, model::stopLocalFind) },
+                            )
+                            "Add device" -> nexus.android.files.AddDeviceScreen(
+                                devices = model.nearby,
+                                trusting = model.trusting,
+                                onTrust = model::trust,
+                                onBlock = model::block,
                             )
                             "Find device" -> FindPage(model.findPeers, model::playFind, model::stopRemoteFind)
                             "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust)

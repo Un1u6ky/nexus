@@ -214,7 +214,7 @@ val PendingOrange = Color(0xFFFF9500)
 
 /** A row that opens a page: icon, title, an optional count, and a chevron. */
 @Composable
-fun NavRow(title: String, icon: ImageVector, count: Int? = null, detail: String? = null, onClick: () -> Unit) {
+fun NavRow(title: String, icon: ImageVector, count: Int? = null, detail: String? = null, badge: Int = 0, onClick: () -> Unit) {
     ItemRow(
         title = title,
         detail = detail,
@@ -224,6 +224,10 @@ fun NavRow(title: String, icon: ImageVector, count: Int? = null, detail: String?
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (count != null) {
                     Text("$count", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // Something here waits for the person, such as a device to confirm: the red count says how many.
+                if (badge > 0) {
+                    androidx.compose.material3.Badge { Text("$badge") }
                 }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }

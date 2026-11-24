@@ -240,6 +240,47 @@ impl TrustStore {
         })
     }
 
+    /// A device blocked before it was confirmed, seen again under a new rotating id. Its announcement has no
+    /// key this device can read, so its name and system are all that tell it again.
+    pub fn blocked_unconfirmed(&self, name: &str, platform: &str) -> Option<Uuid> {
+        if name.is_empty() {
+            return None;
+        }
+        self.records
+            .values()
+            .find(|record| {
+                record.state == TrustState::Blocked
+                    && record.presence_key.is_empty()
+                    && record.name == name
+                    && (record.platform.is_empty() || platform.is_empty() || record.platform.eq_ignore_ascii_case(platform))
+            })
+            .map(|record| record.device_id)
+    }
+
+    /// A device blocked before it was confirmed connects with its real id and key: the block moves onto them, so
+    /// its pairing requests and files are refused however its rotating id changes. True when the store changed.
+    pub fn adopt_blocked(&mut self, device_id: Uuid, fingerprint: &str, name: &str, platform: &str) -> bool {
+        if self.records.contains_key(&device_id) || fingerprint.is_empty() {
+            return false;
+        }
+        // Only a block that has no key yet moves: one that has a key already belongs to that key.
+        let Some(old) = self.blocked_unconfirmed(name, platform).filter(|old| {
+            self.records.get(old).is_some_and(|record| record.public_key_fingerprint.is_empty())
+        }) else {
+            return false;
+        };
+        let Some(mut record) = self.records.remove(&old) else {
+            return false;
+        };
+        record.device_id = device_id;
+        record.public_key_fingerprint = fingerprint.to_string();
+        if record.platform.is_empty() {
+            record.platform = platform.to_string();
+        }
+        self.records.insert(device_id, record);
+        true
+    }
+
     /// Fills a platform that was missing when the device was first trusted.
     pub fn remember_platform(&mut self, device_id: Uuid, platform: &str) -> bool {
         if platform.is_empty() {
@@ -403,6 +444,33 @@ mod tests {
         assert_eq!(store.resolve_presence(&seen), Some(id), "a blocked device is recognized, not offered again");
         assert_eq!(store.stored(id), TrustDecision::Blocked);
         assert_eq!(TrustStore::default().resolve_presence(&seen), None);
+    }
+
+    #[test]
+    fn a_device_blocked_before_confirmation_is_known_by_name_and_system() {
+        let mut store = TrustStore::default();
+        let id = Uuid::new_v4();
+        store.block(id, String::new(), "Pixel".into(), "android");
+        assert_eq!(store.blocked_unconfirmed("Pixel", "android"), Some(id));
+        assert_eq!(store.blocked_unconfirmed("Pixel", "windows"), None, "another system is another device");
+        assert_eq!(store.blocked_unconfirmed("Mac", "android"), None);
+        assert_eq!(store.blocked_unconfirmed("", "android"), None);
+        store.remove(id);
+        assert_eq!(store.blocked_unconfirmed("Pixel", "android"), None, "an unblocked device is offered again");
+    }
+
+    #[test]
+    fn a_device_blocked_before_confirmation_stays_blocked_when_it_connects() {
+        let mut store = TrustStore::default();
+        let seen = Uuid::new_v4();
+        let real = Uuid::new_v4();
+        store.block(seen, String::new(), "Pixel".into(), "android");
+        assert!(!store.adopt_blocked(real, "ff", "Pixel", "windows"), "another system is another device");
+        assert!(store.adopt_blocked(real, "ff", "Pixel", "android"));
+        assert_eq!(store.evaluate(real, "ff"), TrustDecision::Blocked, "its pairing request is refused");
+        assert_eq!(store.stored(seen), TrustDecision::Unknown, "listed once, under its real id");
+        assert!(!store.adopt_blocked(Uuid::new_v4(), "ee", "Pixel", "android"), "a block with a key is not moved again");
+        assert_eq!(store.blocked_unconfirmed("Pixel", "android"), Some(real), "its rotating announcements stay hidden");
     }
 
     #[test]

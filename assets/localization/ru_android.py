@@ -20,9 +20,7 @@ RU_ANDROID = {
     "Transfer cancelled": "Передача отменена", "A message did not reach %@": "Сообщение не дошло до %@",
 
     # Devices and files
-    "Devices on this network that still need confirmation show up here.": "Здесь появятся устройства в этой сети, которые ещё нужно подтвердить.",
     "Confirm a device on the Devices tab first.": "Сначала подтвердите устройство на вкладке «Устройства».",
-    "No trusted computer is on this network.": "В этой сети нет доверенного компьютера.",
     "No computer yet": "Компьютеров пока нет",
     "Choose a computer first.": "Сначала выберите компьютер.",
     "Send files": "Отправить файлы",

@@ -1275,7 +1275,7 @@ final class AppModel: ObservableObject {
 
     private func clipboardUnavailable() -> String {
         if devices.contains(where: { $0.trust == .trusted }) {
-            return "No trusted computer is on this network."
+            return String(localized: "No trusted computer is on this network.")
         }
         return String(localized: "Confirm a device on the Confirm devices page first.")
     }

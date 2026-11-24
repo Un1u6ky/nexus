@@ -1114,7 +1114,7 @@ impl NexusNode {
     }
 
     pub fn block(&self, device_id: Uuid) -> Result<(), NexusError> {
-        let (fingerprint, name, platform) = self
+        let (mut fingerprint, mut name, mut platform) = self
             .inner
             .peers
             .lock()
@@ -1122,6 +1122,21 @@ impl NexusNode {
             .get(&device_id)
             .map(|peer| (peer.fingerprint.clone(), peer.name.clone(), peer.platform.clone()))
             .unwrap_or_default();
+        // A device that waits for confirmation is only a sighting: its name and system come from there, so it
+        // is listed by name under Blocked and known again under its next rotating id.
+        if let Some(record) = self.inner.nearby.lock().unwrap_or_else(PoisonError::into_inner).get(&device_id) {
+            for obs in [record.lan.as_ref(), record.bluetooth.as_ref()].into_iter().flatten() {
+                if name.is_empty() {
+                    name = obs.name.clone();
+                }
+                if platform.is_empty() {
+                    platform = obs.platform.clone();
+                }
+                if fingerprint.is_empty() {
+                    fingerprint = obs.fingerprint.clone();
+                }
+            }
+        }
         let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
         trust.block(device_id, fingerprint, name, &platform);
         trust.save(&self.inner.trust_path)?;
@@ -1544,6 +1559,8 @@ impl NexusNode {
         }
         found.retain(|peer| peer.device_id != myself && (peer.lan || peer.bluetooth));
         let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
+        // A device blocked before it was confirmed comes back under a new rotating id: it stays off the list.
+        found.retain(|peer| trust.stored(peer.device_id) != TrustDecision::Unknown || trust.blocked_unconfirmed(&peer.name, &peer.platform).is_none());
         let mut changed = false;
         for peer in &found {
             if trust.remember_platform(peer.device_id, &peer.platform) {
