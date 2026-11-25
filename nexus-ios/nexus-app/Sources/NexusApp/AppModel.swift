@@ -518,6 +518,26 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Whether a refresh left the device list as it was. `lastSeen` is set anew on every refresh and is not
+    /// drawn, so it does not count.
+    private static func sameDevices(_ old: [NearbyDevice], _ new: [NearbyDevice]) -> Bool {
+        old.count == new.count && zip(old, new).allSatisfy { previous, current in
+            var current = current
+            current.lastSeen = previous.lastSeen
+            return previous == current
+        }
+    }
+
+    /// Whether a refresh left the trusted devices as they were. `updatedAt` is set anew on every refresh and is
+    /// not drawn, so it does not count.
+    private static func sameTrusted(_ old: [TrustedDeviceRecord], _ new: [TrustedDeviceRecord]) -> Bool {
+        old.count == new.count && zip(old, new).allSatisfy { previous, current in
+            var current = current
+            current.updatedAt = previous.updatedAt
+            return previous == current
+        }
+    }
+
     private func retainDevices(_ live: [NearbyDevice]) -> [NearbyDevice] {
         let now = Date()
         let liveIds = Set(live.map(\.deviceId))
@@ -1110,14 +1130,19 @@ final class AppModel: ObservableObject {
         found: [NexusDevice]?,
         records: [(id: UUID, name: String, fingerprint: String, state: NexusTrust, platform: String)]?
     ) {
+        // A refresh runs every second. Writing a list that did not change redrew the whole window each time,
+        // about 35 ms on the main thread, so only a change is written.
         if let found {
-            devices = retainDevices(found.map(nearbyDevice))
+            let next = retainDevices(found.map(nearbyDevice))
+            if !Self.sameDevices(devices, next) {
+                devices = next
+            }
             for device in found {
                 peerNames[device.id] = device.name
             }
         }
         if let records {
-            trusted = records.map { record in
+            let next = records.map { record in
                 TrustedDeviceRecord(
                     deviceId: record.id,
                     deviceName: record.name,
@@ -1128,6 +1153,9 @@ final class AppModel: ObservableObject {
                     certificateFingerprint: Data(),
                     state: TrustState(rawValue: record.state.rawValue) ?? .unknown
                 )
+            }
+            if !Self.sameTrusted(trusted, next) {
+                trusted = next
             }
         }
         deliverSharedFiles()
@@ -1166,15 +1194,22 @@ final class AppModel: ObservableObject {
 
     private func deliverSharedFiles() {
         guard !sharedFiles.isEmpty else {
-            choosingShareTarget = false
+            if choosingShareTarget {
+                choosingShareTarget = false
+            }
             offeredShareChoice = false
             return
         }
         guard devices.contains(where: \.canSendFiles) else {
-            statusMessage = String(localized: "Waiting for a computer that can receive this file.")
+            let waiting = String(localized: "Waiting for a computer that can receive this file.")
+            if statusMessage != waiting {
+                statusMessage = waiting
+            }
             return
         }
-        statusMessage = nil
+        if statusMessage != nil {
+            statusMessage = nil
+        }
         guard !offeredShareChoice else { return }
         offeredShareChoice = true
         choosingShareTarget = true
