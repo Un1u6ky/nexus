@@ -36,6 +36,10 @@ public sealed partial class MainWindow
     private string blockedShown = "-";
     private Microsoft.UI.Xaml.Media.Animation.Storyboard? scanStory;
     private readonly Grid scanMark = new() { Width = 40, Height = 40 };
+    /// The search row stays put. Rebuilding it while the rings animate, which happens the moment a
+    /// device starts waiting, makes WinUI fail fast.
+    private StackPanel? addSearch;
+    private bool scanArmed;
     private string devicePageShown = "";
     private DeviceFacts? localFacts;
     private DateTimeOffset localFactsRead;
@@ -159,23 +163,59 @@ public sealed partial class MainWindow
     private bool scanning;
 
     /// Runs the search animation while Add device is open on the Devices page, and stops it otherwise.
+    /// The rings have to be on screen first: starting them earlier, or pulling them out of the tree
+    /// afterwards, is the fail-fast that follows a device moving to waiting.
     private void SyncScan(bool? open = null)
     {
         var want = (open ?? addExpander.IsExpanded) && mode == "devices";
-        if (want == scanning || scanStory is null)
+        if (scanStory is null)
         {
             return;
         }
 
-        scanning = want;
-        if (want)
+        if (!want)
         {
-            scanStory.Begin();
+            if (scanArmed)
+            {
+                scanMark.Loaded -= ScanMarkLoaded;
+                scanArmed = false;
+            }
+
+            if (scanning)
+            {
+                scanning = false;
+                scanStory.Stop();
+            }
+
+            return;
         }
-        else
+
+        if (scanning)
         {
-            scanStory.Stop();
+            return;
         }
+
+        if (!scanMark.IsLoaded)
+        {
+            if (scanArmed)
+            {
+                return;
+            }
+
+            scanArmed = true;
+            scanMark.Loaded += ScanMarkLoaded;
+            return;
+        }
+
+        scanning = true;
+        scanStory.Begin();
+    }
+
+    private void ScanMarkLoaded(object sender, RoutedEventArgs e)
+    {
+        scanMark.Loaded -= ScanMarkLoaded;
+        scanArmed = false;
+        SyncScan();
     }
 
     private void RenderDevicesHome()
@@ -449,55 +489,73 @@ public sealed partial class MainWindow
             .OrderBy(item => item.DeviceName, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
         addCount.Text = waiting.Length > 0 ? waiting.Length.ToString() : "";
-        if (waiting.Length > 0 && waitingShown == 0)
+        var expand = waiting.Length > 0 && waitingShown == 0;
+        waitingShown = waiting.Length;
+        var key = string.Join("|", waiting.Select(item => $"{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{string.Join(",", Reach(item))}")) + model.Trusting + model.StatusMessage;
+        if (key != addShown)
+        {
+            addShown = key;
+            EnsureAddSearch();
+            for (var index = addList.Children.Count - 1; index >= 1; index--)
+            {
+                addList.Children.RemoveAt(index);
+            }
+
+            if (waiting.Length == 0)
+            {
+                addList.Children.Add(Small("A device shows up here when Nexus is open on it."));
+            }
+
+            foreach (var item in waiting)
+            {
+                var confirm = new Button
+                {
+                    Content = model.Trusting == item.DeviceId ? "Waiting" : "Confirm",
+                    Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                    IsEnabled = item.CanSendFiles && model.Trusting is null,
+                };
+                var id = item.DeviceId;
+                confirm.Click += (_, _) => model.TrustDevice(id);
+                var caption = string.Join(" · ", Reach(item).Prepend(PlatformName(item.Platform)));
+                addList.Children.Add(PlainRow(Tile(item.Platform, 32, null, false), item.DeviceName, caption, confirm));
+            }
+
+            if (model.StatusMessage.Length > 0 && (model.Trusting is not null || waiting.Length > 0))
+            {
+                var note = Small(model.StatusMessage);
+                addList.Children.Add(note);
+            }
+
+            UiText.Translate(addList);
+        }
+
+        // After the row is in the tree. Opening the expander starts the rings, and doing that
+        // before the row exists starts them on a mark that the rebuild then pulls out.
+        if (expand)
         {
             addExpander.IsExpanded = true;
         }
+    }
 
-        waitingShown = waiting.Length;
-        var key = string.Join("|", waiting.Select(item => $"{item.DeviceId}{item.DeviceName}{item.CanSendFiles}{string.Join(",", Reach(item))}")) + model.Trusting + model.StatusMessage;
-        if (key == addShown)
+    /// The pulsing search line is built once and left in place, so a refresh of the waiting
+    /// devices does not reparent the rings the storyboard is animating.
+    private void EnsureAddSearch()
+    {
+        if (addSearch is not null)
         {
             return;
         }
 
-        addShown = key;
-        addList.Children.Clear();
-        var search = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(0, 0, 0, 8) };
-        if (scanMark.Parent is Panel old)
+        addSearch = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(0, 0, 0, 8) };
+        addSearch.Children.Add(scanMark);
+        addSearch.Children.Add(new TextBlock
         {
-            old.Children.Remove(scanMark);
-        }
-
-        search.Children.Add(scanMark);
-        search.Children.Add(new TextBlock { Text = L.T("Looking for new devices on this network…"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
-        addList.Children.Add(search);
-        if (waiting.Length == 0)
-        {
-            addList.Children.Add(Small("A device shows up here when Nexus is open on it."));
-        }
-
-        foreach (var item in waiting)
-        {
-            var confirm = new Button
-            {
-                Content = model.Trusting == item.DeviceId ? "Waiting" : "Confirm",
-                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
-                IsEnabled = item.CanSendFiles && model.Trusting is null,
-            };
-            var id = item.DeviceId;
-            confirm.Click += (_, _) => model.TrustDevice(id);
-            var caption = string.Join(" · ", Reach(item).Prepend(PlatformName(item.Platform)));
-            addList.Children.Add(PlainRow(Tile(item.Platform, 32, null, false), item.DeviceName, caption, confirm));
-        }
-
-        if (model.StatusMessage.Length > 0 && (model.Trusting is not null || waiting.Length > 0))
-        {
-            var note = Small(L.T(model.StatusMessage));
-            addList.Children.Add(note);
-        }
-
-        UiText.Translate(addList);
+            Text = "Looking for new devices on this network…",
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.WrapWholeWords,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
+        addList.Children.Add(addSearch);
     }
 
     /// Blocked: the count in the header, and Unblock for each one.

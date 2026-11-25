@@ -40,6 +40,9 @@ public sealed partial class MainWindow
     private string menuShown = "";
     private string myDevicesShown = "";
     private readonly List<NavigationViewItem> myDeviceItems = new();
+    /// Menu items are added and removed after the click that asked for it. Doing it inside the
+    /// click, which is what Remove does when a phone leaves the confirmed list, makes WinUI fail fast.
+    private bool myDevicesApplyQueued;
 
     private bool settingsOpen => section == "settings";
 
@@ -353,17 +356,31 @@ public sealed partial class MainWindow
     /// online, and its battery at the right. A click opens its page.
     private void SyncMyDevices()
     {
-        var list = Candidates("share");
-        var key = string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{device.Online}{BatteryPercent(device.DeviceId)}"));
-        if (key == myDevicesShown)
+        if (myDevicesApplyQueued || MyDevicesKey(Candidates("share")) == myDevicesShown)
         {
             return;
         }
 
-        myDevicesShown = key;
+        myDevicesApplyQueued = true;
+        DispatcherQueue.TryEnqueue(ApplyMyDevices);
+    }
+
+    private string MyDevicesKey(IReadOnlyList<NearbyDevice> list) =>
+        string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{device.Online}{BatteryPercent(device.DeviceId)}"));
+
+    private void ApplyMyDevices()
+    {
+        myDevicesApplyQueued = false;
+        var list = Candidates("share");
+        myDevicesShown = MyDevicesKey(list);
         syncingNav = true;
         try
         {
+            if (Nav.SelectedItem is NavigationViewItem selected && myDeviceItems.Contains(selected))
+            {
+                Nav.SelectedItem = DevicesNavItem;
+            }
+
             foreach (var item in myDeviceItems)
             {
                 Nav.MenuItems.Remove(item);
@@ -382,6 +399,8 @@ public sealed partial class MainWindow
         {
             syncingNav = false;
         }
+
+        SyncNav();
     }
 
     private NavigationViewItem MyDeviceItem(NearbyDevice device)
@@ -434,6 +453,12 @@ public sealed partial class MainWindow
     /// Keeps the highlighted page in step when the code switches pages, for example on an incoming file.
     private void SyncNav()
     {
+        // The highlight follows the items ApplyMyDevices is about to put in the pane.
+        if (myDevicesApplyQueued)
+        {
+            return;
+        }
+
         object? want = section switch
         {
             "devices" when openDevice is Guid id => myDeviceItems.FirstOrDefault(item => item.Tag as string == "dev:" + id) ?? (object)DevicesNavItem,
