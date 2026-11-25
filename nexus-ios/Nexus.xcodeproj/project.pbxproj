@@ -11,15 +11,6 @@
 		BB0000000000000000000102 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000202 /* RootView.swift */; };
 		BB0000000000000000000103 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000203 /* AppModel.swift */; };
 		BB0000000000000000000104 /* BluetoothNearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000204 /* BluetoothNearby.swift */; };
-		BB0000000000000000000116 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000216 /* LocalNetwork.swift */; };
-		BB0000000000000000000125 /* FindDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000225 /* FindDevice.swift */; };
-		BB0000000000000000000121 /* TransferChime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000221 /* TransferChime.swift */; };
-		BB0000000000000000000126 /* FileTransferScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000226 /* FileTransferScreen.swift */; };
-		BB0000000000000000000127 /* ClipboardScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000227 /* ClipboardScreen.swift */; };
-		BB0000000000000000000128 /* CameraStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000228 /* CameraStatus.swift */; };
-		BB0000000000000000000129 /* AudioStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000229 /* AudioStatus.swift */; };
-		BB0000000000000000000118 /* CameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000218 /* CameraCapture.swift */; };
-		BB0000000000000000000119 /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000219 /* AudioCapture.swift */; };
 		BB0000000000000000000105 /* NexusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000205 /* NexusClient.swift */; };
 		BB0000000000000000000106 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000206 /* Models.swift */; };
 		BB0000000000000000000107 /* Prompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000207 /* Prompts.swift */; };
@@ -29,12 +20,21 @@
 		BB0000000000000000000111 /* Binary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000211 /* Binary.swift */; };
 		BB0000000000000000000112 /* IncomingOffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000212 /* IncomingOffer.swift */; };
 		BB0000000000000000000113 /* TransferStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000213 /* TransferStateMachine.swift */; };
-		BB0000000000000000000199 /* SavedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000299 /* SavedFiles.swift */; };
-		BB000000000000000000059A /* SavedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000299 /* SavedFiles.swift */; };
 		BB0000000000000000000114 /* ClipboardBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000214 /* ClipboardBoard.swift */; };
+		BB0000000000000000000115 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000215 /* Assets.xcassets */; };
+		BB0000000000000000000116 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000216 /* LocalNetwork.swift */; };
+		BB0000000000000000000118 /* CameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000218 /* CameraCapture.swift */; };
+		BB0000000000000000000119 /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000219 /* AudioCapture.swift */; };
+		BB0000000000000000000121 /* TransferChime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000221 /* TransferChime.swift */; };
 		BB0000000000000000000122 /* Battery.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000222 /* Battery.swift */; };
 		BB0000000000000000000123 /* DeviceContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000223 /* DeviceContext.swift */; };
 		BB0000000000000000000124 /* SecureApproval.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000224 /* SecureApproval.swift */; };
+		BB0000000000000000000125 /* FindDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000225 /* FindDevice.swift */; };
+		BB0000000000000000000126 /* FileTransferScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000226 /* FileTransferScreen.swift */; };
+		BB0000000000000000000127 /* ClipboardScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000227 /* ClipboardScreen.swift */; };
+		BB0000000000000000000128 /* CameraStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000228 /* CameraStatus.swift */; };
+		BB0000000000000000000129 /* AudioStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000229 /* AudioStatus.swift */; };
+		BB0000000000000000000199 /* SavedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000299 /* SavedFiles.swift */; };
 		BB0000000000000000000503 /* DeviceFeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000502 /* DeviceFeatureTests.swift */; };
 		BB0000000000000000000504 /* Battery.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000222 /* Battery.swift */; };
 		BB0000000000000000000505 /* DeviceContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000223 /* DeviceContext.swift */; };
@@ -44,9 +44,9 @@
 		BB000000000000000000050C /* TransferStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000213 /* TransferStateMachine.swift */; };
 		BB000000000000000000050D /* ClipboardBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000214 /* ClipboardBoard.swift */; };
 		BB000000000000000000050E /* CameraStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000228 /* CameraStatus.swift */; };
-		BB00000000000000000005AA /* AudioStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000229 /* AudioStatus.swift */; };
 		BB000000000000000000050F /* TransferChime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000221 /* TransferChime.swift */; };
-		BB0000000000000000000115 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000215 /* Assets.xcassets */; };
+		BB000000000000000000059A /* SavedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000299 /* SavedFiles.swift */; };
+		BB00000000000000000005AA /* AudioStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000229 /* AudioStatus.swift */; };
 		BC0000000000000000000002 /* FeatureHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000001 /* FeatureHub.swift */; };
 		BC0000000000000000000004 /* FeatureWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000003 /* FeatureWire.swift */; };
 		BC0000000000000000000005 /* FeatureWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000003 /* FeatureWire.swift */; };
@@ -72,12 +72,12 @@
 		BC000000000000000000002E /* MacSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002D /* MacSound.swift */; };
 		BC000000000000000000002F /* MacSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002D /* MacSound.swift */; };
 		BC00000000000000000000FF /* ProtocolConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000208 /* ProtocolConstants.swift */; };
+		BD000000000000000000000A /* NexusBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000008 /* NexusBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BD0000000000000000000013 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000E /* SampleHandler.swift */; };
 		BD0000000000000000000014 /* NexusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000205 /* NexusClient.swift */; };
 		BD0000000000000000000015 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
 		BD0000000000000000000016 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
 		BD0000000000000000000017 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
-		BD000000000000000000000A /* NexusBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000008 /* NexusBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BE0000000000000000000003 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000001 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
@@ -113,23 +113,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		BE00000000000000000000F1 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		BB0000000000000000000005 /* Nexus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nexus.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		BB0000000000000000000501 /* NexusDeviceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NexusDeviceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		BB0000000000000000000502 /* DeviceFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFeatureTests.swift; sourceTree = "<group>"; };
 		BB0000000000000000000201 /* NexusApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusApp.swift; sourceTree = "<group>"; };
 		BB0000000000000000000202 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		BB0000000000000000000203 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		BB0000000000000000000204 /* BluetoothNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothNearby.swift; sourceTree = "<group>"; };
-		BB0000000000000000000216 /* LocalNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
-		BB0000000000000000000225 /* FindDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindDevice.swift; sourceTree = "<group>"; };
-		BB0000000000000000000221 /* TransferChime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferChime.swift; sourceTree = "<group>"; };
-		BB0000000000000000000226 /* FileTransferScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferScreen.swift; sourceTree = "<group>"; };
-		BB0000000000000000000227 /* ClipboardScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardScreen.swift; sourceTree = "<group>"; };
-		BB0000000000000000000228 /* CameraStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraStatus.swift; sourceTree = "<group>"; };
-		BB0000000000000000000229 /* AudioStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioStatus.swift; sourceTree = "<group>"; };
-		BB0000000000000000000218 /* CameraCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCapture.swift; sourceTree = "<group>"; };
-		BB0000000000000000000219 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
 		BB0000000000000000000205 /* NexusClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusClient.swift; sourceTree = "<group>"; };
 		BB0000000000000000000206 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		BB0000000000000000000207 /* Prompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prompts.swift; sourceTree = "<group>"; };
@@ -139,12 +127,23 @@
 		BB0000000000000000000211 /* Binary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Binary.swift; sourceTree = "<group>"; };
 		BB0000000000000000000212 /* IncomingOffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomingOffer.swift; sourceTree = "<group>"; };
 		BB0000000000000000000213 /* TransferStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferStateMachine.swift; sourceTree = "<group>"; };
-		BB0000000000000000000299 /* SavedFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedFiles.swift; sourceTree = "<group>"; };
 		BB0000000000000000000214 /* ClipboardBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardBoard.swift; sourceTree = "<group>"; };
+		BB0000000000000000000215 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000000000000000000216 /* LocalNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
+		BB0000000000000000000218 /* CameraCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCapture.swift; sourceTree = "<group>"; };
+		BB0000000000000000000219 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
+		BB0000000000000000000221 /* TransferChime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferChime.swift; sourceTree = "<group>"; };
 		BB0000000000000000000222 /* Battery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Battery.swift; sourceTree = "<group>"; };
 		BB0000000000000000000223 /* DeviceContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceContext.swift; sourceTree = "<group>"; };
 		BB0000000000000000000224 /* SecureApproval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureApproval.swift; sourceTree = "<group>"; };
-		BB0000000000000000000215 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000000000000000000225 /* FindDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindDevice.swift; sourceTree = "<group>"; };
+		BB0000000000000000000226 /* FileTransferScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferScreen.swift; sourceTree = "<group>"; };
+		BB0000000000000000000227 /* ClipboardScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardScreen.swift; sourceTree = "<group>"; };
+		BB0000000000000000000228 /* CameraStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraStatus.swift; sourceTree = "<group>"; };
+		BB0000000000000000000229 /* AudioStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioStatus.swift; sourceTree = "<group>"; };
+		BB0000000000000000000299 /* SavedFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedFiles.swift; sourceTree = "<group>"; };
+		BB0000000000000000000501 /* NexusDeviceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NexusDeviceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000000000000000000502 /* DeviceFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFeatureTests.swift; sourceTree = "<group>"; };
 		BC0000000000000000000001 /* FeatureHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureHub.swift; sourceTree = "<group>"; };
 		BC0000000000000000000003 /* FeatureWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureWire.swift; sourceTree = "<group>"; };
 		BC0000000000000000000006 /* Handoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Handoff.swift; sourceTree = "<group>"; };
@@ -158,17 +157,25 @@
 		BC0000000000000000000025 /* ContactSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactSharing.swift; sourceTree = "<group>"; };
 		BC0000000000000000000029 /* CalendarSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSharing.swift; sourceTree = "<group>"; };
 		BC000000000000000000002D /* MacSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSound.swift; sourceTree = "<group>"; };
+		BD0000000000000000000008 /* NexusBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NexusBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BD000000000000000000000E /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		BD000000000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BD0000000000000000000010 /* NexusBroadcast.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NexusBroadcast.entitlements; sourceTree = "<group>"; };
 		BD0000000000000000000011 /* Nexus.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nexus.entitlements; sourceTree = "<group>"; };
 		BD0000000000000000000012 /* PhoneSoundShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSoundShare.swift; sourceTree = "<group>"; };
-		BD0000000000000000000008 /* NexusBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NexusBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BE0000000000000000000002 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
+		BE00000000000000000000F1 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		BB0000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB0000000000000000000508 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -188,7 +195,7 @@
 		BB0000000000000000000003 = {
 			isa = PBXGroup;
 			children = (
-				BB0000000000000000000301 /* nexus-app */,
+				BB0000000000000000000301 /* nexus-app/Sources */,
 				BB0000000000000000000302 /* features */,
 				BB0000000000000000000513 /* NexusDeviceTests */,
 				BB0000000000000000000303 /* Nexus */,
@@ -208,7 +215,7 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		BB0000000000000000000301 /* nexus-app */ = {
+		BB0000000000000000000301 /* nexus-app/Sources */ = {
 			isa = PBXGroup;
 			children = (
 				BB0000000000000000000311 /* NexusApp */,
@@ -216,7 +223,51 @@
 				BB0000000000000000000313 /* NexusCore */,
 				BB0000000000000000000314 /* CNexus */,
 			);
-			path = nexus-app/Sources;
+			path = "nexus-app/Sources";
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000302 /* features */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000000000000000000331 /* NexusFileTransfer */,
+				BB0000000000000000000332 /* NexusClipboardSync */,
+				BB0000000000000000000333 /* NexusRemoteCamera */,
+				BB0000000000000000000334 /* NexusRemoteAudio */,
+				BB0000000000000000000335 /* NexusBattery */,
+				BB0000000000000000000336 /* NexusDeviceContext */,
+				BB0000000000000000000337 /* NexusSecureApproval */,
+				BB0000000000000000000338 /* NexusFindDevice */,
+				BD000000000000000000000D /* NexusBroadcast */,
+				BC0000000000000000000009 /* NexusActivityHandoff */,
+				BC000000000000000000000C /* NexusNotifications */,
+				BC0000000000000000000010 /* NexusCalls */,
+				BC0000000000000000000014 /* NexusMessages */,
+				BC0000000000000000000018 /* NexusDeviceControl */,
+				BC000000000000000000001C /* NexusMediaControl */,
+				BC0000000000000000000020 /* NexusPresence */,
+				BC0000000000000000000024 /* NexusPhotoLibrary */,
+				BC0000000000000000000028 /* NexusContacts */,
+				BC000000000000000000002C /* NexusCalendar */,
+				BC0000000000000000000030 /* NexusMediaStreaming */,
+			);
+			name = features;
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000303 /* Nexus */ = {
+			isa = PBXGroup;
+			children = (
+				BE0000000000000000000001 /* Localizable.strings */,
+				BD0000000000000000000011 /* Nexus.entitlements */,
+				BB0000000000000000000215 /* Assets.xcassets */,
+			);
+			path = Nexus;
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000304 /* Scripts */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Scripts;
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000311 /* NexusApp */ = {
@@ -253,6 +304,13 @@
 			path = NexusCore;
 			sourceTree = "<group>";
 		};
+		BB0000000000000000000314 /* CNexus */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = CNexus;
+			sourceTree = "<group>";
+		};
 		BB0000000000000000000321 /* DeviceDiscovery */ = {
 			isa = PBXGroup;
 			children = (
@@ -275,7 +333,6 @@
 				BB0000000000000000000208 /* ProtocolConstants.swift */,
 				BC0000000000000000000003 /* FeatureWire.swift */,
 			);
-			name = Protocol;
 			path = Protocol;
 			sourceTree = "<group>";
 		};
@@ -303,40 +360,6 @@
 			path = Support;
 			sourceTree = "<group>";
 		};
-		BB0000000000000000000314 /* CNexus */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = CNexus;
-			sourceTree = "<group>";
-		};
-		BB0000000000000000000302 /* features */ = {
-			isa = PBXGroup;
-			children = (
-				BB0000000000000000000331 /* NexusFileTransfer */,
-				BB0000000000000000000332 /* NexusClipboardSync */,
-				BB0000000000000000000333 /* NexusRemoteCamera */,
-				BB0000000000000000000334 /* NexusRemoteAudio */,
-				BB0000000000000000000335 /* NexusBattery */,
-				BB0000000000000000000336 /* NexusDeviceContext */,
-				BB0000000000000000000337 /* NexusSecureApproval */,
-				BB0000000000000000000338 /* NexusFindDevice */,
-				BD000000000000000000000D /* NexusBroadcast */,
-				BC0000000000000000000009 /* NexusActivityHandoff */,
-				BC000000000000000000000C /* NexusNotifications */,
-				BC0000000000000000000010 /* NexusCalls */,
-				BC0000000000000000000014 /* NexusMessages */,
-				BC0000000000000000000018 /* NexusDeviceControl */,
-				BC000000000000000000001C /* NexusMediaControl */,
-				BC0000000000000000000020 /* NexusPresence */,
-				BC0000000000000000000024 /* NexusPhotoLibrary */,
-				BC0000000000000000000028 /* NexusContacts */,
-				BC000000000000000000002C /* NexusCalendar */,
-				BC0000000000000000000030 /* NexusMediaStreaming */,
-			);
-			name = features;
-			sourceTree = "<group>";
-		};
 		BB0000000000000000000331 /* NexusFileTransfer */ = {
 			isa = PBXGroup;
 			children = (
@@ -347,7 +370,7 @@
 				BB0000000000000000000226 /* FileTransferScreen.swift */,
 			);
 			name = NexusFileTransfer;
-			path = features/file-transfer/Sources/NexusFileTransfer;
+			path = "features/file-transfer/Sources/NexusFileTransfer";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000332 /* NexusClipboardSync */ = {
@@ -357,7 +380,7 @@
 				BB0000000000000000000227 /* ClipboardScreen.swift */,
 			);
 			name = NexusClipboardSync;
-			path = features/clipboard-sync/Sources/NexusClipboardSync;
+			path = "features/clipboard-sync/Sources/NexusClipboardSync";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000333 /* NexusRemoteCamera */ = {
@@ -367,7 +390,7 @@
 				BB0000000000000000000228 /* CameraStatus.swift */,
 			);
 			name = NexusRemoteCamera;
-			path = features/remote-camera/Sources/NexusRemoteCamera;
+			path = "features/remote-camera/Sources/NexusRemoteCamera";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000334 /* NexusRemoteAudio */ = {
@@ -377,7 +400,7 @@
 				BB0000000000000000000229 /* AudioStatus.swift */,
 			);
 			name = NexusRemoteAudio;
-			path = features/remote-audio/Sources/NexusRemoteAudio;
+			path = "features/remote-audio/Sources/NexusRemoteAudio";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000335 /* NexusBattery */ = {
@@ -395,7 +418,7 @@
 				BB0000000000000000000223 /* DeviceContext.swift */,
 			);
 			name = NexusDeviceContext;
-			path = features/device-context/Sources/NexusDeviceContext;
+			path = "features/device-context/Sources/NexusDeviceContext";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000337 /* NexusSecureApproval */ = {
@@ -404,7 +427,7 @@
 				BB0000000000000000000224 /* SecureApproval.swift */,
 			);
 			name = NexusSecureApproval;
-			path = features/secure-approval/Sources/NexusSecureApproval;
+			path = "features/secure-approval/Sources/NexusSecureApproval";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000338 /* NexusFindDevice */ = {
@@ -413,7 +436,7 @@
 				BB0000000000000000000225 /* FindDevice.swift */,
 			);
 			name = NexusFindDevice;
-			path = features/find-device/Sources/NexusFindDevice;
+			path = "features/find-device/Sources/NexusFindDevice";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000513 /* NexusDeviceTests */ = {
@@ -424,30 +447,13 @@
 			path = NexusDeviceTests;
 			sourceTree = "<group>";
 		};
-		BB0000000000000000000303 /* Nexus */ = {
-			isa = PBXGroup;
-			children = (
-				BE0000000000000000000001 /* Localizable.strings */,
-				BD0000000000000000000011 /* Nexus.entitlements */,
-				BB0000000000000000000215 /* Assets.xcassets */,
-			);
-			path = Nexus;
-			sourceTree = "<group>";
-		};
-		BB0000000000000000000304 /* Scripts */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = Scripts;
-			sourceTree = "<group>";
-		};
 		BC0000000000000000000009 /* NexusActivityHandoff */ = {
 			isa = PBXGroup;
 			children = (
 				BC0000000000000000000006 /* Handoff.swift */,
 			);
 			name = NexusActivityHandoff;
-			path = features/activity-handoff/Sources/NexusActivityHandoff;
+			path = "features/activity-handoff/Sources/NexusActivityHandoff";
 			sourceTree = "<group>";
 		};
 		BC000000000000000000000C /* NexusNotifications */ = {
@@ -483,7 +489,7 @@
 				BC0000000000000000000015 /* RemoteScreen.swift */,
 			);
 			name = NexusDeviceControl;
-			path = features/device-control/Sources/NexusDeviceControl;
+			path = "features/device-control/Sources/NexusDeviceControl";
 			sourceTree = "<group>";
 		};
 		BC000000000000000000001C /* NexusMediaControl */ = {
@@ -492,7 +498,7 @@
 				BC0000000000000000000019 /* MediaControl.swift */,
 			);
 			name = NexusMediaControl;
-			path = features/media-control/Sources/NexusMediaControl;
+			path = "features/media-control/Sources/NexusMediaControl";
 			sourceTree = "<group>";
 		};
 		BC0000000000000000000020 /* NexusPresence */ = {
@@ -510,7 +516,7 @@
 				BC0000000000000000000021 /* PhotoSharing.swift */,
 			);
 			name = NexusPhotoLibrary;
-			path = features/photo-library/Sources/NexusPhotoLibrary;
+			path = "features/photo-library/Sources/NexusPhotoLibrary";
 			sourceTree = "<group>";
 		};
 		BC0000000000000000000028 /* NexusContacts */ = {
@@ -538,7 +544,7 @@
 				BC000000000000000000002D /* MacSound.swift */,
 			);
 			name = NexusMediaStreaming;
-			path = features/media-streaming/Sources/NexusMediaStreaming;
+			path = "features/media-streaming/Sources/NexusMediaStreaming";
 			sourceTree = "<group>";
 		};
 		BD000000000000000000000D /* NexusBroadcast */ = {
@@ -611,17 +617,6 @@
 		};
 /* End PBXNativeTarget section */
 
-/* Begin PBXVariantGroup section */
-		BE0000000000000000000001 /* Localizable.strings */ = {
-			isa = PBXVariantGroup;
-			children = (
-				BE0000000000000000000002 /* ru */,
-			);
-			name = Localizable.strings;
-			sourceTree = "<group>";
-		};
-/* End PBXVariantGroup section */
-
 /* Begin PBXProject section */
 		BB000000000000000000000A /* Project object */ = {
 			isa = PBXProject;
@@ -673,6 +668,7 @@
 /* Begin PBXShellScriptBuildPhase section */
 		BB0000000000000000000040 /* Build Rust */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -685,13 +681,13 @@
 			);
 			outputPaths = (
 			);
-			alwaysOutOfDate = 1;
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "\"$SRCROOT/Scripts/build-core.sh\"\n";
 		};
 		BD0000000000000000000005 /* Build Rust */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -704,7 +700,6 @@
 			);
 			outputPaths = (
 			);
-			alwaysOutOfDate = 1;
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "\"$SRCROOT/Scripts/build-core.sh\"\n";
@@ -792,13 +787,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		BB0000000000000000000508 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		BD0000000000000000000006 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -823,6 +811,17 @@
 			targetProxy = BF0000000000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		BE0000000000000000000001 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				BE0000000000000000000002 /* ru */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		BB000000000000000000000C /* Debug */ = {
@@ -970,11 +969,11 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.nexus.ios.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 			};
 			name = Debug;
 		};
@@ -988,11 +987,11 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.nexus.ios.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 			};
 			name = Release;
 		};
