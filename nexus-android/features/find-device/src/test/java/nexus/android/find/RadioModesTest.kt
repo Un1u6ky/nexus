@@ -3,6 +3,8 @@ package nexus.android.find
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.ScanSettings
+import java.util.UUID
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,17 +12,25 @@ import org.junit.Test
 
 class RadioModesTest {
     @Test
-    fun onScreenTheRadioRunsAtFullSpeedForEveryDevice() {
+    fun onScreenTheRadioRunsAtFullSpeed() {
         assertEquals(ScanSettings.SCAN_MODE_LOW_LATENCY, RadioModes.scanMode(false))
         assertEquals(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY, RadioModes.advertiseMode(false))
-        assertFalse(RadioModes.filtered(false))
     }
 
     @Test
-    fun inTheBackgroundTheRadioSavesTheBatteryAndLooksOnlyForNexus() {
+    fun inTheBackgroundTheRadioSavesTheBattery() {
         assertEquals(ScanSettings.SCAN_MODE_LOW_POWER, RadioModes.scanMode(true))
         assertEquals(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER, RadioModes.advertiseMode(true))
-        assertTrue("an unfiltered scan stops while the screen is off", RadioModes.filtered(true))
+    }
+
+    @Test
+    fun theServiceInGuidOrderKeepsTheLastEightBytesAsWritten() {
+        val service = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")
+        val expected = intArrayOf(
+            0x58, 0x4E, 0x58, 0xE7, 0x53, 0x55, 0x6C, 0x42,
+            0x45, 0x00, 0x4E, 0x65, 0x78, 0x75, 0x73, 0x01,
+        ).map { it.toByte() }.toByteArray()
+        assertArrayEquals(expected, RadioModes.guidOrder(service))
     }
 
     @Test

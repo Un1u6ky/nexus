@@ -3,10 +3,12 @@ package nexus.android.find
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.ScanSettings
+import java.util.UUID
 
 /**
  * How hard the radio works. On screen it scans and advertises at full speed. In the background it saves the
- * battery, and it scans only for the Nexus service: Android stops an unfiltered scan while the screen is off.
+ * battery. Either way the scan hears only Nexus devices: an unfiltered scan woke the app for every Bluetooth
+ * device around, about 50 times a second, and Android stops one while the screen is off.
  */
 object RadioModes {
     fun scanMode(background: Boolean): Int =
@@ -15,7 +17,24 @@ object RadioModes {
     fun advertiseMode(background: Boolean): Int =
         if (background) AdvertiseSettings.ADVERTISE_MODE_LOW_POWER else AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY
 
-    fun filtered(background: Boolean): Boolean = background
+    /**
+     * [uuid] in the byte order of a Windows GUID in memory, the first three fields little-endian and the rest as
+     * written. An advertisement that carries the service this way is still a Nexus one.
+     */
+    fun guidOrder(uuid: UUID): ByteArray {
+        val msb = uuid.mostSignificantBits
+        val lsb = uuid.leastSignificantBits
+        return byteArrayOf(
+            (msb ushr 32).toByte(),
+            (msb ushr 40).toByte(),
+            (msb ushr 48).toByte(),
+            (msb ushr 56).toByte(),
+            (msb ushr 16).toByte(),
+            (msb ushr 24).toByte(),
+            msb.toByte(),
+            (msb ushr 8).toByte(),
+        ) + ByteArray(8) { (lsb ushr (56 - it * 8)).toByte() }
+    }
 
     /**
      * Android turns a scan that ran 30 minutes into one that hears only what other apps scan for, and the

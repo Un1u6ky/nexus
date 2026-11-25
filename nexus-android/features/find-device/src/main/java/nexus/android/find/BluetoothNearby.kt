@@ -16,6 +16,7 @@ import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
@@ -137,7 +138,7 @@ class BluetoothNearby(private val context: Context) {
         drive()
     }
 
-    /** In the background the radio saves the battery and scans only for Nexus devices. */
+    /** In the background the radio saves the battery. */
     fun setBackground(on: Boolean) {
         if (background == on) return
         background = on
@@ -346,11 +347,7 @@ class BluetoothNearby(private val context: Context) {
             return
         }
         val settings = ScanSettings.Builder().setScanMode(RadioModes.scanMode(background)).build()
-        val filters = if (RadioModes.filtered(background)) {
-            listOf(android.bluetooth.le.ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build())
-        } else {
-            null
-        }
+        val filters = scanFilters()
         runCatching { scanner.stopScan(scanCallback) }
         try {
             scanner.startScan(filters, settings, scanCallback)
@@ -368,7 +365,7 @@ class BluetoothNearby(private val context: Context) {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             heardAt = SystemClock.elapsedRealtime()
             val record = result.scanRecord
-            val payload = record?.getManufacturerSpecificData(0x4E58)
+            val payload = record?.getManufacturerSpecificData(COMPANY)
             val sighting = payload?.let { parse(it, result.device.name ?: record.deviceName) }?.let(::resolved)
             if (sighting != null) {
                 remember(result.device, sighting.id)
@@ -697,7 +694,7 @@ class BluetoothNearby(private val context: Context) {
             .build()
         val response = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
-            .addManufacturerData(0x4E58, advertPresence())
+            .addManufacturerData(COMPANY, advertPresence())
             .build()
         fallback = false
         advertisePending = true
@@ -819,27 +816,27 @@ class BluetoothNearby(private val context: Context) {
     }
 
     private fun matchesService(raw: ByteArray, start: Int): Boolean {
-        val msb = SERVICE.mostSignificantBits
-        val lsb = SERVICE.leastSignificantBits
-        val expected = byteArrayOf(
-            (msb ushr 32).toByte(),
-            (msb ushr 40).toByte(),
-            (msb ushr 48).toByte(),
-            (msb ushr 56).toByte(),
-            (msb ushr 16).toByte(),
-            (msb ushr 24).toByte(),
-            msb.toByte(),
-            (msb ushr 8).toByte(),
-            (lsb ushr 56).toByte(),
-            (lsb ushr 48).toByte(),
-            (lsb ushr 40).toByte(),
-            (lsb ushr 32).toByte(),
-            (lsb ushr 24).toByte(),
-            (lsb ushr 16).toByte(),
-            (lsb ushr 8).toByte(),
-            lsb.toByte(),
-        )
+        val expected = RadioModes.guidOrder(SERVICE)
         return expected.indices.all { raw[start + it] == expected[it] }
+    }
+
+    /**
+     * What the scan lets through, any one of them: the Nexus service, Nexus presence data, or (Android 13 and
+     * later) the service written in GUID byte order. These are the only advertisements the scan callback acts on,
+     * so the radio filters out the rest instead of waking Nexus for every Bluetooth device around.
+     */
+    private fun scanFilters(): List<ScanFilter> {
+        val filters = mutableListOf(
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build(),
+            ScanFilter.Builder().setManufacturerData(COMPANY, ByteArray(0)).build(),
+        )
+        if (Build.VERSION.SDK_INT >= 33) {
+            val guid = RadioModes.guidOrder(SERVICE)
+            for (type in intArrayOf(0x06, 0x07)) {
+                filters.add(ScanFilter.Builder().setAdvertisingDataTypeWithData(type, guid, ByteArray(guid.size) { -1 }).build())
+            }
+        }
+        return filters
     }
 
     private fun resolved(sighting: NearbyAdvertisement): NearbyAdvertisement =
@@ -874,6 +871,8 @@ class BluetoothNearby(private val context: Context) {
         private const val RELEASE_WAIT_MS = 3_000L
         /** ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY, public only from Android 13. */
         private const val SCAN_FAILED_SCANNING_TOO_FREQUENTLY = 6
+        /** The manufacturer id of Nexus presence data, "NX". */
+        private const val COMPANY = 0x4E58
         val SERVICE: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")
         val INFO: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757302")
         val FIND: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757303")
