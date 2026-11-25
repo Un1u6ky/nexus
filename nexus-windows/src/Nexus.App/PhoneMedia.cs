@@ -35,6 +35,10 @@ public sealed class PhoneMedia : IDisposable
     public string CameraState { get; private set; } = "Off";
     public string MicrophoneState { get; private set; } = "Off";
     public string Notice { get; private set; } = "";
+    /// Why the phone did not start the camera or the microphone it was asked for, in English, or empty.
+    /// The phone says the reason on its own screen; this PC only learns that the stream came without it.
+    public string CameraFailure { get; private set; } = "";
+    public string AudioFailure { get; private set; } = "";
     public event Action? Changed;
 
     public IReadOnlyList<NearbyDevice> Phones => model.Devices.Where(device =>
@@ -70,6 +74,7 @@ public sealed class PhoneMedia : IDisposable
         }
 
         CameraSelection = phone.DeviceId;
+        CameraFailure = "";
         if (audioWanted)
         {
             AudioSelection = phone.DeviceId;
@@ -102,6 +107,7 @@ public sealed class PhoneMedia : IDisposable
         }
 
         AudioSelection = phone.DeviceId;
+        AudioFailure = "";
         if (cameraWanted)
         {
             CameraSelection = phone.DeviceId;
@@ -172,6 +178,7 @@ public sealed class PhoneMedia : IDisposable
                 }
                 else if (cameraWanted)
                 {
+                    CameraFailure = "The phone could not start its camera. It says why on its screen.";
                     cameraWanted = false;
                     CameraWidth = 0;
                     CameraHeight = 0;
@@ -189,6 +196,7 @@ public sealed class PhoneMedia : IDisposable
                 }
                 else if (audioWanted)
                 {
+                    AudioFailure = "The phone could not start its microphone. It says why on its screen.";
                     audioWanted = false;
                     Sound.Reset();
                     AudioConnection = "Not connected";

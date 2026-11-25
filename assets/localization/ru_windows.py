@@ -251,4 +251,6 @@ RU_WINDOWS = {
     "Nexus log": "Лог Nexus",
     "Nothing logged yet.": "В логе пока пусто.",
     "Nothing logged yet. Turn on Verbose to see the devices found and lost too.": "В логе пока пусто. Включите «Подробно», чтобы видеть и найденные и пропавшие устройства.",
+    "The phone could not start its camera. It says why on its screen.": "Телефон не смог включить камеру. Причина — на его экране.",
+    "The phone could not start its microphone. It says why on its screen.": "Телефон не смог включить микрофон. Причина — на его экране.",
 }

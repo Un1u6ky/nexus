@@ -83,9 +83,16 @@ final class RemoteAudioCapture {
 
     private func configure() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
+        // No Bluetooth hands-free: a Windows PC that keeps the iPhone linked over classic Bluetooth (for Lock when
+        // away, calls, or music) is a hands-free device to iOS, and with .allowBluetoothHFP the input became that
+        // PC's link, which gives no audio, so the start failed with "The microphone could not start." This is the
+        // phone's own microphone, so the built-in one is asked for.
+        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
         try session.setPreferredSampleRate(48_000)
         try session.setActive(true)
+        if let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+            try? session.setPreferredInput(builtIn)
+        }
         if tapped {
             engine.inputNode.removeTap(onBus: 0)
             tapped = false

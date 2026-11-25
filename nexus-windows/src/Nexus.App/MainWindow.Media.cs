@@ -60,8 +60,9 @@ public sealed partial class MainWindow
         CameraStartButton.Visibility = cameraRunning ? Visibility.Collapsed : Visibility.Visible;
         CameraStopButton.Visibility = cameraRunning ? Visibility.Visible : Visibility.Collapsed;
         CameraPreviewSwitch.IsEnabled = cameraOn;
-        CameraNotice.Text = cameraError;
-        CameraNotice.Visibility = cameraError.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var cameraLine = cameraError.Length > 0 ? cameraError : L.T(phone.CameraFailure);
+        CameraNotice.Text = cameraLine;
+        CameraNotice.Visibility = cameraLine.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         CameraHost.Visibility = cameraOn && cameraPreview ? Visibility.Visible : Visibility.Collapsed;
         if (cameraOn)
         {
@@ -87,8 +88,9 @@ public sealed partial class MainWindow
         var audioRunning = phone.AudioConnection != "Not connected";
         MicrophoneStartButton.Visibility = audioRunning ? Visibility.Collapsed : Visibility.Visible;
         MicrophoneStopButton.Visibility = audioRunning ? Visibility.Visible : Visibility.Collapsed;
-        MicrophoneNotice.Text = microphoneError;
-        MicrophoneNotice.Visibility = microphoneError.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var microphoneLine = microphoneError.Length > 0 ? microphoneError : L.T(phone.AudioFailure);
+        MicrophoneNotice.Text = microphoneLine;
+        MicrophoneNotice.Visibility = microphoneLine.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         LevelBlocks.Visibility = audioOn ? Visibility.Visible : Visibility.Collapsed;
 
         // This PC's sound on the phone, and the phone's sound here.

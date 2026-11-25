@@ -663,6 +663,8 @@
  "The phone and its headphones work as a speaker.": "Телефон с наушниками работает как колонка.",
  "The phone camera as the Nexus Camera source in OBS.": "Камера телефона как источник Nexus Camera в OBS.",
  "The phone camera as the Nexus Camera source in OBS. OBS is not installed on this Mac yet.": "Камера телефона как источник Nexus Camera в OBS. OBS на этом Mac пока не установлен.",
+ "The phone could not start its camera. It says why on its screen.": "Телефон не смог включить камеру. Причина — на его экране.",
+ "The phone could not start its microphone. It says why on its screen.": "Телефон не смог включить микрофон. Причина — на его экране.",
  "The phone did not answer. Open Nexus on the phone and keep it on screen.": "Телефон не ответил. Откройте Nexus на телефоне и не сворачивайте его.",
  "The phone did not start the camera.": "Телефон не включил камеру.",
  "The phone did not start the microphone.": "Телефон не включил микрофон.",
