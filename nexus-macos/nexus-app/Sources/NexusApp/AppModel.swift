@@ -163,7 +163,6 @@ final class AppModel: ObservableObject {
     private var mediaPort: UInt16 = 0
     @Published var launchAtLogin = true
     @Published var launchAtLoginNote: String?
-    @Published var importing = false
     @Published var choosingFolder = false
     @Published var dropTargeted = false
 
@@ -1138,6 +1137,26 @@ final class AppModel: ObservableObject {
             return
         }
         send(urls: files)
+    }
+
+    /// Opens the file chooser for the selected device. An NSOpenPanel and not a second
+    /// `.fileImporter`: two importers on one view leave only the last one working.
+    func chooseFilesToSend() {
+        guard let id = selectedID else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = String(localized: "Send")
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK else { return }
+            self?.send(urls: panel.urls, to: id)
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            panel.begin(completionHandler: done)
+        }
     }
 
     func send(urls: [URL]) {

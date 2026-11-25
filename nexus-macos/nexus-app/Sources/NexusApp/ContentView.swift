@@ -103,11 +103,6 @@ struct ContentView: View {
                 chooseFolder: { model.choosingFolder = true }
             )
         }
-        .fileImporter(isPresented: $model.importing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                model.send(urls: urls)
-            }
-        }
         .fileImporter(isPresented: $model.choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
                 _ = url.startAccessingSecurityScopedResource()
@@ -544,7 +539,7 @@ struct ContentView: View {
                     transfers: model.visibleTransfers,
                     dropTargeted: $model.dropTargeted,
                     statusMessage: model.statusMessage,
-                    send: { model.importing = true },
+                    send: model.chooseFilesToSend,
                     paste: model.pasteCopiedFiles,
                     cancel: model.cancel,
                     dismiss: model.dismiss,
