@@ -31,10 +31,6 @@
                 <Setter Property="Padding" Value="16,12" />
                 <Setter Property="MinHeight" Value="64" />
             </Style>
-            <Style x:Key="RowSwitch" TargetType="ToggleSwitch">
-                <Setter Property="MinWidth" Value="0" />
-                <Setter Property="VerticalAlignment" Value="Center" />
-            </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
@@ -221,7 +217,10 @@
                                     <TextBlock x:Name="ClipboardPeersText" Style="{StaticResource RowCaption}" />
                                     <TextBlock x:Name="ClipboardOffNote" Text="Clipboard sync is off. Copies stay on this computer." Style="{StaticResource RowCaption}" Visibility="Collapsed" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="ClipboardEnabled" Grid.Column="1" IsOn="True" Toggled="ClipboardEnabledChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Sync clipboard" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ClipboardEnabledState" VerticalAlignment="Center" />
+                                    <ToggleSwitch x:Name="ClipboardEnabled" IsOn="True" Toggled="ClipboardEnabledChanged" VerticalAlignment="Center" AutomationProperties.Name="Sync clipboard" />
+                                </StackPanel>
                             </Grid>
                         </Border>
                         <Grid Grid.Row="1" ColumnSpacing="12" Margin="0,12,0,0">
@@ -409,7 +408,10 @@
                                         <TextBlock x:Name="PointerHint" Style="{StaticResource RowCaption}" />
                                         <TextBlock x:Name="PointerAwayNote" Text="The pointer is on the other computer." Visibility="Collapsed" Style="{StaticResource RowCaption}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="PointerEnabled" Grid.Column="1" IsOn="False" Toggled="PointerEnabledChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Share pointer" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PointerEnabledState" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="PointerEnabled" IsOn="False" Toggled="PointerEnabledChanged" VerticalAlignment="Center" AutomationProperties.Name="Share pointer" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <Border x:Name="KeyboardRow" Style="{StaticResource Row}" Visibility="Collapsed">
@@ -419,7 +421,10 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Shared Keyboard" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
-                                    <ToggleSwitch x:Name="KeyboardEnabled" Grid.Column="1" IsOn="False" Toggled="KeyboardEnabledChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Shared Keyboard" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <TextBlock x:Name="KeyboardEnabledState" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="KeyboardEnabled" IsOn="False" Toggled="KeyboardEnabledChanged" VerticalAlignment="Center" AutomationProperties.Name="Shared Keyboard" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <TextBlock Text="Arrangement" Style="{StaticResource GroupTitle}" />
@@ -467,7 +472,10 @@
                                         <TextBlock Text="An iPhone sends them over Bluetooth, as to an accessory." Style="{StaticResource RowCaption}" />
                                         <TextBlock x:Name="PhoneNotificationsStatus" Style="{StaticResource RowCaption}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="PhoneNotificationsEnabled" Grid.Column="1" Toggled="PhoneNotificationsToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Show iPhone notifications" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PhoneNotificationsEnabledState" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="PhoneNotificationsEnabled" Toggled="PhoneNotificationsToggled" VerticalAlignment="Center" AutomationProperties.Name="Show iPhone notifications" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Row}">
@@ -502,7 +510,10 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Show as Windows notifications" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
-                                    <ToggleSwitch x:Name="PhoneToastsEnabled" Grid.Column="1" IsOn="True" Toggled="PhoneToastsToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Show as Windows notifications" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PhoneToastsEnabledState" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="PhoneToastsEnabled" IsOn="True" Toggled="PhoneToastsToggled" VerticalAlignment="Center" AutomationProperties.Name="Show as Windows notifications" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Row}">
@@ -515,7 +526,10 @@
                                         <TextBlock Text="Copy codes at once" Style="{StaticResource RowTitle}" />
                                         <TextBlock Text="Two minutes later the clipboard goes back." Style="{StaticResource RowCaption}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="PhoneCopyCodes" Grid.Column="1" IsOn="True" Toggled="PhoneCopyCodesToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Copy codes at once" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PhoneCopyCodesState" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="PhoneCopyCodes" IsOn="True" Toggled="PhoneCopyCodesToggled" VerticalAlignment="Center" AutomationProperties.Name="Copy codes at once" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <Grid Margin="0,12,0,4">
@@ -568,7 +582,7 @@
                                             <StackPanel x:Name="LevelBlocks" Orientation="Horizontal" Spacing="2" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                            <Button x:Name="CableInstallButton" Content="Install" Click="InstallCable" Visibility="Collapsed" ToolTipService.ToolTip="Opens the Virtual Audio Cable page" />
+                                            <Button x:Name="CableInstallButton" Content="Install" Click="InstallCable" Visibility="Collapsed" ToolTipService.ToolTip="Opens the VB-CABLE page" />
                                             <Button x:Name="MicrophoneStartButton" Content="Start" Click="StartMicrophone" Style="{StaticResource AccentButtonStyle}" />
                                             <Button x:Name="MicrophoneStopButton" Content="Stop" Click="StopMicrophone" Visibility="Collapsed" />
                                         </StackPanel>
@@ -606,7 +620,10 @@
                                     </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE74F;" FontSize="20" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="1" Text="Mute this PC while the phone plays" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
-                                    <ToggleSwitch x:Name="StreamMute" Grid.Column="2" Toggled="StreamMuteToggled" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Mute this PC while the phone plays" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <TextBlock x:Name="StreamMuteState" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="StreamMute" Toggled="StreamMuteToggled" VerticalAlignment="Center" AutomationProperties.Name="Mute this PC while the phone plays" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Row}">
@@ -680,7 +697,10 @@
                                         <TextBlock Text="Start with Windows" Style="{StaticResource RowTitle}" />
                                         <TextBlock Text="Nexus opens when you sign in." Style="{StaticResource RowCaption}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="AutostartEnabled" Grid.Column="1" IsOn="True" Toggled="AutostartChanged" Style="{StaticResource RowSwitch}" AutomationProperties.Name="Start with Windows" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AutostartEnabledState" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="AutostartEnabled" IsOn="True" Toggled="AutostartChanged" VerticalAlignment="Center" AutomationProperties.Name="Start with Windows" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             <Border Style="{StaticResource Row}">

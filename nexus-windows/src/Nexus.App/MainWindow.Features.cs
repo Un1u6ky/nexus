@@ -220,8 +220,9 @@ public sealed partial class MainWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(text);
-        Grid.SetColumn(toggle, 1);
-        row.Children.Add(toggle);
+        var labeled = Labeled(toggle);
+        Grid.SetColumn(labeled, 1);
+        row.Children.Add(labeled);
         return Box(row);
     }
 
@@ -1215,7 +1216,7 @@ public sealed partial class MainWindow
         ((StackPanel)((Grid)displayRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverDisplayState);
         SettingsDrivers.Children.Add(displayRow);
         driverCableButton.Click += (_, _) => InstallCable(driverCableButton, new RoutedEventArgs());
-        var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps, through Virtual Audio Cable. Nexus has no microphone driver of its own on Windows.", driverCableButton, "\uE720");
+        var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps, through a virtual audio cable such as VB-CABLE. Nexus has no microphone driver of its own on Windows.", driverCableButton, "\uE720");
         ((StackPanel)((Grid)cableRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverCableState);
         SettingsDrivers.Children.Add(cableRow);
         RenderSettingsExtra();

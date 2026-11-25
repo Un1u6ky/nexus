@@ -98,6 +98,9 @@ public sealed partial class MainWindow
         }
 
         BuildPointerSideBox();
+        DressRowSwitches();
+        // A placeholder is drawn by the box itself; the window walk does not reach it.
+        ClipboardSearch.PlaceholderText = L.T("Search history");
     }
 
     private void SaveShell()
@@ -312,6 +315,10 @@ public sealed partial class MainWindow
         var list = Candidates(section);
         var chosen = Chosen(section);
         DeviceMenuGlyph.Glyph = chosen is null ? "" : PlatformLook.Glyph(chosen.Platform);
+        if (chosen is not null)
+        {
+            DeviceMenuGlyph.Foreground = GlyphBrush(chosen.Platform);
+        }
         DeviceMenuText.Text = chosen?.DeviceName ?? L.T("No device");
         DeviceMenu.IsEnabled = list.Count > 0;
         var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{device.Online}")) + chosen?.DeviceId;
@@ -328,7 +335,7 @@ public sealed partial class MainWindow
             var item = new ToggleMenuFlyoutItem
             {
                 Text = device.Online ? device.DeviceName : L.F("{0} · Offline", device.DeviceName),
-                Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform) },
+                Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform), Foreground = GlyphBrush(device.Platform) },
                 IsChecked = id == chosen?.DeviceId,
             };
             var owner = section;
@@ -401,7 +408,7 @@ public sealed partial class MainWindow
         {
             Content = row,
             Tag = "dev:" + device.DeviceId,
-            Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform) },
+            Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform), Foreground = GlyphBrush(device.Platform) },
             InfoBadge = device.Online
                 ? new InfoBadge { Width = 8, Height = 8, MinWidth = 8, Background = OnlineBrush, Opacity = 1 }
                 : null,
@@ -409,6 +416,12 @@ public sealed partial class MainWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, device.Online ? device.DeviceName : L.F("{0} · Offline", device.DeviceName));
         return item;
     }
+
+    /// A platform glyph on the window's own background: in the platform's colour, but a Mac's grey would
+    /// disappear on the dark pane, so a Mac keeps the text colour.
+    private static Brush GlyphBrush(DevicePlatform platform) => platform == DevicePlatform.Macos
+        ? (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
+        : PlatformLook.BrushFor(platform);
 
     static SolidColorBrush? onlineBrush;
 
@@ -486,6 +499,11 @@ public sealed partial class MainWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(text, column);
         row.Children.Add(text);
+        if (control is ToggleSwitch toggle)
+        {
+            control = Labeled(toggle);
+        }
+
         if (control is FrameworkElement element)
         {
             element.VerticalAlignment = VerticalAlignment.Center;
@@ -504,12 +522,53 @@ public sealed partial class MainWindow
         Margin = new Thickness(2, 18, 0, 6),
     };
 
-    /// A switch with no On or Off text, for the right of a row.
+    /// A switch for the right of a row. SettingRow puts its On or Off on its left.
     private static ToggleSwitch RowSwitch(string name, bool on)
     {
         var toggle = new ToggleSwitch { IsOn = on, MinWidth = 0 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, name);
         return toggle;
+    }
+
+    /// A row switch flush with the right edge of its card, with On or Off on its left as in Windows Settings.
+    /// The switch's own text is cleared: its template keeps room for the longer word on the right.
+    private static StackPanel Labeled(ToggleSwitch toggle)
+    {
+        var state = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        void Show() => state.Text = L.T(toggle.IsOn ? "On" : "Off");
+        toggle.OnContent = "";
+        toggle.OffContent = "";
+        toggle.MinWidth = 0;
+        toggle.Margin = new Thickness(0, 0, -8, 0);
+        toggle.VerticalAlignment = VerticalAlignment.Center;
+        toggle.Toggled += (_, _) => Show();
+        toggle.RegisterPropertyChangedCallback(ToggleSwitch.IsEnabledProperty, (_, _) => state.Opacity = toggle.IsEnabled ? 1 : 0.5);
+        Show();
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
+        panel.Children.Add(state);
+        panel.Children.Add(toggle);
+        return panel;
+    }
+
+    /// The switches of the XAML rows keep their On or Off in the TextBlock on their left.
+    private void DressRowSwitches()
+    {
+        foreach (var (toggle, state) in new[]
+        {
+            (ClipboardEnabled, ClipboardEnabledState), (PointerEnabled, PointerEnabledState), (KeyboardEnabled, KeyboardEnabledState),
+            (PhoneNotificationsEnabled, PhoneNotificationsEnabledState), (PhoneToastsEnabled, PhoneToastsEnabledState),
+            (PhoneCopyCodes, PhoneCopyCodesState), (StreamMute, StreamMuteState), (AutostartEnabled, AutostartEnabledState),
+        })
+        {
+            // Set here, not in the style: the style's empty texts still left the switch its room on the right.
+            toggle.OnContent = "";
+            toggle.OffContent = "";
+            toggle.MinWidth = 0;
+            toggle.Margin = new Thickness(0, 0, -8, 0);
+            void Show() => state.Text = L.T(toggle.IsOn ? "On" : "Off");
+            toggle.Toggled += (_, _) => Show();
+            Show();
+        }
     }
 
     private sealed class ShellState

@@ -354,6 +354,7 @@ public sealed partial class MainWindow : Window
         }
 
         model.DevicePageOpen = section == "devices";
+        SyncScan();
         var waiting = model.Devices.Count(item => item.Trust == TrustState.Unknown && item.Online);
         WaitingBadge.Value = waiting;
         WaitingBadge.Visibility = waiting > 0 ? Visibility.Visible : Visibility.Collapsed;

@@ -204,7 +204,8 @@ public static class SystemMicrophone
         }
     }
 
-    /// Where a virtual microphone is downloaded from. Nexus has no microphone driver of its own on Windows.
+    /// Where a virtual microphone is downloaded from: VB-CABLE by VB-Audio, free to use. Nexus has no microphone
+    /// driver of its own on Windows and ships none of VB-Audio's.
     public const string CablePage = "https://vb-audio.com/Cable/";
 
     static bool TryRenderDevice(out IntPtr found, out string name)

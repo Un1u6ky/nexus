@@ -31,8 +31,11 @@ public sealed partial class MainWindow
     private int waitingShown;
     private string thisPcShown = "";
     private string gridShown = "";
-    private string addShown = "";
-    private string blockedShown = "";
+    // Not empty at first, so an empty list still draws its line once.
+    private string addShown = "-";
+    private string blockedShown = "-";
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? scanStory;
+    private readonly Grid scanMark = new() { Width = 40, Height = 40 };
     private string devicePageShown = "";
     private DeviceFacts? localFacts;
     private DateTimeOffset localFactsRead;
@@ -49,6 +52,10 @@ public sealed partial class MainWindow
 
         addExpander.Header = ExpanderHeader("", "Add device", addCount);
         addExpander.Content = addList;
+        BuildScanMark();
+        // The search animation runs only while Add device is open, so an idle window draws nothing.
+        addExpander.Expanding += (_, _) => SyncScan(true);
+        addExpander.Collapsed += (_, _) => SyncScan(false);
         DressExpander(addExpander);
         addExpander.Margin = new Thickness(0, 12, 0, 0);
         DevicesPanel.Children.Add(addExpander);
@@ -58,6 +65,59 @@ public sealed partial class MainWindow
         DressExpander(blockedExpander);
         DevicesPanel.Children.Add(blockedExpander);
         UiText.Translate(DevicesPanel);
+    }
+
+    /// The search mark of Add device: a network glyph with two rings that grow and fade, one after the other.
+    private void BuildScanMark()
+    {
+        var accent = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+        scanStory = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        for (var ring = 0; ring < 2; ring++)
+        {
+            var scale = new ScaleTransform { ScaleX = 0.6, ScaleY = 0.6 };
+            var circle = new Ellipse
+            {
+                Width = 16,
+                Height = 16,
+                Stroke = accent,
+                StrokeThickness = 1.5,
+                Opacity = 0,
+                RenderTransform = scale,
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            scanMark.Children.Add(circle);
+            var begin = TimeSpan.FromSeconds(0.9 * ring);
+            void Animate(DependencyObject target, string property, double from, double to)
+            {
+                var animation = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+                {
+                    From = from,
+                    To = to,
+                    Duration = new Duration(TimeSpan.FromSeconds(1.8)),
+                    BeginTime = begin,
+                    RepeatBehavior = Microsoft.UI.Xaml.Media.Animation.RepeatBehavior.Forever,
+                    EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
+                };
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(animation, target);
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(animation, property);
+                scanStory.Children.Add(animation);
+            }
+
+            Animate(scale, "ScaleX", 0.6, 2.2);
+            Animate(scale, "ScaleY", 0.6, 2.2);
+            Animate(circle, "Opacity", 0.7, 0);
+        }
+
+        scanMark.Children.Add(new FontIcon
+        {
+            Glyph = "\uE701",
+            FontSize = 16,
+            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
     }
 
     private static void DressExpander(Expander expander)
@@ -94,6 +154,28 @@ public sealed partial class MainWindow
         gridShown = "";
         devicePageShown = "";
         Render();
+    }
+
+    private bool scanning;
+
+    /// Runs the search animation while Add device is open on the Devices page, and stops it otherwise.
+    private void SyncScan(bool? open = null)
+    {
+        var want = (open ?? addExpander.IsExpanded) && mode == "devices";
+        if (want == scanning || scanStory is null)
+        {
+            return;
+        }
+
+        scanning = want;
+        if (want)
+        {
+            scanStory.Begin();
+        }
+        else
+        {
+            scanStory.Stop();
+        }
     }
 
     private void RenderDevicesHome()
@@ -272,18 +354,19 @@ public sealed partial class MainWindow
     private static Grid Tile(DevicePlatform platform, double size, bool? online, bool accent)
     {
         var tile = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        // The platform's colour, as the Mac tiles: an iPhone in blue and an Android phone in green tell apart at a glance.
         tile.Children.Add(new Ellipse
         {
             Fill = accent
                 ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
-                : (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
-            Opacity = accent ? 0.16 : 1,
+                : PlatformLook.BrushFor(platform),
+            Opacity = accent ? 0.16 : online == false ? 0.55 : 1,
         });
         tile.Children.Add(new FontIcon
         {
             Glyph = PlatformLook.Glyph(platform),
             FontSize = Math.Round(size / 2.2),
-            Foreground = accent ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"],
+            Foreground = accent ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] : WhiteBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -303,6 +386,9 @@ public sealed partial class MainWindow
 
         return tile;
     }
+
+    static SolidColorBrush? whiteBrush;
+    static SolidColorBrush WhiteBrush => whiteBrush ??= new SolidColorBrush(Microsoft.UI.Colors.White);
 
     /// The battery: a short bar and the percent, or a plug for a computer on power. Nothing when unknown.
     /// <paramref name="plug"/> draws the plug for a device with no battery; <paramref name="compact"/> keeps it small for a card.
@@ -377,9 +463,14 @@ public sealed partial class MainWindow
 
         addShown = key;
         addList.Children.Clear();
-        var search = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(4, 4, 0, 8) };
-        search.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
-        search.Children.Add(new TextBlock { Text = L.T("Looking for new devices on this network…"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords });
+        var search = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(0, 0, 0, 8) };
+        if (scanMark.Parent is Panel old)
+        {
+            old.Children.Remove(scanMark);
+        }
+
+        search.Children.Add(scanMark);
+        search.Children.Add(new TextBlock { Text = L.T("Looking for new devices on this network…"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
         addList.Children.Add(search);
         if (waiting.Length == 0)
         {
