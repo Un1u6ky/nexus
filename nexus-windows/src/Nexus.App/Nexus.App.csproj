@@ -85,6 +85,17 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
   </ItemGroup>
+  <!-- A running Nexus from this checkout holds Nexus.App.exe and its DLLs in app\, so the copy would retry and warn
+       that the files are in use. The build closes it first; a Nexus run from another folder is left alone. -->
+  <Target Name="CloseRunningNexus" BeforeTargets="PrepareForBuild" Condition="'$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <_NexusWindowsDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))</_NexusWindowsDir>
+    </PropertyGroup>
+    <Exec
+      Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$root = '$(_NexusWindowsDir)'; Get-Process Nexus.App -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Host ('Closing Nexus (process ' + $_.Id + ') so the build can replace it.'); Stop-Process -Id $_.Id -Force; $_.WaitForExit(10000) | Out-Null }; exit 0&quot;"
+      ContinueOnError="true"
+      StandardOutputImportance="high" />
+  </Target>
   <Target Name="CopyNexusCamera" AfterTargets="Build">
     <Copy SourceFiles="$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildThisFileDirectory)..\Nexus.RemoteCamera\native\NexusCamera.dll')" />
   </Target>

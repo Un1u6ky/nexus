@@ -9,6 +9,15 @@ if (-not (Test-Path $ffi)) {
     throw "nexus_ffi.dll is missing. From the repository root: cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc"
 }
 
+# A running Nexus from this checkout holds its files, so the build would warn that they are in use. Close it first.
+Get-Process Nexus.App -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith($windows, [StringComparison]::OrdinalIgnoreCase) } |
+    ForEach-Object {
+        Write-Host "Closing Nexus (process $($_.Id)) so the build can replace it."
+        Stop-Process -Id $_.Id -Force
+        $_.WaitForExit(10000) | Out-Null
+    }
+
 $dist = Join-Path $windows "dist"
 $menu = Join-Path $dist "context-menu"
 if (Test-Path $menu) {

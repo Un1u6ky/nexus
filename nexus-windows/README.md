@@ -55,7 +55,7 @@ cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-Программа появляется в `nexus-windows\app\`, драйвер монитора — в `app\NexusDisplay\`. Его собирает `Scripts\build-display-driver.ps1` (нужны заголовки Windows Driver Kit). Пакет не подписывается при сборке и не несёт сертификата: его подписывает `NexusDisplaySetup.exe` на том ПК, куда ставится драйвер (см. «Первый запуск»). Пока исходники драйвера не менялись, собранный пакет не перезаписывается, поэтому установленный адаптер не останавливает сборку. Пока Nexus запущен, сборка не может заменить файлы программы: сначала закройте его.
+Программа появляется в `nexus-windows\app\`, драйвер монитора — в `app\NexusDisplay\`. Его собирает `Scripts\build-display-driver.ps1` (нужны заголовки Windows Driver Kit). Пакет не подписывается при сборке и не несёт сертификата: его подписывает `NexusDisplaySetup.exe` на том ПК, куда ставится драйвер (см. «Первый запуск»). Пока исходники драйвера не менялись, собранный пакет не перезаписывается, поэтому установленный адаптер не останавливает сборку. Если Nexus из этой папки запущен, сборка сама закрывает его перед заменой файлов (и `Scripts\package-portable.ps1` тоже), так что предупреждений о занятых файлах нет; Nexus, запущенный из другой папки, она не трогает. Запустите Nexus снова после сборки.
 
 На Mac приложение Windows не собирается: там нет .NET SDK и инструментов Windows.
 
@@ -170,7 +170,7 @@ Then the app, from `nexus-windows`. The build copies `nexus_ffi.dll` next to the
 dotnet build src\Nexus.App\Nexus.App.csproj
 ```
 
-The program lands in `nexus-windows\app\`, the display driver in `app\NexusDisplay\`. `Scripts\build-display-driver.ps1` builds it (the Windows Driver Kit headers are needed). The package is not signed at build time and carries no certificate: `NexusDisplaySetup.exe` signs it on the PC the driver is installed on (see First launch). Until the driver sources change, the built package is left in place, so an installed adapter does not stop the build. While Nexus runs, the build cannot replace the program files: quit it first.
+The program lands in `nexus-windows\app\`, the display driver in `app\NexusDisplay\`. `Scripts\build-display-driver.ps1` builds it (the Windows Driver Kit headers are needed). The package is not signed at build time and carries no certificate: `NexusDisplaySetup.exe` signs it on the PC the driver is installed on (see First launch). Until the driver sources change, the built package is left in place, so an installed adapter does not stop the build. When Nexus from this folder is running, the build closes it before it replaces the files (and so does `Scripts\package-portable.ps1`), so there are no warnings about files in use; a Nexus run from another folder is left alone. Start Nexus again after the build.
 
 The Windows app does not build on a Mac: there is no .NET SDK or Windows toolchain there.
 
