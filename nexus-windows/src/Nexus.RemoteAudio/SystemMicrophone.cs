@@ -182,8 +182,8 @@ public static class SystemMicrophone
         CaptureName = "";
     }
 
-    /// Whether a virtual microphone (Virtual Audio Cable, VB-CABLE, or VoiceMeeter) is installed, for the
-    /// Install button under the phone microphone and in Settings.
+    /// Whether a virtual microphone (Virtual Audio Cable, VB-CABLE, or VoiceMeeter) is installed, for the line
+    /// under the phone microphone and the row in Settings. The window names no product and links to none.
     public static bool CableInstalled()
     {
         lock (gate)
@@ -203,10 +203,6 @@ public static class SystemMicrophone
             return true;
         }
     }
-
-    /// Where a virtual microphone is downloaded from: VB-CABLE by VB-Audio, free to use. Nexus has no microphone
-    /// driver of its own on Windows and ships none of VB-Audio's.
-    public const string CablePage = "https://vb-audio.com/Cable/";
 
     static bool TryRenderDevice(out IntPtr found, out string name)
     {

@@ -582,7 +582,6 @@
                                             <StackPanel x:Name="LevelBlocks" Orientation="Horizontal" Spacing="2" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                            <Button x:Name="CableInstallButton" Content="Install" Click="InstallCable" Visibility="Collapsed" ToolTipService.ToolTip="Opens the VB-CABLE page" />
                                             <Button x:Name="MicrophoneStartButton" Content="Start" Click="StartMicrophone" Style="{StaticResource AccentButtonStyle}" />
                                             <Button x:Name="MicrophoneStopButton" Content="Stop" Click="StopMicrophone" Visibility="Collapsed" />
                                         </StackPanel>

@@ -83,7 +83,6 @@ public sealed partial class MainWindow
             : cableInstalled == false
                 ? L.T("No virtual microphone is installed. The sound plays through the speakers.")
                 : L.T(phone.AudioConnection == "Connecting" ? "Connecting" : "Off");
-        CableInstallButton.Visibility = cableInstalled == false ? Visibility.Visible : Visibility.Collapsed;
         var audioRunning = phone.AudioConnection != "Not connected";
         MicrophoneStartButton.Visibility = audioRunning ? Visibility.Collapsed : Visibility.Visible;
         MicrophoneStopButton.Visibility = audioRunning ? Visibility.Visible : Visibility.Collapsed;
@@ -177,21 +176,6 @@ public sealed partial class MainWindow
         cameraPreview = CameraPreviewSwitch.IsOn;
         camera.SetPreview(cameraPreview);
         Render();
-    }
-
-    /// Opens the page of the virtual microphone: Nexus has no microphone driver of its own on Windows.
-    private async void InstallCable(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await Windows.System.Launcher.LaunchUriAsync(new Uri(SystemMicrophone.CablePage));
-        }
-        catch (Exception)
-        {
-        }
-
-        // Checked again the next time the page shows, after the cable is installed.
-        cableInstalled = null;
     }
 
     private void StreamPlay(object sender, RoutedEventArgs e)

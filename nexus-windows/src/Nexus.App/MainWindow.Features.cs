@@ -1152,7 +1152,6 @@ public sealed partial class MainWindow
     private readonly TextBlock driverDisplayState = Small();
     private readonly Button driverDisplayButton = new();
     private readonly TextBlock driverCableState = Small();
-    private readonly Button driverCableButton = new() { Content = "Install" };
     private string helloShown = "";
 
     /// Settings in the Mac's order: this PC (name, startup, save folder, language), Lock when away,
@@ -1215,8 +1214,7 @@ public sealed partial class MainWindow
         var displayRow = SettingRow("Nexus display driver", "Adds a display of this PC that another computer shows. Windows asks for an administrator once.", driverDisplayButton, "\uE7F4");
         ((StackPanel)((Grid)displayRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverDisplayState);
         SettingsDrivers.Children.Add(displayRow);
-        driverCableButton.Click += (_, _) => InstallCable(driverCableButton, new RoutedEventArgs());
-        var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps, through a virtual audio cable such as VB-CABLE. Nexus has no microphone driver of its own on Windows.", driverCableButton, "\uE720");
+        var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps. Nexus has no microphone driver of its own on Windows: install a virtual audio cable, and Nexus finds it.", null, "\uE720");
         ((StackPanel)((Grid)cableRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverCableState);
         SettingsDrivers.Children.Add(cableRow);
         RenderSettingsExtra();
@@ -1252,8 +1250,6 @@ public sealed partial class MainWindow
         driverDisplayButton.Visibility = displayReady ? Visibility.Collapsed : Visibility.Visible;
         cableInstalled ??= SystemMicrophone.CableInstalled();
         driverCableState.Text = L.T(cableInstalled == true ? "Installed" : "Not installed");
-        driverCableButton.Content = L.T("Install");
-        driverCableButton.Visibility = cableInstalled == true ? Visibility.Collapsed : Visibility.Visible;
         if (helloShown.Length == 0)
         {
             helloShown = "-";

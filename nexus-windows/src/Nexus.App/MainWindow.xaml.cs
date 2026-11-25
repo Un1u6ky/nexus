@@ -397,8 +397,20 @@ public sealed partial class MainWindow : Window
     }
 
     /// Shows the panel of the current section and tab and hides the rest.
+    private string panelsShown = "";
+
     private void ShowPanels()
     {
+        if (mode != panelsShown)
+        {
+            panelsShown = mode;
+            // A virtual microphone installed while Nexus runs shows up the next time these pages open.
+            if (mode is "media" or "settings")
+            {
+                cableInstalled = null;
+            }
+        }
+
         static Visibility When(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
         DevicesDetail.Visibility = When(mode == "devices");
         DeviceDetail.Visibility = When(mode == "device");
