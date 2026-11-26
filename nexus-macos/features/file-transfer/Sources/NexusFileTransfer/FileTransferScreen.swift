@@ -177,17 +177,20 @@ public struct DeviceRow: View {
 /// Green when the device answers on the network, grey when it is away.
 public struct StatusDot: View {
     let online: Bool
+    /// An online device that still waits for confirmation: orange instead of green, as on the phones.
+    let pending: Bool
 
-    public init(online: Bool) {
+    public init(online: Bool, pending: Bool = false) {
         self.online = online
+        self.pending = pending
     }
 
     public var body: some View {
         Circle()
-            .fill(online ? Color.green : Color.secondary.opacity(0.6))
+            .fill(!online ? Color.secondary.opacity(0.6) : pending ? Color.orange : Color.green)
             .frame(width: 8, height: 8)
             .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
-            .accessibilityLabel(online ? String(localized: "Online") : String(localized: "Offline"))
+            .accessibilityLabel(!online ? String(localized: "Offline") : pending ? String(localized: "Waiting for confirmation") : String(localized: "Online"))
     }
 }
 

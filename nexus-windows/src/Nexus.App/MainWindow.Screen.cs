@@ -70,7 +70,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            DesktopPeerHost.Text = L.F("On the local network · {0}", peer.Host);
+            DesktopPeerHost.Text = L.T("On the local network");
         }
 
         ViewButton.IsEnabled = peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
@@ -108,7 +108,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            DisplayPeerHost.Text = L.F("On the local network · {0}", peer.Host);
+            DisplayPeerHost.Text = L.T("On the local network");
         }
 
         UseDisplayButton.IsEnabled = peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;

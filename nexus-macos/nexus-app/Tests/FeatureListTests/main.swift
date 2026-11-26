@@ -35,4 +35,17 @@ computerPermissions.set(.links, computer, allowed: false)
 check(!computerPermissions.allows(.pointer, computer) && !computerPermissions.allows(.links, computer) && computerPermissions.allows(.clipboard, computer), "a computer's pointer and links turn off on their own")
 check(DevicePermissions(stored: computerPermissions.stored) == computerPermissions, "pointer and links read back as they were saved")
 
+// The launch animation: once, only for a launch the user started by hand.
+var splash = LaunchSplash()
+check(splash.due(secondsSinceLaunch: 0.5, loginLaunch: false, sendLaunch: false), "a launch by hand opens with the animation")
+check(!splash.due(secondsSinceLaunch: 0.5, loginLaunch: true, sendLaunch: false), "a login launch opens without the animation")
+check(!splash.due(secondsSinceLaunch: 0.5, loginLaunch: false, sendLaunch: true), "a launch that only sends files opens without the animation")
+check(!splash.due(secondsSinceLaunch: 60, loginLaunch: false, sendLaunch: false), "opening a Nexus that already runs shows no animation")
+check(splash.take(secondsSinceLaunch: 0.5, loginLaunch: false, sendLaunch: false), "the first window of a launch by hand takes the animation")
+check(!splash.take(secondsSinceLaunch: 0.6, loginLaunch: false, sendLaunch: false), "a window back from the Dock or reopened shows no animation")
+var quiet = LaunchSplash()
+check(!quiet.take(secondsSinceLaunch: 0.1, loginLaunch: true, sendLaunch: false) && !quiet.take(secondsSinceLaunch: 1, loginLaunch: false, sendLaunch: false), "the window opened after a login launch shows no animation")
+check(LaunchSplash.Step.allCases.map { LaunchSplash.step(at: [0.1, 0.3, 0.6, 0.8, 1.0][$0.rawValue]) } == LaunchSplash.Step.allCases, "the steps follow the concept: 0-200, 200-500, 500-700, 700-900 ms, then the app")
+check(LaunchSplash.progress(0, from: 0.2, to: 0.5) == 0 && LaunchSplash.progress(0.5, from: 0.2, to: 0.5) == 1 && LaunchSplash.progress(0.35, from: 0.2, to: 0.5) > 0.5, "a step eases out from 0 to 1")
+
 print("feature list tests passed")

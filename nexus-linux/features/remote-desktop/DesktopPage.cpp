@@ -210,7 +210,7 @@ void DesktopPage::render() {
         if (row.id == selected_) peerName_->setText(row.name);
     }
     for (const auto& [name, entry] : sharing_) {
-        if (entry.id == selected_) peerHost_->setText(entry.host);
+        if (entry.id == selected_) peerHost_->setText(L::t("On the local network"));
     }
 }
 

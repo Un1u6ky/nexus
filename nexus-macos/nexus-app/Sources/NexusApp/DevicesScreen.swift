@@ -130,7 +130,7 @@ struct DevicesScreen: View {
                         }
                         ForEach(waiting) { device in
                             HStack(spacing: 12) {
-                                DeviceTileIcon(platform: device.platform, size: 30, online: device.online)
+                                DeviceTileIcon(platform: device.platform, size: 30, online: device.online, pending: true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.deviceName).fontWeight(.medium)
                                     Text(device.platform.label)
@@ -443,6 +443,8 @@ struct DeviceTileIcon: View {
     let platform: DevicePlatform
     let size: CGFloat
     let online: Bool?
+    /// A device that waits for confirmation: its dot is orange, not green.
+    var pending = false
 
     var body: some View {
         PlatformMark(platform)
@@ -452,7 +454,7 @@ struct DeviceTileIcon: View {
             .background(color.gradient, in: RoundedRectangle(cornerRadius: size / 4.5, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 if let online {
-                    StatusDot(online: online)
+                    StatusDot(online: online, pending: pending)
                         .offset(x: 3, y: 3)
                 }
             }

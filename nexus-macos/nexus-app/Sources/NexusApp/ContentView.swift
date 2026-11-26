@@ -32,6 +32,8 @@ struct ContentView: View {
     @State private var plannedExpanded = false
     /// The tab each section showed last, so a section opens where it was left.
     @State private var lastArea: [AppSection: AppArea] = [:]
+    /// The launch animation over the window, only for the first window of a launch by hand.
+    @State private var splashing = MainWindow.splashDue
 
     var body: some View {
         Group {
@@ -41,7 +43,7 @@ struct ContentView: View {
                         .navigationSplitViewColumnWidth(Self.sidebarWidth)
                 } detail: {
                     detail
-                        .navigationTitle(paneTitle)
+                        .navigationTitle(splashing ? "" : paneTitle)
                         .toolbar { deviceMenu }
                 }
             } else {
@@ -49,9 +51,15 @@ struct ContentView: View {
                 Color.clear
             }
         }
+        .overlay {
+            if splashing && window.shown {
+                SplashView { splashing = false }
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.dismissStatus, model.clearStatus)
         .onAppear {
+            if !MainWindow.takeSplash() { splashing = false }
             model.bindDesktop { key, agree in
                 desktop.setIdentity(publicKey: key, agree: agree)
                 virtualDisplay.desktop.setIdentity(publicKey: key, agree: agree)

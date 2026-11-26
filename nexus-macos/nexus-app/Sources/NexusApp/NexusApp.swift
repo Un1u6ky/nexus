@@ -19,11 +19,12 @@ struct NexusMain: App {
     var body: some Scene {
         WindowGroup("Nexus", id: "main") {
             ContentView(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
-                .frame(minWidth: 1003, minHeight: 653)
+                .frame(minWidth: MainWindow.minimumSize.width, minHeight: MainWindow.minimumSize.height)
                 .background(WindowOpenBridge())
                 .background(WindowCloseGuard())
         }
-        .defaultSize(width: 1120, height: 680)
+        .defaultSize(MainWindow.minimumSize)
+        .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
             // Settings is a page of the main window, in the sidebar as on Windows and Linux; ⌘, opens it there.
@@ -73,6 +74,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            MainWindow.launchedAt = Date()
             SendBridge.shared.userHasMainWindow = { MainWindow.userRequested }
             SendBridge.shared.noteMainWindowRequested = { MainWindow.userRequested = true }
             SendBridge.shared.launchIsQuiet = { MainWindow.quietLaunch }
@@ -263,6 +265,20 @@ enum MainWindow {
     static var userRequested = false
     /// Login launch stays in the menu bar until the user asks for the window.
     static var quietLaunch = false
+    /// The window opens at its smallest size on every launch and cannot be made smaller.
+    static let minimumSize = CGSize(width: 1003, height: 653)
+    static var launchedAt = Date()
+    private static var splash = LaunchSplash()
+
+    /// Whether the window showing now opens with the launch animation: the first window of a launch by hand.
+    static var splashDue: Bool {
+        splash.due(secondsSinceLaunch: Date().timeIntervalSince(launchedAt), loginLaunch: quietLaunch, sendLaunch: SendBridge.shared.hideMain)
+    }
+
+    /// Uses up the launch animation: true only for the first window of a launch by hand.
+    static func takeSplash() -> Bool {
+        splash.take(secondsSinceLaunch: Date().timeIntervalSince(launchedAt), loginLaunch: quietLaunch, sendLaunch: SendBridge.shared.hideMain)
+    }
 
     static func show() {
         quietLaunch = false
@@ -299,6 +315,12 @@ private struct WindowCloseGuard: NSViewRepresentable {
         DispatchQueue.main.async {
             guard let window = nsView.window, context.coordinator.window !== window else { return }
             window.identifier = NSUserInterfaceItemIdentifier("main")
+            // Each launch opens the window at its smallest size, whatever size it was left at.
+            MainActor.assumeIsolated {
+                window.setContentSize(MainWindow.minimumSize)
+                window.contentMinSize = MainWindow.minimumSize
+            }
+            window.center()
             context.coordinator.window = window
             context.coordinator.original = window.delegate
             window.delegate = context.coordinator

@@ -391,7 +391,8 @@ public sealed partial class MainWindow
     }
 
     /// The platform mark: a glyph on a soft circle, with a green dot while the device is online.
-    private static Grid Tile(DevicePlatform platform, double size, bool? online, bool accent)
+    /// <paramref name="pending"/> makes the dot orange for a device that waits for confirmation, as on the phones.
+    private static Grid Tile(DevicePlatform platform, double size, bool? online, bool accent, bool pending = false)
     {
         var tile = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
         // The platform's colour, as the Mac tiles: an iPhone in blue and an Android phone in green tell apart at a glance.
@@ -418,7 +419,7 @@ public sealed partial class MainWindow
                 Height = size / 4,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Fill = on ? OnlineBrush : (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+                Fill = !on ? (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"] : pending ? PendingBrush : OnlineBrush,
                 Stroke = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
                 StrokeThickness = 2,
             });
@@ -426,6 +427,9 @@ public sealed partial class MainWindow
 
         return tile;
     }
+
+    static SolidColorBrush? pendingBrush;
+    static SolidColorBrush PendingBrush => pendingBrush ??= new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 149, 0));
 
     static SolidColorBrush? whiteBrush;
     static SolidColorBrush WhiteBrush => whiteBrush ??= new SolidColorBrush(Microsoft.UI.Colors.White);
@@ -517,7 +521,7 @@ public sealed partial class MainWindow
                 var id = item.DeviceId;
                 confirm.Click += (_, _) => model.TrustDevice(id);
                 var caption = string.Join(" · ", Reach(item).Prepend(PlatformName(item.Platform)));
-                addList.Children.Add(PlainRow(Tile(item.Platform, 32, null, false), item.DeviceName, caption, confirm));
+                addList.Children.Add(PlainRow(Tile(item.Platform, 32, item.Online, false, pending: true), item.DeviceName, caption, confirm));
             }
 
             if (model.StatusMessage.Length > 0 && (model.Trusting is not null || waiting.Length > 0))

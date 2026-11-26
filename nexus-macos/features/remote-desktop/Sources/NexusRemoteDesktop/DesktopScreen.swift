@@ -70,7 +70,7 @@ public struct RemoteDesktopView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(peer.name)
                                     .fontWeight(.medium)
-                                Text("On the local network · \(peer.host)")
+                                Text("On the local network")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
