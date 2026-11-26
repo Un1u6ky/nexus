@@ -142,7 +142,8 @@ def check_windows():
             if path.endswith(".xaml"):
                 found = [m.group(1) for m in XAML_TEXT.finditer(line)]
             else:
-                if line.strip().startswith("//") or "DllImport" in line or "Guid(" in line or "[" in line.split('"')[0][-1:]:
+                # "// not UI" marks a line whose text never reaches the window, such as a command line.
+                if line.strip().startswith("//") or "// not UI" in line or "DllImport" in line or "Guid(" in line or "[" in line.split('"')[0][-1:]:
                     continue
                 found = []
                 for m in CS_TEXT.finditer(line):
@@ -162,7 +163,10 @@ def check_windows():
                     found.append(text.replace('\\"', '"').replace("\\n", "\n"))
             for text in found:
                 text = text.replace("&amp;", "&").replace("&#x2019;", "’")
-                if text in table or not re.search(r"[A-Za-z]{2}", text) or re.fullmatch(r"[a-z0-9.\-_:/]+", text):
+                if text in table or not re.search(r"[A-Za-z]{2}", text) or re.fullmatch(r"[a-z0-9.\-_:/{}]+", text):
+                    continue
+                # A Segoe glyph code, a XAML binding, or a piece of an interpolation the line scan cut apart.
+                if re.fullmatch(r"(?:\\u[0-9A-Fa-f]{4})+", text) or text.startswith("{"):
                     continue
                 if re.fullmatch(r"[A-Z][A-Za-z]+[A-Z][A-Za-z]*", text) or text.startswith(("http", "[", "_", "Nexus.")):
                     continue

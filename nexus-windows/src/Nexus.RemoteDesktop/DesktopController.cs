@@ -616,12 +616,12 @@ public sealed class DesktopController : IDisposable
             {
                 var size = DisplaySize.Fit(target.Width, target.Height);
                 opened.Open(peer.Host, peer.Port, Announced(), peer.Id, size);
-                DesktopWindow.Show(opened, "Display for " + peer.Name, target);
+                DesktopWindow.Show(opened, DesktopText.Translate("Display for " + peer.Name), target);
             }
             else
             {
                 opened.Open(peer.Host, peer.Port, Announced(), peer.Id);
-                DesktopWindow.Show(opened, "Remote Desktop");
+                DesktopWindow.Show(opened, DesktopText.Translate("Remote desktop"));
             }
         }
         catch (Exception exception)

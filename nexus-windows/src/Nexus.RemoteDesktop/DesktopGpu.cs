@@ -1710,7 +1710,7 @@ public sealed class DesktopCapture : IDisposable
                 info.Monitor.Right - info.Monitor.Left,
                 info.Monitor.Bottom - info.Monitor.Top,
                 primary,
-                primary ? "Display " + number + " · main" : "Display " + number));
+                DesktopText.MonitorName(number, primary)));
             return true;
         };
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, proc, IntPtr.Zero);

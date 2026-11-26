@@ -111,7 +111,7 @@ public static class DisplayDriver
         PackageVersion() is { } package && InstalledVersion() is { } installed && package > installed;
 
     /// The elevated command: sign the package on this PC, create the device, install the driver.
-    public static string InstallArguments(string folder) => $"install \"{folder.TrimEnd('\\')}\"";
+    public static string InstallArguments(string folder) => $"install \"{folder.TrimEnd('\\')}\""; // not UI
 
     /// Runs NexusDisplaySetup.exe after the Windows admin prompt. Null on success, otherwise what went wrong.
     public static Task<string?> InstallAsync() => Task.Run<string?>(() =>

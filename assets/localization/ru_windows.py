@@ -74,6 +74,7 @@ RU_WINDOWS = {
     "This screen fills with the other computer's new display. Press Ctrl+Alt+Shift+D to leave.": "Этот экран займёт новый монитор другого компьютера. Чтобы выйти, нажмите Ctrl+Alt+Shift+D.",
     "Use as display": "Сделать монитором",
     "%@ wants to be a display of this PC": "%@ хочет стать монитором этого ПК",
+    "%@ is this PC's display.": "%@ — монитор этого ПК.",
     "A virtual display needs the Nexus display driver. Windows asks for an administrator once.": "Для виртуального монитора нужен драйвер Nexus Display. Windows один раз попросит права администратора.",
     "This copy of Nexus has a newer display driver. Windows asks for an administrator once.": "В этой копии Nexus драйвер монитора новее. Windows один раз попросит права администратора.",
     "Install driver": "Установить драйвер",
@@ -250,4 +251,17 @@ RU_WINDOWS = {
     "Nexus log": "Лог Nexus",
     "Nothing logged yet.": "В логе пока пусто.",
     "Nothing logged yet. Turn on Verbose to see the devices found and lost too.": "В логе пока пусто. Включите «Подробно», чтобы видеть и найденные и пропавшие устройства.",
+    # Monitor names ("Display 1 · main"), the viewer window's title ("Remote desktop · 60 fps"), the virtual display's name.
+    "main": "основной",
+    "fps": "кадр/с",
+    "Nexus display": "Монитор Nexus",
+    # Names that stay as they are: platforms, products, and the VB-CABLE input Nexus picks.
+    "Nexus": "Nexus",
+    "Mac": "Mac",
+    "Windows": "Windows",
+    "Windows 11": "Windows 11",
+    "iPhone": "iPhone",
+    "iOS": "iOS",
+    "Android": "Android",
+    "CABLE Output": "CABLE Output",
 }

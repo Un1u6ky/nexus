@@ -221,7 +221,7 @@ public static class DesktopWindow
     static IntPtr OpenWindow(string title)
     {
         EnsureWindowClass();
-        var windowName = Marshal.StringToHGlobalUni(string.IsNullOrWhiteSpace(title) ? "Remote Desktop" : title);
+        var windowName = Marshal.StringToHGlobalUni(string.IsNullOrWhiteSpace(title) ? DesktopText.Translate("Remote desktop") : title);
         try
         {
             var hwnd = fullScreen is { } screen
@@ -248,7 +248,7 @@ public static class DesktopWindow
             return;
         }
 
-        var windowName = Marshal.StringToHGlobalUni(string.IsNullOrWhiteSpace(title) ? "Remote Desktop" : title);
+        var windowName = Marshal.StringToHGlobalUni(string.IsNullOrWhiteSpace(title) ? DesktopText.Translate("Remote desktop") : title);
         try
         {
             SetWindowText(hwnd, windowName);
@@ -261,8 +261,8 @@ public static class DesktopWindow
 
     static void ShowFrameRate(IntPtr hwnd, string title, int fps)
     {
-        var label = string.IsNullOrWhiteSpace(title) ? "Remote Desktop" : title;
-        ApplyTitle(hwnd, label + " · " + fps.ToString(CultureInfo.InvariantCulture) + " fps");
+        var label = string.IsNullOrWhiteSpace(title) ? DesktopText.Translate("Remote desktop") : title;
+        ApplyTitle(hwnd, label + " · " + fps.ToString(CultureInfo.InvariantCulture) + " " + DesktopText.Translate("fps"));
     }
 
     static IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)

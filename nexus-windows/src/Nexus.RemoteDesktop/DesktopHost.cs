@@ -786,7 +786,7 @@ public sealed class DesktopHost : IDisposable
                 pendingSession = challenge.Session;
                 var peer = peers.FirstOrDefault(item => item.Id == challenge.Device)
                     ?? peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
-                name = peer?.Name ?? "A computer";
+                name = peer?.Name ?? DesktopText.Translate("A computer");
                 pendingName = name;
                 outcome = allowed.Known(challenge.Device) ? AnswerOutcome.Allow : asked ? AnswerOutcome.Wait : AnswerOutcome.Ask;
             }

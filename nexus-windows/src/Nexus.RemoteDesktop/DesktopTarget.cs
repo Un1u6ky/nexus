@@ -148,7 +148,7 @@ public readonly record struct DesktopDisplay(int X, int Y, int Width, int Height
     {
         if (displays.Count == 0)
         {
-            return new DesktopDisplay(0, 0, 0, 0, true, "Display 1");
+            return new DesktopDisplay(0, 0, 0, 0, true, DesktopText.MonitorName(1, true));
         }
 
         if ((uint)index < (uint)displays.Count)

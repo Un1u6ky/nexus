@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nexus.DeviceDiscovery;
 using Nexus.FileTransfer;
+using Nexus.Localization;
 using Nexus.Pairing;
 using Nexus.Protocol;
 using Windows.Graphics;
@@ -262,7 +263,8 @@ public sealed class SendTarget
                 DevicePlatform.Linux => "Linux",
                 _ => "Computer",
             };
-            return Device.Trust == TrustState.Trusted ? platform + " · Trusted" : platform;
+            // Bound straight to the row, so the window walk never reaches it: translated here.
+            return Device.Trust == TrustState.Trusted ? L.T(platform) + " · " + L.T("Trusted") : L.T(platform);
         }
     }
 }

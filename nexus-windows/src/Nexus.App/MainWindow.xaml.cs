@@ -165,6 +165,7 @@ public sealed partial class MainWindow : Window
         DisplayRateBox.SelectedIndex = display.FramesPerSecond >= 120 ? 1 : 0;
         NearbyDevice.Translate = L.T;
         IphoneCandidate.Translate = L.T;
+        DesktopText.Translate = L.T;
         ClipboardHistory.ItemsSource = clipboardShown;
         LoadClipboardHistory();
         LoadClipboardSwitch();
@@ -1075,7 +1076,7 @@ public sealed partial class MainWindow : Window
         // The monitor this window is on, in pixels.
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
         var bounds = area.OuterBounds;
-        display.Use(peer, new DesktopDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, area.IsPrimary, "This screen"));
+        display.Use(peer, new DesktopDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, area.IsPrimary, L.T("This screen")));
     }
 
     private async Task ShowDisplayHelloAsync(string name)

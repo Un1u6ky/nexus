@@ -37,7 +37,7 @@ public static class DisplayMonitor
                 continue;
             }
 
-            var display = new DesktopDisplay(mode.dmPositionX, mode.dmPositionY, (int)mode.dmPelsWidth, (int)mode.dmPelsHeight, false, "Nexus display");
+            var display = new DesktopDisplay(mode.dmPositionX, mode.dmPositionY, (int)mode.dmPelsWidth, (int)mode.dmPelsHeight, false, DesktopText.Translate("Nexus display"));
             return (display, (int)mode.dmDisplayFrequency, output.Device);
         }
 
