@@ -416,7 +416,7 @@ public sealed partial class MainWindow
             {
                 Text = $"{percent}%",
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Grid.SetColumn(battery, 1);
@@ -439,7 +439,7 @@ public sealed partial class MainWindow
     /// A platform glyph on the window's own background: in the platform's colour, but a Mac's grey would
     /// disappear on the dark pane, so a Mac keeps the text colour.
     private static Brush GlyphBrush(DevicePlatform platform) => platform == DevicePlatform.Macos
-        ? (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
+        ? ThemeBrush.Get("TextFillColorPrimaryBrush")
         : PlatformLook.BrushFor(platform);
 
     static SolidColorBrush? onlineBrush;
@@ -492,8 +492,8 @@ public sealed partial class MainWindow
         }
 
         rowStyle = new Style(typeof(Border));
-        rowStyle.Setters.Add(new Setter(Border.BackgroundProperty, Application.Current.Resources["CardBackgroundFillColorDefaultBrush"]));
-        rowStyle.Setters.Add(new Setter(Border.BorderBrushProperty, Application.Current.Resources["CardStrokeColorDefaultBrush"]));
+        rowStyle.Setters.Add(new Setter(Border.BackgroundProperty, ThemeBrush.Get("CardBackgroundFillColorDefaultBrush")));
+        rowStyle.Setters.Add(new Setter(Border.BorderBrushProperty, ThemeBrush.Get("CardStrokeColorDefaultBrush")));
         rowStyle.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(1)));
         rowStyle.Setters.Add(new Setter(Border.CornerRadiusProperty, new CornerRadius(6)));
         rowStyle.Setters.Add(new Setter(Border.PaddingProperty, new Thickness(16, 12, 16, 12)));

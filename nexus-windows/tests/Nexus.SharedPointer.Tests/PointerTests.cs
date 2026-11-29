@@ -272,4 +272,22 @@ public class PointerTests
         Assert.Equal(PointerSide.Automatic, PointerSides.Parse(null));
         Assert.Equal(PointerSide.Automatic, PointerSides.Parse("up"));
     }
+
+    [Fact]
+    public void TheOtherComputerSeesTheSideMirrored()
+    {
+        Assert.Equal(PointerSide.Right, PointerSide.Left.Mirrored());
+        Assert.Equal(PointerSide.Left, PointerSide.Right.Mirrored());
+        Assert.Equal(PointerSide.Automatic, PointerSide.Automatic.Mirrored());
+    }
+
+    [Fact]
+    public void TheLaterChoiceWinsOnBothComputers()
+    {
+        var chosen = new PointerPlace(PointerSide.Left, 1_796_000_000);
+        Assert.Equal(new PointerPlace(PointerSide.Right, 1_796_000_100), chosen.Heard(PointerSide.Left, 1_796_000_100));
+        Assert.Null(chosen.Heard(PointerSide.Right, 1_796_000_000));
+        Assert.Null(chosen.Heard(PointerSide.Right, 5));
+        Assert.Equal(new PointerPlace(PointerSide.Left, 1), new PointerPlace(PointerSide.Automatic, 0).Heard(PointerSide.Right, 1));
+    }
 }

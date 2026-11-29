@@ -14,6 +14,8 @@ namespace Nexus.App;
 public sealed partial class MainWindow
 {
     private PointerSide pointerSide;
+    /// When <see cref="pointerSide"/> was chosen, here or on the other computer; 0 before anyone chose.
+    private uint pointerSideStamp;
     private bool fillingSide;
 
     /// Keeps the screen and display controllers told about the trusted computers, and the lists they found.
@@ -201,18 +203,74 @@ public sealed partial class MainWindow
 
     private static string PointerSidePath() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "shared-pointer-side.txt");
 
+    /// The file holds the side on its first line and the stamp of that choice on the second.
     private void LoadPointerSide()
     {
         try
         {
-            pointerSide = PointerSides.Parse(File.Exists(PointerSidePath()) ? File.ReadAllText(PointerSidePath()) : null);
+            var lines = File.Exists(PointerSidePath()) ? File.ReadAllLines(PointerSidePath()) : [];
+            pointerSide = PointerSides.Parse(lines.FirstOrDefault());
+            pointerSideStamp = lines.Length > 1 && uint.TryParse(lines[1].Trim(), out var stamp) ? stamp : 0;
         }
         catch (Exception)
         {
             pointerSide = PointerSide.Automatic;
+            pointerSideStamp = 0;
         }
 
         pointer.SetSide(pointerSide);
+        // The place travels in the presence message, so it reaches the other computer while the pointer is off too.
+        hub.DecoratePresence = (state, id) =>
+        {
+            if (pointerSideStamp > 0 && PlaceReceivers().Contains(id))
+            {
+                state.PointerSide = pointerSide.Wire();
+                state.PointerStamp = pointerSideStamp;
+            }
+        };
+        hub.PresenceHeard += (id, state) =>
+        {
+            if (state.PointerSide is { } side && state.PointerStamp is uint stamp && (selectedPointer is null || selectedPointer == id)
+                && new PointerPlace(pointerSide, pointerSideStamp).Heard(PointerSides.Parse(side), stamp) is { } next)
+            {
+                AdoptPlace(next);
+            }
+        };
+    }
+
+    /// The computers that hear where this PC keeps them: the one the pointer goes to, or every computer
+    /// of the pointer while none is chosen.
+    private IReadOnlyCollection<Guid> PlaceReceivers() =>
+        selectedPointer is Guid chosen ? [chosen] : pointerPeers.Select(peer => peer.Id).ToArray();
+
+    private void SavePointerSide()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(PointerSidePath())!);
+            File.WriteAllLines(PointerSidePath(), [pointerSide.Wire(), pointerSideStamp.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// The other computer was placed later than here: show its choice, mirrored, without sending it back as new.
+    private void AdoptPlace(PointerPlace place)
+    {
+        if (place.Stamp <= pointerSideStamp)
+        {
+            return;
+        }
+
+        pointerSide = place.Side;
+        pointerSideStamp = place.Stamp;
+        SavePointerSide();
+        fillingSide = true;
+        PointerSideBox.SelectedIndex = (int)pointerSide;
+        fillingSide = false;
+        pointer.SetSide(pointerSide);
+        ShowPointerPanel();
     }
 
     /// Arrangement › Other computer stands: Find out myself, On the left, or On the right. The items are
@@ -237,17 +295,17 @@ public sealed partial class MainWindow
             return;
         }
 
-        pointerSide = PointerSides.Parse(wire);
-        pointer.SetSide(pointerSide);
-        try
+        var picked = PointerSides.Parse(wire);
+        if (picked == pointerSide)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(PointerSidePath())!);
-            File.WriteAllText(PointerSidePath(), pointerSide.Wire());
-        }
-        catch (Exception)
-        {
+            return;
         }
 
+        pointerSide = picked;
+        pointerSideStamp = PointerPlace.Now();
+        pointer.SetSide(pointerSide);
+        SavePointerSide();
+        hub.RepeatPresence(PlaceReceivers());
         ShowPointerPanel();
     }
 
@@ -261,8 +319,8 @@ public sealed partial class MainWindow
             : "The pointer goes to the other computer only from this side. The other edge stays an edge.");
         LeftScreenText.Text = pointerSide == PointerSide.Right ? "" : name;
         RightScreenText.Text = pointerSide == PointerSide.Left ? "" : name;
-        var strong = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
-        var faint = (Brush)Application.Current.Resources["ControlStrongStrokeColorDefaultBrush"];
+        var strong = ThemeBrush.Get("AccentFillColorDefaultBrush");
+        var faint = ThemeBrush.Get("ControlStrongStrokeColorDefaultBrush");
         LeftScreen.BorderBrush = pointerSide == PointerSide.Left ? strong : faint;
         RightScreen.BorderBrush = pointerSide == PointerSide.Right ? strong : faint;
         LeftScreen.Opacity = pointerSide == PointerSide.Right ? 0.35 : 1;

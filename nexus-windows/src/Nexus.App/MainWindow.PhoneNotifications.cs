@@ -145,7 +145,7 @@ public sealed partial class MainWindow
         {
             Text = $"{item.App} · {when}",
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
         });
         if (item.PositiveLabel is not null || item.NegativeLabel is not null)
         {
@@ -236,7 +236,7 @@ public sealed partial class MainWindow
         {
             Text = $"{item.Caption} · {when}",
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
         });
         if (item.Code is { } code)
         {

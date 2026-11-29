@@ -26,6 +26,22 @@ public class PresenceTests
     }
 
     [Fact]
+    public void ThePointerPlaceRidesInThePresenceMessage()
+    {
+        var plain = FeatureWire.Encode(new PresenceState { State = PresenceKind.Active, Since = 1 });
+        Assert.DoesNotContain("pointer", plain);
+        var placed = FeatureWire.Encode(new PresenceState { State = PresenceKind.Active, Since = 1, PointerSide = "left", PointerStamp = 1_796_000_000 });
+        Assert.Contains("\"pointerSide\":\"left\"", placed);
+        var back = FeatureWire.Decode<PresenceState>(placed)!;
+        Assert.Equal("left", back.PointerSide);
+        Assert.Equal(1_796_000_000u, back.PointerStamp);
+        var book = new PresenceBook();
+        var id = Guid.NewGuid();
+        book.Receive(placed, id);
+        Assert.NotNull(book.Label(id));
+    }
+
+    [Fact]
     public void AwayWatch()
     {
         var start = DateTimeOffset.FromUnixTimeSeconds(1_000);

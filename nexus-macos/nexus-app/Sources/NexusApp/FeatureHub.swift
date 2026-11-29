@@ -134,16 +134,34 @@ final class FeatureHub: ObservableObject {
         deliver?(json, id)
     }
 
+    /// Adds what this Mac tells one device beside its presence: where the shared pointer keeps that computer.
+    var decoratePresence: ((inout PresenceState, UUID) -> Void)?
+    /// A device said how it is doing; the app reads the shared pointer's place from it.
+    var onPresence: ((UUID, PresenceState) -> Void)?
+
     /// Tells a device that just appeared how this Mac is doing.
     func greet(_ id: UUID) {
         guard devices().contains(where: { $0.deviceId == id && $0.capabilities.contains(Capability(rawValue: FeatureName.presence)) }) else { return }
-        send(presenceMonitor.current, to: id)
+        sendPresence(presenceMonitor.current, to: id)
+    }
+
+    /// Sends this Mac's presence again to the computers in `ids` that speak it, such as after the pointer's place changed.
+    func repeatPresence(to ids: [UUID]) {
+        for peer in peers(FeatureName.presence) where ids.contains(peer.id) {
+            sendPresence(presenceMonitor.current, to: peer.id)
+        }
     }
 
     private func broadcast(_ state: PresenceState) {
         for peer in peers(FeatureName.presence) {
-            send(state, to: peer.id)
+            sendPresence(state, to: peer.id)
         }
+    }
+
+    private func sendPresence(_ state: PresenceState, to id: UUID) {
+        var state = state
+        decoratePresence?(&state, id)
+        send(state, to: id)
     }
 
     /// Whether an incoming transfer is one this Mac asked for. Each call counts one transfer.
@@ -212,6 +230,9 @@ final class FeatureHub: ObservableObject {
             control(json, kind: request?.kind, feature: feature, from: id, name: sender)
         case FeatureName.presence:
             presence.receive(json, from: id)
+            if let state = FeatureWire.decode(PresenceState.self, json) {
+                onPresence?(id, state)
+            }
         case FeatureName.photos:
             if request?.kind == "list" || request?.kind == "thumbs" || request?.kind == "fetch" {
                 send(FeatureError(feature: feature, requestId: request?.requestId, reason: String(localized: "This Mac does not share its photos.")), to: id)

@@ -222,12 +222,12 @@ public sealed partial class MainWindow
         for (var index = 0; index < levelBlocks.Count; index++)
         {
             levelBlocks[index].Background = index >= lit
-                ? (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"]
+                ? ThemeBrush.Get("ControlFillColorSecondaryBrush")
                 : index < LevelCount * 2 / 3
-                    ? (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
+                    ? ThemeBrush.Get("SystemFillColorSuccessBrush")
                     : index < LevelCount * 7 / 8
-                        ? (Brush)Application.Current.Resources["SystemFillColorCautionBrush"]
-                        : (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
+                        ? ThemeBrush.Get("SystemFillColorCautionBrush")
+                        : ThemeBrush.Get("SystemFillColorCriticalBrush");
         }
     }
 }

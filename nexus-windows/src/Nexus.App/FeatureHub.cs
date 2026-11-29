@@ -194,12 +194,27 @@ public sealed class FeatureHub : IDisposable
         NotificationNoted?.Invoke("Reply sent.");
     }
 
+    /// Adds what this PC tells one device beside its presence: where the shared pointer keeps that computer.
+    public Action<Nexus.Protocol.PresenceState, Guid>? DecoratePresence { get; set; }
+
+    /// A device said how it is doing; the window reads the shared pointer's place from it. On the window's thread.
+    public event Action<Guid, Nexus.Protocol.PresenceState>? PresenceHeard;
+
     /// Tells a device that just appeared how this PC is doing.
     void Greet(Guid id)
     {
         if (session.Devices.Any(device => device.DeviceId == id && device.Trust == TrustState.Trusted && device.Capabilities.Contains(new Capability(FeatureName.Presence))))
         {
-            Send(presenceMonitor.Current, id);
+            SendPresence(presenceMonitor.Current, id);
+        }
+    }
+
+    /// Sends this PC's presence again to the computers in <paramref name="ids"/> that speak it, such as after the pointer's place changed.
+    public void RepeatPresence(IReadOnlyCollection<Guid> ids)
+    {
+        foreach (var peer in Peers(FeatureName.Presence).Where(peer => ids.Contains(peer.Id)))
+        {
+            SendPresence(presenceMonitor.Current, peer.Id);
         }
     }
 
@@ -207,8 +222,15 @@ public sealed class FeatureHub : IDisposable
     {
         foreach (var peer in Peers(FeatureName.Presence))
         {
-            Send(state, peer.Id);
+            SendPresence(state, peer.Id);
         }
+    }
+
+    void SendPresence(Nexus.Protocol.PresenceState state, Guid id)
+    {
+        var copy = new Nexus.Protocol.PresenceState { State = state.State, Since = state.Since };
+        DecoratePresence?.Invoke(copy, id);
+        Send(copy, id);
     }
 
     /// Whether an incoming transfer is one this PC asked for. Each call counts one transfer. Any thread.
@@ -363,6 +385,11 @@ public sealed class FeatureHub : IDisposable
                 break;
             case FeatureName.Presence:
                 Presence.Receive(json, id);
+                if (FeatureWire.Decode<Nexus.Protocol.PresenceState>(json) is { } heard)
+                {
+                    PresenceHeard?.Invoke(id, heard);
+                }
+
                 break;
             case FeatureName.Photos:
                 if (request?.Kind is "list" or "thumbs" or "fetch")

@@ -303,6 +303,11 @@ public sealed class PresenceState
     public string Kind { get; set; } = "state";
     public string State { get; set; } = PresenceKind.Active;
     public ulong Since { get; set; }
+
+    /// A computer adds where it keeps the receiver next to its screen for the shared pointer ("automatic",
+    /// "left", "right") and when that was chosen, in seconds since 1970. Left out when nobody chose yet.
+    public string? PointerSide { get; set; }
+    public uint? PointerStamp { get; set; }
 }
 
 // Lists: photos and contacts

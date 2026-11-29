@@ -195,7 +195,7 @@ public sealed partial class MainWindow
     {
         Text = text,
         Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-        Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
         TextWrapping = TextWrapping.WrapWholeWords,
     };
 
@@ -500,7 +500,7 @@ public sealed partial class MainWindow
                 text.Children.Add(new TextBlock { Text = item.Action });
                 if (item.Failure is string failure)
                 {
-                    text.Children.Add(new TextBlock { Text = failure, Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"], TextWrapping = TextWrapping.WrapWholeWords });
+                    text.Children.Add(new TextBlock { Text = failure, Foreground = ThemeBrush.Get("SystemFillColorCriticalBrush"), TextWrapping = TextWrapping.WrapWholeWords });
                 }
 
                 text.Children.Add(Small($"{item.PeerName} · {Clock(item.Date)}"));
@@ -789,7 +789,7 @@ public sealed partial class MainWindow
                     Height = 110,
                     Tag = item.Id,
                     CornerRadius = new CornerRadius(6),
-                    Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"],
+                    Background = ThemeBrush.Get("ControlFillColorSecondaryBrush"),
                 };
                 tile.Children.Add(image);
                 if (item.Kind == "video" && item.Duration is double duration)
@@ -1110,7 +1110,7 @@ public sealed partial class MainWindow
         {
             var color = CalendarDays.Color(item.Color) is { } rgb
                 ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, rgb.R, rgb.G, rgb.B))
-                : (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+                : ThemeBrush.Get("AccentFillColorDefaultBrush");
             var row = new Grid { ColumnSpacing = 10 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1280,8 +1280,8 @@ public sealed partial class MainWindow
         var ready = availability == Windows.Security.Credentials.UI.UserConsentVerifierAvailability.Available;
         HelloState.Text = L.T(ready ? "Set up" : "Not set up");
         HelloState.Foreground = ready
-            ? (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
-            : (Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+            ? ThemeBrush.Get("SystemFillColorSuccessBrush")
+            : ThemeBrush.Get("SystemFillColorCautionBrush");
         var decision = Nexus.SecureApproval.DeviceApproval.Decide(availability, null);
         HelloNote.Text = ready || decision.Message is null ? "" : L.T(decision.Message);
         HelloNote.Visibility = HelloNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

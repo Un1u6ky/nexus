@@ -136,6 +136,11 @@ struct PresenceState {
     state: String,
     #[allow(dead_code)]
     since: u64,
+    /// Where a computer keeps the receiver next to its screen for the shared pointer, and when that was chosen
+    /// (seconds since 1970). Optional: an older core skips unknown fields, so the message still passes there.
+    pointer_side: Option<String>,
+    #[allow(dead_code)]
+    pointer_stamp: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -340,6 +345,7 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
         ("presence", "state") => {
             let body: PresenceState = parse(bytes)?;
             ensure(["active", "idle", "locked", "background"].contains(&body.state.as_str()))?;
+            ensure(body.pointer_side.as_deref().is_none_or(|side| ["automatic", "left", "right"].contains(&side)))?;
         }
         ("quiet-mode", "state") => {
             let _: QuietState = parse(bytes)?;
@@ -420,6 +426,7 @@ mod tests {
             r#"{"feature":"device-control","kind":"state","volume":0.25,"muted":false,"actions":["lock","play-pause"]}"#,
             r#"{"feature":"media-control","kind":"command","action":"next"}"#,
             r#"{"feature":"presence","kind":"state","state":"locked","since":5}"#,
+            r#"{"feature":"presence","kind":"state","state":"active","since":5,"pointerSide":"left","pointerStamp":1796000000}"#,
             r#"{"feature":"photos","kind":"list","requestId":"r","offset":0,"limit":200}"#,
             r#"{"feature":"photos","kind":"items","requestId":"r","total":1,"offset":0,"items":[{"id":"A/L0/001","created":1,"kind":"photo","w":4032,"h":3024}]}"#,
             r#"{"feature":"photos","kind":"thumbs","requestId":"r","ids":["A/L0/001"]}"#,
@@ -452,6 +459,7 @@ mod tests {
             r#"{"feature":"photos","kind":"list","requestId":"r","limit":5000}"#,
             r#"{"feature":"unknown","kind":"x"}"#,
             r#"{"feature":"presence","kind":"state","state":"asleep","since":1}"#,
+            r#"{"feature":"presence","kind":"state","state":"active","since":1,"pointerSide":"up","pointerStamp":1}"#,
             r#"{"feature":"quiet-mode","kind":"state","on":"yes","since":1}"#,
             r#"not json"#,
         ];

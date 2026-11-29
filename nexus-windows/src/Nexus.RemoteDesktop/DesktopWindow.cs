@@ -8,6 +8,8 @@ public static class DesktopWindow
     const uint WmDestroy = 0x0002;
     const uint WmSize = 0x0005;
     const uint WmClose = 0x0010;
+    const uint WmSetCursor = 0x0020;
+    const int HtClient = 1;
     const uint WmKeyDown = 0x0100;
     const uint WmKeyUp = 0x0101;
     const uint WmSysKeyDown = 0x0104;
@@ -275,6 +277,10 @@ public static class DesktopWindow
 
         switch (message)
         {
+            case WmSetCursor when fullScreen is not null && (lParam.ToInt64() & 0xFFFF) == HtClient:
+                // A virtual display draws the other computer's pointer in the picture; this PC's own would show twice.
+                SetCursor(IntPtr.Zero);
+                return new IntPtr(1);
             case WmMouseMove:
                 Point(hwnd, lParam, out var x, out var y, out var width, out var height);
                 viewer.Move(x, y, width, height);
@@ -558,6 +564,9 @@ public static class DesktopWindow
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr LoadCursor(IntPtr instance, IntPtr cursor);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SetCursor(IntPtr cursor);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr GetModuleHandle(string? name);

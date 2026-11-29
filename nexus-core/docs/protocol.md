@@ -118,13 +118,15 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | `device-control` | `command` | `action`: `lock`, `sleep`, `display-sleep`, `shutdown`, `volume-up`, `volume-down`, `mute`, `set-volume` с `value` от 0 до 1. `shutdown` телефон шлёт, только если компьютер перечислил его в `actions`: старое ядро такую команду отбрасывает |
 | `device-control` | `state-request`, `state` | `state`: `volume?`, `muted?`, `actions` — что умеет управляемый компьютер |
 | `media-control` | `command` | `action`: `play-pause`, `next`, `previous` |
-| `presence` | `state` | `state`: `active`, `idle`, `locked`, `background`; `since` |
+| `presence` | `state` | `state`: `active`, `idle`, `locked`, `background`; `since`; у компьютера ещё необязательные `pointerSide` (`automatic`, `left`, `right`) и `pointerStamp` |
 | `photos` | `list` → `items` | `requestId`, `offset`, `limit` до 200 → `total`, `offset`, `items` (`id`, `created`, `kind`: `photo`/`video`/`live`, `w`, `h`, `duration?`) |
 | `photos` | `thumbs` → `thumb` | `ids` (до 60) → по одному `thumb` на фото: `id`, `jpeg` — base64, JPEG не больше 40 000 байт |
 | `photos` | `fetch` | `ids` (до 60). Оригиналы уходят обычной передачей файлов |
 | `contacts` | `list` → `items` | `requestId`, `offset`, `limit` до 200, `query?` → `total`, `offset`, `items` (`id`, `name`, `org?`, `phones`, `emails` — `{ label, value }`) |
 | `calendar` | `list` → `items` | `from`, `to` (unix, не больше 62 дней) → `items` (`id`, `title`, `start`, `end`, `allDay`, `location?`, `calendar?`, `color?` как `#RRGGBB`), `total?` |
 | `quiet-mode` | `state`, `state-request` | `state`: `on` (включён ли режим «Не беспокоить»), `since` (unix, когда его меняли на этом устройстве). `state-request` просит прислать `state` |
+
+`pointerSide` — где этот компьютер держит получателя у края своего экрана для общего курсора, `pointerStamp` — когда это выбрали (секунды с 1970). Mac и Windows кладут их в `presence` для компьютера, куда идёт курсор (или для всех компьютеров курсора, пока ни один не выбран), при появлении устройства и сразу после выбора, и при выключенном курсоре тоже. Получатель берёт их только от своего выбранного компьютера (или от любого, пока не выбран) и только если время новее его собственного выбора; сторону он ставит зеркально (слева ↔ справа) и обратно как новую не шлёт. Старое ядро лишние поля пропускает, новое принимает только эти три стороны.
 
 Длинный ответ делится на несколько кадров с тем же `requestId`: у страницы фото и контактов есть `offset` и `total`, у календаря — `total`.
 
@@ -357,13 +359,15 @@ The queue of camera and sound samples waiting to be sent holds at most 4 MiB. Wh
 | `device-control` | `command` | `action`: `lock`, `sleep`, `display-sleep`, `shutdown`, `volume-up`, `volume-down`, `mute`, `set-volume` with `value` from 0 to 1. A phone sends `shutdown` only if the computer listed it in `actions`: an older core drops the command |
 | `device-control` | `state-request`, `state` | `state`: `volume?`, `muted?`, `actions` — what the controlled computer can do |
 | `media-control` | `command` | `action`: `play-pause`, `next`, `previous` |
-| `presence` | `state` | `state`: `active`, `idle`, `locked`, `background`; `since` |
+| `presence` | `state` | `state`: `active`, `idle`, `locked`, `background`; `since`; from a computer also the optional `pointerSide` (`automatic`, `left`, `right`) and `pointerStamp` |
 | `photos` | `list` → `items` | `requestId`, `offset`, `limit` up to 200 → `total`, `offset`, `items` (`id`, `created`, `kind`: `photo`/`video`/`live`, `w`, `h`, `duration?`) |
 | `photos` | `thumbs` → `thumb` | `ids` (up to 60) → one `thumb` per photo: `id`, `jpeg` — base64, a JPEG of at most 40,000 bytes |
 | `photos` | `fetch` | `ids` (up to 60). The originals go as an ordinary file transfer |
 | `contacts` | `list` → `items` | `requestId`, `offset`, `limit` up to 200, `query?` → `total`, `offset`, `items` (`id`, `name`, `org?`, `phones`, `emails` — `{ label, value }`) |
 | `calendar` | `list` → `items` | `from`, `to` (unix, at most 62 days) → `items` (`id`, `title`, `start`, `end`, `allDay`, `location?`, `calendar?`, `color?` as `#RRGGBB`), `total?` |
 | `quiet-mode` | `state`, `state-request` | `state`: `on` (whether Do Not Disturb is on), `since` (unix, when it was last changed on this device). `state-request` asks for a `state` |
+
+`pointerSide` is where this computer keeps the receiver at the edge of its screen for the shared pointer, `pointerStamp` when that was chosen (seconds since 1970). The Mac and Windows put them into `presence` for the computer the pointer goes to (or for every computer of the pointer while none is chosen), when the device appears and right after a choice, also while the pointer is off. The receiver takes them only from its own chosen computer (or from any while none is chosen) and only when the time is newer than its own choice; it sets the side mirrored (left ↔ right) and does not send it back as new. An older core skips the extra fields; a new one accepts only these three sides.
 
 A long answer is split into several frames with the same `requestId`: a page of photos and contacts has `offset` and `total`, the calendar has `total`.
 

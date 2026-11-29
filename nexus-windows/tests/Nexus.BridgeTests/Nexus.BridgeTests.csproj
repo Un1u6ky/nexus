@@ -11,6 +11,10 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The launch animation's timing lives in the WinUI app; the file itself has no WinUI in it. -->
+    <Compile Include="..\..\src\Nexus.App\LaunchSplash.cs" Link="LaunchSplash.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Nexus.FFI\Nexus.FFI.csproj" />
   </ItemGroup>
 </Project>

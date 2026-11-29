@@ -58,6 +58,7 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
         window?.makeFirstResponder(self)
         if window == nil {
             stopGlobeTap()
+            showOwnCursor()
         } else {
             startGlobeTap()
         }
@@ -175,8 +176,66 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
         return CVMetalTextureGetTexture(image)
     }
 
-    public override func mouseMoved(with event: NSEvent) { point(event) }
-    public override func mouseDragged(with event: NSEvent) { point(event) }
+    /// Over a virtual display the other computer's pointer is in the picture already, so this Mac's own would
+    /// show twice. It is hidden while the mouse is over the view and shown again when it leaves or the view goes.
+    /// A blank cursor rect alone was not enough: the SwiftUI host sets its own arrow over it.
+    private static let blankCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
+    private var ownCursorHidden = false
+    private var cursorArea: NSTrackingArea?
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let cursorArea { removeTrackingArea(cursorArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect, .cursorUpdate], owner: self)
+        addTrackingArea(area)
+        cursorArea = area
+    }
+
+    public override func resetCursorRects() {
+        if DesktopWindow.showsDisplay {
+            addCursorRect(bounds, cursor: Self.blankCursor)
+        } else {
+            super.resetCursorRects()
+        }
+    }
+
+    public override func cursorUpdate(with event: NSEvent) {
+        if DesktopWindow.showsDisplay {
+            Self.blankCursor.set()
+            hideOwnCursor()
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
+
+    public override func mouseEntered(with event: NSEvent) {
+        if DesktopWindow.showsDisplay { hideOwnCursor() }
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        showOwnCursor()
+    }
+
+    private func hideOwnCursor() {
+        guard !ownCursorHidden else { return }
+        ownCursorHidden = true
+        NSCursor.hide()
+    }
+
+    private func showOwnCursor() {
+        guard ownCursorHidden else { return }
+        ownCursorHidden = false
+        NSCursor.unhide()
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        if DesktopWindow.showsDisplay { hideOwnCursor() }
+        point(event)
+    }
+    public override func mouseDragged(with event: NSEvent) {
+        if DesktopWindow.showsDisplay { hideOwnCursor() }
+        point(event)
+    }
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         button(0, down: true, event)
@@ -386,7 +445,10 @@ public final class DesktopMTKView: MTKView, MTKViewDelegate {
         return Unmanaged.passUnretained(event)
     }
 
-    deinit { stopGlobeTap() }
+    deinit {
+        stopGlobeTap()
+        if ownCursorHidden { NSCursor.unhide() }
+    }
 
     private func point(_ event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)

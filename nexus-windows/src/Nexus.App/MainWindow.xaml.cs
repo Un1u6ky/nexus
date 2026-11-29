@@ -95,6 +95,10 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Pages built in code take their brushes from ThemeBrush, which repaints them when Windows switches
+        // between light and dark while Nexus runs.
+        ThemeBrush.Apply(Root.ActualTheme);
+        Root.ActualThemeChanged += (_, _) => ThemeBrush.Apply(Root.ActualTheme);
         FeedbackAddress.Text = FeedbackMail;
         BoostyButton.Content = BoostyName;
         TributeButton.Content = TributeName;
@@ -172,9 +176,10 @@ public sealed partial class MainWindow : Window
         LoadAutostart();
         LoadPointerSwitch();
         LoadKeyboardSwitch();
-        LoadPointerSide();
         LoadPaneWidth();
         LoadFeatures();
+        // After LoadFeatures: the pointer's place travels in the feature hub's presence message.
+        LoadPointerSide();
         LoadPhoneNotifications();
         LoadShell();
         BuildLevelBlocks();
@@ -343,6 +348,52 @@ public sealed partial class MainWindow : Window
         display.Desktop.Browse(model.LocalId == Guid.Empty ? null : model.LocalId);
         Render();
     }
+
+    /// Lays the launch animation over the whole window, title bar included, and takes it away when it has faded.
+    /// The caption buttons are drawn white over its deep blue meanwhile. The window stays cloaked until the
+    /// animation has drawn, so the blank white frame WinUI shows before its first one never appears.
+    public void PlaySplash()
+    {
+        var hwnd = WindowNative.GetWindowHandle(this);
+        Cloak(hwnd, true);
+        var shown = false;
+        void Reveal()
+        {
+            if (!shown)
+            {
+                shown = true;
+                Cloak(hwnd, false);
+            }
+        }
+
+        // Should the animation never draw, the window shows anyway.
+        var fallback = DispatcherQueue.CreateTimer();
+        fallback.Interval = TimeSpan.FromSeconds(1.5);
+        fallback.IsRepeating = false;
+        fallback.Tick += (_, _) => Reveal();
+        fallback.Start();
+        var titleBar = AppWindow.TitleBar;
+        var foreground = titleBar.ButtonForegroundColor;
+        titleBar.ButtonForegroundColor = Microsoft.UI.Colors.White;
+        SplashView? view = null;
+        view = new SplashView(Reveal, () =>
+        {
+            Root.Children.Remove(view);
+            titleBar.ButtonForegroundColor = foreground;
+        });
+        Grid.SetRowSpan(view, 2);
+        Canvas.SetZIndex(view, 100);
+        Root.Children.Add(view);
+    }
+
+    static void Cloak(IntPtr hwnd, bool on)
+    {
+        var value = on ? 1 : 0;
+        _ = DwmSetWindowAttribute(hwnd, 13, ref value, sizeof(int));
+    }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     private readonly Dictionary<Guid, ProgressRow> progressRows = new();
 
@@ -1129,12 +1180,12 @@ public sealed partial class MainWindow : Window
     /// Red at 20% or less with no charger, green while charging.
     private static StackPanel DeviceBattery(int? percent, string state)
     {
-        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var secondary = ThemeBrush.Get("TextFillColorSecondaryBrush");
         var tint = WindowsBattery.Low(percent, state)
-            ? (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"]
+            ? ThemeBrush.Get("SystemFillColorCriticalBrush")
             : state == "charging"
-                ? (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
-                : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+                ? ThemeBrush.Get("SystemFillColorSuccessBrush")
+                : ThemeBrush.Get("TextFillColorPrimaryBrush");
         var level = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
         var glyph = WindowsBattery.Glyph(percent, state);
         if (glyph.Length > 0)
@@ -1170,7 +1221,7 @@ public sealed partial class MainWindow : Window
         {
             Text = label,
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
         });
         panel.Children.Add(new TextBlock { Text = value.Length > 0 ? value : "—", TextWrapping = TextWrapping.WrapWholeWords, IsTextSelectionEnabled = true });
         return panel;
@@ -1182,7 +1233,7 @@ public sealed partial class MainWindow : Window
     {
         Text = text,
         TextWrapping = TextWrapping.WrapWholeWords,
-        Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
     };
 
     private static string PlatformName(DevicePlatform platform) => platform switch

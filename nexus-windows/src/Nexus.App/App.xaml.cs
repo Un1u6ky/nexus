@@ -61,6 +61,12 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         else
         {
+            // A launch by hand opens with the launch animation; sign-in (--tray) and sending files do not.
+            if (new LaunchSplash().Take(trayLaunch: command.Tray, sendLaunch: command.Files.Count > 0))
+            {
+                main.PlaySplash();
+            }
+
             window.Activate();
             if (command.Files.Count > 0)
             {

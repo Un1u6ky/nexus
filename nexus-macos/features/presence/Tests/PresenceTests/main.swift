@@ -39,4 +39,12 @@ var restart = AwayWatch()
 restart.heard(rssi: -90, at: start)
 restart.heard(rssi: -50, at: start.addingTimeInterval(60))
 check(restart.signal == -50, "after a pause the average starts again")
+var placed = PresenceState(state: .active, since: 1)
+check(FeatureWire.encode(placed).map { !$0.contains("pointer") } ?? false, "a presence without a place says nothing of the pointer")
+placed.pointerSide = "left"
+placed.pointerStamp = 1_796_000_000
+let placedJSON = FeatureWire.encode(placed) ?? ""
+let placedBack = FeatureWire.decode(PresenceState.self, placedJSON)
+check(placedBack?.pointerSide == "left" && placedBack?.pointerStamp == 1_796_000_000, "the pointer's place rides in the presence message")
+check(FeatureWire.decode(PresenceState.self, #"{"feature":"presence","kind":"state","state":"idle","since":2}"#)?.pointerSide == nil, "an older presence has no place")
 print("presence tests passed")

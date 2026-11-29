@@ -235,6 +235,10 @@ public struct PresenceState: Codable, Equatable, Sendable {
     public var kind = "state"
     public var state: PresenceKind
     public var since: UInt64
+    /// A computer adds where it keeps the receiver next to its screen for the shared pointer ("automatic",
+    /// "left", "right") and when that was chosen, in seconds since 1970. Left out when nobody chose yet.
+    public var pointerSide: String?
+    public var pointerStamp: UInt32?
 
     public init(state: PresenceKind, since: UInt64 = FeatureWire.now()) {
         self.state = state

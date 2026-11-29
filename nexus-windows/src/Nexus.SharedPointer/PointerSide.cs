@@ -33,4 +33,23 @@ public static class PointerSides
         "right" => PointerSide.Right,
         _ => PointerSide.Automatic,
     };
+
+    /// The side as the other computer sees it: this one on its left is it on this one's right.
+    public static PointerSide Mirrored(this PointerSide side) => side switch
+    {
+        PointerSide.Left => PointerSide.Right,
+        PointerSide.Right => PointerSide.Left,
+        _ => PointerSide.Automatic,
+    };
+}
+
+/// Where the other computer stands, with when the person chose it (seconds since 1970, 0 before anyone chose),
+/// so the two computers agree. Each sends its choice to the computer the pointer goes to in its presence message,
+/// even while the shared pointer is off; the later one wins on both, mirrored.
+public readonly record struct PointerPlace(PointerSide Side, uint Stamp)
+{
+    /// The other computer keeps this one on <paramref name="side"/>, chosen at <paramref name="stamp"/>. A later choice than ours is taken, mirrored.
+    public PointerPlace? Heard(PointerSide side, uint stamp) => stamp > Stamp ? new PointerPlace(side.Mirrored(), stamp) : null;
+
+    public static uint Now() => (uint)Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 0, uint.MaxValue);
 }

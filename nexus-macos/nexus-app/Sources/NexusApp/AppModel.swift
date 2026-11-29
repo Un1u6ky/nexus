@@ -118,13 +118,25 @@ final class AppModel: ObservableObject {
             syncPointer()
         }
     }
-    /// Where the other computer stands next to this screen, kept across launches.
+    /// Where the other computer stands next to this screen, kept across launches. A choice made here goes to the
+    /// other computer, which shows it mirrored; a later choice made there comes back the same way.
     @Published var pointerSide: PointerSide = PointerSide(rawValue: UserDefaults.standard.string(forKey: "Nexus.pointerSide") ?? "") ?? .automatic {
         didSet {
+            guard pointerSide != oldValue else { return }
             UserDefaults.standard.set(pointerSide.rawValue, forKey: "Nexus.pointerSide")
+            if !adoptingPlace {
+                pointerSideStamp = PointerPlace.now()
+            }
+            UserDefaults.standard.set(Int(pointerSideStamp), forKey: "Nexus.pointerSideStamp")
             pointer.setSide(pointerSide)
+            if !adoptingPlace {
+                features.repeatPresence(to: placeReceivers())
+            }
         }
     }
+    /// When `pointerSide` was chosen, here or on the other computer; 0 before anyone chose.
+    private var pointerSideStamp = UInt32(clamping: UserDefaults.standard.integer(forKey: "Nexus.pointerSideStamp"))
+    private var adoptingPlace = false
     @Published var sharedKeyboardEnabled = false {
         didSet {
             guard sharedKeyboardEnabled != oldValue else { return }
@@ -198,6 +210,18 @@ final class AppModel: ObservableObject {
             clipboardEnabled = UserDefaults.standard.bool(forKey: "Nexus.clipboardEnabled")
         }
         pointer.setSide(pointerSide)
+        // The place travels in the presence message, so it reaches the other computer while the pointer is off too.
+        features.decoratePresence = { [weak self] state, id in
+            guard let self, self.pointerSideStamp > 0, self.placeReceivers().contains(id) else { return }
+            state.pointerSide = self.pointerSide.rawValue
+            state.pointerStamp = self.pointerSideStamp
+        }
+        features.onPresence = { [weak self] id, state in
+            guard let self, let raw = state.pointerSide, let side = PointerSide(rawValue: raw), let stamp = state.pointerStamp,
+                  self.pointerTarget == nil || self.pointerTarget == id,
+                  let next = PointerPlace(side: self.pointerSide, stamp: self.pointerSideStamp).heard(side: side, stamp: stamp) else { return }
+            self.adoptPlace(next)
+        }
         features.onPermissions = { [weak self] in self?.syncPointer() }
         pointer.onNeighbors = { [weak self] neighbors in
             Task { @MainActor in
@@ -1504,6 +1528,27 @@ final class AppModel: ObservableObject {
     /// trusted. The app's own list also holds blocked devices.
     private func agreeUdp(id: UUID, context: Data) -> Data? {
         try? client?.udpKey(id, context: context)
+    }
+
+    /// The computers that hear where this Mac keeps them: the one the pointer goes to, or every computer
+    /// of the pointer while none is chosen.
+    private func placeReceivers() -> [UUID] {
+        if let pointerTarget { return [pointerTarget] }
+        return pointerComputers.map(\.deviceId)
+    }
+
+    /// The other computer was placed later than here: show its choice, mirrored, without sending it back as new.
+    private func adoptPlace(_ place: PointerPlace) {
+        guard place.stamp > pointerSideStamp else { return }
+        pointerSideStamp = place.stamp
+        adoptingPlace = true
+        defer { adoptingPlace = false }
+        if pointerSide == place.side {
+            UserDefaults.standard.set(Int(pointerSideStamp), forKey: "Nexus.pointerSideStamp")
+        } else {
+            pointerSide = place.side
+        }
+        record("[POINTER] \(place.side.rawValue) from the other computer")
     }
 
     func selectPointer(_ id: UUID) {

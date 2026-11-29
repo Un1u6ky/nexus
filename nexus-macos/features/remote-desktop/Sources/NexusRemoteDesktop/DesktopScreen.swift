@@ -173,6 +173,10 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
     private var fullScreen = false
     private var exitMonitor: Any?
 
+    /// True while a virtual display fills a screen here. The picture draws the other computer's pointer, so the
+    /// view hides this Mac's own over it; the window of a remote desktop keeps it.
+    public static var showsDisplay: Bool { shared.fullScreen }
+
     public static func show(controller: DesktopController) {
         shared.open(controller, title: String(localized: "Remote desktop"), fullScreen: false)
     }
@@ -263,6 +267,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             let window = shared.window
             shared.window = nil
+            shared.fullScreen = false
             shared.removeExitMonitor()
             window?.delegate = nil
             window?.close()
@@ -273,6 +278,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             let window = shared.window
             shared.window = nil
+            shared.fullScreen = false
             shared.removeExitMonitor()
             window?.delegate = nil
             window?.close()
@@ -292,6 +298,7 @@ public final class DesktopWindow: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         removeExitMonitor()
+        fullScreen = false
         controller?.closeView()
         window = nil
     }

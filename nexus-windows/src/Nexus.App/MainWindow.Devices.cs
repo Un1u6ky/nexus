@@ -74,7 +74,7 @@ public sealed partial class MainWindow
     /// The search mark of Add device: a network glyph with two rings that grow and fade, one after the other.
     private void BuildScanMark()
     {
-        var accent = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+        var accent = ThemeBrush.Get("AccentFillColorDefaultBrush");
         scanStory = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
         for (var ring = 0; ring < 2; ring++)
         {
@@ -118,7 +118,7 @@ public sealed partial class MainWindow
         {
             Glyph = "\uE701",
             FontSize = 16,
-            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
+            Foreground = ThemeBrush.Get("AccentTextFillColorPrimaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -334,7 +334,7 @@ public sealed partial class MainWindow
         var battery = BatteryView(detail is { Percent: >= 0 } ? detail.Percent : null, detail?.State ?? "", !IsPhone(device.Platform) && detail is not null, true);
         Grid.SetColumn(battery, 2);
         row.Children.Add(battery);
-        var chevron = new FontIcon { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+        var chevron = new FontIcon { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush") };
         Grid.SetColumn(chevron, 3);
         row.Children.Add(chevron);
         var button = new Button
@@ -344,8 +344,8 @@ public sealed partial class MainWindow
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(14, 12, 14, 12),
             CornerRadius = new CornerRadius(6),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = ThemeBrush.Get("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = ThemeBrush.Get("CardStrokeColorDefaultBrush"),
             MinHeight = 64,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, device.DeviceName);
@@ -381,7 +381,7 @@ public sealed partial class MainWindow
             Width = 8,
             Height = 8,
             VerticalAlignment = VerticalAlignment.Center,
-            Fill = device.Online ? OnlineBrush : (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+            Fill = device.Online ? OnlineBrush : ThemeBrush.Get("TextFillColorTertiaryBrush"),
         });
         var text = Small(string.Join(" · ", parts));
         text.TextWrapping = TextWrapping.NoWrap;
@@ -399,7 +399,7 @@ public sealed partial class MainWindow
         tile.Children.Add(new Ellipse
         {
             Fill = accent
-                ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
+                ? ThemeBrush.Get("AccentFillColorDefaultBrush")
                 : PlatformLook.BrushFor(platform),
             Opacity = accent ? 0.16 : online == false ? 0.55 : 1,
         });
@@ -407,7 +407,7 @@ public sealed partial class MainWindow
         {
             Glyph = PlatformLook.Glyph(platform),
             FontSize = Math.Round(size / 2.2),
-            Foreground = accent ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] : WhiteBrush,
+            Foreground = accent ? ThemeBrush.Get("AccentTextFillColorPrimaryBrush") : WhiteBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -419,8 +419,8 @@ public sealed partial class MainWindow
                 Height = size / 4,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Fill = !on ? (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"] : pending ? PendingBrush : OnlineBrush,
-                Stroke = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                Fill = !on ? ThemeBrush.Get("TextFillColorTertiaryBrush") : pending ? PendingBrush : OnlineBrush,
+                Stroke = ThemeBrush.Get("CardBackgroundFillColorDefaultBrush"),
                 StrokeThickness = 2,
             });
         }
@@ -438,15 +438,15 @@ public sealed partial class MainWindow
     /// <paramref name="plug"/> draws the plug for a device with no battery; <paramref name="compact"/> keeps it small for a card.
     private static FrameworkElement BatteryView(int? percent, string state, bool plug, bool compact)
     {
-        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var secondary = ThemeBrush.Get("TextFillColorSecondaryBrush");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (state is "charging" or "full" or "unplugged" && percent is int level)
         {
             var tint = WindowsBattery.Low(percent, state)
-                ? (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"]
+                ? ThemeBrush.Get("SystemFillColorCriticalBrush")
                 : state == "charging"
-                    ? (Brush)Application.Current.Resources["SystemFillColorSuccessBrush"]
-                    : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+                    ? ThemeBrush.Get("SystemFillColorSuccessBrush")
+                    : ThemeBrush.Get("TextFillColorPrimaryBrush");
             var width = compact ? 26.0 : 32.0;
             var bar = new Grid { Width = width, Height = compact ? 11 : 13, VerticalAlignment = VerticalAlignment.Center };
             bar.Children.Add(new Border { BorderBrush = secondary, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3) });
@@ -557,7 +557,7 @@ public sealed partial class MainWindow
             Text = "Looking for new devices on this network…",
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.WrapWholeWords,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = ThemeBrush.Get("TextFillColorSecondaryBrush"),
         });
         addList.Children.Add(addSearch);
     }
@@ -689,7 +689,7 @@ public sealed partial class MainWindow
 
             var (glyph, name, act, ready) = tiles[index];
             var content = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
-            content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 22, Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] });
+            content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 22, Foreground = ThemeBrush.Get("AccentTextFillColorPrimaryBrush") });
             content.Children.Add(new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             var button = new Button
             {
@@ -697,8 +697,8 @@ public sealed partial class MainWindow
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(8, 14, 8, 12),
                 CornerRadius = new CornerRadius(6),
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = ThemeBrush.Get("CardBackgroundFillColorDefaultBrush"),
+                BorderBrush = ThemeBrush.Get("CardStrokeColorDefaultBrush"),
                 IsEnabled = ready,
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
@@ -734,7 +734,7 @@ public sealed partial class MainWindow
         // Remove and the red Block at the bottom right.
         var remove = new Button { Content = "Remove" };
         remove.Click += (_, _) => RemoveDevice(id);
-        var block = new Button { Content = "Block", Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"] };
+        var block = new Button { Content = "Block", Foreground = ThemeBrush.Get("SystemFillColorCriticalBrush") };
         block.Click += (_, _) => _ = BlockDeviceAsync(id, device.DeviceName);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 4) };
         buttons.Children.Add(remove);
