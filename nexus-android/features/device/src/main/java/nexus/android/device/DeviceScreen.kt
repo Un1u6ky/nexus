@@ -216,29 +216,29 @@ private fun BatteryLine(facts: DeviceFacts, updated: Long) {
                         .background(tint),
                 )
             }
-            Text(battery(facts), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Text(batteryText(facts), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
-        Text(L.f("Updated %@", stamp(updated)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Text(L.f("Updated %@", stampOf(updated)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
-private fun stamp(millis: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(millis))
+internal fun stampOf(millis: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(millis))
 
-private fun batteryTint(facts: DeviceFacts): Color {
+internal fun batteryTint(facts: DeviceFacts): Color {
     if (facts.state == "charging" || facts.state == "full") return Color(0xFF1B8A3E)
     if (facts.percent <= 20) return Color(0xFFC4382D)
     if (facts.percent <= 40) return Color(0xFFD17A12)
     return Color(0xFF1B8A3E)
 }
 
-private fun battery(facts: DeviceFacts): String = when (facts.state) {
+internal fun batteryText(facts: DeviceFacts): String = when (facts.state) {
     "none" -> L.t("No battery")
     "charging" -> if (facts.percent < 0) L.t("Charging") else L.f("%lld% · charging", facts.percent)
     "full" -> if (facts.percent < 0) L.t("Full") else L.f("%lld% · full", facts.percent)
     else -> if (facts.percent < 0) L.t("Battery unknown") else "${facts.percent}%"
 }
 
-private fun glyph(platform: String, system: String, model: String): ImageVector {
+internal fun glyph(platform: String, system: String, model: String): ImageVector {
     val text = "$platform $system $model".lowercase()
     return when {
         "android" in text -> Icons.Filled.Smartphone

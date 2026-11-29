@@ -22,6 +22,20 @@ import nexus.android.ui.Note
 import nexus.android.ui.Empty
 import nexus.android.ui.Page
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import kotlinx.coroutines.delay
 
 data class FindPeer(val id: UUID, val name: String)
 
@@ -66,5 +80,36 @@ fun FindPage(peers: List<FindPeer>, onPlay: (UUID) -> Unit, onStopRemote: (UUID)
             }
         }
         item { Note(L.t("Play a sound on a trusted device that is nearby. This phone does not search for itself.")) }
+    }
+}
+
+/**
+ * Find on a device's own page: one wide button that rings the device, then stops it. The other device stops by
+ * itself after a while, so the button goes back to Play sound after 20 seconds too.
+ */
+@Composable
+fun FindSoundButton(online: Boolean, onPlay: () -> Unit, onStop: () -> Unit) {
+    var ringing by remember { mutableStateOf(false) }
+    LaunchedEffect(ringing) {
+        if (ringing) {
+            delay(20_000)
+            ringing = false
+        }
+    }
+    Button(
+        onClick = {
+            if (ringing) onStop() else onPlay()
+            ringing = !ringing
+        },
+        enabled = online || ringing,
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        colors = if (ringing) ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+        ) else ButtonDefaults.buttonColors(),
+    ) {
+        Icon(if (ringing) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(if (ringing) L.t("Stop sound") else L.t("Play sound"))
     }
 }

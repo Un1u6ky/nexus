@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and later show a system splash first: the same blue as the launch animation, so one runs into the other. -->
+    <style name="Theme.Nexus" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/nexus_splash</item>
+    </style>
+</resources>

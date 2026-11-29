@@ -81,7 +81,41 @@ struct BatteryMeter: View {
         }
     }
 
-    private var icon: String {
+    private var icon: String { BatteryLook.icon(percent: percent, state: state) }
+
+    private var tint: Color { BatteryLook.tint(percent: percent, state: state) }
+}
+
+/// The battery in a device row: a small battery and the percentage, as on the Mac and Windows tiles.
+/// A computer without a battery shows a plug; nothing shows while the level is unknown.
+struct BatteryBadge: View {
+    var percent: Int?
+    var state: String
+
+    var body: some View {
+        if state == "none" {
+            Image(systemName: "powerplug.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(Text("No battery"))
+        } else if let percent {
+            HStack(spacing: 4) {
+                Image(systemName: BatteryLook.icon(percent: percent, state: state))
+                    .foregroundStyle(BatteryLook.tint(percent: percent, state: state))
+                Text(verbatim: "\(percent)%")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(PhoneBattery.line(percent: percent, state: state)))
+        }
+    }
+}
+
+/// The battery symbol and its colour, shared by the meter and the badge.
+enum BatteryLook {
+    static func icon(percent: Int?, state: String) -> String {
         if state == "charging" || state == "full" { return "battery.100.bolt" }
         let level = percent ?? 0
         if level > 75 { return "battery.100" }
@@ -90,7 +124,7 @@ struct BatteryMeter: View {
         return "battery.0"
     }
 
-    private var tint: Color {
+    static func tint(percent: Int?, state: String) -> Color {
         let level = percent ?? 0
         if state == "charging" || state == "full" { return .green }
         if level <= 20 { return .red }

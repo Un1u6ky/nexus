@@ -59,8 +59,20 @@ struct RootView: View {
     @State private var shareShown: SharePage = .files
     /// What computers sent, behind the bell at the top of every tab.
     @State private var inboxOpen = false
+    /// The launch animation over the window, only for the first window of a launch by hand.
+    @State private var splashing = AppLaunch.takeSplash()
 
     var body: some View {
+        tabs
+            .overlay {
+                if splashing {
+                    SplashView { splashing = false }
+                        .transition(.identity)
+                }
+            }
+    }
+
+    private var tabs: some View {
         TabView(selection: tab) {
             page(String(localized: "Devices")) { devicesPage }
                 .tabItem { Label("Devices", systemImage: "checkmark.shield") }
@@ -194,6 +206,9 @@ struct RootView: View {
         DevicesPage(
             devices: model.devices,
             trusted: model.trusted,
+            details: model.deviceDetails,
+            localName: model.deviceName,
+            local: model.localDevice,
             statusMessage: model.statusMessage,
             trusting: model.trusting,
             trust: model.trustDevice,
@@ -203,16 +218,10 @@ struct RootView: View {
             presenceLabels: presenceLabels,
             findPlaying: model.findPlaying,
             stopFind: model.stopLocalFind,
-            find: { findPage }
-        ) {
-            DeviceScreen(localName: model.deviceName, local: model.localDevice, peers: model.deviceRows, caption: String(localized: "This iPhone"))
-                .navigationTitle("Device info")
-                .navigationBarTitleDisplayMode(.inline)
-                .onAppear { model.selectArea(.device) }
-                .onDisappear {
-                    if model.area == .device { model.selectArea(.devices) }
-                }
-        }
+            canShare: { id in model.deviceRows.first { $0.id == id }?.shares ?? false },
+            play: model.playFind,
+            stopSound: model.stopRemoteFind
+        )
     }
 
     private var presenceLabels: [UUID: String] {
@@ -320,18 +329,6 @@ struct RootView: View {
         }
         .listStyle(.insetGrouped)
     }
-
-    private var findPage: some View {
-        let platforms = Dictionary(model.findPeers.map { ($0.deviceId, $0.platform) }, uniquingKeysWith: { first, _ in first })
-        return FindDeviceScreen(
-            peers: model.findPeers.map { FindPeer(id: $0.deviceId, name: $0.deviceName) },
-            mark: { peer in PlatformMark(platforms[peer.id] ?? .macos) },
-            playingHere: model.findPlaying,
-            play: model.playFind,
-            stopRemote: model.stopRemoteFind,
-            stopHere: model.stopLocalFind
-        )
-    }
 }
 
 private struct ShareTargetSheet: View {
@@ -356,9 +353,14 @@ private struct ShareTargetSheet: View {
     }
 }
 
-private struct DevicesPage<Find: View, Info: View>: View {
+/// Devices: this iPhone with its battery, the confirmed devices with theirs, Add device, and Blocked. A confirmed
+/// device opens its own page with its details, Find, Remove, and Block, as a tile does on the Mac and Windows.
+private struct DevicesPage: View {
     var devices: [NearbyDevice]
     var trusted: [TrustedDeviceRecord]
+    var details: [UUID: DeviceDetails]
+    var localName: String
+    var local: DeviceDetails
     var statusMessage: String?
     var trusting: UUID?
     var trust: (UUID) -> Void
@@ -368,8 +370,9 @@ private struct DevicesPage<Find: View, Info: View>: View {
     var presenceLabels: [UUID: String] = [:]
     var findPlaying = false
     var stopFind: () -> Void = {}
-    @ViewBuilder var find: () -> Find
-    @ViewBuilder var info: () -> Info
+    var canShare: (UUID) -> Bool = { _ in false }
+    var play: (UUID) -> Void = { _ in }
+    var stopSound: (UUID) -> Void = { _ in }
 
     var body: some View {
         List {
@@ -402,32 +405,35 @@ private struct DevicesPage<Find: View, Info: View>: View {
             }
 
             Section {
+                ThisPhoneRow(name: localName, details: local)
+            } header: {
+                Text("This iPhone")
+            }
+
+            Section {
                 if confirmedRecords.isEmpty {
                     Text("Confirmed devices can be used from the other tabs.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(confirmedRecords) { record in
-                        VStack(alignment: .leading, spacing: 8) {
-                            DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, devices.first { $0.deviceId == record.deviceId }, label: presenceLabels[record.deviceId]), online: isOnline(record.deviceId)) {
-                                EmptyView()
+                        NavigationLink {
+                            detailPage(record)
+                        } label: {
+                            let saved = details[record.deviceId]
+                            DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, device(record.deviceId), label: presenceLabels[record.deviceId]), online: isOnline(record.deviceId)) {
+                                if let saved {
+                                    BatteryBadge(percent: saved.percent, state: saved.state)
+                                }
                             }
-                            // Small and quiet, under the name: the device stays what the row is about.
-                            HStack(spacing: 8) {
-                                Button("Remove") { removeTrusted(record.deviceId) }
-                                    .tint(.secondary)
-                                Button("Block", role: .destructive) { blockTrusted(record.deviceId) }
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.mini)
-                            .font(.caption.weight(.medium))
-                            .padding(.leading, 44)
                         }
-                        .padding(.vertical, 2)
                     }
                 }
             } header: {
                 Text("Confirmed")
+            } footer: {
+                if !confirmedRecords.isEmpty {
+                    Text("Tap a device for its details, Find device, Remove, and Block.")
+                }
             }
 
             Section {
@@ -454,26 +460,6 @@ private struct DevicesPage<Find: View, Info: View>: View {
                     }
                 }
                 NavigationLink {
-                    info()
-                } label: {
-                    Label {
-                        Text("Device info")
-                    } icon: {
-                        TileIcon(symbol: "info", color: .gray)
-                    }
-                }
-                NavigationLink {
-                    find()
-                        .navigationTitle("Find device")
-                        .navigationBarTitleDisplayMode(.inline)
-                } label: {
-                    Label {
-                        Text("Find device")
-                    } icon: {
-                        TileIcon(symbol: "speaker.wave.3.fill", color: .orange)
-                    }
-                }
-                NavigationLink {
                     BlockedList(records: blockedRecords, unblock: removeTrusted)
                 } label: {
                     LabeledContent {
@@ -490,6 +476,26 @@ private struct DevicesPage<Find: View, Info: View>: View {
         }
         .listStyle(.insetGrouped)
         .refreshable { refresh() }
+    }
+
+    private func detailPage(_ record: TrustedDeviceRecord) -> some View {
+        let id = record.deviceId
+        return DeviceDetailPage(
+            name: record.deviceName,
+            status: reach(record.platform, device(id), label: presenceLabels[id]),
+            online: isOnline(id),
+            shares: canShare(id),
+            details: details[id],
+            mark: { PlatformMark(record.platform) },
+            play: { play(id) },
+            stopSound: { stopSound(id) },
+            remove: { removeTrusted(id) },
+            block: { blockTrusted(id) }
+        )
+    }
+
+    private func device(_ id: UUID) -> NearbyDevice? {
+        devices.first { $0.deviceId == id }
     }
 
     private var waitingDevices: [NearbyDevice] {

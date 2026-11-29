@@ -77,6 +77,9 @@ class IncomingFile(val device: UUID, val transfer: UUID, val peer: String, val n
 
 class AppModel(app: Application) : AndroidViewModel(app) {
     var area by mutableStateOf("Confirm devices")
+    /** The confirmed device whose own page is open, under the area "Device". */
+    var openedDevice by mutableStateOf<UUID?>(null)
+        private set
     var trusting by mutableStateOf<UUID?>(null)
     var settingsOpen by mutableStateOf(false)
     /** The language in use (en or ru) and what was picked in Settings. The window keys on language. */
@@ -417,7 +420,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         val core = client ?: return
         if (!watchBusy.compareAndSet(false, true)) return
-        val details = area == "Device info"
+        val details = area in detailAreas
         watch.execute {
             val found = runCatching { core.devices() }.getOrNull()
             val known = runCatching { core.trusted() }.getOrNull()
@@ -436,7 +439,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun select(area: String) {
         this.area = area
-        if (area == "Device info") requestDetails()
+        if (area in detailAreas) requestDetails()
         if (area == "Device control") hub.refreshRemote()
     }
 
@@ -602,6 +605,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun dismiss(id: UUID) {
         transfers = transfers - id
+    }
+
+    /** Opens a confirmed device's own page: its details, Find, Remove, and Block. */
+    fun openDevice(id: UUID) {
+        openedDevice = id
+        select("Device")
+    }
+
+    /** What the device page shows: the saved details, or why there are none. */
+    fun deviceCard(id: UUID): DeviceCard? {
+        detailTick
+        val live = devices.firstOrNull { it.id == id }
+        if (live != null) return cardFor(live.name, live.platform, live.online, live.capabilities, id)
+        val record = trusted.firstOrNull { it.id == id } ?: return null
+        return cardFor(record.name, record.platform, false, emptyList(), id)
     }
 
     fun removeTrust(id: UUID) {
@@ -1079,7 +1097,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val core = client ?: return
         val now = System.currentTimeMillis()
         devices.filter { it.trust == TRUST_TRUSTED && it.online && it.id != selfId }.forEach { device ->
-            val shares = device.capabilities.isEmpty() || device.capabilities.contains("device-context")
+            // As on the iPhone and Linux: a device shares its details when it lists device-context, lists nothing, or only file-transfer.
+            val shares = device.capabilities.isEmpty() || device.capabilities.contains("device-context") || device.capabilities == listOf("file-transfer")
             if (!shares) return@forEach
             val saved = details[device.id]
             val age = if (saved == null) Long.MAX_VALUE else now - saved.second
@@ -1093,7 +1112,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun cardFor(name: String, platform: String, online: Boolean, capabilities: List<String>, id: UUID): DeviceCard {
         val saved = details[id]
-        val shares = capabilities.isEmpty() || capabilities.contains("device-context") || saved != null
+        val shares = capabilities.isEmpty() || capabilities.contains("device-context") || capabilities == listOf("file-transfer") || saved != null
         return DeviceCard(name, platform, online, shares, saved?.first, saved?.second ?: 0L)
     }
 
@@ -1610,3 +1629,6 @@ const val BACKGROUND_KEY = "background"
 
 /** Shared preference for Recent transfers. */
 private const val RECENT_KEY = "recentTransfers"
+
+/** While one of these is on screen, trusted devices are asked for their model, system, and battery. */
+private val detailAreas = setOf("Confirm devices", "Device", "Device info")

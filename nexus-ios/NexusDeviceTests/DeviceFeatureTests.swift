@@ -13,6 +13,37 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertFalse(PhoneBattery.stamp(Date()).isEmpty)
     }
 
+    func testLaunchSplashPlaysOnceForALaunchByHand() {
+        var splash = LaunchSplash()
+        XCTAssertTrue(splash.take(secondsSinceLaunch: 0.4, foreground: true))
+        // A second window, or the window again after the app was in the background: no animation.
+        XCTAssertFalse(splash.take(secondsSinceLaunch: 0.5, foreground: true))
+
+        var background = LaunchSplash()
+        XCTAssertFalse(background.take(secondsSinceLaunch: 0.1, foreground: false))
+        var reopened = LaunchSplash()
+        XCTAssertFalse(reopened.take(secondsSinceLaunch: 40, foreground: true))
+    }
+
+    func testLaunchSplashSteps() {
+        XCTAssertEqual(LaunchSplash.step(at: 0.1), .background)
+        XCTAssertEqual(LaunchSplash.step(at: 0.3), .logo)
+        XCTAssertEqual(LaunchSplash.step(at: 0.6), .pulse)
+        XCTAssertEqual(LaunchSplash.step(at: 0.8), .text)
+        XCTAssertEqual(LaunchSplash.step(at: 0.95), .app)
+        XCTAssertEqual(LaunchSplash.progress(0, from: 0.2, to: 0.5), 0)
+        XCTAssertEqual(LaunchSplash.progress(0.5, from: 0.2, to: 0.5), 1)
+        XCTAssertGreaterThan(LaunchSplash.progress(0.35, from: 0.2, to: 0.5), 0.5)
+    }
+
+    func testBatteryLook() {
+        XCTAssertEqual(BatteryLook.icon(percent: 50, state: "charging"), "battery.100.bolt")
+        XCTAssertEqual(BatteryLook.icon(percent: 90, state: "unplugged"), "battery.100")
+        XCTAssertEqual(BatteryLook.icon(percent: 10, state: "unplugged"), "battery.0")
+        XCTAssertEqual(BatteryLook.tint(percent: 15, state: "unplugged"), .red)
+        XCTAssertEqual(BatteryLook.tint(percent: 15, state: "charging"), .green)
+    }
+
     func testBatteryRead() {
         let battery = PhoneBattery.read()
         XCTAssertTrue(["charging", "full", "unplugged", "none"].contains(battery.state))

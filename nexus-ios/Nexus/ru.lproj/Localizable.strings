@@ -45,6 +45,7 @@
 "A one-time code goes to the clipboard as soon as it comes. It stays out of the clipboard history and is not sent to your other devices; after two minutes what was copied before comes back." = "Одноразовый код попадает в буфер обмена, как только приходит. Он не сохраняется в истории буфера и не уходит на другие ваши устройства; через две минуты в буфер возвращается то, что было скопировано до него.";
 "A trusted Mac or Windows PC shows these on its Photos, Contacts, and Calendar pages while Nexus is open here. iOS asks once for each. Messages, call history, and other apps' notifications stay private: iOS gives them to no app." = "Доверенный Mac или ПК с Windows показывает это на страницах «Фото», «Контакты» и «Календарь», пока здесь открыт Nexus. iOS спросит разрешение один раз для каждого. Сообщения, история звонков и уведомления других приложений остаются закрытыми: iOS не даёт их ни одному приложению.";
 "About" = "О программе";
+"About this device" = "Об устройстве";
 "Accept" = "Принять";
 "Access for this iPhone" = "Доступ для этого iPhone";
 "Accessibility is off: the media keys do not work." = "Универсальный доступ выключен: медиаклавиши не работают.";
@@ -83,6 +84,7 @@
 "Arrangement" = "Расположение";
 "Asked for %lld item(s). They arrive in the save folder." = "Запрошено: %lld. Они придут в папку для файлов.";
 "Asking %@ to share the screen…" = "Прошу %@ показать экран…";
+"Battery" = "Батарея";
 "Be a display for another computer" = "Стать монитором другого компьютера";
 "Block" = "Заблокировать";
 "Block %@?" = "Заблокировать %@?";
@@ -168,6 +170,7 @@
 "Couldn't open the page. The link is %@" = "Не удалось открыть страницу. Ссылка: %@";
 "Decline" = "Отклонить";
 "Delete" = "Удалить";
+"Details show up when the device is online." = "Сведения появятся, когда устройство будет в сети.";
 "Device" = "Устройство";
 "Device info" = "Об устройствах";
 "Devices" = "Устройства";
@@ -216,6 +219,7 @@
 "Install Nexus Microphone" = "Установить Nexus Microphone";
 "Installed" = "Установлен";
 "It disappears from every page and cannot connect again until you unblock it." = "Оно пропадёт со всех страниц и не сможет подключиться, пока вы его не разблокируете.";
+"It disappears from every tab and cannot connect again until you unblock it." = "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.";
 "Keep the Nexus folder" = "Оставить папку Nexus";
 "Language" = "Язык";
 "Language changes after Nexus restarts." = "Язык сменится после перезапуска Nexus.";
@@ -248,6 +252,7 @@
 "Microphone access was denied." = "Доступ к микрофону запрещён.";
 "Microphone level" = "Уровень микрофона";
 "Microphone permission is missing." = "Нет разрешения на микрофон.";
+"Model" = "Модель";
 "Model, system, and battery of this Mac and of paired devices nearby." = "Модель, система и батарея этого Mac и подключённых устройств рядом.";
 "Model, system, and battery of this iPhone and of paired devices nearby, and a sound to find one." = "Модель, система и батарея этого iPhone и подключённых устройств рядом, а ещё звук, чтобы найти устройство.";
 "Model, system, and battery of this iPhone and of paired devices nearby." = "Модель, система и батарея этого iPhone и подключённых устройств рядом.";
@@ -363,6 +368,7 @@
 "Open on Device" = "Открыть на устройстве";
 "Opens a link on a trusted computer, or puts text on its clipboard." = "Открывает ссылку на доверенном компьютере или кладёт текст в его буфер.";
 "Opens iOS Settings, where Nexus has its own language." = "Откроет Настройки iOS, где у Nexus свой язык.";
+"Operating system" = "Система";
 "Other apps pick the phone as the Nexus Microphone input. This Mac does not play it through the speakers." = "Другие программы выбирают телефон как вход Nexus Microphone. Через колонки этот Mac его не играет.";
 "Other computer" = "Другой компьютер";
 "Other computer stands" = "Другой компьютер стоит";
@@ -399,6 +405,7 @@
 "Playing on %@" = "Играет на %@";
 "Playing the sound of %@" = "Играет звук %@";
 "Playing the sound of %@." = "Играет звук %@.";
+"Plays a sound on this device so you can find it." = "Устройство проиграет звук, чтобы его было легко найти.";
 "Pointer" = "Курсор";
 "Preview" = "Предпросмотр";
 "Preview is off" = "Предпросмотр выключен";
@@ -423,6 +430,7 @@
 "Remote desktop" = "Удалённый стол";
 "Remote: control this Mac" = "Пульт: управлять этим Mac";
 "Remove" = "Убрать";
+"Remove forgets the confirmation: the device can ask again. Block keeps it off every tab until you unblock it." = "«Удалить» забывает подтверждение: устройство сможет попросить снова. «Заблокировать» убирает его со всех вкладок, пока вы его не разблокируете.";
 "Remove forgets the device: it can be added again. Block also keeps it from coming back." = "«Убрать» забывает устройство: его можно добавить снова. «Заблокировать» ещё и не даёт ему вернуться.";
 "Remove or block" = "Убрать или заблокировать";
 "Reply" = "Ответить";
@@ -489,6 +497,7 @@
 "Stop" = "Остановить";
 "Stop Sharing" = "Перестать показывать";
 "Stop Sound" = "Выключить звук";
+"Stop sound" = "Остановить звук";
 "Stop with the red indicator at the top of the screen. The computer can be changed after that." = "Остановите красным индикатором вверху экрана. После этого можно выбрать другой компьютер.";
 "Stopped." = "Остановлено.";
 "Stopped: iOS pauses the camera while Nexus is off screen." = "Остановлено: iOS отключает камеру, пока Nexus не на экране.";
@@ -501,6 +510,7 @@
 "Syncs with %@" = "Синхронизируется с %@";
 "System" = "Как в системе";
 "Tap a call or a message to open it. Swipe left to delete." = "Коснитесь звонка или сообщения, чтобы открыть. Смахните влево, чтобы удалить.";
+"Tap a device for its details, Find device, Remove, and Block." = "Нажмите на устройство: там сведения о нём, «Найти устройство», «Удалить» и «Заблокировать».";
 "Tap the button, then Start Broadcast." = "Нажмите кнопку, затем «Начать трансляцию».";
 "Text on the clipboard" = "Текст в буфере";
 "That device did not take the files. Update Nexus on it, or confirm it on the Devices tab." = "То устройство не приняло файлы. Обновите на нём Nexus или подтвердите его на вкладке «Устройства».";
@@ -524,6 +534,7 @@
 "The computer did not take the sound." = "Компьютер не принял звук.";
 "The connection to the other device dropped." = "Соединение с другим устройством оборвалось.";
 "The device could not be trusted." = "Устройству не удалось доверять.";
+"The device has to be online to play a sound." = "Чтобы проиграть звук, устройство должно быть в сети.";
 "The device this section works with" = "Устройство, с которым работает этот раздел";
 "The file changed while it was being sent." = "Файл изменился во время отправки.";
 "The file could not be sent." = "Файл не отправлен.";
@@ -613,6 +624,7 @@
 "Untitled" = "Без названия";
 "Update" = "Обновить";
 "Update Nexus Microphone" = "Обновить Nexus Microphone";
+"Updated" = "Обновлено";
 "Updated %@" = "Обновлено %@";
 "Use as Display" = "Сделать монитором";
 "Verbose" = "Подробно";

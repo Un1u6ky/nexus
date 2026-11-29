@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The deep blue of the launch animation; the system splash before it has the same colour. -->
+    <color name="nexus_splash">#0A1242</color>
+</resources>

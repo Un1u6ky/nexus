@@ -79,6 +79,8 @@
 		BD0000000000000000000016 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
 		BD0000000000000000000017 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
 		BE0000000000000000000003 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000001 /* Localizable.strings */; };
+		C10000000000000000000001 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* LaunchSplash.swift */; };
+		C10000000000000000000002 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* LaunchSplash.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -165,6 +167,7 @@
 		BD0000000000000000000012 /* PhoneSoundShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSoundShare.swift; sourceTree = "<group>"; };
 		BE0000000000000000000002 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		BE00000000000000000000F1 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		C10000000000000000000003 /* LaunchSplash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchSplash.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -275,6 +278,7 @@
 			children = (
 				BB0000000000000000000201 /* NexusApp.swift */,
 				BB0000000000000000000202 /* RootView.swift */,
+				C10000000000000000000003 /* LaunchSplash.swift */,
 				BB0000000000000000000203 /* AppModel.swift */,
 				BC0000000000000000000001 /* FeatureHub.swift */,
 				BB0000000000000000000204 /* BluetoothNearby.swift */,
@@ -713,6 +717,7 @@
 			files = (
 				BB0000000000000000000101 /* NexusApp.swift in Sources */,
 				BB0000000000000000000102 /* RootView.swift in Sources */,
+				C10000000000000000000001 /* LaunchSplash.swift in Sources */,
 				BB0000000000000000000103 /* AppModel.swift in Sources */,
 				BB0000000000000000000104 /* BluetoothNearby.swift in Sources */,
 				BB0000000000000000000116 /* LocalNetwork.swift in Sources */,
@@ -760,6 +765,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB0000000000000000000503 /* DeviceFeatureTests.swift in Sources */,
+				C10000000000000000000002 /* LaunchSplash.swift in Sources */,
 				BB0000000000000000000504 /* Battery.swift in Sources */,
 				BB0000000000000000000505 /* DeviceContext.swift in Sources */,
 				BB0000000000000000000506 /* SecureApproval.swift in Sources */,
@@ -832,6 +838,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = SV77YMRK5R;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -854,6 +861,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = SV77YMRK5R;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -881,7 +889,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Nexus;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -928,7 +935,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Nexus;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

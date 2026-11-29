@@ -5,6 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +21,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
 import nexus.android.handoff.HandoffIncoming
+
+/** The launch animation plays at most once per process. */
+private val launchSplash = LaunchSplash()
 
 class MainActivity : ComponentActivity() {
     private val model by lazy { nexus }
@@ -36,7 +48,18 @@ class MainActivity : ComponentActivity() {
             if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        setContent { NexusApp(model) }
+        val splash = launchSplash.take(
+            firstCreate = savedInstanceState == null,
+            sinceProcessStartMillis = SystemClock.uptimeMillis() - Process.getStartUptimeMillis(),
+            shareLaunch = intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE,
+        )
+        setContent {
+            var splashing by remember { mutableStateOf(splash) }
+            Box(Modifier.fillMaxSize()) {
+                NexusApp(model)
+                if (splashing) SplashView { splashing = false }
+            }
+        }
         val missing = needed().filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (missing.isEmpty()) {
             model.start()

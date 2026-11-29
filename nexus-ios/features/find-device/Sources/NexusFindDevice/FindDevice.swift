@@ -71,6 +71,39 @@ struct FindDeviceScreen<Mark: View>: View {
     }
 }
 
+/// Find on a device's own page: one button that rings the device, then stops it. The other device stops by
+/// itself after a while, so the button goes back to Play sound after 20 seconds too.
+struct FindSoundButton: View {
+    var online: Bool
+    var play: () -> Void
+    var stop: () -> Void
+    @State private var ringing = false
+
+    var body: some View {
+        Button {
+            if ringing { stop() } else { play() }
+            ringing.toggle()
+        } label: {
+            Label {
+                Text(ringing ? LocalizedStringKey("Stop sound") : LocalizedStringKey("Play sound"))
+            } icon: {
+                Image(systemName: ringing ? "stop.fill" : "speaker.wave.3.fill")
+                    .symbolEffect(.variableColor.iterative, isActive: ringing)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(ringing ? .red : .orange)
+        .controlSize(.large)
+        .disabled(!online && !ringing)
+        .task(id: ringing) {
+            guard ringing else { return }
+            try? await Task.sleep(for: .seconds(20))
+            ringing = false
+        }
+    }
+}
+
 final class FindAlarm {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()

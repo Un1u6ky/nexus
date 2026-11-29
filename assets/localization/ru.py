@@ -625,4 +625,17 @@ RU = {
     "The pointer and keyboard go to this computer and come from it": "Курсор и клавиатура уходят на этот компьютер и приходят с него",
     "Open links from this device": "Открывать ссылки с этого устройства",
     "Off, its links go to the clipboard": "Если выключено, его ссылки попадут в буфер",
+    # A device's own page on the iPhone and Android, opened from its row on Devices.
+    "About this device": "Об устройстве",
+    "Model": "Модель",
+    "Operating system": "Система",
+    "Battery": "Батарея",
+    "Updated": "Обновлено",
+    "Details show up when the device is online.": "Сведения появятся, когда устройство будет в сети.",
+    "Stop sound": "Остановить звук",
+    "Plays a sound on this device so you can find it.": "Устройство проиграет звук, чтобы его было легко найти.",
+    "The device has to be online to play a sound.": "Чтобы проиграть звук, устройство должно быть в сети.",
+    "Remove forgets the confirmation: the device can ask again. Block keeps it off every tab until you unblock it.": "«Удалить» забывает подтверждение: устройство сможет попросить снова. «Заблокировать» убирает его со всех вкладок, пока вы его не разблокируете.",
+    "It disappears from every tab and cannot connect again until you unblock it.": "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.",
+    "Tap a device for its details, Find device, Remove, and Block.": "Нажмите на устройство: там сведения о нём, «Найти устройство», «Удалить» и «Заблокировать».",
 }

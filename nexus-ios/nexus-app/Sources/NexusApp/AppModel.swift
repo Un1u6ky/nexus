@@ -483,7 +483,7 @@ final class AppModel: ObservableObject {
     private func watchDeviceDetails() {
         deviceTimer?.invalidate()
         deviceTimer = nil
-        guard area == .device else { return }
+        guard [.devices, .device, .findDevice].contains(area) else { return }
         requestDeviceDetails()
         deviceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in

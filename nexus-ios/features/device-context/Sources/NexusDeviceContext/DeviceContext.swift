@@ -235,6 +235,149 @@ struct DeviceScreen: View {
     }
 }
 
+/// A confirmed device's own page, opened from its row on Devices: what it is, its battery, Find, and Remove and Block.
+/// The window passes the platform mark, the line under the name, and what each button does.
+struct DeviceDetailPage<Mark: View>: View {
+    var name: String
+    /// "Mac · LAN · BLE · Online", as in the row.
+    var status: String
+    var online: Bool
+    var shares: Bool
+    var details: DeviceDetails?
+    @ViewBuilder var mark: () -> Mark
+    var play: () -> Void
+    var stopSound: () -> Void
+    var remove: () -> Void
+    var block: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmingBlock = false
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 10) {
+                    mark()
+                        .frame(width: 40, height: 40)
+                        .foregroundStyle(.tint)
+                        .frame(width: 76, height: 76)
+                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    Text(name)
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
+                    Text(status)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    if let details {
+                        // A short line, centred under the name: the battery, then when it was read.
+                        HStack(spacing: 6) {
+                            if details.state == "none" {
+                                Image(systemName: "powerplug.fill")
+                                Text("No battery")
+                            } else {
+                                Image(systemName: BatteryLook.icon(percent: details.percent, state: details.state))
+                                    .foregroundStyle(BatteryLook.tint(percent: details.percent, state: details.state))
+                                Text(verbatim: PhoneBattery.line(percent: details.percent, state: details.state))
+                                    .monospacedDigit()
+                            }
+                            Text(verbatim: "·")
+                            Text("Updated \(PhoneBattery.stamp(details.updated))")
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            }
+
+            Section {
+                FindSoundButton(online: online, play: play, stop: stopSound)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            } header: {
+                Text("Find device")
+            } footer: {
+                Text(online ? LocalizedStringKey("Plays a sound on this device so you can find it.") : LocalizedStringKey("The device has to be online to play a sound."))
+            }
+
+            Section {
+                if let details {
+                    LabeledContent("Model", value: modelLine(details))
+                    LabeledContent("Operating system", value: details.system)
+                    LabeledContent("Battery", value: details.state == "none" ? String(localized: "No battery") : PhoneBattery.line(percent: details.percent, state: details.state))
+                    LabeledContent("Updated", value: PhoneBattery.stamp(details.updated))
+                } else if !online {
+                    Text("Details show up when the device is online.")
+                        .foregroundStyle(.secondary)
+                } else if shares {
+                    Label("Waiting for details.", systemImage: "hourglass")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("This device does not share its details.")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("About this device")
+            }
+
+            Section {
+                Button("Remove") {
+                    remove()
+                    dismiss()
+                }
+                Button("Block", role: .destructive) { confirmingBlock = true }
+            } footer: {
+                Text("Remove forgets the confirmation: the device can ask again. Block keeps it off every tab until you unblock it.")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(Text("Block \(name)?"), isPresented: $confirmingBlock, titleVisibility: .visible) {
+            Button("Block", role: .destructive) {
+                block()
+                dismiss()
+            }
+        } message: {
+            Text("It disappears from every tab and cannot connect again until you unblock it.")
+        }
+    }
+
+    private func modelLine(_ details: DeviceDetails) -> String {
+        let model = details.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.isEmpty ? name : model
+    }
+}
+
+/// This iPhone at the top of Devices: its model and system, with its battery.
+struct ThisPhoneRow: View {
+    var name: String
+    var details: DeviceDetails
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "iphone")
+                .font(.title3)
+                .foregroundStyle(.tint)
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .fontWeight(.medium)
+                Text(verbatim: [details.model, details.system].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            BatteryBadge(percent: details.percent, state: details.state)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 private struct DeviceCard: View {
     var name: String
     var caption: String?

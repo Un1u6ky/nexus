@@ -85,6 +85,10 @@ import nexus.android.files.DeviceLines
 import nexus.android.files.FileTransferScreen
 import nexus.android.files.platformIcon
 import nexus.android.find.FindPage
+import nexus.android.find.FindSoundButton
+import nexus.android.device.BatteryBadge
+import nexus.android.device.DevicePage
+import nexus.android.device.thisPhoneItem
 import nexus.android.files.BlockedScreen
 import nexus.android.files.RecentTransfers
 import nexus.android.files.LogLine
@@ -119,7 +123,7 @@ private enum class Tab(val label: String, val icon: ImageVector, val area: Strin
 }
 
 /** Pages that open from Devices with a back arrow. The names stay English: they are keys. */
-private val devicePages = setOf("Add device", "Device info", "Find device", "Blocked devices")
+private val devicePages = setOf("Add device", "Device", "Device info", "Find device", "Blocked devices")
 
 private fun tabOf(area: String): Tab = when (area) {
     "File transfer", "Clipboard sync", "Activity handoff" -> Tab.Share
@@ -165,7 +169,11 @@ fun NexusApp(model: AppModel) {
                         // A page opened from Devices has a back arrow beside its title: a smaller title fits on one line.
                         title = {
                             Text(
-                                if (info) L.t(if (model.area == "Blocked devices") "Blocked" else model.area) else L.t(tab.label),
+                                when {
+                                    model.area == "Device" -> model.trusted.firstOrNull { it.id == model.openedDevice }?.name.orEmpty()
+                                    info -> L.t(if (model.area == "Blocked devices") "Blocked" else model.area)
+                                    else -> L.t(tab.label)
+                                },
                                 style = if (info) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -224,16 +232,18 @@ fun NexusApp(model: AppModel) {
                                 devices = model.nearby,
                                 trusted = model.trusted,
                                 status = model.status,
-                                onRemove = model::removeTrust,
-                                onBlock = model::block,
                                 // "Online" already says a device is there; only Locked, Idle, or In background add something.
                                 presence = { id -> model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label) },
                                 onAdd = { model.select("Add device") },
-                                onInfo = { model.select("Device info") },
-                                onFind = { model.select("Find device") },
+                                onOpen = model::openDevice,
                                 onBlocked = { model.select("Blocked devices") },
-                                top = { findPlayingItem(model.findPlaying, model::stopLocalFind) },
+                                battery = { id -> model.deviceCard(id)?.details?.let { BatteryBadge(it) } },
+                                top = {
+                                    findPlayingItem(model.findPlaying, model::stopLocalFind)
+                                    thisPhoneItem(model.deviceName, model.localFacts)
+                                },
                             )
+                            "Device" -> model.openedDevice?.let { id -> DeviceArea(model, id) }
                             "Add device" -> nexus.android.files.AddDeviceScreen(
                                 devices = model.nearby,
                                 trusting = model.trusting,
@@ -270,6 +280,35 @@ fun NexusApp(model: AppModel) {
             Dialogs(model, onChooseFolder = { folder.launch(model.downloadsLocation()) })
         }
     }
+}
+
+/** Devices › a device: its own page, with Find going through this phone's Bluetooth and network. */
+@Composable
+private fun DeviceArea(model: AppModel, id: java.util.UUID) {
+    val live = model.nearby.firstOrNull { it.id == id }
+    val record = model.trusted.firstOrNull { it.id == id }
+    val presence = model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label)
+    val platform = live?.platform ?: record?.platform.orEmpty()
+    val status = listOfNotNull(
+        live?.let { nexus.android.files.deviceLine(it) } ?: L.t(nexus.android.files.platformLabel(platform)),
+        presence,
+    ).joinToString(" · ")
+    val card = model.deviceCard(id)
+    DevicePage(
+        name = live?.name ?: record?.name.orEmpty(),
+        platform = platform,
+        status = status,
+        card = card,
+        find = { FindSoundButton(online = live?.online == true, onPlay = { model.playFind(id) }, onStop = { model.stopRemoteFind(id) }) },
+        onRemove = {
+            model.removeTrust(id)
+            model.select("Confirm devices")
+        },
+        onBlock = {
+            model.block(id)
+            model.select("Confirm devices")
+        },
+    )
 }
 
 @Composable

@@ -523,13 +523,12 @@ fun DevicesScreen(
     devices: List<NexusDevice>,
     trusted: List<TrustedDevice>,
     status: String?,
-    onRemove: (UUID) -> Unit,
-    onBlock: (UUID) -> Unit,
     presence: (UUID) -> String? = { null },
     onAdd: () -> Unit = {},
-    onInfo: () -> Unit = {},
-    onFind: () -> Unit = {},
+    onOpen: (UUID) -> Unit = {},
     onBlocked: () -> Unit = {},
+    /** The battery at the end of a confirmed device's row, drawn by the window from the device's details. */
+    battery: @Composable (UUID) -> Unit = {},
     top: LazyListScope.() -> Unit = {},
 ) {
     val waiting = devices.filter { it.trust != TRUST_TRUSTED && it.trust != TRUST_BLOCKED }
@@ -538,8 +537,8 @@ fun DevicesScreen(
     val online = devices.associateBy { it.id }
     Page {
         item { Note(L.t("Connect and manage your devices.")) }
-        top()
         item { Banner(status) }
+        top()
         item { SectionTitle(L.t("Confirmed")) }
         if (confirmed.isEmpty()) {
             item { Note(L.t("Confirmed devices can be used from the other tabs.")) }
@@ -552,45 +551,34 @@ fun DevicesScreen(
                         live?.let(::deviceLine) ?: L.t(platformLabel(device.platform)),
                         presence(device.id),
                     ).joinToString(" · ")
-                    Column {
-                        ItemRow(
-                            title = device.name,
-                            detail = line,
-                            icon = platformIcon(device.platform),
-                            active = live?.online == true,
-                            online = live?.online == true,
-                        )
-                        // Small and quiet, under the name: the device stays what the row is about.
-                        Row(
-                            Modifier.padding(start = 76.dp, end = 16.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val small = Modifier.height(32.dp)
-                            val inner = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
-                            FilledTonalButton(onClick = { onRemove(device.id) }, modifier = small, contentPadding = inner) {
-                                Text(L.t("Remove"), style = MaterialTheme.typography.labelLarge)
+                    // A device opens its own page with its details, Find device, Remove, and Block.
+                    ItemRow(
+                        title = device.name,
+                        detail = line,
+                        icon = platformIcon(device.platform),
+                        active = live?.online == true,
+                        online = live?.online == true,
+                        onClick = { onOpen(device.id) },
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                battery(device.id)
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            FilledTonalButton(
-                                onClick = { onBlock(device.id) },
-                                modifier = small,
-                                contentPadding = inner,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                ),
-                            ) { Text(L.t("Block"), style = MaterialTheme.typography.labelLarge) }
-                        }
-                    }
+                        },
+                    )
                 }
             }
+            item { Note(L.t("Tap a device for its details, Find device, Remove, and Block.")) }
         }
         item { Box(Modifier.height(4.dp)) }
         item {
-            Group(4) { index ->
+            Group(2) { index ->
                 when (index) {
                     0 -> NavRow(L.t("Add device"), Icons.Filled.Add, badge = waiting.size, onClick = onAdd)
-                    1 -> NavRow(L.t("Device info"), Icons.Outlined.Info, onClick = onInfo)
-                    2 -> NavRow(L.t("Find device"), Icons.AutoMirrored.Filled.VolumeUp, onClick = onFind)
                     else -> NavRow(L.t("Blocked"), Icons.Filled.Block, count = blocked, onClick = onBlocked)
                 }
             }
@@ -694,7 +682,7 @@ fun BlockedScreen(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
 }
 
 /** The Devices tab says how a device is reached: over the local network, over Bluetooth, or both. */
-private fun deviceLine(device: NexusDevice): String = DeviceLines.devices(device).joinToString(" · ") { L.t(it) }
+fun deviceLine(device: NexusDevice): String = DeviceLines.devices(device).joinToString(" · ") { L.t(it) }
 
 /** Files says what the device is, whether it is there, and whether it is trusted. */
 private fun sendLine(device: NexusDevice): String = DeviceLines.send(device).joinToString(" · ") { L.t(it) }
