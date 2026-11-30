@@ -152,9 +152,14 @@ Session::~Session() {
     core_.reset();
 }
 
-void Session::start() {
+void Session::start(bool network) {
+    network_ = network;
     dataDir_ = dataDirectory();
     QDir().mkpath(dataDir_);
+    QFile permissions(dataDir_ + "/device-permissions.json");
+    if (permissions.open(QIODevice::ReadOnly)) {
+        permissions_ = DevicePermissions::parse(permissions.readAll().toStdString());
+    }
     const QString saved = dataDir_ + "/save-folder.txt";
     if (QFile::exists(saved)) {
         QFile file(saved);
@@ -205,7 +210,7 @@ void Session::open() {
     core_->setCapabilities(kCapabilities);
     nexus_set_media_callback(core_->raw(), onMedia, this);
     open_.store(true);
-    if (!core_->start()) {
+    if (network_ && !core_->start()) {
         open_.store(false);
         status_ = QString::fromStdString(core_->error());
         core_.reset();
@@ -219,6 +224,9 @@ void Session::open() {
         deviceName_ = QString::fromStdString(parts[1]);
     }
     refresh();
+    if (!network_) {
+        return;
+    }
 
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &Session::refresh);
@@ -391,7 +399,9 @@ void Session::dispatch(const AppEvent& event) {
     }
     switch (event.kind) {
     case NEXUS_EVENT_DEVICE_FOUND: {
-        note("Found " + event.name);
+        if (verbose_) {
+            note("Found " + event.name);
+        }
         const bool listed = std::any_of(devices_.begin(), devices_.end(), [&](const Device& device) {
             return device.id == event.deviceId.toStdString() && device.online;
         });
@@ -405,7 +415,9 @@ void Session::dispatch(const AppEvent& event) {
         break;
     }
     case NEXUS_EVENT_DEVICE_LOST:
-        note("A device left");
+        if (verbose_) {
+            note("A device left");
+        }
         refresh();
         break;
     case NEXUS_EVENT_PAIRING_REQUESTED:
@@ -550,7 +562,26 @@ void Session::trustDevice(const QString& id) {
     }).detach();
 }
 
+void Session::setAllowed(DevicePermissions::Kind kind, const QString& id, bool allowed) {
+    permissions_.set(kind, id.toStdString(), allowed);
+    savePermissions();
+    emit changed();
+}
+
+void Session::savePermissions() const {
+    if (!network_) {
+        return;
+    }
+    QFile file(dataDir_ + "/device-permissions.json");
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.write(QByteArray::fromStdString(permissions_.serialize()));
+    }
+}
+
 void Session::removeTrusted(const QString& id) {
+    // Added back later, it starts with everything on.
+    permissions_.forget(id.toStdString());
+    savePermissions();
     if (core_ && !core_->removeTrust(id.toStdString())) {
         trustStatus_ = QString::fromStdString(core_->error());
     }
@@ -559,6 +590,8 @@ void Session::removeTrusted(const QString& id) {
 }
 
 void Session::blockDevice(const QString& id) {
+    permissions_.forget(id.toStdString());
+    savePermissions();
     if (core_ && !core_->block(id.toStdString())) {
         trustStatus_ = QString::fromStdString(core_->error());
     }

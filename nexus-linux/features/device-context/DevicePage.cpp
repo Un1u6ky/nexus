@@ -108,9 +108,7 @@ private:
 
 QLabel* dim(const QString& text, QWidget* parent) {
     auto* label = new QLabel(text, parent);
-    QPalette palette = label->palette();
-    palette.setColor(QPalette::WindowText, secondaryColor(parent));
-    label->setPalette(palette);
+    label->setProperty("role", "note");
     return label;
 }
 
@@ -202,7 +200,6 @@ DevicePage::DevicePage(Session* session, QWidget* parent) : Page(parent), sessio
     auto* column = new QVBoxLayout(host);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(12);
-    column->addWidget(pageTitle("Device info", host));
     column->addWidget(noteLabel("Model, system, and battery of this PC and of paired devices nearby.", host));
     auto* cardsHost = new QWidget(host);
     cards_ = new QVBoxLayout(cardsHost);
@@ -246,7 +243,7 @@ void DevicePage::poll() {
         }
     }
     const std::int64_t now = nowMs();
-    const bool open = detail_->isVisible();
+    const bool open = detail_->isVisible() || watching_;
     const bool pageDue = open && (pageAsked_ == 0 || now - pageAsked_ >= 30000);
     if (pageDue) {
         pageAsked_ = now;
@@ -271,8 +268,19 @@ void DevicePage::poll() {
             nexus_request_device_status(session_->core()->raw(), &uuid);
         }
     }
-    if (open) {
+    if (detail_->isVisible()) {
         render();
+    }
+}
+
+void DevicePage::setWatching(bool watching) {
+    if (watching == watching_) {
+        return;
+    }
+    watching_ = watching;
+    if (watching_) {
+        pageAsked_ = 0;
+        poll();
     }
 }
 
@@ -297,6 +305,7 @@ void DevicePage::save(const QString& peer, const QString& model, const QString& 
     details_[peer.toStdString()] = detail;
     store();
     render();
+    emit detailsChanged();
 }
 
 void DevicePage::store() {

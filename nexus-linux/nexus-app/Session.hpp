@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core.hpp"
+#include "DevicePermissions.hpp"
 
 #include <QObject>
 #include <QString>
@@ -46,7 +47,8 @@ public:
     explicit Session(QObject* parent = nullptr);
     ~Session() override;
 
-    void start();
+    // Without the network the core only reads its confirmed devices: a snapshot run, not a second Nexus on the LAN.
+    void start(bool network = true);
     void refresh();
     void select(const QString& id);
     void sendFiles(const QStringList& paths);
@@ -66,6 +68,9 @@ public:
     // Connects to a trusted device by its LAN address, else by id. Used before a retry.
     bool reconnect(const QString& id);
     void setStatus(const QString& text);
+    // The log also takes devices found and lost on the network.
+    bool verbose() const { return verbose_; }
+    void setVerbose(bool on) { verbose_ = on; }
     // Called on the core's media thread; the handler copies what it keeps.
     void setMediaHandler(MediaHandler handler);
     void deliverMedia(const NexusMediaC& event);
@@ -94,6 +99,11 @@ public:
     // The trusted device behind an announced id, or the id itself.
     QString resolvePresence(const QString& id) const;
     QString dataDir() const;
+    // False in a snapshot run: nothing of this Nexus goes on the LAN or over Bluetooth.
+    bool onNetwork() const { return network_; }
+    // What each confirmed device may do here (its page in Devices). Safe to read from any thread.
+    bool allows(DevicePermissions::Kind kind, const QString& id) const { return permissions_.allows(kind, id.toStdString()); }
+    void setAllowed(DevicePermissions::Kind kind, const QString& id, bool allowed);
     QString trusting() const;
     QString trustStatus() const;
 
@@ -130,6 +140,10 @@ signals:
 private:
     // Creates and starts the core once the device key can be read.
     void open();
+    bool network_ = true;
+    bool verbose_ = false;
+    DevicePermissions permissions_;
+    void savePermissions() const;
 
     void note(const QString& line);
     void rememberTransfer(const std::string& id, const std::string& name, const std::string& status);

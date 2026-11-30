@@ -49,7 +49,7 @@ public:
         small_ = title_->font();
         title_->setAlignment(Qt::AlignCenter);
         column->addWidget(title_);
-        hint_ = noteLabel("Or paste with Ctrl+V. They go to the selected computer.", this);
+        hint_ = noteLabel("Drop files here or press Ctrl+V", this);
         hint_->setAlignment(Qt::AlignCenter);
         column->addWidget(hint_);
         column->addStretch();
@@ -123,7 +123,7 @@ QString bytes(std::uint64_t value) {
     return QString::fromStdString(formatBytes(value));
 }
 
-// Only the platform, or Offline: how the device is reached is on the Confirm devices page.
+// Only the platform, or Offline: how the device is reached is on its page under Devices.
 QString subtitle(const Device& device) {
     return L::t(device.online ? QString::fromStdString(platformName(device.platform)) : QString("Offline"));
 }
@@ -140,46 +140,13 @@ void showInFiles(const QString& path) {
 }
 
 FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    sideColumn->setSpacing(8);
-    auto* sendButton = button("Send", side_);
-    auto* logButton = button("Log", side_);
-    auto* refresh = iconButton(Glyph::Refresh, "Refresh", side_);
-    auto* buttons = new QHBoxLayout;
-    buttons->addWidget(sendButton);
-    buttons->addWidget(logButton);
-    buttons->addStretch();
-    buttons->addWidget(refresh);
-    sideColumn->addLayout(buttons);
-    lists_ = new QStackedWidget(side_);
-    devices_ = new DeviceListWidget(lists_);
-    log_ = new QListWidget(lists_);
-    log_->setFrameShape(QFrame::NoFrame);
-    log_->setWordWrap(true);
-    lists_->addWidget(devices_);
-    lists_->addWidget(log_);
-    sideColumn->addWidget(lists_, 1);
-    auto* local = noteLabel("This PC", side_);
-    name_ = new QLineEdit(side_);
-    auto* saveName = button("Save name", side_);
-    sideColumn->addWidget(local);
-    sideColumn->addWidget(name_);
-    sideColumn->addWidget(saveName, 0, Qt::AlignLeft);
-    connect(sendButton, &QPushButton::clicked, this, [this] { lists_->setCurrentIndex(0); });
-    connect(logButton, &QPushButton::clicked, this, [this] { lists_->setCurrentIndex(1); });
-    connect(refresh, &QToolButton::clicked, session_, &Session::refresh);
-    connect(saveName, &QPushButton::clicked, this, [this] { session_->rename(name_->text()); });
-    connect(devices_, &DeviceListWidget::picked, session_, &Session::select);
-
     states_ = new QStackedWidget(parent);
     auto* empty = new QWidget(states_);
     auto* emptyColumn = new QVBoxLayout(empty);
     emptyColumn->addStretch();
-    emptyTitle_ = pageTitle("Confirmed devices", empty);
+    emptyTitle_ = sectionTitle("Confirmed devices", empty);
     emptyTitle_->setAlignment(Qt::AlignCenter);
-    emptyHint_ = noteLabel("Select a computer to send files.", empty);
+    emptyHint_ = noteLabel("", empty);
     emptyHint_->setAlignment(Qt::AlignCenter);
     emptyColumn->addWidget(emptyTitle_);
     emptyColumn->addWidget(emptyHint_);
@@ -192,18 +159,20 @@ FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(s
     peerColumn->setSpacing(16);
     auto* heading = new QVBoxLayout;
     heading->setSpacing(6);
-    peerName_ = pageTitle("", peer);
+    peerName_ = sectionTitle("", peer);
+    peerName_->setContentsMargins(0, 0, 0, 0);
     peerDetail_ = noteLabel("", peer);
     heading->addWidget(peerName_);
     heading->addWidget(peerDetail_);
     peerColumn->addLayout(heading);
     auto* actions = new QHBoxLayout;
-    sendFiles_ = accentButton("Send files", peer);
+    sendFiles_ = accentButton("Send files…", peer);
     sendFolder_ = button("Send folder", peer);
-    auto* block = button("Block", peer);
+    paste_ = button("Paste", peer);
+    paste_->setToolTip(L::t("Sends the files copied in Files."));
     actions->addWidget(sendFiles_);
     actions->addWidget(sendFolder_);
-    actions->addWidget(block);
+    actions->addWidget(paste_);
     actions->addStretch();
     peerColumn->addLayout(actions);
     drop_ = new DropZone(peer);
@@ -238,30 +207,37 @@ FilePage::FilePage(Session* session, QWidget* parent) : Page(parent), session_(s
             sendPaths({path});
         }
     });
-    connect(block, &QPushButton::clicked, this, [this] {
-        if (!session_->selectedId().isEmpty()) {
-            session_->blockDevice(session_->selectedId());
-        }
-    });
-    auto* paste = new QShortcut(QKeySequence::Paste, peer);
-    connect(paste, &QShortcut::activated, this, [this] {
-        const QMimeData* data = SystemClipboard::instance()->mimeData();
-        QStringList paths;
-        if (data != nullptr) {
-            for (const auto& url : data->urls()) {
-                if (url.isLocalFile()) {
-                    paths << url.toLocalFile();
-                }
+    connect(paste_, &QPushButton::clicked, this, &FilePage::paste);
+    // Ctrl+V anywhere in the window while the page is on screen, as the drop area says. A text field takes its own.
+    auto* shortcut = new QShortcut(QKeySequence::Paste, peer);
+    connect(shortcut, &QShortcut::activated, this, &FilePage::paste);
+}
+
+void FilePage::paste() {
+    const QMimeData* data = SystemClipboard::instance()->mimeData();
+    QStringList paths;
+    if (data != nullptr) {
+        for (const auto& url : data->urls()) {
+            if (url.isLocalFile()) {
+                paths << url.toLocalFile();
             }
         }
-        if (!paths.isEmpty()) {
-            sendPaths(paths);
-        }
-    });
+    }
+    if (paths.isEmpty()) {
+        error_->setText(L::t("Copy files in Files first, then paste them here."));
+        error_->setVisible(true);
+        return;
+    }
+    sendPaths(paths);
+}
+
+void FilePage::select(const QString& id) {
+    if (id != session_->selectedId()) {
+        session_->select(id);
+    }
 }
 
 void FilePage::shown() {
-    name_->setText(session_->deviceName());
     render();
 }
 
@@ -270,38 +246,16 @@ void FilePage::sendPaths(const QStringList& paths) {
 }
 
 void FilePage::render() {
-    if (!name_->hasFocus() && name_->text().isEmpty()) {
-        name_->setText(session_->deviceName());
-    }
-    std::vector<ListRow> rows;
-    for (const auto& device : session_->devices()) {
-        if (device.trust != 1) {
-            continue;
-        }
-        rows.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), subtitle(device), QString::fromStdString(device.platform)});
-    }
-    std::sort(rows.begin(), rows.end(), [](const ListRow& left, const ListRow& right) {
-        return left.name.compare(right.name, Qt::CaseInsensitive) < 0;
-    });
     const QString selected = session_->selectedId();
-    devices_->setRows(rows, selected);
-
-    const auto& lines = session_->log();
-    if (log_->count() != lines.size()) {
-        log_->clear();
-        log_->addItems(lines);
-        log_->scrollToBottom();
-    }
-
     const Device* peer = selected.isEmpty() ? nullptr : session_->device(selected);
     if (peer == nullptr || peer->trust != 1) {
-        emptyTitle_->setText(L::t(rows.empty() ? "No confirmed devices" : "Confirmed devices"));
-        emptyHint_->setText(L::t(rows.empty() ? "Confirm a device on the Confirm devices page. It shows up here when it is nearby." : "Select a computer to send files."));
+        emptyTitle_->setText(L::t("No confirmed devices"));
+        emptyHint_->setText(L::t("Add a device on the Devices page. It shows up here when it is nearby."));
         states_->setCurrentIndex(0);
         return;
     }
     states_->setCurrentIndex(1);
-    peerName_->setText(QString::fromStdString(peer->name));
+    peerName_->setText(L::f("Send to %@", QString::fromStdString(peer->name)));
     peerDetail_->setText(subtitle(*peer));
     const bool canSend = session_->canSend();
     sendFiles_->setEnabled(canSend);

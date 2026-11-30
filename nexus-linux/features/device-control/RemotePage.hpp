@@ -23,9 +23,10 @@ public:
     RemotePage(Session* session, QWidget* parent);
 
     QString title() const override { return "Remote control"; }
-    QString group() const override { return "Devices"; }
+    // Not a tab of its own: its rows stand in Settings.
+    QString section() const override { return {}; }
+    QString tab() const override { return "remote"; }
     Glyph glyph() const override { return Glyph::Remote; }
-    QWidget* side() override { return nullptr; }
     QWidget* detail() override { return detail_; }
 
 private:

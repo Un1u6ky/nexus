@@ -87,8 +87,16 @@ Mdns::~Mdns() {
     }
 }
 
+namespace {
+bool silent = false;
+}
+
+void Mdns::setSilent(bool value) {
+    silent = value;
+}
+
 void Mdns::publish(const QString& type, const QString& name, int port, const std::map<QString, QString>& txt) {
-    if (state_->client == nullptr) {
+    if (state_->client == nullptr || silent) {
         return;
     }
     avahi_threaded_poll_lock(state_->poll);

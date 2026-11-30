@@ -38,6 +38,8 @@ public:
     int pipeWireFd();
 
     void moveTo(double x, double y);
+    // The pointer moved by this much, as a mouse moves it.
+    void moveBy(double dx, double dy);
     void button(int evdevButton, bool down);
     void scroll(double dx, double dy);
     void scrollSteps(int vertical);

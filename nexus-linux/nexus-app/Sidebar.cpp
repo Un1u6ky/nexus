@@ -3,24 +3,99 @@
 #include "L.hpp"
 #include "ui/Ui.hpp"
 
+#include <QEnterEvent>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
 namespace nexus {
 
+SidebarDeviceRow::SidebarDeviceRow(QWidget* parent) : QAbstractButton(parent) {
+    setCheckable(true);
+    setCursor(Qt::PointingHandCursor);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void SidebarDeviceRow::setDevice(const SidebarDevice& device) {
+    device_ = device;
+    setToolTip(device.online ? device.name : device.name + " · " + L::t("not online"));
+    update();
+}
+
+QSize SidebarDeviceRow::sizeHint() const {
+    return {200, 36};
+}
+
+void SidebarDeviceRow::enterEvent(QEnterEvent* event) {
+    hovered_ = true;
+    update();
+    QAbstractButton::enterEvent(event);
+}
+
+void SidebarDeviceRow::leaveEvent(QEvent* event) {
+    hovered_ = false;
+    update();
+    QAbstractButton::leaveEvent(event);
+}
+
+void SidebarDeviceRow::paintEvent(QPaintEvent*) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF area = QRectF(rect()).adjusted(0, 1, 0, -1);
+    const QColor text = palette().color(QPalette::WindowText);
+    if (isChecked() || hovered_) {
+        QColor fill = isChecked() ? accentColor(this) : QColor(127, 127, 127);
+        fill.setAlphaF(isChecked() ? 0.16 : 0.13);
+        QPainterPath path;
+        path.addRoundedRect(area, 9, 9);
+        painter.fillPath(path, fill);
+    }
+    const QRectF mark(area.left() + 12, area.center().y() - 10, 20, 20);
+    paintPlatform(painter, device_.platform, mark, markColor(device_.platform, text));
+    if (device_.online) {
+        // The dot sits on the mark's lower right corner, ringed with the sidebar's colour so it reads on any mark.
+        const QPointF centre(mark.right() - 1, mark.bottom() - 1);
+        painter.setPen(QPen(palette().color(QPalette::Window).darker(isChecked() ? 100 : 104), 2));
+        painter.setBrush(QColor(0x34, 0xC7, 0x59));
+        painter.drawEllipse(centre, 4.5, 4.5);
+    }
+
+    QFont font = this->font();
+    painter.setFont(font);
+    const QFontMetrics metrics(font);
+    qreal right = area.right() - 10;
+    if (!device_.battery.isEmpty()) {
+        QColor faint = text;
+        faint.setAlphaF(0.62);
+        painter.setPen(faint);
+        const int width = metrics.horizontalAdvance(device_.battery);
+        painter.drawText(QRectF(right - width, area.top(), width, area.height()), Qt::AlignVCenter | Qt::AlignRight, device_.battery);
+        right -= width + 8;
+    }
+    QColor nameColor = isChecked() ? accentColor(this) : text;
+    if (!device_.online && !isChecked()) {
+        nameColor.setAlphaF(0.7);
+    }
+    painter.setPen(nameColor);
+    const QRectF nameRect(mark.right() + 12, area.top(), right - mark.right() - 12, area.height());
+    painter.drawText(nameRect, Qt::AlignVCenter | Qt::AlignLeft, metrics.elidedText(device_.name, Qt::ElideRight, static_cast<int>(nameRect.width())));
+}
+
 Sidebar::Sidebar(QWidget* parent) : QWidget(parent) {
     setObjectName("sidebar");
     setAttribute(Qt::WA_StyledBackground);
-    setFixedWidth(272);
+    setFixedWidth(260);
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(12, 16, 12, 12);
-    outer->setSpacing(4);
+    outer->setContentsMargins(10, 16, 10, 10);
+    outer->setSpacing(2);
 
     auto* header = new QHBoxLayout;
-    header->setContentsMargins(6, 0, 0, 8);
+    header->setContentsMargins(8, 0, 0, 12);
     header->setSpacing(10);
     auto* logo = new QLabel(this);
     logo->setPixmap(QIcon(":/nexus/logo.png").pixmap(36, 36));
@@ -47,53 +122,58 @@ Sidebar::Sidebar(QWidget* parent) : QWidget(parent) {
     scroll->viewport()->setAutoFillBackground(false);
     auto* host = new QWidget(scroll);
     host->setAutoFillBackground(false);
-    items_ = new QVBoxLayout(host);
-    items_->setContentsMargins(0, 0, 0, 0);
-    items_->setSpacing(2);
-    items_->addStretch();
+    auto* column = new QVBoxLayout(host);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(2);
+    addSection("devices", "Devices", Glyph::Screens, column);
+    addSection("share", "Share", Glyph::Transfer, column);
+    addSection("screen", "Screen", Glyph::Display, column);
+    addSection("phone", "Phone", Glyph::Phone, column);
+    myDevices_ = new QLabel(L::t("My devices"), host);
+    myDevices_->setObjectName("navGroup");
+    column->addWidget(myDevices_);
+    deviceRows_ = new QVBoxLayout;
+    deviceRows_->setSpacing(0);
+    column->addLayout(deviceRows_);
+    column->addStretch();
     scroll->setWidget(host);
     outer->addWidget(scroll, 1);
 
-    settings_ = new QPushButton(L::t("Settings"), this);
-    settings_->setObjectName("navItem");
-    settings_->setCheckable(true);
-    settings_->setCursor(Qt::PointingHandCursor);
-    settings_->setIconSize(QSize(20, 20));
-    outer->addWidget(settings_);
-    connect(settings_, &QPushButton::clicked, this, [this] {
-        setCurrent(-1);
-        emit settingsChosen();
-    });
+    auto* bottom = new QVBoxLayout;
+    bottom->setSpacing(0);
+    addSection("settings", "Settings", Glyph::Gear, bottom);
+    outer->addLayout(bottom);
+    setDevices({});
     tint();
 }
 
-void Sidebar::addGroup(const QString& title) {
-    auto* group = new QLabel(L::t(title).toUpper(), this);
-    group->setObjectName("navGroup");
-    items_->insertWidget(items_->count() - 1, group);
-}
-
-void Sidebar::addItem(const QString& title, Glyph glyph) {
-    const int index = static_cast<int>(buttons_.size());
+QPushButton* Sidebar::addSection(const QString& key, const QString& title, Glyph glyph, QVBoxLayout* into) {
     auto* item = new QPushButton(L::t(title), this);
     item->setObjectName("navItem");
     item->setCheckable(true);
     item->setCursor(Qt::PointingHandCursor);
     item->setIconSize(QSize(20, 20));
-    connect(item, &QPushButton::clicked, this, [this, index] {
-        setCurrent(index);
-        emit chosen(index);
+    // The count sits at the right end of the row, as a pill.
+    auto* row = new QHBoxLayout(item);
+    row->setContentsMargins(0, 0, 10, 0);
+    row->addStretch();
+    auto* badge = new QLabel(item);
+    badge->setObjectName("navBadge");
+    badge->setAlignment(Qt::AlignCenter);
+    badge->hide();
+    row->addWidget(badge);
+    connect(item, &QPushButton::clicked, this, [this, key] {
+        setCurrent(key);
+        emit sectionChosen(key);
     });
-    items_->insertWidget(items_->count() - 1, item);
-    buttons_.push_back(item);
-    glyphs_.push_back(glyph);
-    titles_.push_back(L::t(title));
-    badges_.push_back(0);
-    tint();
+    into->addWidget(item);
+    items_[key] = {item, title, glyph, 0};
+    return item;
 }
 
-void Sidebar::setCurrent(int index) {
-    current_ = index;
+void Sidebar::setCurrent(const QString& section, const QString& device) {
+    current_ = section;
+    currentDevice_ = device;
     tint();
 }
 
@@ -101,25 +181,58 @@ void Sidebar::setDeviceName(const QString& name) {
     device_->setText(name);
 }
 
-void Sidebar::setBadge(int index, int count) {
-    if (index < 0 || index >= static_cast<int>(buttons_.size()) || badges_[static_cast<size_t>(index)] == count) {
+void Sidebar::setBadge(const QString& section, int count) {
+    const auto found = items_.find(section);
+    if (found == items_.end() || found->second.badge == count) {
         return;
     }
-    badges_[static_cast<size_t>(index)] = count;
-    const QString& title = titles_[static_cast<size_t>(index)];
-    buttons_[static_cast<size_t>(index)]->setText(count > 0 ? QString("%1  ·  %2").arg(title).arg(count) : title);
+    found->second.badge = count;
+    auto* badge = found->second.button->findChild<QLabel*>("navBadge");
+    badge->setText(count > 99 ? QStringLiteral("99+") : QString::number(count));
+    badge->setVisible(count > 0);
+}
+
+void Sidebar::setDevices(const std::vector<SidebarDevice>& devices) {
+    while (rows_.size() > devices.size()) {
+        delete rows_.back();
+        rows_.pop_back();
+    }
+    while (rows_.size() < devices.size()) {
+        auto* row = new SidebarDeviceRow(this);
+        connect(row, &SidebarDeviceRow::clicked, this, [this, row] {
+            setCurrent("devices", row->id());
+            emit deviceChosen(row->id());
+        });
+        deviceRows_->addWidget(row);
+        rows_.push_back(row);
+    }
+    for (size_t index = 0; index < devices.size(); ++index) {
+        rows_[index]->setDevice(devices[index]);
+    }
+    myDevices_->setVisible(!devices.empty());
+    tint();
+}
+
+void Sidebar::changeEvent(QEvent* event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange) {
+        tint();
+    }
 }
 
 void Sidebar::tint() {
     const QColor plain = palette().color(QPalette::WindowText);
     const QColor accent = accentColor(this);
-    for (size_t index = 0; index < buttons_.size(); ++index) {
-        const bool selected = static_cast<int>(index) == current_;
-        buttons_[index]->setChecked(selected);
-        buttons_[index]->setIcon(glyphIcon(glyphs_[index], selected ? accent : plain));
+    const bool onDevice = current_ == "devices" && !currentDevice_.isEmpty();
+    for (auto& [key, item] : items_) {
+        const bool selected = key == current_ && !onDevice;
+        item.button->setChecked(selected);
+        item.button->setIcon(glyphIcon(item.glyph, selected ? accent : plain));
     }
-    settings_->setChecked(current_ < 0);
-    settings_->setIcon(glyphIcon(Glyph::Gear, current_ < 0 ? accent : plain));
+    for (auto* row : rows_) {
+        row->setChecked(onDevice && row->id() == currentDevice_);
+        row->update();
+    }
 }
 
 }

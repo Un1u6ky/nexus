@@ -454,6 +454,10 @@ QColor platformColor(const QString& platform) {
     return QColor(0x8E, 0x8E, 0x93);
 }
 
+QColor markColor(const QString& platform, const QColor& text) {
+    return platform.toLower() == "macos" ? text : platformColor(platform);
+}
+
 QIcon platformIcon(const QString& platform, const QColor& color, int size) {
     QPixmap pixmap(size * 2, size * 2);
     pixmap.fill(Qt::transparent);

@@ -6,14 +6,15 @@
 #include <QImage>
 #include <QString>
 
-class QCheckBox;
+class QLineEdit;
 class QLabel;
 class QStackedWidget;
 class QVBoxLayout;
 
 namespace nexus {
 
-class DeviceListWidget;
+class Switch;
+
 class Session;
 
 class ClipboardPage : public Page {
@@ -24,7 +25,7 @@ public:
 
     QString title() const override { return "Clipboard sync"; }
     Glyph glyph() const override { return Glyph::Clipboard; }
-    QWidget* side() override { return side_; }
+    QString tab() const override { return "clipboard"; }
     QWidget* detail() override { return detail_; }
     void shown() override;
     void render() override;
@@ -44,10 +45,9 @@ private:
     bool enabled() const;
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QWidget* detail_ = nullptr;
-    DeviceListWidget* peers_ = nullptr;
-    QCheckBox* toggle_ = nullptr;
+    Switch* toggle_ = nullptr;
+    QLineEdit* search_ = nullptr;
     QLabel* note_ = nullptr;
     QLabel* header_ = nullptr;
     QLabel* error_ = nullptr;

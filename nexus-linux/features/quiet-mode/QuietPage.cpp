@@ -35,10 +35,10 @@ QuietPage::QuietPage(Session* session, QWidget* parent) : Page(parent), session_
         state_.since = parts.value(1).toULongLong();
     }
 
-    QScrollArea* scroll = nullptr;
-    auto* column = scrollColumn(scroll, parent);
-    detail_ = scroll;
-    column->addWidget(pageTitle("Quiet mode"));
+    detail_ = new QWidget(parent);
+    auto* column = new QVBoxLayout(detail_);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(12);
     column->addWidget(noteLabel("Do not disturb is kept the same on this PC and on a trusted Android phone. Turn it on here or on the phone, and the other one follows."));
     quiet_ = new Switch;
     column->addWidget(settingRow("Do not disturb", "Notifications on this PC stay silent and show no banners.", quiet_));
@@ -47,7 +47,6 @@ QuietPage::QuietPage(Session* session, QWidget* parent) : Page(parent), session_
     column->addWidget(settingRow("Keep the same on the phone", "On the Android phone, open Nexus › Settings and turn on Quiet mode. Android asks once for Do Not Disturb access.", sync_));
     nearby_ = noteLabel("");
     column->addWidget(nearby_);
-    column->addStretch();
 
     // GNOME keeps Do not disturb in its settings; the watcher tells when the person or the phone changed it.
     QProcess get;
@@ -106,6 +105,7 @@ void QuietPage::setLocal(bool on) {
 }
 
 void QuietPage::changedHere(bool on) {
+    const bool changedState = !known_ || state_.on != on;
     known_ = true;
     state_.on = on;
     state_.since = now();
@@ -113,6 +113,23 @@ void QuietPage::changedHere(bool on) {
     save();
     if (sync_->isChecked()) {
         broadcast();
+    }
+    if (changedState) {
+        emit changed();
+    }
+}
+
+void QuietPage::setQuiet(bool on, const QString& phoneId) {
+    if (!known_) {
+        return;
+    }
+    if (on != state_.on) {
+        setLocal(on);
+        changedHere(on);
+    }
+    // The phone of the page gets it even when the others are not kept the same.
+    if (!sync_->isChecked() && !phoneId.isEmpty()) {
+        send(phoneId);
     }
 }
 
@@ -156,6 +173,7 @@ void QuietPage::receive(const QString& peerId, const QString& json) {
     quiet_->setChecked(state_.on);
     setLocal(state_.on);
     save();
+    emit changed();
 }
 
 void QuietPage::save() const {

@@ -1,4 +1,5 @@
 #include "VirtualDisplayPage.hpp"
+#include "MonitorModes.hpp"
 #include "PrimaryScreen.hpp"
 
 #include "DesktopHost.hpp"
@@ -23,7 +24,9 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
 #include <QVBoxLayout>
+#include <QTimer>
 #include <QWindow>
 
 #include <unistd.h>
@@ -39,56 +42,80 @@ VirtualDisplayPage::VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* pa
         saved = QString::fromUtf8(file.readAll()).trimmed().toInt();
     }
 
-    side_ = new QWidget(parent);
-    auto* column = new QVBoxLayout(side_);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(8);
-    computers_ = new DeviceListWidget(side_);
-    column->addWidget(computers_, 1);
-    column->addWidget(noteLabel("This PC", side_));
-    status_ = label("", side_);
-    column->addWidget(status_);
-    column->addWidget(noteLabel("Refresh rate", side_));
-    rate_ = new QComboBox(side_);
+    QScrollArea* scroll = nullptr;
+    auto* column = scrollColumn(scroll, parent);
+    page_ = scroll;
+
+    // Be a display for another computer: one row, the computer the menu chose, with Use as display while it asks.
+    column->addWidget(sectionTitle("Be a display for another computer"));
+    QVBoxLayout* useRows = nullptr;
+    column->addWidget(boxedList(useRows));
+    ActionRow use = listRow("", Glyph::Screens, accentColor(nullptr));
+    detail_ = use.frame;
+    peerName_ = use.title;
+    peerState_ = use.state;
+    useButton_ = accentButton("Use as display");
+    use.controls->addWidget(useButton_);
+    error_ = use.error;
+    use.below->addWidget(noteLabel("This screen fills with the other computer's new display. Press Ctrl+Alt+Shift+D to leave."));
+    useRows->addWidget(use.frame);
+
+    // This computer as a display of another one: its state, the rate, and Add display, as one list.
+    column->addWidget(sectionTitle("This PC as a display"));
+    QVBoxLayout* hostRows = nullptr;
+    column->addWidget(boxedList(hostRows));
+    status_ = noteLabel("");
+    status_->setWordWrap(false);
+    status_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    hostRows->addWidget(listSetting("Status", status_));
+    rate_ = new QComboBox;
     rate_->addItems({L::t("60 Hz"), L::t("120 Hz")});
     rate_->setCurrentIndex(virtualDisplayRate(saved) == 120 ? 1 : 0);
-    column->addWidget(rate_);
-    add_ = accentButton("Add display", side_);
-    stop_ = button("Stop", side_);
-    column->addWidget(add_);
-    column->addWidget(stop_);
+    rate_->setMinimumWidth(150);
+    QFrame* rateRow = listSetting("Refresh rate", rate_);
+    separate(rateRow);
+    hostRows->addWidget(rateRow);
+    auto* buttons = new QWidget;
+    auto* buttonLine = new QHBoxLayout(buttons);
+    buttonLine->setContentsMargins(0, 0, 0, 0);
+    add_ = accentButton("Add display");
+    stop_ = button("Stop");
+    buttonLine->addWidget(add_);
+    buttonLine->addWidget(stop_);
+    QFrame* addRow = listSetting("", buttons);
+    separate(addRow);
+    hostRows->addWidget(addRow);
     // GNOME makes a new monitor only on Wayland. In an X11 session, the person can pick Wayland
     // for the next sign-in here, also when they sign in automatically and never see the choice.
-    waylandNote_ = noteLabel("", side_);
+    waylandNote_ = noteLabel("");
     waylandNote_->hide();
     column->addWidget(waylandNote_);
-    wayland_ = button("Use Wayland from the next sign-in", side_);
+    wayland_ = button("Use Wayland from the next sign-in");
     wayland_->hide();
-    column->addWidget(wayland_);
+    column->addWidget(wayland_, 0, Qt::AlignLeft);
+    column->addStretch();
     connect(wayland_, &QPushButton::clicked, this, &VirtualDisplayPage::switchToWayland);
-
-    detail_ = new QStackedWidget(parent);
-    detail_->addWidget(emptyState("Virtual display", "Select a computer that wants an extra display, or add a display to this PC.", detail_));
-    auto* panel = new QWidget(detail_);
-    auto* panelColumn = new QVBoxLayout(panel);
-    panelColumn->setContentsMargins(0, 0, 0, 0);
-    panelColumn->setSpacing(12);
-    peerName_ = pageTitle("", panel);
-    panelColumn->addWidget(peerName_);
-    panelColumn->addWidget(noteLabel("This screen fills with the other computer's new display. Press Ctrl+Alt+Shift+D to leave.", panel));
-    auto* useButton = accentButton("Use as display", panel);
-    panelColumn->addWidget(useButton, 0, Qt::AlignLeft);
-    error_ = errorLabel(panel);
-    panelColumn->addWidget(error_);
-    panelColumn->addStretch();
-    detail_->addWidget(panel);
-
-    connect(computers_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        render();
+    connect(useButton_, &QPushButton::clicked, this, &VirtualDisplayPage::use);
+    // GNOME has no saved layout for the monitors with the new virtual one and puts the real ones on their
+    // preferred modes; MonitorModes puts the modes they had back while the virtual monitor is there.
+    modes_ = new MonitorModes(this);
+    connect(add_, &QPushButton::clicked, this, [this] {
+        modes_->remember();
+        modes_->watch(true);
+        host_->share(rate());
     });
-    connect(useButton, &QPushButton::clicked, this, &VirtualDisplayPage::use);
-    connect(add_, &QPushButton::clicked, this, [this] { host_->share(rate()); });
+    connect(host_, &DesktopHost::changed, this, [this] {
+        const bool sharing = host_->sharing();
+        if (wasSharing_ && !sharing) {
+            // Removing the virtual monitor changes the layout once more: watch a little longer.
+            QTimer::singleShot(8000, this, [this] {
+                if (!host_->sharing()) {
+                    modes_->watch(false);
+                }
+            });
+        }
+        wasSharing_ = sharing;
+    });
     connect(stop_, &QPushButton::clicked, host_, &DesktopHost::stopSharing);
     connect(rate_, &QComboBox::currentIndexChanged, this, [this](int) {
         QFile out(rateFile_);
@@ -274,14 +301,18 @@ void VirtualDisplayPage::render() {
         rows.push_back({offer.id, QString::fromStdString(record->name), "Wants a display", QString::fromStdString(record->platform)});
     }
     std::sort(rows.begin(), rows.end(), [](const ListRow& a, const ListRow& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
-    if (std::none_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; })) {
-        selected_.clear();
+    // The row stays in place whether the computer asks or not, so nothing jumps when it comes and goes.
+    const TrustedRecord* record = session_->trustedRecord(selected_);
+    const bool asking = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });
+    if (record == nullptr || record->trust != 1) {
+        peerName_->setText(L::t("No computer"));
+        peerState_->setText(L::t("Add a device on the Devices page. It shows up here when it is nearby."));
+        useButton_->hide();
+        return;
     }
-    computers_->setRows(rows, selected_);
-    detail_->setCurrentIndex(selected_.isEmpty() ? 0 : 1);
-    for (const auto& row : rows) {
-        if (row.id == selected_) peerName_->setText(row.name);
-    }
+    peerName_->setText(QString::fromStdString(record->name));
+    peerState_->setText(asking ? L::t("Wants a display") : L::f("Waiting for %@ to offer itself as a display…", QString::fromStdString(record->name)));
+    useButton_->setVisible(asking);
 }
 
 }

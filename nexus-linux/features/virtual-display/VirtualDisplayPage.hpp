@@ -14,9 +14,10 @@ class QPushButton;
 
 namespace nexus {
 
+class MonitorModes;
+
 class DesktopHost;
 class DesktopViewer;
-class DeviceListWidget;
 class Mdns;
 class Session;
 
@@ -30,8 +31,11 @@ public:
 
     QString title() const override { return "Virtual display"; }
     Glyph glyph() const override { return Glyph::Screens; }
-    QWidget* side() override { return side_; }
-    QWidget* detail() override { return detail_; }
+    QString section() const override { return "screen"; }
+    QString tab() const override { return "display"; }
+    Pick pick() const override { return Pick::Computers; }
+    void select(const QString& id) override { selected_ = id; }
+    QWidget* detail() override { return page_; }
     void shown() override;
     void render() override;
 
@@ -48,9 +52,12 @@ private:
 
     Session* session_;
     DesktopHost* host_ = nullptr;
-    QWidget* side_ = nullptr;
-    QStackedWidget* detail_ = nullptr;
-    DeviceListWidget* computers_ = nullptr;
+    QWidget* page_ = nullptr;
+    // The chosen computer: waiting for it to offer itself as a display, or Use as display.
+    // The chosen computer's row: waiting for it to ask for a display, or Use as display.
+    QWidget* detail_ = nullptr;
+    QLabel* peerState_ = nullptr;
+    QPushButton* useButton_ = nullptr;
     QLabel* status_ = nullptr;
     QComboBox* rate_ = nullptr;
     QPushButton* add_ = nullptr;
@@ -68,6 +75,8 @@ private:
     QString rateFile_;
     std::map<QString, Offer> offers_;
     QPointer<DesktopViewer> viewer_;
+    MonitorModes* modes_ = nullptr;
+    bool wasSharing_ = false;
 };
 
 }

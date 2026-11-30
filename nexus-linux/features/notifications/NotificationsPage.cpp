@@ -38,8 +38,7 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     QScrollArea* scroll = nullptr;
     auto* column = scrollColumn(scroll, parent);
     detail_ = scroll;
-    column->addWidget(pageTitle("Notifications"));
-    column->addWidget(noteLabel("Notifications of your phones show here and as desktop notifications: messages, calls, and the apps. A code from a text message is copied at once, ready to paste, and its notification has Copy and Paste. An iPhone sends them over Bluetooth, an Android phone through Nexus."));
+    column->addWidget(noteLabel("Notifications from an Android phone show here and as a banner."));
     popups_ = new Switch;
     bool on = true;
     QFile saved(file_);
@@ -56,7 +55,7 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
         copyOn = QString::fromUtf8(copySaved.readAll()).trimmed() != "off";
     }
     copyCodes_->setChecked(copyOn);
-    column->addWidget(settingRow("Copy codes at once", "A one-time code goes to the clipboard as soon as it comes. It stays out of the clipboard history and is not sent to your other devices; after two minutes what was copied before comes back.", copyCodes_));
+    column->addWidget(settingRow("Copy codes at once", "Two minutes later the clipboard goes back.", copyCodes_));
     codeClipboard_ = new CodeClipboard(this);
 
     QFrame* how = nullptr;
@@ -66,7 +65,6 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     bold.setWeight(QFont::DemiBold);
     howTitle->setFont(bold);
     howColumn->addWidget(howTitle);
-    howColumn->addWidget(noteLabel("On the Android phone, open Nexus › Settings › Share from this phone, turn on Notifications, and allow notification access. Messages, incoming calls, and app notifications then come here while the phone and this PC are on the same network. Nexus has to run on the phone; turn on background work in its settings to keep them coming while it is closed.", how));
     nearby_ = noteLabel("", how);
     howColumn->addWidget(nearby_);
     column->addWidget(how);
@@ -90,7 +88,7 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     iphoneOn_->setChecked(iphoneOn);
     iphoneRow->addWidget(iphoneOn_);
     iphoneColumn->addLayout(iphoneRow);
-    iphoneColumn->addWidget(noteLabel("An iPhone gives its notifications over Bluetooth. Pair the iPhone in Settings › Bluetooth of this PC, turn this on, and allow notifications on the iPhone when it asks. They come while the iPhone is near this PC, also when Nexus is closed on it, and a call comes with Answer and Decline.", iphone));
+    iphoneColumn->addWidget(noteLabel("An iPhone sends them over Bluetooth, as to an accessory.", iphone));
     iphones_ = new QComboBox(iphone);
     iphones_->setVisible(false);
     iphoneColumn->addWidget(iphones_);
@@ -104,6 +102,11 @@ NotificationsPage::NotificationsPage(Session* session, QWidget* parent) : Page(p
     connect(typerStop_, &QTimer::timeout, typer_, &DesktopPortal::stop);
     QDBusConnection::sessionBus().connect("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", this, SLOT(actionInvoked(uint, QString)));
     QDBusConnection::sessionBus().connect("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", this, SLOT(notificationClosed(uint, uint)));
+
+    groups_ = new QVBoxLayout;
+    groups_->setContentsMargins(0, 0, 0, 0);
+    groups_->setSpacing(12);
+    column->addLayout(groups_);
 
     auto* header = new QHBoxLayout;
     header->addWidget(sectionTitle("On this PC"), 1);
@@ -235,6 +238,9 @@ void NotificationsPage::showIphoneStatus() {
 }
 
 void NotificationsPage::iphonePosted(const IphoneNotification& item) {
+    if (!iphoneAllowed()) {
+        return;
+    }
     const bool fresh = !iphoneItems_.contains(item.uid);
     iphoneItems_.insert(item.uid, item);
     PhoneNotification row;
@@ -370,6 +376,11 @@ QString NotificationsPage::iphoneDevicePath() const {
     return ancs_->path();
 }
 
+void NotificationsPage::addGroup(const QString& title, QWidget* group) {
+    groups_->addWidget(sectionTitle(title));
+    groups_->addWidget(group);
+}
+
 void NotificationsPage::shown() {
     if (unread_ != 0) {
         unread_ = 0;
@@ -418,7 +429,30 @@ void NotificationsPage::sendReply(const PhoneNotification& item, const QString& 
     fill();
 }
 
+// The Bluetooth iPhone is matched to a confirmed iPhone by name, or is the only one, as on Windows.
+bool NotificationsPage::iphoneAllowed() const {
+    QString match;
+    int iphones = 0;
+    QString only;
+    for (const auto& record : session_->trusted()) {
+        if (record.trust != 1 || record.platform != "ios") {
+            continue;
+        }
+        ++iphones;
+        only = QString::fromStdString(record.id);
+        if (QString::fromStdString(record.name) == iphoneName_) {
+            match = only;
+        }
+    }
+    const QString id = !match.isEmpty() ? match : iphones == 1 ? only : QString();
+    return id.isEmpty() || session_->allows(DevicePermissions::Kind::Notifications, id);
+}
+
 void NotificationsPage::receive(const QString& peerId, const QString& json) {
+    // A phone whose page turned its notifications off is not shown here.
+    if (!session_->allows(DevicePermissions::Kind::Notifications, peerId)) {
+        return;
+    }
     const QJsonObject message = wire::parse(json);
     const QString kind = message.value("kind").toString();
     if (kind == "error") {

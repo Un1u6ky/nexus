@@ -176,8 +176,8 @@ void DesktopPortal::startMutter(bool withScreen, const QString& connector, bool 
         }
         castSession_ = castReply.arguments().first().value<QDBusObjectPath>().path();
         QVariantMap options;
-        // The pointer comes as metadata of the stream, not drawn into the picture: it then moves for
-        // the viewer while nothing else on the screen changes.
+        // The pointer comes as metadata of the stream, not drawn into the picture: it then moves for the viewer
+        // while nothing else on the screen changes, and the host knows where it is (see DesktopHost::pointTo).
         options.insert("cursor-mode", 2u);
         QDBusMessage record = QDBusMessage::createMethodCall("org.gnome.Mutter.ScreenCast", castSession_, "org.gnome.Mutter.ScreenCast.Session", virtualMonitor ? "RecordVirtual" : "RecordMonitor");
         if (virtualMonitor) {
@@ -404,6 +404,19 @@ void DesktopPortal::moveTo(double x, double y) {
     if (session_.isEmpty() || node_ == 0) return;
     QDBusMessage message = portalCall(kRemote, "NotifyPointerMotionAbsolute");
     message << QVariant::fromValue(QDBusObjectPath(session_)) << QVariantMap() << node_ << x << y;
+    bus().call(message, QDBus::NoBlock);
+}
+
+void DesktopPortal::moveBy(double dx, double dy) {
+    if (mutter_ && !session_.isEmpty()) {
+        QDBusMessage message = QDBusMessage::createMethodCall("org.gnome.Mutter.RemoteDesktop", session_, "org.gnome.Mutter.RemoteDesktop.Session", "NotifyPointerMotionRelative");
+        message << dx << dy;
+        bus().call(message, QDBus::NoBlock);
+        return;
+    }
+    if (session_.isEmpty()) return;
+    QDBusMessage message = portalCall(kRemote, "NotifyPointerMotion");
+    message << QVariant::fromValue(QDBusObjectPath(session_)) << QVariantMap() << dx << dy;
     bus().call(message, QDBus::NoBlock);
 }
 

@@ -1,5 +1,6 @@
 #include "DropPlan.hpp"
 #include "MacKeys.hpp"
+#include "PointerSide.hpp"
 #include "PointerWire.hpp"
 #include "nexus.h"
 
@@ -114,6 +115,23 @@ int main() {
         auto cancel = back.left("mac");
         expect(cancel && cancel->kind == Kind::Cancel, "going back cancels the drag");
     }
+
+    // Arrangement: where the other computer stands.
+    using nexus::PointerSide;
+    expect(nexus::sideAllows(PointerSide::Automatic, true) && nexus::sideAllows(PointerSide::Automatic, false), "automatic leaves by either edge");
+    expect(nexus::sideAllows(PointerSide::Left, true) && !nexus::sideAllows(PointerSide::Left, false), "on the left: only the left edge");
+    expect(!nexus::sideAllows(PointerSide::Right, true) && nexus::sideAllows(PointerSide::Right, false), "on the right: only the right edge");
+    expect(nexus::parseSide("left") == PointerSide::Left && nexus::parseSide("right") == PointerSide::Right && nexus::parseSide("up") == PointerSide::Automatic, "wire names");
+    expect(nexus::sideWire(PointerSide::Automatic) == "automatic" && nexus::sideWire(PointerSide::Right) == "right", "written as the Mac and Windows write it");
+    expect(nexus::mirrored(PointerSide::Left) == PointerSide::Right && nexus::mirrored(PointerSide::Automatic) == PointerSide::Automatic, "mirrored");
+    const nexus::PointerPlace mine{PointerSide::Right, 1000};
+    const auto taken = mine.heard(PointerSide::Right, 2000);
+    expect(taken && taken->side == PointerSide::Left && taken->stamp == 2000, "a later choice of the other computer is taken, mirrored");
+    expect(!mine.heard(PointerSide::Left, 1000) && !mine.heard(PointerSide::Left, 999), "an older or same choice is not");
+    expect(!nexus::PointerPlace{}.heard(PointerSide::Left, 0), "nobody chose yet: nothing to take");
+    const auto kept = nexus::PointerPlace::read(mine.write());
+    expect(kept.side == PointerSide::Right && kept.stamp == 1000, "kept between runs");
+    expect(nexus::PointerPlace::read("").side == PointerSide::Automatic && nexus::PointerPlace::read("left x").stamp == 0, "a broken line is automatic or unstamped");
     std::cout << checks << " checks passed\n";
     return 0;
 }

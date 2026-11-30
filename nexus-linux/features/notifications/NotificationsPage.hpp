@@ -32,13 +32,17 @@ public:
     NotificationsPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Notifications"; }
-    QString group() const override { return "Phone"; }
+    QString section() const override { return "phone"; }
+    QString tab() const override { return "notifications"; }
     Glyph glyph() const override { return Glyph::Bell; }
-    QWidget* side() override { return nullptr; }
+    // A group of another feature under the phone's settings, above the list: Quiet mode.
+    void addGroup(const QString& title, QWidget* group);
     QWidget* detail() override { return detail_; }
     void shown() override;
     // An iPhone is connected for its notifications now, so it is near this PC.
     bool iphoneConnected() const;
+    // The iPhone sending over Bluetooth may show its notifications: its confirmed iPhone's page says so.
+    bool iphoneAllowed() const;
     // The BlueZ path of the iPhone paired for its notifications, or empty.
     QString iphoneDevicePath() const;
     void render() override;
@@ -85,6 +89,7 @@ private:
     QLabel* nearby_ = nullptr;
     QPushButton* clear_ = nullptr;
     QVBoxLayout* items_ = nullptr;
+    QVBoxLayout* groups_ = nullptr;
     QLabel* note_ = nullptr;
     QTimer* noteTimer_ = nullptr;
     // The notification whose reply field is open (peer id and notification id), and what is typed in it.

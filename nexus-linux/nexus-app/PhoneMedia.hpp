@@ -40,6 +40,10 @@ public:
     QString cameraState;
     QString microphoneState;
     QString notice;
+    // Which start the notice belongs to, camera or audio: it shows under that row.
+    QString noticeFor;
+    // Why the camera or the microphone cannot start with this phone now, or empty when it can be asked.
+    QString whyNot(const QString& id) const;
 
     // Called on the core's media thread; the bytes are valid only during the call.
     std::function<void(const std::uint8_t*, std::size_t, bool keyframe, std::uint64_t timestampUs)> onVideo;

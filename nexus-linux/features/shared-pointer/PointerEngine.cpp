@@ -162,6 +162,11 @@ void PointerEngine::setEnabled(bool on) {
         emit changed();
         return;
     }
+    if (!session_->onNetwork()) {
+        // A snapshot run: the switch shows on, nothing is captured or sent.
+        emit changed();
+        return;
+    }
     socket_ = ::socket(AF_INET, SOCK_DGRAM, 0);
     const int yes = 1;
     setsockopt(socket_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
@@ -180,16 +185,7 @@ void PointerEngine::setEnabled(bool on) {
     }
     running_ = true;
     receiver_ = std::thread([this] { receiveLoop(); });
-    for (auto* catcher : catchers_) {
-        if (catcher == nullptr) continue;
-        catcher->place();
-        catcher->show();
-    }
-    if (XBridge* bridge = XBridge::instance()) {
-        // The primary monitor's edges, the only ones the pointer leaves by. XBridge asks XWayland which one it is:
-        // Qt on Wayland calls the first output primary.
-        bridge->watchEdges(true);
-    }
+    placeEdges();
     announcedId_ = session_->presenceId();
     mdns_->publish("_nexusptr._udp", session_->deviceName(), kPointerPort, {{"id", announcedId_}, {"name", session_->deviceName()}});
     // Input arrives through Mutter; the primary monitor's stream gives the absolute coordinates.
@@ -239,8 +235,8 @@ void PointerEngine::tick() {
         const auto found = neighbors_.find(target_);
         if (found != neighbors_.end()) lastTargetHeard_ = found->second.heard;
     }
-    // The other computer went quiet: bring the pointer home rather than leave it stranded.
-    if (away_ && time - lastTargetHeard_ > 1000) {
+    // The other computer went quiet, or its page turned the pointer off: bring the pointer home.
+    if (away_ && (time - lastTargetHeard_ > 1000 || !session_->allows(DevicePermissions::Kind::Pointer, target_))) {
         comeHome(exitedLeft_ ? 0 : std::max(capture_->desktop().width() - 1, 0), capture_->desktop().height() / 2);
     }
     if (receiving_ && time - lastRemote_ > 1000) {
@@ -418,7 +414,45 @@ void PointerEngine::send(int kind, int x, int y, int button, bool down, int scro
     ::sendto(socket_, sealed.data(), sealed.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
 }
 
+void PointerEngine::setSide(PointerSide side) {
+    if (side == side_) {
+        return;
+    }
+    side_ = side;
+    if (enabled_ && socket_ >= 0) {
+        placeEdges();
+    }
+    emit changed();
+}
+
+void PointerEngine::placeEdges() {
+    const bool left = sideAllows(side_, true);
+    const bool right = sideAllows(side_, false);
+    for (int index = 0; index < 2; ++index) {
+        EdgeCatcher* catcher = catchers_[index];
+        if (catcher == nullptr) continue;
+        if (index == 0 ? left : right) {
+            catcher->place();
+            catcher->show();
+        } else {
+            catcher->hide();
+        }
+    }
+    if (XBridge* bridge = XBridge::instance()) {
+        // The primary monitor's edges, the only ones the pointer leaves by. XBridge asks XWayland which one it is:
+        // Qt on Wayland calls the first output primary.
+        bridge->watchEdges(true, QRect(), left, right);
+    }
+    capture_->setEdges(left, right);
+}
+
 void PointerEngine::activated(double x, double y, int side) {
+    // Arrangement › On the left or On the right: the other edge stays a plain screen edge.
+    if (!sideAllows(side_, side < 0)) {
+        const QRect desktop = capture_->desktop();
+        capture_->release(side < 0 ? desktop.left() + 2 : desktop.right() - 2, y);
+        return;
+    }
     // A file dragged over the edge on Wayland: its paths come from XWayland a few milliseconds after the drag
     // reaches the edge, and the pointer often crosses first. Wait for them a little, or the file stays behind.
     if (EdgeCatcher::recentPaths(1500).isEmpty() && EdgeCatcher::dragArriving(300) && crossWaits_ < 8) {
@@ -436,8 +470,8 @@ void PointerEngine::activated(double x, double y, int side) {
         known = found != neighbors_.end();
         if (known) neighbor = found->second;
     }
-    // No computer on that side, or input from the other one is being applied: give it back.
-    if (!enabled_ || !known || receiving_ || desktop.isEmpty()) {
+    // No computer on that side, one whose page turned the pointer off, or input from the other one is being applied: give it back.
+    if (!enabled_ || !known || receiving_ || desktop.isEmpty() || !session_->allows(DevicePermissions::Kind::Pointer, target_)) {
         capture_->release(side < 0 ? desktop.left() + 2 : desktop.right() - 2, y);
         return;
     }
@@ -608,7 +642,8 @@ void PointerEngine::keepDropped(const std::vector<std::string>& paths) {
 }
 
 void PointerEngine::handle(int kind, const QString& from, int x, int y, int button, bool down, int scroll) {
-    if (!enabled_) {
+    // The pointer of a computer whose page turned the pointer off does not come in.
+    if (!enabled_ || !session_->allows(DevicePermissions::Kind::Pointer, from)) {
         return;
     }
     if (away_ && kind == Enter && from == target_) {

@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
 #include <QScrollArea>
@@ -49,26 +50,13 @@ bool retryable(const std::string& error) {
 }
 
 ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    auto* nav = new QHBoxLayout;
-    auto* refresh = iconButton(Glyph::Refresh, "Refresh", side_);
-    nav->addWidget(refresh);
-    nav->addStretch();
-    sideColumn->addLayout(nav);
-    peers_ = new DeviceListWidget(side_);
-    peers_->setSelectionMode(QAbstractItemView::NoSelection);
-    sideColumn->addWidget(peers_, 1);
-    connect(refresh, &QToolButton::clicked, session_, &Session::refresh);
-
     states_ = new QStackedWidget(parent);
     auto* empty = new QWidget(states_);
     auto* emptyColumn = new QVBoxLayout(empty);
     emptyColumn->addStretch();
-    auto* emptyTitle = pageTitle("Clipboard sync", empty);
+    auto* emptyTitle = sectionTitle("Clipboard sync", empty);
     emptyTitle->setAlignment(Qt::AlignCenter);
-    auto* emptyHint = noteLabel("Confirm a device on the Confirm devices page. A copy on this computer then goes to its clipboard.", empty);
+    auto* emptyHint = noteLabel("Add a device on the Devices page. A copy on this PC then goes to its clipboard.", empty);
     emptyHint->setAlignment(Qt::AlignCenter);
     emptyColumn->addWidget(emptyTitle);
     emptyColumn->addWidget(emptyHint);
@@ -82,14 +70,26 @@ ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), 
     auto* column = new QVBoxLayout(host);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(12);
-    header_ = pageTitle("Clipboard", host);
+    toggle_ = new Switch(host);
+    column->addWidget(settingRow("Sync clipboard", "", toggle_, host));
+    // Who gets a copy: the confirmed devices.
+    header_ = noteLabel("", host);
     column->addWidget(header_);
-    toggle_ = new QCheckBox(L::t("Sync clipboard"), host);
-    column->addWidget(toggle_);
     note_ = noteLabel("", host);
     column->addWidget(note_);
     error_ = errorLabel(host);
     column->addWidget(error_);
+    // The history, with a search over its text.
+    search_ = new QLineEdit(host);
+    // A placeholder is drawn by the field itself: it is translated here.
+    search_->setPlaceholderText(L::t("Search history"));
+    search_->setClearButtonEnabled(true);
+    search_->setMaximumWidth(420);
+    column->addWidget(search_);
+    connect(search_, &QLineEdit::textChanged, this, [this] {
+        shownKey_.clear();
+        render();
+    });
     auto* listHost = new QWidget(host);
     list_ = new QVBoxLayout(listHost);
     list_->setContentsMargins(0, 0, 0, 0);
@@ -104,7 +104,7 @@ ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), 
     states_->addWidget(scroll);
     detail_ = states_;
 
-    connect(toggle_, &QCheckBox::toggled, this, [this](bool on) {
+    connect(toggle_, &Switch::toggled, this, [this](bool on) {
         QFile file(session_->dataDir() + "/clipboard-sync.txt");
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             file.write(on ? "on" : "off");
@@ -138,7 +138,9 @@ void ClipboardPage::shown() {
 std::vector<std::string> ClipboardPage::targets() const {
     std::vector<std::string> ids;
     for (const auto& record : session_->trusted()) {
-        if (record.trust == 1 && QString::fromStdString(record.id) != session_->localId()) {
+        // A device whose page turned Shared clipboard off gets nothing from here.
+        if (record.trust == 1 && QString::fromStdString(record.id) != session_->localId()
+            && session_->allows(DevicePermissions::Kind::Clipboard, QString::fromStdString(record.id))) {
             ids.push_back(record.id);
         }
     }
@@ -295,8 +297,8 @@ void ClipboardPage::sendImage(const QImage& image) {
     }
 }
 
-void ClipboardPage::receivedText(const QString&, const QString& text) {
-    if (!enabled() || text.isEmpty()) {
+void ClipboardPage::receivedText(const QString& peerId, const QString& text) {
+    if (!enabled() || text.isEmpty() || !session_->allows(DevicePermissions::Kind::Clipboard, peerId)) {
         return;
     }
     echo_.receivedText(text.toStdString());
@@ -308,7 +310,7 @@ void ClipboardPage::receivedText(const QString&, const QString& text) {
     remember({false, text.toStdString(), {}});
 }
 
-void ClipboardPage::receivedImage(const QString&, const QString& path) {
+void ClipboardPage::receivedImage(const QString& peerId, const QString& path) {
     // The core writes the photo with a .jpg name, but the bytes are PNG.
     QFile file(path);
     QByteArray bytes;
@@ -317,7 +319,7 @@ void ClipboardPage::receivedImage(const QString&, const QString& path) {
         file.close();
     }
     QFile::remove(path);
-    if (!enabled() || bytes.isEmpty()) {
+    if (!enabled() || bytes.isEmpty() || !session_->allows(DevicePermissions::Kind::Clipboard, peerId)) {
         return;
     }
     QImage image;
@@ -377,26 +379,35 @@ void ClipboardPage::render() {
         }
     }
 
-    std::vector<ListRow> rows;
+    QStringList names;
     for (const auto& record : session_->trusted()) {
-        if (record.trust != 1 || QString::fromStdString(record.id) == session_->localId()) {
+        if (record.trust != 1 || QString::fromStdString(record.id) == session_->localId()
+            || !session_->allows(DevicePermissions::Kind::Clipboard, QString::fromStdString(record.id))) {
             continue;
         }
-        const Device* live = session_->device(QString::fromStdString(record.id));
-        const QString presence = live != nullptr && live->online ? "Online" : "Offline";
-        rows.push_back({QString::fromStdString(record.id), QString::fromStdString(record.name), presence, QString::fromStdString(record.platform)});
+        names << QString::fromStdString(record.name);
     }
-    peers_->setRows(rows, {});
+    names.sort(Qt::CaseInsensitive);
 
-    if (rows.empty() && history_.items().empty()) {
+    if (names.empty() && history_.items().empty()) {
         states_->setCurrentIndex(0);
         return;
     }
     states_->setCurrentIndex(1);
-    header_->setText(rows.size() == 1 ? rows.front().name : rows.size() > 1 ? L::t("Trusted computers") : L::t("Clipboard"));
-    note_->setText(L::t(enabled() ? "Recent copies stay here. Copy puts that item back on this computer." : "Clipboard sync is off. Copies stay on this computer."));
+    QString joined;
+    if (names.size() == 1) {
+        joined = names.front();
+    } else if (names.size() > 1) {
+        joined = L::f("%@ and %@", names.mid(0, names.size() - 1).join(", "), names.back());
+    }
+    header_->setText(joined.isEmpty() ? QString() : L::f("Syncs with %@", joined));
+    header_->setVisible(enabled() && !joined.isEmpty());
+    // Only the off state needs a line; the history speaks for itself.
+    note_->setText(enabled() ? QString() : L::t("Clipboard sync is off. Copies stay on this computer."));
+    note_->setVisible(!enabled());
 
-    QString key = enabled() ? "on" : "off";
+    const QString query = search_->text().trimmed();
+    QString key = (enabled() ? "on" : "off") + query;
     for (const auto& item : history_.items()) {
         key += QString::fromStdString(item.image ? item.file : item.text) + "|";
     }
@@ -410,7 +421,12 @@ void ClipboardPage::render() {
         list_->addWidget(noteLabel("Nothing copied yet.", host));
         return;
     }
+    int shown = 0;
     for (const auto& item : history_.items()) {
+        if (!query.isEmpty() && (item.image || !QString::fromStdString(item.text).contains(query, Qt::CaseInsensitive))) {
+            continue;
+        }
+        ++shown;
         auto* copy = button("Copy");
         connect(copy, &QPushButton::clicked, this, [this, item] { putBack(item); });
         auto* frame = new QFrame(host);
@@ -440,6 +456,9 @@ void ClipboardPage::render() {
         copy->setParent(frame);
         row->addWidget(copy, 0, Qt::AlignTop);
         list_->addWidget(frame);
+    }
+    if (shown == 0) {
+        list_->addWidget(noteLabel("Nothing matches the search.", host));
     }
 }
 

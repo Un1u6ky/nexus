@@ -39,7 +39,8 @@ public:
     void setClipboard(const Formats& formats);
     // One-pixel XDND targets on the left and right edges of `area`, by default the primary monitor as XWayland
     // knows it, or none.
-    void watchEdges(bool on, const QRect& area = QRect());
+    // `left` and `right` say which of the two edges get a target: only the side the other computer stands on.
+    void watchEdges(bool on, const QRect& area = QRect(), bool left = true, bool right = true);
 
     // The X connection and everything the X thread keeps. Defined in XBridge.cpp.
     struct State;

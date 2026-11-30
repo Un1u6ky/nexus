@@ -82,7 +82,7 @@ nexus_feature(nexus_virtual_display features/virtual-display
     SOURCES features/virtual-display/DisplaySize.cpp features/virtual-display/WaylandSession.cpp
     TESTS features/virtual-display/Tests/main.cpp)
 nexus_feature(nexus_media_streaming features/media-streaming
-    SOURCES features/media-streaming/SoundBuffer.cpp
+    SOURCES features/media-streaming/SoundBuffer.cpp features/media-streaming/StreamMute.cpp
     TESTS features/media-streaming/Tests/main.cpp)
 nexus_feature(nexus_photo_library features/photo-library
     SOURCES features/photo-library/ThumbQueue.cpp
@@ -109,6 +109,18 @@ nexus_feature(nexus_presence features/presence
 nexus_feature(nexus_quiet_mode features/quiet-mode
     SOURCES features/quiet-mode/QuietRules.cpp
     TESTS features/quiet-mode/Tests/main.cpp)
+# The window's frame without Qt: section tabs, the device each section shows, kept between runs.
+add_library(nexus_window_state STATIC nexus-app/SectionState.cpp nexus-app/DevicePermissions.cpp nexus-app/LaunchSplash.cpp)
+target_include_directories(nexus_window_state PUBLIC nexus-app)
+add_executable(nexus_window_state_tests nexus-app/Tests/SectionStateTests.cpp)
+target_link_libraries(nexus_window_state_tests PRIVATE nexus_window_state)
+add_test(NAME nexus-app/sections COMMAND nexus_window_state_tests)
+add_executable(nexus_device_permissions_tests nexus-app/Tests/DevicePermissionsTests.cpp)
+target_link_libraries(nexus_device_permissions_tests PRIVATE nexus_window_state)
+add_test(NAME nexus-app/permissions COMMAND nexus_device_permissions_tests)
+add_executable(nexus_launch_splash_tests nexus-app/Tests/LaunchSplashTests.cpp)
+target_link_libraries(nexus_launch_splash_tests PRIVATE nexus_window_state)
+add_test(NAME nexus-app/splash COMMAND nexus_launch_splash_tests)
 
 # Packet fuzzers: bytes anyone on the LAN can send to the screen (47623) and pointer (47621) ports.
 function(nexus_fuzzer name source)
@@ -130,7 +142,7 @@ nexus_fuzzer(nexus_fuzz_pointer features/shared-pointer/Tests/FuzzPointer.cpp ne
 
 # The shared-pointer test also checks the core's pointer step and packet, so it needs the core.
 if(EXISTS "${NEXUS_FFI}")
-    add_executable(nexus_shared_pointer_tests features/shared-pointer/Tests/main.cpp features/shared-pointer/DropPlan.cpp)
+    add_executable(nexus_shared_pointer_tests features/shared-pointer/Tests/main.cpp features/shared-pointer/DropPlan.cpp features/shared-pointer/PointerSide.cpp)
     target_include_directories(nexus_shared_pointer_tests PRIVATE "${CMAKE_SOURCE_DIR}/../nexus-core/include")
     target_link_libraries(nexus_shared_pointer_tests PRIVATE nexus_pointer_wire "${NEXUS_FFI}" pthread dl m gcc_s)
     add_test(NAME features/shared-pointer COMMAND nexus_shared_pointer_tests)
@@ -158,6 +170,10 @@ set(CMAKE_AUTORCC ON)
 add_executable(Nexus
     nexus-app/main.cpp
     nexus-app/MainWindow.cpp
+    nexus-app/DeviceMenu.cpp
+    nexus-app/DevicesPage.cpp
+    nexus-app/SplashView.cpp
+    nexus-app/SystemTheme.cpp
     nexus-app/Sidebar.cpp
     nexus-app/L.cpp
     nexus-app/DesktopEntry.cpp
@@ -173,8 +189,8 @@ add_executable(Nexus
     nexus-app/Uuid.cpp
     nexus-app/ui/Icons.cpp
     nexus-app/ui/Ui.cpp
+    nexus-app/ui/WindowChrome.cpp
     nexus-app/nexus.qrc
-    features/confirm-devices/ConfirmDevicesPage.cpp
     features/file-transfer/FilePage.cpp
     features/device-context/DevicePage.cpp
     features/clipboard-sync/ClipboardPage.cpp
@@ -196,6 +212,7 @@ add_executable(Nexus
     features/remote-desktop/DesktopProbe.cpp
     features/shared-pointer/PointerWire.cpp
     features/shared-pointer/DropPlan.cpp
+    features/shared-pointer/PointerSide.cpp
     features/shared-pointer/PointerDrag.cpp
     features/shared-pointer/InputCapture.cpp
     features/shared-pointer/PointerEngine.cpp
@@ -205,6 +222,7 @@ add_executable(Nexus
     features/device-control/SystemControl.cpp
     features/device-control/RemotePage.cpp
     features/virtual-display/VirtualDisplayPage.cpp
+    features/virtual-display/MonitorModes.cpp
     features/media-streaming/PipeWireSound.cpp
     features/media-streaming/SoundPage.cpp
     features/photo-library/PhotosPage.cpp
@@ -228,6 +246,7 @@ target_link_libraries(Nexus PRIVATE
     Qt6::Widgets
     Qt6::DBus
     Qt6::Network
+    nexus_window_state
     nexus_file_transfer
     nexus_confirm_devices
     nexus_secure_approval
@@ -261,6 +280,12 @@ target_link_libraries(Nexus PRIVATE
 set_target_properties(Nexus PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/app"
 )
+# A Nexus running from this checkout is closed before app/Nexus is replaced, as the Windows build does;
+# a Nexus started from another folder is left alone.
+add_custom_command(TARGET Nexus PRE_LINK
+    COMMAND sh "${CMAKE_SOURCE_DIR}/Scripts/close-running.sh" "${CMAKE_SOURCE_DIR}/app/Nexus"
+    VERBATIM
+)
 
 # The Session closing while a thread still sends (needs Qt and the core).
 add_executable(nexus_session_tests
@@ -271,5 +296,5 @@ add_executable(nexus_session_tests
     nexus-app/Uuid.cpp
 )
 target_include_directories(nexus_session_tests PRIVATE nexus-app "${CMAKE_SOURCE_DIR}/../nexus-core/include")
-target_link_libraries(nexus_session_tests PRIVATE Qt6::Widgets Qt6::DBus nexus_file_transfer PkgConfig::MEDIA "${NEXUS_FFI}" pthread dl m gcc_s)
+target_link_libraries(nexus_session_tests PRIVATE Qt6::Widgets Qt6::DBus nexus_window_state nexus_file_transfer PkgConfig::MEDIA "${NEXUS_FFI}" pthread dl m gcc_s)
 add_test(NAME nexus-app/session COMMAND nexus_session_tests)

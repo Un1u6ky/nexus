@@ -160,11 +160,11 @@ int main() {
     expect(nexus::bytesFromHex("0g").empty(), "bad hex");
 
     nexus::FindAssembler assembler;
-    std::vector<std::uint8_t> first(100, 7);
+    std::vector<std::uint8_t> part(100, 7);
     std::vector<std::uint8_t> rest(60, 8);
-    expect(!assembler.write(0, first), "a part is not whole");
-    const auto whole = assembler.write(100, rest);
-    expect(whole && whole->size() == 155 && (*whole)[99] == 7 && (*whole)[100] == 8, "155 bytes reassembled");
+    expect(!assembler.write(0, part), "a part is not whole");
+    const auto assembled = assembler.write(100, rest);
+    expect(assembled && assembled->size() == 155 && (*assembled)[99] == 7 && (*assembled)[100] == 8, "155 bytes reassembled");
     // NX: an offset past the packet, many device paths, and old pieces are not kept.
     nexus::FindWrites writes;
     expect(!writes.write("/dev_A", 65000, std::vector<std::uint8_t>(10, 1), 0) && writes.size() == 0, "a far offset keeps nothing");
@@ -176,7 +176,7 @@ int main() {
     expect(writes.size() == 1, "old pieces expire");
     writes.forget("/late");
     expect(writes.size() == 0, "a disconnected sender is forgotten");
-    expect(!writes.write("/mac", 0, first, 100), "first piece");
+    expect(!writes.write("/mac", 0, part, 100), "first piece");
     const auto joined = writes.write("/mac", 100, rest, 101);
     expect(joined && joined->size() == 155 && writes.size() == 0, "whole packet from one sender");
     // Reading and writing the Nexus service over our own LE link (BlueZ's Connect went over classic Bluetooth).
@@ -199,10 +199,10 @@ int main() {
     roomy.mtu = 185;
     expect(nexus::attRead(roomy, *infoUuid, 10) == mac.info, "a short value at a large MTU takes one read");
     expect(std::none_of(roomy.sent.begin(), roomy.sent.end(), [](const auto& pdu) { return pdu[0] == nexus::att::kReadBlobRequest; }), "no blob read when it fits");
-    const std::vector<std::uint8_t> ring(155, 0x5A);
-    expect(nexus::attWrite(mac, *findUuid, ring, 10) && mac.written == ring, "a 155-byte ring goes in prepared pieces");
+    const std::vector<std::uint8_t> ringBytes(155, 0x5A);
+    expect(nexus::attWrite(mac, *findUuid, ringBytes, 10) && mac.written == ringBytes, "a 155-byte ring goes in prepared pieces");
     roomy.queue.clear();
-    expect(nexus::attWrite(roomy, *findUuid, ring, 10) && roomy.written == ring, "at MTU 185 the ring is one write");
+    expect(nexus::attWrite(roomy, *findUuid, ringBytes, 10) && roomy.written == ringBytes, "at MTU 185 the ring is one write");
     nexus::LeLink none;
     expect(!none.open("not an address", "public", 10), "a bad address does not open");
     std::cout << checks << " checks passed\n";

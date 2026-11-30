@@ -2,8 +2,11 @@
 
 #include "L.hpp"
 #include "PhoneRows.hpp"
+#include "StreamMute.hpp"
 
+#include <QFile>
 #include <QHBoxLayout>
+#include <QProcess>
 #include <QLabel>
 #include <QMetaObject>
 #include <QPushButton>
@@ -13,46 +16,45 @@
 namespace nexus {
 
 SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    phones_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(phones_, 1);
+    // It stands under the camera and the microphone on Phone › Camera and sound, in their scroll.
+    detail_ = new QWidget(parent);
+    auto* column = new QVBoxLayout(detail_);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(12);
 
-    QScrollArea* scroll = nullptr;
-    auto* column = scrollColumn(scroll, parent);
-    detail_ = scroll;
-    column->addWidget(pageTitle("Sound on phone"));
+    column->setSpacing(0);
+    // This computer's sound on the phone, with the switch that mutes it here meanwhile, as on the Mac.
+    sendRow_ = listRow("PC sound → phone", Glyph::Speaker, QColor(0xFF, 0x9F, 0x0A), detail_);
+    start_ = button("Start");
+    stop_ = button("Stop");
+    sendRow_.controls->addWidget(start_);
+    sendRow_.controls->addWidget(stop_);
+    mute_ = new Switch;
+    QFile muteFile(session_->dataDir() + "/sound-on-phone.txt");
+    if (muteFile.open(QIODevice::ReadOnly)) {
+        muteHere_ = muteFile.readAll().trimmed() == "mute";
+    }
+    mute_->setChecked(muteHere_);
+    auto* muteLine = new QHBoxLayout;
+    muteLine->addWidget(label("Mute this PC while the phone plays", sendRow_.frame), 1);
+    muteLine->addWidget(mute_);
+    sendRow_.below->addLayout(muteLine);
+    column->addWidget(sendRow_.frame);
+    connect(mute_, &Switch::toggled, this, [this](bool on) {
+        muteHere_ = on;
+        QFile file(session_->dataDir() + "/sound-on-phone.txt");
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(on ? "mute" : "play");
+        }
+        applyMute();
+    });
 
-    QFrame* sendCard = nullptr;
-    auto* sendColumn = cardColumn(sendCard);
-    auto* sendTitle = sectionTitle("Play This PC's Sound", sendCard);
-    sendTitle->setContentsMargins(0, 0, 0, 0);
-    sendColumn->addWidget(sendTitle);
-    sendColumn->addWidget(noteLabel("What this PC plays goes to the phone, so the phone and its headphones work as a speaker on the same network. The phone keeps playing in the background and shows play and pause on its lock screen.", sendCard));
-    sendState_ = label("", sendCard);
-    sendColumn->addWidget(sendState_);
-    auto* buttons = new QHBoxLayout;
-    start_ = accentButton("Start", sendCard);
-    stop_ = button("Stop", sendCard);
-    buttons->addWidget(start_);
-    buttons->addWidget(stop_);
-    buttons->addStretch();
-    sendColumn->addLayout(buttons);
-    column->addWidget(sendCard);
-
-    QFrame* playCard = nullptr;
-    auto* playColumn = cardColumn(playCard);
-    auto* playTitle = sectionTitle("Phone sound on this PC", playCard);
-    playTitle->setContentsMargins(0, 0, 0, 0);
-    playColumn->addWidget(playTitle);
-    playColumn->addWidget(noteLabel("On an iPhone or an Android phone, open the Media tab in Nexus, pick this PC, and start sending. The sound of the phone's apps plays here. iOS keeps Apple Music, Netflix, and other protected sound out of it; Android sends only apps that allow it.", playCard));
-    playState_ = label("", playCard);
-    playColumn->addWidget(playState_);
-    stopPlaying_ = button("Stop", playCard);
-    playColumn->addWidget(stopPlaying_, 0, Qt::AlignLeft);
-    column->addWidget(playCard);
-    column->addStretch();
+    // A phone's sound here.
+    playRow_ = listRow("Phone sound → PC", Glyph::Headphones, QColor(0x7D, 0x7A, 0xFF), detail_);
+    separate(playRow_.frame);
+    stopPlaying_ = button("Stop");
+    playRow_.controls->addWidget(stopPlaying_);
+    column->addWidget(playRow_.frame);
 
     capture_.onSamples = [this](std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length) {
         session_->sendStream(timestampUs, bytes, length);
@@ -73,10 +75,6 @@ SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_
         }
     });
 
-    connect(phones_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        render();
-    });
     connect(start_, &QPushButton::clicked, this, &SoundPage::start);
     connect(stop_, &QPushButton::clicked, this, [this] {
         session_->stopStream();
@@ -91,12 +89,41 @@ SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_
 SoundPage::~SoundPage() {
     session_->setStreamHandler({});
     capture_.stop();
+    sendingTo_.clear();
+    applyMute();
     player_.close();
 }
 
+void SoundPage::applyMute() {
+    switch (nextMuteStep(!sendingTo_.isEmpty(), muteHere_, remembered_)) {
+    case MuteStep::Mute: {
+        QProcess get;
+        get.start("wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"});
+        get.waitForFinished(1500);
+        remembered_ = get.readAllStandardOutput().contains("MUTED");
+        QProcess::execute("wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", "1"});
+        break;
+    }
+    case MuteStep::Restore:
+        QProcess::execute("wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", *remembered_ ? "1" : "0"});
+        remembered_.reset();
+        break;
+    case MuteStep::None:
+        break;
+    }
+}
+
 void SoundPage::start() {
-    const Device* phone = session_->device(selected_);
-    if (phone == nullptr || !sendingTo_.isEmpty()) {
+    if (!sendingTo_.isEmpty()) {
+        return;
+    }
+    // Play is never grey: pressed while the phone is away, it says why under the row.
+    const auto rows = phoneRows(session_, {"media-streaming"});
+    const Device* phone = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; }) ? session_->device(selected_) : nullptr;
+    if (phone == nullptr) {
+        sendNote_ = selected_.isEmpty() ? "Add a device on the Devices page first." : session_->device(selected_) != nullptr && session_->device(selected_)->online
+            ? "This phone does not take this PC's sound." : "The phone is not on this network.";
+        render();
         return;
     }
     if (player_.playing()) {
@@ -117,12 +144,14 @@ void SoundPage::start() {
         return;
     }
     sendingTo_ = QString::fromStdString(phone->name);
+    applyMute();
     render();
 }
 
 void SoundPage::stopSending(const QString& reason) {
     capture_.stop();
     sendingTo_.clear();
+    applyMute();
     sendNote_ = reason == "stop" ? QString() : reason;
     render();
 }
@@ -152,25 +181,12 @@ void SoundPage::stopped(const QString& reason) {
 }
 
 void SoundPage::render() {
-    const auto rows = phoneRows(session_, {"media-streaming"});
-    keepSelection(rows, selected_);
-    phones_->setRows(rows, selected_);
-    const Device* phone = session_->device(selected_);
-    QString send;
-    if (!sendingTo_.isEmpty()) {
-        send = L::f("Sending to %@.", sendingTo_);
-    } else if (!sendNote_.isEmpty()) {
-        send = L::t(sendNote_);
-    } else if (phone == nullptr) {
-        send = L::t("No trusted phone is on this network.");
-    } else {
-        send = L::f("Ready to play on %@.", QString::fromStdString(phone->name));
-    }
-    sendState_->setText(send);
-    start_->setEnabled(phone != nullptr && sendingTo_.isEmpty());
-    stop_->setEnabled(!sendingTo_.isEmpty());
-    const QString play = !playingFrom_.isEmpty() ? L::f("Playing the sound of %@.", playingFrom_) : !playNote_.isEmpty() ? L::t(playNote_) : L::t("No phone is sending its sound.");
-    playState_->setText(play);
+    sendRow_.state->setText(!sendingTo_.isEmpty() ? L::f("Playing on %@", sendingTo_) : L::t("The phone and its headphones work as a speaker."));
+    setRowError(sendRow_, sendNote_.isEmpty() ? QString() : L::t(sendNote_));
+    start_->setVisible(sendingTo_.isEmpty());
+    stop_->setVisible(!sendingTo_.isEmpty());
+    playRow_.state->setText(!playingFrom_.isEmpty() ? L::f("Playing the sound of %@", playingFrom_) : L::t("Nothing is playing from a phone."));
+    setRowError(playRow_, playNote_.isEmpty() ? QString() : L::t(playNote_));
     stopPlaying_->setVisible(!playingFrom_.isEmpty());
 }
 

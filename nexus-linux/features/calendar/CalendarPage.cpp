@@ -63,17 +63,12 @@ QFrame* eventCard(const CalendarEvent& event, QWidget* parent) {
 }
 
 CalendarPage::CalendarPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    phones_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(phones_, 1);
-
     QScrollArea* scroll = nullptr;
     auto* column = scrollColumn(scroll, parent);
     detail_ = scroll;
     auto* header = new QHBoxLayout;
-    header->addWidget(pageTitle("Calendar"), 1);
+    header->addStretch(1);
+    // Refresh asks the phone for its calendar again.
     auto* refresh = iconButton(Glyph::Refresh, "Refresh");
     header->addWidget(refresh);
     column->addLayout(header);
@@ -86,10 +81,6 @@ CalendarPage::CalendarPage(Session* session, QWidget* parent) : Page(parent), se
     column->addWidget(host);
     column->addStretch();
 
-    connect(phones_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        load();
-    });
     connect(refresh, &QToolButton::clicked, this, &CalendarPage::load);
     connect(session_, &Session::featureArrived, this, [this](const QString& peerId, const QString& feature, const QString& json) {
         if (feature == "calendar") {
@@ -219,10 +210,19 @@ void CalendarPage::fill() {
     }
 }
 
-void CalendarPage::render() {
+void CalendarPage::select(const QString& id) {
     const auto rows = phoneRows(session_, {"calendar"});
-    keepSelection(rows, selected_);
-    phones_->setRows(rows, selected_);
+    const QString usable = std::any_of(rows.begin(), rows.end(), [&](const ListRow& row) { return row.id == id; }) ? id : QString();
+    if (usable == selected_) {
+        return;
+    }
+    selected_ = usable;
+    if (detail_->isVisible() && !selected_.isEmpty() && !loading_) {
+        load();
+    }
+}
+
+void CalendarPage::render() {
 }
 
 }

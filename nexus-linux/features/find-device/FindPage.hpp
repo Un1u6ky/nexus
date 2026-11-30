@@ -15,7 +15,6 @@ class QProcess;
 namespace nexus {
 
 class BluetoothNearby;
-class DeviceListWidget;
 class Session;
 
 class FindPage : public Page {
@@ -25,13 +24,18 @@ public:
     FindPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Find device"; }
-    QString group() const override { return "Devices"; }
+    QString section() const override { return "devices"; }
+    QString tab() const override { return "find"; }
     Glyph glyph() const override { return Glyph::Speaker; }
-    QWidget* side() override { return side_; }
+    Pick pick() const override { return Pick::Any; }
+    void select(const QString& id) override { selected_ = id; }
     QWidget* detail() override { return detail_; }
     void render() override;
 
     void stopHere();
+    // Plays or stops the sound on one device, as the Find tile on its page does. The answer is why it
+    // could not be sent, or empty.
+    QString ring(const QString& id, bool play);
     bool playing() const;
     // Lock when away: how strong a known Nexus device's Bluetooth advertisement was, in dBm.
     std::function<void(const QString& deviceId, int rssi)> onSignal;
@@ -51,9 +55,7 @@ private:
     std::vector<std::uint8_t> presence() const;
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QStackedWidget* detail_ = nullptr;
-    DeviceListWidget* peers_ = nullptr;
     QLabel* peerName_ = nullptr;
     QLabel* error_ = nullptr;
     QString selected_;

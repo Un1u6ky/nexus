@@ -16,7 +16,6 @@ namespace nexus {
 
 class DesktopHost;
 class DesktopViewer;
-class DeviceListWidget;
 class Session;
 
 class DesktopPage : public Page {
@@ -27,8 +26,11 @@ public:
 
     QString title() const override { return "Remote desktop"; }
     Glyph glyph() const override { return Glyph::Display; }
-    QWidget* side() override { return side_; }
-    QWidget* detail() override { return detail_; }
+    QString section() const override { return "screen"; }
+    QString tab() const override { return "desktop"; }
+    Pick pick() const override { return Pick::Computers; }
+    void select(const QString& id) override { selected_ = id; }
+    QWidget* detail() override { return page_; }
     void render() override;
 
 private:
@@ -43,9 +45,10 @@ private:
     Session* session_;
     Mdns* mdns_;
     DesktopHost* host_ = nullptr;
-    QWidget* side_ = nullptr;
-    QStackedWidget* detail_ = nullptr;
-    DeviceListWidget* computers_ = nullptr;
+    QWidget* page_ = nullptr;
+    // The chosen computer's row: waiting for its screen, or View.
+    QWidget* detail_ = nullptr;
+    QPushButton* viewButton_ = nullptr;
     QLabel* status_ = nullptr;
     QComboBox* fps_ = nullptr;
     QComboBox* monitor_ = nullptr;

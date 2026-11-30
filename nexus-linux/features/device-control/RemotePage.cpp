@@ -17,10 +17,10 @@ namespace nexus {
 
 RemotePage::RemotePage(Session* session, QWidget* parent) : Page(parent), session_(session) {
     file_ = session_->dataDir() + "/remote-control.txt";
-    QScrollArea* scroll = nullptr;
-    auto* column = scrollColumn(scroll, parent);
-    detail_ = scroll;
-    column->addWidget(pageTitle("Remote control"));
+    detail_ = new QWidget(parent);
+    auto* column = new QVBoxLayout(detail_);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(12);
     column->addWidget(noteLabel("The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, sets the volume, and presses the media keys."));
     allowed_ = new Switch;
     bool on = true;
@@ -30,13 +30,12 @@ RemotePage::RemotePage(Session* session, QWidget* parent) : Page(parent), sessio
     }
     allowed_->setChecked(on);
     column->addWidget(settingRow("Let trusted phones control this PC", "Linux asks for no permission for this.", allowed_));
-    column->addWidget(sectionTitle("Recent commands"));
+    column->addWidget(label("Recent commands"));
     auto* host = new QWidget;
     recent_ = new QVBoxLayout(host);
     recent_->setContentsMargins(0, 0, 0, 0);
     recent_->setSpacing(8);
     column->addWidget(host);
-    column->addStretch();
 
     connect(allowed_, &Switch::toggled, this, [this](bool value) {
         QFile file(file_);
@@ -59,6 +58,10 @@ void RemotePage::receive(const QString& peerId, const QString& feature, const QS
     }
     if (!allowed_->isChecked()) {
         session_->sendFeature(peerId, wire::error(feature, {}, L::t("This PC does not take remote commands. Turn it on in Nexus › Remote control.")));
+        return;
+    }
+    if (!session_->allows(DevicePermissions::Kind::Remote, peerId)) {
+        session_->sendFeature(peerId, wire::error(feature, {}, L::t("This PC does not take remote commands from this phone. Turn it on in Nexus › Devices.")));
         return;
     }
     if (kind == "command") {

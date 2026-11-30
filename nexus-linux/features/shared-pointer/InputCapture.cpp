@@ -181,7 +181,20 @@ void InputCapture::zones() {
     });
 }
 
+void InputCapture::setEdges(bool left, bool right) {
+    if (left == edgeLeft_ && right == edgeRight_) {
+        return;
+    }
+    edgeLeft_ = left;
+    edgeRight_ = right;
+    if (barriersSet_ && !session_.isEmpty()) {
+        barriers(zones_, zoneSet_);
+    }
+}
+
 void InputCapture::barriers(const std::vector<QRect>& zones, uint zoneSet) {
+    zones_ = zones;
+    zoneSet_ = zoneSet;
     // Only the primary monitor leads to the other computer: its outer left and right edges.
     QRect all;
     for (const auto& zone : zones) {
@@ -213,11 +226,12 @@ void InputCapture::barriers(const std::vector<QRect>& zones, uint zoneSet) {
     };
     leftBarrier_ = 0;
     rightBarrier_ = 0;
-    if (!desktop_.isEmpty() && !blocked(desktop_.left())) {
+    // Arrangement › On the left or On the right: the other edge stays a plain edge.
+    if (!desktop_.isEmpty() && edgeLeft_ && !blocked(desktop_.left())) {
         leftBarrier_ = 1;
         list.append(barrier(1, desktop_.left(), desktop_.top(), desktop_.left(), desktop_.bottom()));
     }
-    if (!desktop_.isEmpty() && !blocked(desktop_.right() + 1)) {
+    if (!desktop_.isEmpty() && edgeRight_ && !blocked(desktop_.right() + 1)) {
         rightBarrier_ = 2;
         list.append(barrier(2, desktop_.right() + 1, desktop_.top(), desktop_.right() + 1, desktop_.bottom()));
     }
@@ -226,6 +240,11 @@ void InputCapture::barriers(const std::vector<QRect>& zones, uint zoneSet) {
             fail("The screen edges could not be set.");
             return;
         }
+        // Set again after Arrangement changed: the input connection is there already.
+        if (barriersSet_) {
+            return;
+        }
+        barriersSet_ = true;
         connectEis();
     });
 }
@@ -341,6 +360,7 @@ void InputCapture::stop() {
         bus().call(QDBusMessage::createMethodCall(kService, session_, "org.freedesktop.portal.Session", "Close"), QDBus::NoBlock);
         session_.clear();
     }
+    barriersSet_ = false;
 }
 
 }

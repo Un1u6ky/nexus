@@ -30,6 +30,8 @@ public:
     QRect desktop() const { return desktop_; }
     // Hands the pointer back to this computer at that spot.
     void release(double x, double y);
+    // Only these edges of the primary monitor lead to the other computer; set again while capturing, the barriers follow.
+    void setEdges(bool left, bool right);
 
     // Called when the pointer hits a barrier: where it was, and which side (-1 left, 1 right).
     std::function<void(double x, double y, int side)> onActivated;
@@ -62,6 +64,11 @@ private:
     uint activation_ = 0;
     uint leftBarrier_ = 0;
     uint rightBarrier_ = 0;
+    bool edgeLeft_ = true;
+    bool edgeRight_ = true;
+    std::vector<QRect> zones_;
+    uint zoneSet_ = 0;
+    bool barriersSet_ = false;
     ei* ei_ = nullptr;
     QSocketNotifier* notifier_ = nullptr;
 };

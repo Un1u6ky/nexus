@@ -43,6 +43,9 @@ PresenceCenter::PresenceCenter(Session* session, QObject* parent) : QObject(pare
             return;
         }
         const QJsonObject message = wire::parse(json);
+        if (message.value("kind").toString() == "state") {
+            emit stateHeard(peerId, message);
+        }
         const QString state = message.value("state").toString();
         if (message.value("kind").toString() == "state" && !presenceLabel(state.toStdString()).empty() && states_.value(peerId) != state) {
             states_.insert(peerId, state);
@@ -98,7 +101,16 @@ void PresenceCenter::send(const QString& peerId) {
     QJsonObject message = wire::body("presence", "state");
     message.insert("state", state_);
     message.insert("since", static_cast<double>(since_));
+    if (decorate) {
+        decorate(peerId, message);
+    }
     session_->sendFeature(peerId, wire::encode(message));
+}
+
+void PresenceCenter::announce() {
+    for (const auto* device : session_->peers("presence")) {
+        send(QString::fromStdString(device->id));
+    }
 }
 
 QString PresenceCenter::label(const QString& peerId) const {

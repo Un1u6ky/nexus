@@ -26,9 +26,12 @@ public:
     ContactsPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Contacts"; }
-    QString group() const override { return "Phone"; }
+    QString section() const override { return "phone"; }
+    QString tab() const override { return "data"; }
+    QString dataTab() const override { return "contacts"; }
+    Pick pick() const override { return Pick::Phones; }
+    void select(const QString& id) override;
     Glyph glyph() const override { return Glyph::Person; }
-    QWidget* side() override { return side_; }
     QWidget* detail() override { return detail_; }
     void shown() override;
     void render() override;
@@ -47,9 +50,7 @@ private:
     void writeCache() const;
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QWidget* detail_ = nullptr;
-    DeviceListWidget* phones_ = nullptr;
     DeviceListWidget* list_ = nullptr;
     QLineEdit* search_ = nullptr;
     QLabel* status_ = nullptr;

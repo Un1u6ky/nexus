@@ -20,6 +20,8 @@ struct AVFrame;
 struct AVPacket;
 struct SwsContext;
 
+class QPainter;
+
 namespace nexus {
 
 class Session;
@@ -49,6 +51,9 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     bool event(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     void receiveLoop();
@@ -66,6 +71,18 @@ private:
 
     Session* session_;
     bool display_ = false;
+    bool cursorOverridden_ = false;
+    // On Wayland Nexus draws the window's title bar itself: the header above the picture moves the window, its
+    // buttons minimize, maximize, and close it, and the edges resize it. Not as a monitor, and not full screen.
+    bool chrome_ = false;
+    int header() const;
+    // A header button under the point: minimize, maximize, close, or empty.
+    QString headerButton(const QPointF& point) const;
+    // The window edges under the point, for resizing.
+    Qt::Edges edgesAt(const QPointF& point) const;
+    // Handles a press in the header or on an edge; true when it was one.
+    bool chromePress(QMouseEvent* event);
+    void paintHeader(QPainter& painter);
     QSize screen_;
     QString peerId_;
     QString peerName_;
@@ -108,6 +125,7 @@ private:
     std::uint32_t cursorShape_ = 0;
     int frames_count_ = 0;
     std::int64_t fpsStart_ = 0;
+    int shownFps_ = 0;
     bool swallowSwitch_ = false;
     QProcess* layoutWatch_ = nullptr;
     std::int64_t lastSwitchMs_ = 0;

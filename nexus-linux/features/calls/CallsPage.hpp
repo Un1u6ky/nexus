@@ -15,7 +15,6 @@ class QVBoxLayout;
 
 namespace nexus {
 
-class DeviceListWidget;
 class Session;
 
 // Calls & Messages: this computer asks a trusted phone to dial a number or to open a message ready
@@ -27,9 +26,11 @@ public:
     CallsPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Calls & Messages"; }
-    QString group() const override { return "Phone"; }
+    QString section() const override { return "phone"; }
+    QString tab() const override { return "calls"; }
     Glyph glyph() const override { return Glyph::Phone; }
-    QWidget* side() override { return side_; }
+    Pick pick() const override { return Pick::Phones; }
+    void select(const QString& id) override { selected_ = id; }
     QWidget* detail() override { return detail_; }
     void render() override;
 
@@ -52,9 +53,7 @@ private:
     void say(const QString& text);
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QWidget* detail_ = nullptr;
-    DeviceListWidget* phones_ = nullptr;
     QLineEdit* number_ = nullptr;
     QLineEdit* to_ = nullptr;
     QPlainTextEdit* body_ = nullptr;

@@ -8,6 +8,9 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
+
+#include <algorithm>
+#include <cmath>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QTimer>
@@ -15,13 +18,10 @@
 
 namespace nexus {
 
-// The microphone level, green, red above 0.85, as on Windows.
+// The microphone level as a row of squares, as on Windows: green, the last ones red above 0.85.
 class LevelMeter : public QWidget {
 public:
-    explicit LevelMeter(QWidget* parent) : QWidget(parent) {
-        setFixedHeight(12);
-        setMaximumWidth(360);
-    }
+    explicit LevelMeter(QWidget* parent) : QWidget(parent) { setFixedSize(kBlocks * 14, 10); }
     void setLevel(double level) {
         if (std::abs(level - level_) > 0.005) {
             level_ = level;
@@ -33,67 +33,45 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        QColor track = palette().color(QPalette::WindowText);
-        track.setAlphaF(0.12);
-        QPainterPath back;
-        back.addRoundedRect(rect(), 6, 6);
-        painter.fillPath(back, track);
-        if (level_ > 0) {
-            QPainterPath fill;
-            fill.addRoundedRect(QRectF(0, 0, width() * level_, height()), 6, 6);
-            painter.fillPath(fill, level_ > 0.85 ? QColor(220, 60, 60) : QColor(60, 180, 90));
+        QColor off = palette().color(QPalette::WindowText);
+        off.setAlphaF(0.14);
+        const int lit = static_cast<int>(std::lround(std::clamp(level_, 0.0, 1.0) * kBlocks));
+        for (int index = 0; index < kBlocks; ++index) {
+            const bool hot = index >= static_cast<int>(kBlocks * 0.85);
+            const QColor color = index < lit ? (hot ? QColor(220, 60, 60) : QColor(60, 180, 90)) : off;
+            QPainterPath block;
+            block.addRoundedRect(QRectF(index * 14, 0, 10, 10), 2, 2);
+            painter.fillPath(block, color);
         }
     }
 
 private:
+    static constexpr int kBlocks = 20;
     double level_ = 0;
 };
 
 AudioPage::AudioPage(Session* session, PhoneMedia* media, QWidget* parent) : Page(parent), session_(session), media_(media) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    phones_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(phones_, 1);
-    connect(phones_, &DeviceListWidget::picked, media_, &PhoneMedia::selectAudio);
-
-    detail_ = new QStackedWidget(parent);
-    auto* empty = new QWidget(detail_);
-    auto* emptyColumn = new QVBoxLayout(empty);
-    emptyColumn->addStretch();
-    auto* emptyTitle = pageTitle("Remote audio", empty);
-    emptyTitle->setAlignment(Qt::AlignCenter);
-    auto* emptyHint = noteLabel("No trusted phone is on this network.", empty);
-    emptyHint->setAlignment(Qt::AlignCenter);
-    emptyColumn->addWidget(emptyTitle);
-    emptyColumn->addWidget(emptyHint);
-    emptyColumn->addStretch();
-    detail_->addWidget(empty);
-
-    auto* panel = new QWidget(detail_);
-    auto* column = new QVBoxLayout(panel);
+    detail_ = new QWidget(parent);
+    auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(12);
-    name_ = pageTitle("", panel);
-    connection_ = noteLabel("", panel);
-    state_ = noteLabel("", panel);
-    notice_ = errorLabel(panel);
-    meter_ = new LevelMeter(panel);
-    column->addWidget(name_);
-    column->addWidget(connection_);
-    column->addWidget(state_);
-    column->addWidget(meter_);
-    column->addWidget(notice_);
-    auto* buttons = new QHBoxLayout;
-    start_ = accentButton("Start", panel);
-    stop_ = button("Stop", panel);
-    buttons->addWidget(start_);
-    buttons->addWidget(stop_);
-    buttons->addStretch();
-    column->addLayout(buttons);
-    column->addStretch();
-    detail_->addWidget(panel);
-    connect(start_, &QPushButton::clicked, media_, &PhoneMedia::startAudio);
+    column->setSpacing(0);
+    row_ = listRow("Microphone → Nexus Microphone", Glyph::Microphone, QColor(0xFF, 0x3B, 0x30), detail_);
+    start_ = button("Start", row_.frame);
+    stop_ = button("Stop", row_.frame);
+    row_.controls->addWidget(start_);
+    row_.controls->addWidget(stop_);
+    meter_ = new LevelMeter(row_.frame);
+    row_.below->addWidget(meter_);
+    column->addWidget(row_.frame);
+    connect(start_, &QPushButton::clicked, this, [this] {
+        // Start is never grey: pressed while the phone is away, it says why under the row.
+        error_ = media_->whyNot(media_->audioSelection());
+        if (!error_.isEmpty()) {
+            render();
+            return;
+        }
+        media_->startAudio();
+    });
     connect(stop_, &QPushButton::clicked, media_, &PhoneMedia::stopAudio);
     connect(media_, &PhoneMedia::changed, this, &AudioPage::render);
 
@@ -115,29 +93,32 @@ AudioPage::AudioPage(Session* session, PhoneMedia* media, QWidget* parent) : Pag
     timer->start(50);
 }
 
+void AudioPage::select(const QString& id) {
+    // The section's phone is the one the microphone opens, unless the camera or the microphone is live.
+    if (id != media_->audioSelection() && media_->cameraConnection == "Not connected" && media_->audioConnection == "Not connected") {
+        error_.clear();
+        media_->selectAudio(id);
+    }
+}
+
 void AudioPage::render() {
-    std::vector<ListRow> rows;
-    for (const auto* phone : media_->phones()) {
-        rows.push_back({QString::fromStdString(phone->id), QString::fromStdString(phone->name), phone->platform == "ios" ? "iPhone" : "Android", QString::fromStdString(phone->platform)});
+    const QString& connection = media_->audioConnection;
+    const bool on = connection == "Connected";
+    QString state = on ? L::t(media_->microphoneState) : L::t(connection == "Connecting" ? "Connecting" : "Off");
+    // Linux has its own Nexus Microphone through PipeWire: nothing to install.
+    if (on && microphone_->isOpen()) {
+        state += " · " + L::f("System input: %@", "Nexus Microphone");
     }
-    phones_->setRows(rows, media_->audioSelection());
-    const auto selected = std::find_if(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == media_->audioSelection(); });
-    if (selected == rows.end()) {
-        detail_->setCurrentIndex(0);
-        return;
+    row_.state->setText(state);
+    const bool running = connection != "Not connected";
+    start_->setVisible(!running);
+    stop_->setVisible(running);
+    if (running) {
+        error_.clear();
     }
-    detail_->setCurrentIndex(1);
-    name_->setText(selected->name);
-    connection_->setText(L::f("Connection: %@", L::t(media_->audioConnection)));
-    QString state = L::t(media_->microphoneState);
-    if (microphone_->isOpen() && media_->audioConnection == "Connected") {
-        state += "\n" + L::f("System input: %@", "Nexus Microphone");
-    }
-    state_->setText(state);
-    notice_->setText(L::t(media_->notice));
-    notice_->setVisible(!media_->notice.isEmpty());
-    start_->setEnabled(media_->canStartAudio());
-    stop_->setEnabled(media_->audioConnection != "Not connected");
+    const QString notice = !error_.isEmpty() ? error_ : media_->noticeFor == "audio" ? media_->notice : QString();
+    setRowError(row_, notice.isEmpty() ? QString() : L::t(notice));
+    meter_->setVisible(on);
 }
 
 }

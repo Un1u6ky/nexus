@@ -25,6 +25,8 @@ public:
     ~Mdns() override;
 
     void publish(const QString& type, const QString& name, int port, const std::map<QString, QString>& txt);
+    // A snapshot run announces nothing, so other devices never see a second copy of this computer.
+    static void setSilent(bool silent);
     void unpublish(const QString& type);
     void browse(const QString& type);
 

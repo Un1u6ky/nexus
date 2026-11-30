@@ -55,26 +55,21 @@ QString explain(const QString& reason) {
 }
 
 ContactsPage::ContactsPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    phones_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(phones_, 1);
-
     detail_ = new QWidget(parent);
     auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(10);
     auto* header = new QHBoxLayout;
-    header->addWidget(pageTitle("Contacts", detail_), 1);
-    auto* refresh = iconButton(Glyph::Refresh, "Refresh", detail_);
-    header->addWidget(refresh);
-    column->addLayout(header);
     search_ = new QLineEdit(detail_);
     search_->setPlaceholderText(L::t("Search"));
     search_->setClearButtonEnabled(true);
     search_->setMaximumWidth(420);
-    column->addWidget(search_);
+    header->addWidget(search_, 1);
+    header->addStretch();
+    // Refresh asks the phone for its contacts again.
+    auto* refresh = iconButton(Glyph::Refresh, "Refresh", detail_);
+    header->addWidget(refresh);
+    column->addLayout(header);
     status_ = noteLabel("", detail_);
     column->addWidget(status_);
     list_ = new DeviceListWidget(detail_);
@@ -84,10 +79,6 @@ ContactsPage::ContactsPage(Session* session, QWidget* parent) : Page(parent), se
     column->addWidget(card_);
 
     readCache();
-    connect(phones_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        load();
-    });
     connect(refresh, &QToolButton::clicked, this, &ContactsPage::load);
     connect(search_, &QLineEdit::textChanged, this, &ContactsPage::fill);
     connect(list_, &DeviceListWidget::picked, this, &ContactsPage::showContact);
@@ -276,13 +267,18 @@ void ContactsPage::writeCache() const {
     }
 }
 
-void ContactsPage::render() {
-    const auto rows = phoneRows(session_, {"contacts"});
-    // The cached list stays on screen while its phone is away.
-    if (std::none_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; }) && !rows.empty()) {
-        selected_ = rows.front().id;
+void ContactsPage::select(const QString& id) {
+    // The cached list stays on screen while its phone is away; another phone's is asked for.
+    if (id.isEmpty() || id == selected_) {
+        return;
     }
-    phones_->setRows(rows, selected_);
+    selected_ = id;
+    if (detail_->isVisible() && id != phone_ && !loading_) {
+        load();
+    }
+}
+
+void ContactsPage::render() {
 }
 
 }

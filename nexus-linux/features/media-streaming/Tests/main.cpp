@@ -1,4 +1,5 @@
 #include "SoundBuffer.hpp"
+#include "StreamMute.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -42,5 +43,11 @@ int main() {
     std::vector<std::int16_t> loud(480, 32767);
     expect(std::fabs(soundLevel(loud.data(), loud.size()) - 1.0) < 0.001, "full scale is 1");
     std::cout << "media-streaming tests passed\n";
+    // Mute this PC while the phone plays.
+    expect(nextMuteStep(true, true, std::nullopt) == MuteStep::Mute, "playing with the switch on mutes");
+    expect(nextMuteStep(true, true, false) == MuteStep::None, "already muted by Nexus: nothing more");
+    expect(nextMuteStep(false, true, false) == MuteStep::Restore, "the stream ends: the earlier state comes back");
+    expect(nextMuteStep(true, false, true) == MuteStep::Restore, "the switch goes off while playing: back too");
+    expect(nextMuteStep(false, true, std::nullopt) == MuteStep::None && nextMuteStep(true, false, std::nullopt) == MuteStep::None, "not playing, or the switch off: nothing");
     return 0;
 }

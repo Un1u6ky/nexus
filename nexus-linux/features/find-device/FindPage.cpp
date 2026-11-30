@@ -25,26 +25,11 @@
 namespace nexus {
 
 FindPage::FindPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    peers_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(peers_, 1);
-    connect(peers_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        render();
-    });
-
     detail_ = new QStackedWidget(parent);
     auto* empty = new QWidget(detail_);
     auto* emptyColumn = new QVBoxLayout(empty);
-    emptyColumn->addStretch();
-    auto* emptyTitle = pageTitle("Find device", empty);
-    emptyTitle->setAlignment(Qt::AlignCenter);
-    auto* emptyHint = noteLabel("No trusted device is on this network.", empty);
-    emptyHint->setAlignment(Qt::AlignCenter);
-    emptyColumn->addWidget(emptyTitle);
-    emptyColumn->addWidget(emptyHint);
+    emptyColumn->setContentsMargins(0, 0, 0, 0);
+    emptyColumn->addWidget(noteLabel("No trusted device is on this network.", empty));
     emptyColumn->addStretch();
     detail_->addWidget(empty);
 
@@ -52,7 +37,7 @@ FindPage::FindPage(Session* session, QWidget* parent) : Page(parent), session_(s
     auto* column = new QVBoxLayout(panel);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(12);
-    peerName_ = pageTitle("", panel);
+    peerName_ = sectionTitle("", panel);
     column->addWidget(peerName_);
     column->addWidget(noteLabel("Play a sound on that device, or stop it. This PC plays a sound only while Nexus is open.", panel));
     auto* buttons = new QHBoxLayout;
@@ -115,22 +100,25 @@ void FindPage::received(const std::vector<std::uint8_t>& packet) {
 }
 
 void FindPage::send(bool play) {
+    const QString failure = ring(selected_, play);
+    error_->setText(failure);
+    error_->setVisible(!failure.isEmpty());
+}
+
+QString FindPage::ring(const QString& target, bool play) {
     Core* core = session_->core();
-    if (core == nullptr || selected_.isEmpty()) {
-        return;
+    if (core == nullptr || target.isEmpty()) {
+        return L::t("Nexus is not running yet.");
     }
     std::vector<std::uint8_t> packet(kFindPacket);
     if (!core->check(nexus_find_seal(core->raw(), play ? 1 : 0, packet.data(), packet.size()))) {
-        error_->setText(L::t(QString::fromStdString(core->error())));
-        error_->show();
-        return;
+        return L::t(QString::fromStdString(core->error()));
     }
-    error_->hide();
     // The same signed packet goes over Bluetooth and over the LAN; the second copy is dropped as a repeat.
     if (radio_ != nullptr) {
-        radio_->ring(selected_.toStdString(), packet);
+        radio_->ring(target.toStdString(), packet);
     }
-    const std::string id = selected_.toStdString();
+    const std::string id = target.toStdString();
     // The thread holds the core, so quitting while it sends never frees the core under it.
     std::thread([core = session_->sharedCore(), id, packet] {
         NexusUuid uuid{};
@@ -139,6 +127,7 @@ void FindPage::send(bool play) {
             nexus_string_free(result.message);
         }
     }).detach();
+    return {};
 }
 
 std::vector<std::uint8_t> FindPage::presence() const {
@@ -177,7 +166,7 @@ std::vector<std::uint8_t> FindPage::presence() const {
 }
 
 void FindPage::startRadio() {
-    if (radioStarted_ || session_->core() == nullptr || session_->localId().isEmpty()) {
+    if (radioStarted_ || session_->core() == nullptr || session_->localId().isEmpty() || !session_->onNetwork()) {
         return;
     }
     radioStarted_ = true;
@@ -250,10 +239,6 @@ void FindPage::render() {
     }
     const bool present = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });
     if (!present) {
-        selected_.clear();
-    }
-    peers_->setRows(rows, selected_);
-    if (selected_.isEmpty()) {
         detail_->setCurrentIndex(0);
         return;
     }

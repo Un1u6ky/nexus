@@ -39,7 +39,7 @@ struct XFixes {
     int eventBase = 0;
 
     bool open(Display* display) {
-        void* library = dlopen("libXfixes.so.3", RTLD_NOW | RTLD_LOCAL);
+        void* library = dlopen("libXfixes.so.3", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
         if (library == nullptr) {
             return false;
         }
@@ -73,7 +73,9 @@ struct Primary {
 };
 
 Primary primaryMonitor(Display* display) {
-    void* library = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
+    // Xrandr hooks the display's close; unloading it before XCloseDisplay made the close jump into whatever
+    // library was mapped there next, and Nexus crashed on quit. It stays loaded for as long as Nexus runs.
+    void* library = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
     if (library == nullptr) {
         return {};
     }
@@ -101,7 +103,6 @@ Primary primaryMonitor(Display* display) {
             release(monitors);
         }
     }
-    dlclose(library);
     return found;
 }
 
@@ -166,6 +167,8 @@ struct XBridge::State {
     std::optional<Formats> wantOwn;
     std::optional<bool> wantEdges;
     QRect edgeArea;
+    bool edgeLeft = true;
+    bool edgeRight = true;
     QString primaryName;
 
     // X thread only.
@@ -254,11 +257,13 @@ void XBridge::setClipboard(const Formats& formats) {
     [[maybe_unused]] auto written = ::write(state_->wake[1], &byte, 1);
 }
 
-void XBridge::watchEdges(bool on, const QRect& area) {
+void XBridge::watchEdges(bool on, const QRect& area, bool left, bool right) {
     {
         std::lock_guard<std::mutex> guard(state_->lock);
         state_->wantEdges = on;
         state_->edgeArea = area;
+        state_->edgeLeft = left;
+        state_->edgeRight = right;
     }
     const char byte = 2;
     [[maybe_unused]] auto written = ::write(state_->wake[1], &byte, 1);
@@ -448,9 +453,12 @@ void XBridge::run() {
             return;
         }
         QRect area;
+        bool wanted[2] = {true, true};
         {
             std::lock_guard<std::mutex> guard(s.lock);
             area = s.edgeArea;
+            wanted[0] = s.edgeLeft;
+            wanted[1] = s.edgeRight;
         }
         if (!area.isValid()) {
             area = primaryMonitor(display).area;
@@ -460,6 +468,9 @@ void XBridge::run() {
         }
         const long version = 5;
         for (int side = 0; side < 2; ++side) {
+            if (!wanted[side]) {
+                continue;
+            }
             // Made like the Qt window that did this on X: a transparent ARGB tooltip. Mutter hands a Wayland drag
             // only to an X window it draws, so an InputOnly window never heard of it.
             XVisualInfo visual{};

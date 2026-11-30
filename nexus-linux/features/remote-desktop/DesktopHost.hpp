@@ -149,6 +149,11 @@ private:
     int cursorY_ = 0;
     bool cursorVisible_ = false;
     bool cursorKnown_ = false;
+    // Where this host last put the pointer on a virtual monitor, and when.
+    double pointedX_ = 0;
+    double pointedY_ = 0;
+    std::int64_t pointedMs_ = 0;
+    void pointTo(double x, double y);
     Bytes cursorPixels_;
     int cursorWidth_ = 0;
     int cursorHeight_ = 0;

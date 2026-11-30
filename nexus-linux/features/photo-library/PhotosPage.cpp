@@ -69,18 +69,12 @@ QString markOf(const QString& kind, double duration) {
 }
 
 PhotosPage::PhotosPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    phones_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(phones_, 1);
-
     detail_ = new QWidget(parent);
     auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(10);
     auto* header = new QHBoxLayout;
-    header->addWidget(pageTitle("Photos", detail_), 1);
+    header->addStretch(1);
     auto* reload = button("Reload", detail_);
     download_ = accentButton("Download", detail_);
     header->addWidget(reload);
@@ -117,10 +111,6 @@ PhotosPage::PhotosPage(Session* session, QWidget* parent) : Page(parent), sessio
         }
     });
     connect(grid_, &QListWidget::itemSelectionChanged, this, &PhotosPage::update);
-    connect(phones_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        open(false);
-    });
     connect(reload, &QPushButton::clicked, this, [this] { open(true); });
     connect(download_, &QPushButton::clicked, this, &PhotosPage::download);
     connect(session_, &Session::featureArrived, this, [this](const QString& peerId, const QString& feature, const QString& json) {
@@ -322,10 +312,20 @@ void PhotosPage::update() {
     status_->setVisible(!text.isEmpty());
 }
 
-void PhotosPage::render() {
+void PhotosPage::select(const QString& id) {
     const auto rows = phoneRows(session_, {"photos"});
-    keepSelection(rows, selected_);
-    phones_->setRows(rows, selected_);
+    // Only a phone on the network that shares its photos is asked; another one shows the hint.
+    const QString usable = std::any_of(rows.begin(), rows.end(), [&](const ListRow& row) { return row.id == id; }) ? id : QString();
+    if (usable == selected_) {
+        return;
+    }
+    selected_ = usable;
+    if (detail_->isVisible()) {
+        open(false);
+    }
+}
+
+void PhotosPage::render() {
     if (selected_.isEmpty() && !phone_.isEmpty() && grid_->count() == 0) {
         phone_.clear();
         update();

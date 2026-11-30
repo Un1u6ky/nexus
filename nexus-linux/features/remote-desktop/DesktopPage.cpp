@@ -15,6 +15,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -24,67 +25,56 @@ namespace nexus {
 DesktopPage::DesktopPage(Session* session, Mdns* mdns, QWidget* parent) : Page(parent), session_(session), mdns_(mdns) {
     host_ = new DesktopHost(session_, mdns_, session_->dataDir(), this);
 
-    side_ = new QWidget(parent);
-    auto* column = new QVBoxLayout(side_);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(8);
-    auto* nav = new QHBoxLayout;
-    auto* refresh = iconButton(Glyph::Refresh, "Refresh", side_);
-    nav->addWidget(refresh);
-    nav->addStretch();
-    column->addLayout(nav);
-    computers_ = new DeviceListWidget(side_);
-    column->addWidget(computers_, 1);
-    column->addWidget(noteLabel("This PC", side_));
-    status_ = new QLabel(side_);
-    status_->setWordWrap(true);
-    column->addWidget(status_);
-    column->addWidget(noteLabel("Frame rate", side_));
-    fps_ = new QComboBox(side_);
+    QScrollArea* scroll = nullptr;
+    auto* column = scrollColumn(scroll, parent);
+    page_ = scroll;
+
+    // View another computer, as on the Mac: one row, the computer the menu chose, with View while it shares.
+    column->addWidget(sectionTitle("View another computer"));
+    QVBoxLayout* viewRows = nullptr;
+    column->addWidget(boxedList(viewRows));
+    ActionRow view = listRow("", Glyph::Display, accentColor(nullptr));
+    detail_ = view.frame;
+    peerName_ = view.title;
+    peerHost_ = view.state;
+    viewButton_ = accentButton("View");
+    view.controls->addWidget(viewButton_);
+    error_ = view.error;
+    viewRows->addWidget(view.frame);
+
+    // Share this PC: its state, the rate, the monitor (Linux lets you pick which one), and Share, as one list.
+    column->addWidget(sectionTitle("Share this PC"));
+    QVBoxLayout* shareRows = nullptr;
+    column->addWidget(boxedList(shareRows));
+    status_ = noteLabel("");
+    status_->setWordWrap(false);
+    status_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    shareRows->addWidget(listSetting("Status", status_));
+    fps_ = new QComboBox;
     fps_->addItems({L::t("60 fps"), L::t("120 fps")});
-    column->addWidget(fps_);
-    column->addWidget(noteLabel("Monitor", side_));
-    monitor_ = new QComboBox(side_);
-    column->addWidget(monitor_);
-    share_ = button("Share screen", side_);
-    stopShare_ = button("Stop sharing", side_);
-    column->addWidget(share_, 0, Qt::AlignLeft);
-    column->addWidget(stopShare_, 0, Qt::AlignLeft);
+    fps_->setMinimumWidth(150);
+    QFrame* rateRow = listSetting("Frame rate", fps_);
+    separate(rateRow);
+    shareRows->addWidget(rateRow);
+    monitor_ = new QComboBox;
+    monitor_->setMinimumWidth(220);
+    QFrame* monitorRow = listSetting("Monitor", monitor_);
+    separate(monitorRow);
+    shareRows->addWidget(monitorRow);
+    auto* buttons = new QWidget;
+    auto* buttonLine = new QHBoxLayout(buttons);
+    buttonLine->setContentsMargins(0, 0, 0, 0);
+    share_ = accentButton("Share screen");
+    stopShare_ = button("Stop sharing");
+    buttonLine->addWidget(share_);
+    buttonLine->addWidget(stopShare_);
+    QFrame* shareRow = listSetting("", buttons);
+    separate(shareRow);
+    shareRows->addWidget(shareRow);
+    column->addWidget(noteLabel("A confirmed computer can view this screen and control the pointer."));
+    column->addStretch();
     fillMonitors();
-
-    detail_ = new QStackedWidget(parent);
-    auto* empty = new QWidget(detail_);
-    auto* emptyColumn = new QVBoxLayout(empty);
-    emptyColumn->addStretch();
-    auto* emptyTitle = pageTitle("Remote desktop", empty);
-    emptyTitle->setAlignment(Qt::AlignCenter);
-    auto* emptyHint = noteLabel("Select a computer that is sharing its screen.", empty);
-    emptyHint->setAlignment(Qt::AlignCenter);
-    emptyColumn->addWidget(emptyTitle);
-    emptyColumn->addWidget(emptyHint);
-    emptyColumn->addStretch();
-    detail_->addWidget(empty);
-    auto* panel = new QWidget(detail_);
-    auto* panelColumn = new QVBoxLayout(panel);
-    panelColumn->setContentsMargins(0, 0, 0, 0);
-    panelColumn->setSpacing(12);
-    peerName_ = pageTitle("", panel);
-    peerHost_ = noteLabel("", panel);
-    auto* viewButton = accentButton("View desktop", panel);
-    error_ = errorLabel(panel);
-    panelColumn->addWidget(peerName_);
-    panelColumn->addWidget(peerHost_);
-    panelColumn->addWidget(viewButton, 0, Qt::AlignLeft);
-    panelColumn->addWidget(error_);
-    panelColumn->addStretch();
-    detail_->addWidget(panel);
-
-    connect(refresh, &QToolButton::clicked, session_, &Session::refresh);
-    connect(computers_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        render();
-    });
-    connect(viewButton, &QPushButton::clicked, this, &DesktopPage::view);
+    connect(viewButton_, &QPushButton::clicked, this, &DesktopPage::view);
     connect(share_, &QPushButton::clicked, this, [this] { host_->share(fps_->currentIndex() == 1 ? 120 : 60); });
     connect(stopShare_, &QPushButton::clicked, host_, &DesktopHost::stopSharing);
     connect(fps_, &QComboBox::currentIndexChanged, this, [this](int index) {
@@ -151,7 +141,7 @@ void DesktopPage::fillMonitors() {
     QScreen* primary = nexus::primaryScreen();
     for (QScreen* screen : screens) {
         const QSize size = screen->size() * screen->devicePixelRatio();
-        const QString text = QString("%1 · %2×%3%4").arg(screen->name()).arg(size.width()).arg(size.height()).arg(screen == primary ? " · primary" : "");
+        const QString text = QString("%1 · %2×%3%4").arg(screen->name()).arg(size.width()).arg(size.height()).arg(screen == primary ? " · " + L::t("primary") : QString());
         if (screen == primary) monitor_->insertItem(0, text, screen->name()); else monitor_->addItem(text, screen->name());
     }
     monitor_->setCurrentIndex(0);
@@ -184,34 +174,22 @@ void DesktopPage::view() {
 }
 
 void DesktopPage::render() {
-    status_->setText(host_->status().isEmpty() ? L::t("This screen is not shared.") : host_->status() + (host_->encoder().isEmpty() ? QString() : "\n" + L::f("Encoder: %@", host_->encoder())));
+    status_->setText(host_->status().isEmpty() ? L::t("This screen is not shared.") : host_->status() + (host_->encoder().isEmpty() ? QString() : " · " + L::f("Encoder: %@", host_->encoder())));
     share_->setVisible(!host_->sharing());
     stopShare_->setVisible(host_->sharing());
 
-    std::vector<ListRow> rows;
-    for (const auto& [name, entry] : sharing_) {
-        const TrustedRecord* record = session_->trustedRecord(entry.id);
-        if (!entry.mode.isEmpty() || record == nullptr || record->trust != 1 || record->platform == "ios" || record->platform == "android" || entry.id == session_->localId()) {
-            continue;
-        }
-        rows.push_back({entry.id, QString::fromStdString(record->name), "Sharing its screen", QString::fromStdString(record->platform)});
-    }
-    std::sort(rows.begin(), rows.end(), [](const ListRow& a, const ListRow& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
-    if (std::none_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; })) {
-        selected_.clear();
-    }
-    computers_->setRows(rows, selected_);
-    if (selected_.isEmpty()) {
-        detail_->setCurrentIndex(0);
+    // The row stays in place whether the computer shares or not, so nothing jumps when it comes and goes.
+    const TrustedRecord* record = session_->trustedRecord(selected_);
+    const bool sharing = std::any_of(sharing_.begin(), sharing_.end(), [this](const auto& entry) { return entry.second.id == selected_ && entry.second.mode.isEmpty(); });
+    if (record == nullptr || record->trust != 1) {
+        peerName_->setText(L::t("No computer"));
+        peerHost_->setText(L::t("Add a device on the Devices page. It shows up here when it is nearby."));
+        viewButton_->hide();
         return;
     }
-    detail_->setCurrentIndex(1);
-    for (const auto& row : rows) {
-        if (row.id == selected_) peerName_->setText(row.name);
-    }
-    for (const auto& [name, entry] : sharing_) {
-        if (entry.id == selected_) peerHost_->setText(L::t("On the local network"));
-    }
+    peerName_->setText(QString::fromStdString(record->name));
+    peerHost_->setText(sharing ? L::t("On the local network") : L::f("Waiting for %@ to share its screen…", QString::fromStdString(record->name)));
+    viewButton_->setVisible(sharing);
 }
 
 }

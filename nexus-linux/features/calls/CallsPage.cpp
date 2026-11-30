@@ -17,16 +17,9 @@
 namespace nexus {
 
 CallsPage::CallsPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    phones_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(phones_, 1);
-
     QScrollArea* scroll = nullptr;
     auto* column = scrollColumn(scroll, parent);
     detail_ = scroll;
-    column->addWidget(pageTitle("Calls & Messages"));
     column->addWidget(noteLabel("The call starts once you tap Call on the phone."));
     status_ = noteLabel("");
     status_->hide();
@@ -72,10 +65,6 @@ CallsPage::CallsPage(Session* session, QWidget* parent) : Page(parent), session_
     column->addWidget(host);
     column->addStretch();
 
-    connect(phones_, &DeviceListWidget::picked, this, [this](const QString& id) {
-        selected_ = id;
-        render();
-    });
     connect(call_, &QPushButton::clicked, this, [this] { dial(number_->text(), {}); });
     connect(number_, &QLineEdit::returnPressed, this, [this] { dial(number_->text(), {}); });
     connect(number_, &QLineEdit::textChanged, this, &CallsPage::render);
@@ -198,9 +187,7 @@ void CallsPage::fillRecent() {
 
 void CallsPage::render() {
     const auto rows = phoneRows(session_, {"calls", "messages"});
-    keepSelection(rows, selected_);
-    phones_->setRows(rows, selected_);
-    const bool phone = !selected_.isEmpty();
+    const bool phone = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });
     call_->setEnabled(phone && !number_->text().trimmed().isEmpty());
     send_->setEnabled(phone && (!to_->text().trimmed().isEmpty() || !body_->toPlainText().trimmed().isEmpty()));
 }

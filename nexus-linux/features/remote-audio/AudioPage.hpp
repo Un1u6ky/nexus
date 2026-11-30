@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Page.hpp"
+#include "ui/Ui.hpp"
 #include "PipeWireMicrophone.hpp"
 
 #include <QStackedWidget>
@@ -13,7 +14,6 @@ class QPushButton;
 
 namespace nexus {
 
-class DeviceListWidget;
 class LevelMeter;
 class PhoneMedia;
 class Session;
@@ -25,22 +25,21 @@ public:
     AudioPage(Session* session, PhoneMedia* media, QWidget* parent);
 
     QString title() const override { return "Remote audio"; }
-    QString group() const override { return "Phone"; }
+    QString section() const override { return "phone"; }
+    QString tab() const override { return "media"; }
+    Pick pick() const override { return Pick::Phones; }
+    void select(const QString& id) override;
     Glyph glyph() const override { return Glyph::Microphone; }
-    QWidget* side() override { return side_; }
     QWidget* detail() override { return detail_; }
     void render() override;
 
 private:
     Session* session_;
     PhoneMedia* media_;
-    QWidget* side_ = nullptr;
-    QStackedWidget* detail_ = nullptr;
-    DeviceListWidget* phones_ = nullptr;
-    QLabel* name_ = nullptr;
-    QLabel* connection_ = nullptr;
-    QLabel* state_ = nullptr;
-    QLabel* notice_ = nullptr;
+    QWidget* detail_ = nullptr;
+    ActionRow row_;
+    // Why Start could not ask the phone, under the microphone's row.
+    QString error_;
     QPushButton* start_ = nullptr;
     QPushButton* stop_ = nullptr;
     LevelMeter* meter_ = nullptr;

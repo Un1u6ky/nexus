@@ -13,7 +13,6 @@ class QVBoxLayout;
 
 namespace nexus {
 
-class DeviceListWidget;
 class Session;
 
 // The phone's calendar for the next two weeks, read while Nexus is open on the phone.
@@ -26,9 +25,12 @@ public:
     CalendarPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Calendar"; }
-    QString group() const override { return "Phone"; }
+    QString section() const override { return "phone"; }
+    QString tab() const override { return "data"; }
+    QString dataTab() const override { return "calendar"; }
+    Pick pick() const override { return Pick::Phones; }
+    void select(const QString& id) override;
     Glyph glyph() const override { return Glyph::Calendar; }
-    QWidget* side() override { return side_; }
     QWidget* detail() override { return detail_; }
     void shown() override;
     void render() override;
@@ -39,9 +41,7 @@ private:
     void fill();
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QWidget* detail_ = nullptr;
-    DeviceListWidget* phones_ = nullptr;
     QLabel* status_ = nullptr;
     QVBoxLayout* days_ = nullptr;
     QString selected_;

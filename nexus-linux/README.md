@@ -6,19 +6,19 @@
 
 ### Что это
 
-Приложение Nexus для Linux на C++ и Qt 6. Слева в окне постоянное меню с группами «Устройства», «Обмен» и «Телефон», как на Windows; первая страница — Confirm devices. Тема светлая или тёмная, как в системе. Есть значок в трее и русский язык. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`. Проверено на Ubuntu 24.04 с GNOME на Wayland. Общее описание проекта: [README.md](../README.md).
+Приложение Nexus для Linux на C++ и Qt 6. Слева в окне боковая панель из пяти разделов, как на Mac и Windows: Устройства, Обмен, Экран, Телефон и внизу Настройки, под ними «Мои устройства». Над страницей заголовок раздела, справа одно меню устройства раздела, под ним вкладки; раздел помнит вкладку и устройство между запусками. Окно открывается короткой заставкой (кроме автозапуска). Тема светлая или тёмная, как в GNOME (Настройки › Внешний вид), и меняется сразу вслед за системой; на Wayland шапку и края окна Nexus рисует сам, в той же теме. Nexus запускается в одном экземпляре: второй запуск (из меню, из «Файлов» или по ссылке `tel:`) передаёт своё уже запущенному, даже пока тот ещё стартует. Есть значок в трее и русский язык. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`. Проверено на Ubuntu 24.04 с GNOME на Wayland. Общее описание проекта: [README.md](../README.md).
 
 ### Что умеет
 
-- **Устройства.** Страница Confirm devices: подтвердить, убрать или заблокировать устройство; под именем видно, как оно достижимо (LAN, BLE) и занят ли им кто-то (активен, простаивает, заблокирован). Новое сопряжение подтверждается паролем пользователя через polkit. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
+- **Устройства.** Этот ПК, «Мои устройства» карточками (статус, LAN/BLE, присутствие, заряд), «Добавить устройство» с ждущими подтверждения и «Заблокированные». На странице устройства — «Найти», «Файлы», «Камера» и «Микрофон» или «Экран» и «Курсор», «Разрешения» (общий буфер, пульт и уведомления у телефона, общий курсор и ссылки у компьютера), «Убрать» и «Заблокировать». Новое сопряжение подтверждается паролем пользователя через polkit. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
 - **Файлы** в обе стороны с компьютерами и телефонами: кнопками, перетаскиванием в окно и через Ctrl+V. Принятый файл можно показать в «Файлах».
 - **Буфер обмена** с Mac, Windows, iPhone и Android: текст и фото, с историей последних 10 копий. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer.
 - **Удалённый стол** с Mac и Windows в обе стороны. Linux отдаёт экран в HEVC, 60 или 120 к/с, монитор выбирается из списка, и принимает мышь и клавиатуру. Курсор идёт отдельно от картинки и двигается у зрителя, даже когда экран стоит. Частоту 60 или 120 можно сменить, не прекращая показ. Подтверждённый компьютер подключается без вопроса.
-- **Общий курсор и клавиатура** с Mac и Windows. Курсор уходит с левого или правого края основного монитора. Файл из Files можно унести курсором на другой компьютер. Файл, принесённый курсором с другого компьютера, сохраняется в папку загрузок, и Files открывается на нём.
+- **Общий курсор и клавиатура** с Mac и Windows. «Расположение» на вкладке Курсор: «Определять самому», «Слева» или «Справа» — при выбранной стороне курсор уходит только с этого края. Курсор уходит с левого или правого края основного монитора. Файл из Files можно унести курсором на другой компьютер. Файл, принесённый курсором с другого компьютера, сохраняется в папку загрузок, и Files открывается на нём.
 - **Камера телефона.** Картинка с iPhone или Android в окне Nexus и в других программах как камера Nexus Camera. «Остановить» сразу убирает картинку.
 - **Микрофон телефона** в других программах как источник Nexus Microphone, со шкалой уровня.
 - **Найти устройство.** Linux пищит по команде с другого устройства и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети.
-- **Device info.** Модель, система и батарея этого компьютера и доверенных устройств рядом, карточками со значком платформы и батареей.
+- **Сведения об устройствах.** Модель, система и батарея этого компьютера и доверенных устройств в разделе «Устройства» и на странице каждого устройства.
 - **Блокировка при уходе.** Компьютер блокируется, когда выбранный телефон уходит, как динамическая блокировка Windows. Перед блокировкой Nexus закрывает свои открытые меню (иначе GNOME пишет «Не удалось заблокировать») и проверяет, что экран заблокирован. iPhone, сопряжённый для уведомлений, слышен по Bluetooth и при свёрнутом Nexus.
 - **Пульт (Remote control).** Доверенный iPhone или телефон на Android блокирует этот компьютер, усыпляет его или экран, выключает его через logind, меняет громкость и нажимает пуск, следующий и предыдущий трек. Выключается одним переключателем.
 - **Продолжение (Activity handoff).** Ссылка или текст на другое устройство и с него: ссылка открывается в браузере, текст ложится в буфер. Последние пять записей остаются в списке.
@@ -27,7 +27,7 @@
 - **Фото, контакты и календарь телефона.** Сетка фото с загрузкой оригиналов в папку для файлов, контакты с поиском (остаются на диске, когда телефона нет рядом), календарь на две недели.
 - **Звонки и сообщения.** Linux просит телефон набрать номер или открыть готовое сообщение; коснуться «Позвонить» или «Отправить» нужно на телефоне. Ссылки `tel:` и `sms:` можно открывать в Nexus.
 - **Уведомления.** Уведомления iPhone (по Bluetooth, ANCS) и телефона на Android показываются на странице и как уведомления рабочего стола; одноразовый код (по тому же правилу, что на Mac и Windows) сразу копируется и стоит в заголовке уведомления с кнопками «Копировать» и, в GNOME, «Вставить», которая печатает код в окно с курсором ввода; у звонка с iPhone — «Ответить» и «Отклонить». Код не попадает в историю буфера и не уходит на другие устройства через синхронизацию буфера, а через две минуты в буфер возвращается то, что было до него; выключается переключателем «Сразу копировать коды». На сообщение с телефона на Android, у которого приложение даёт ответ текстом, можно ответить в карточке на странице: «Ответить», поле ввода и «Отправить». Беззвучные уведомления iPhone (включён режим фокусирования) тоже всплывают.
-- **Не беспокоить (Quiet mode).** Режим «Не беспокоить» одинаков на этом компьютере и на телефоне с Android: включили на одном — включился на другом.
+- **Не беспокоить (Quiet mode).** Переключатель есть на вкладке Телефон › Уведомления и на странице телефона Android в «Устройствах». Режим «Не беспокоить» одинаков на этом компьютере и на телефоне с Android: включили на одном — включился на другом.
 - **Поделиться через Nexus.** Правый щелчок по файлу в «Файлах» отправляет его на выбранное устройство.
 - **Трей.** Значок Nexus в области уведомлений: открыть окно, отправить файлы, выйти. Закрытое окно прячется в трей, Nexus продолжает работать. Запущенный при входе Nexus сразу остаётся в трее.
 - **Русский язык.** Язык следует системе; в настройках можно выбрать «Как в системе», English или Русский.
@@ -62,6 +62,8 @@ cmake --build build
 
 Окно линкует `target/release/libnexus_ffi.a`. Программа — `nexus-linux/app/Nexus`. Собирается только на Linux.
 
+Сборка сама закрывает Nexus, запущенный из этой папки (`app/Nexus`), прежде чем заменить его, как сборка Windows: `Scripts/close-running.sh` шлёт ему SIGTERM, и он выходит как из меню трея; Nexus из другой папки не трогается. Новый Nexus после сборки запускается вручную.
+
 ### Установка и запуск
 
 ```bash
@@ -78,7 +80,7 @@ cmake --build build
 ctest --test-dir build
 ```
 
-У каждой возможности свой тест в `features/<имя>/Tests`. Им не нужен ни экран, ни Qt. Тесту общего курсора нужно собранное ядро. Тест `nexus-app/Tests/SessionTests.cpp` (CTest `nexus-app/session`) собирается с окном и тоже требует ядро и Qt: он закрывает Session посреди отправки и проверяет, что файл всё равно доходит. В CTest идут и два фаззера пакетов, экрана (`nexus_fuzz_desktop`) и курсора (`nexus_fuzz_pointer`), на случайных входах; `NEXUS_FUZZ_RUNS` задаёт число входов.
+У каждой возможности свой тест в `features/<имя>/Tests`. Им не нужен ни экран, ни Qt. Тесты `nexus-app/Tests/LaunchSplashTests.cpp` (CTest `nexus-app/splash`, когда играет заставка) и `nexus-app/Tests/SectionStateTests.cpp` (CTest `nexus-app/sections`) проверяет вкладки разделов и выбор устройства в меню раздела, `nexus-app/Tests/DevicePermissionsTests.cpp` (CTest `nexus-app/permissions`) — разрешения устройств и их JSON. Тесту общего курсора нужно собранное ядро. Тест `nexus-app/Tests/SessionTests.cpp` (CTest `nexus-app/session`) собирается с окном и тоже требует ядро и Qt: он закрывает Session посреди отправки и проверяет, что файл всё равно доходит. В CTest идут и два фаззера пакетов, экрана (`nexus_fuzz_desktop`) и курсора (`nexus_fuzz_pointer`), на случайных входах; `NEXUS_FUZZ_RUNS` задаёт число входов.
 
 Только тесты, без Qt и медиапакетов, под ASan и UBSan:
 
@@ -109,7 +111,7 @@ cmake --build build-san && ctest --test-dir build-san
 - Пока включён Share pointer, на левом и правом крае основного монитора стоит невидимая полоса шириной 1 пиксель: через неё Nexus узнаёт, какой файл уносят на другой компьютер.
 - Файл с другого компьютера нельзя бросить прямо в приложение Linux: GNOME принимает такое перетаскивание, но сам файл не забирает. Поэтому он ложится в папку загрузок.
 - Камера Nexus Camera — это `/dev/video42`. Микрофон Nexus Microphone есть, пока Nexus запущен.
-- После установки драйвера NVIDIA Ubuntu может входить в сеанс X11. Удалённый стол работает и там, а свой виртуальный монитор Nexus добавляет только в сеансе Wayland («Ubuntu на Wayland» на экране входа). С автовходом экрана входа нет; тогда сеанс выбирает кнопка «Включить Wayland со следующего входа» на странице «Виртуальный монитор» или команда `busctl call org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) org.freedesktop.Accounts.User SetSession s ubuntu-wayland` и перезагрузкой. В X11 GNOME иногда перестаёт присылать кадры экрана на пару секунд.
+- После установки драйвера NVIDIA Ubuntu может входить в сеанс X11. Удалённый стол работает и там, а свой виртуальный монитор Nexus добавляет только в сеансе Wayland («Ubuntu на Wayland» на экране входа). С автовходом экрана входа нет; тогда сеанс выбирает кнопка «Включить Wayland со следующего входа» на вкладке Экран › Монитор или команда `busctl call org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) org.freedesktop.Accounts.User SetSession s ubuntu-wayland` и перезагрузкой. В X11 GNOME иногда перестаёт присылать кадры экрана на пару секунд.
 - Экран берётся с видеокарты (DMA-BUF), и на NVIDIA кадр переводится в NV12 и кодируется там же: на RTX 3070 в 2560×1440 это 0,35 мс на перевод и 2,3 мс на кодирование. GNOME не отдаёт кадры чаще частоты монитора и теряет часть кадров на самой частоте: на мониторе 60 Гц выходит 40–48 к/с, на 120 Гц и выше — ровные 60. Для 120 к/с монитор должен работать на 240 Гц (Параметры › Дисплеи). Виртуальный монитор получает ровно выбранную частоту, 60 или 120 Гц. `NEXUS_DESKTOP_SELFTEST=120 ./app/Nexus` печатает раз в секунду, сколько кадров пришло и сколько заняло кодирование, без второго компьютера; `NEXUS_DESKTOP_SHM=1` возвращает старый путь через общую память.
 - Control+клик с Mac — это правый клик, как на самом Mac.
 - Чужой экран Nexus декодирует на видеокарте: NVDEC на NVIDIA, VA-API на AMD и Intel, без них — процессор. Второй монитор Mac при 120 Гц показывается с частотой около 110 к/с. `NEXUS_DESKTOP_TRACE=1 ./app/Nexus` печатает раз в секунду, сколько кадров пришло, декодировано и показано.
@@ -121,19 +123,19 @@ cmake --build build-san && ctest --test-dir build-san
 
 ### What it is
 
-The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the left with the groups Devices, Share, and Phone, as on Windows; the first page is Confirm devices. The theme is light or dark, following the system. There is a tray icon and a Russian translation. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`. Tested on Ubuntu 24.04 with GNOME on Wayland. Project overview: [README.md](../README.md).
+The Nexus app for Linux, in C++ and Qt 6. The window has a sidebar of five sections on the left, as on the Mac and Windows: Devices, Share, Screen, Phone, and Settings at the bottom, with My devices under them. Above the page stand the section title, the section's one device menu at its right, and the tabs under it; a section keeps its tab and device between runs. The window opens with a short launch animation (not at sign-in). The theme is light or dark as GNOME says (Settings › Appearance) and follows a change at once; on Wayland Nexus draws its own header and window edges, in the same theme. Nexus runs once: a second start (from the menu, from Files, or for a `tel:` link) hands over to the one already running, also while it is still starting. There is a tray icon and a Russian translation. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`. Tested on Ubuntu 24.04 with GNOME on Wayland. Project overview: [README.md](../README.md).
 
 ### What it does
 
-- **Devices.** The Confirm devices page confirms, removes, or blocks a device; the line under a name says how it is reached (LAN, BLE) and whether someone is at it (active, idle, locked). A new pairing is confirmed with the user's password through polkit. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
+- **Devices.** This PC, My devices as cards (status, LAN/BLE, presence, charge), Add device with the devices waiting for confirmation, and Blocked. A device's page has Find, Files, Camera and Microphone or Screen and Pointer, Permissions (the shared clipboard, the remote and notifications for a phone, the shared pointer and links for a computer), Remove, and Block. A new pairing is confirmed with the user's password through polkit. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
 - **Files** both ways with computers and phones: with buttons, by dropping onto the window, and with Ctrl+V. A received file can be shown in Files.
 - **Clipboard** with a Mac, Windows, an iPhone, and an Android phone: text and photos, with a history of the last 10 copies. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer.
 - **Remote desktop** with a Mac and Windows both ways. Linux shares its screen as HEVC at 60 or 120 fps, the monitor picked from a list, and takes the mouse and keyboard. The pointer goes apart from the picture and moves for the viewer even while the screen stands still. The rate, 60 or 120, can change without stopping the share. A confirmed computer connects without a prompt.
-- **Shared pointer and keyboard** with a Mac and Windows. The pointer leaves by the left or right edge of the primary monitor. A file from Files can be carried to the other computer with the pointer. A file brought over by the pointer from another computer is saved to the download folder, and Files opens on it.
+- **Shared pointer and keyboard** with a Mac and Windows. Arrangement on the Pointer tab: Find out myself, On the left, or On the right — with a side chosen the pointer leaves only by that edge. The pointer leaves by the left or right edge of the primary monitor. A file from Files can be carried to the other computer with the pointer. A file brought over by the pointer from another computer is saved to the download folder, and Files opens on it.
 - **Phone camera.** The picture from an iPhone or Android phone shows in the Nexus window and in other apps as the Nexus Camera. Stop takes the picture away at once.
 - **Phone microphone** in other apps as the Nexus Microphone source, with a level meter.
 - **Find device.** Linux beeps on another device's command and rings other devices. The command goes over Bluetooth and over the network.
-- **Device info.** Model, system, and battery of this computer and of trusted devices nearby, as cards with the platform mark and a battery picture.
+- **Device details.** Model, system, and battery of this computer and of trusted devices, in the Devices section and on each device's page.
 - **Lock when away.** The computer locks when the chosen phone goes away, like Windows Dynamic Lock. Before locking Nexus closes its open menus (otherwise GNOME says it was unable to lock) and checks that the screen locked. An iPhone paired for notifications is heard over Bluetooth also while Nexus on it is in the background.
 - **Remote control.** A trusted iPhone or Android phone locks this computer, puts it or its display to sleep, shuts it down through logind, sets the volume, and presses play, next, and previous. One switch turns it off.
 - **Activity handoff.** A link or text to another device and from it: a link opens in the browser, text lands on the clipboard. The last five entries stay in the list.
@@ -142,7 +144,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a permanent menu on the
 - **The phone's photos, contacts, and calendar.** A photo grid that downloads originals into the save folder, contacts with search (kept on disk for when the phone is away), and a two-week calendar.
 - **Calls and messages.** Linux asks the phone to dial a number or open a ready message; Call or Send is tapped on the phone. `tel:` and `sms:` links can open in Nexus.
 - **Notifications.** An iPhone's notifications (over Bluetooth, ANCS) and an Android phone's show on the page and as desktop notifications; a one-time code (found by the same rule as on the Mac and Windows) is copied at once and is the notification's title, with Copy and, on GNOME, Paste, which types the code into the window that has the keyboard; an iPhone call has Answer and Decline. The code stays out of clipboard history and clipboard sync, and after two minutes what was copied before comes back; Copy codes at once turns this off. A message from an Android phone whose app takes a typed answer can be answered on its card on the page: Reply, a text box, and Send. An iPhone's silent notifications (a Focus is on) pop up too.
-- **Quiet mode.** Do not disturb is the same on this computer and on an Android phone: turned on on one, it turns on on the other.
+- **Quiet mode.** The switch is on Phone › Notifications and on an Android phone's page under Devices. Do not disturb is the same on this computer and on an Android phone: turned on on one, it turns on on the other.
 - **Share with Nexus.** A right click on a file in Files sends it to the device you pick.
 - **Tray.** A Nexus icon in the notification area: open the window, send files, exit. A closed window hides to the tray and Nexus keeps running. Started at sign-in, Nexus stays in the tray.
 - **Russian.** The language follows the system; Settings picks System, English, or Русский.
@@ -177,6 +179,8 @@ cmake --build build
 
 The window links `target/release/libnexus_ffi.a`. The program is `nexus-linux/app/Nexus`. It builds only on Linux.
 
+The build closes a Nexus running from this folder (`app/Nexus`) before it replaces it, as the Windows build does: `Scripts/close-running.sh` sends it SIGTERM and it quits as Exit in the tray does; a Nexus from another folder is left alone. Start the new Nexus yourself after the build.
+
 ### Install and run
 
 ```bash
@@ -193,7 +197,7 @@ Settings has "Start with Linux": Nexus then starts in the tray when you sign in,
 ctest --test-dir build
 ```
 
-Each feature has its own test in `features/<name>/Tests`. They need neither a screen nor Qt. The shared-pointer test needs the built core. The test `nexus-app/Tests/SessionTests.cpp` (CTest `nexus-app/session`) builds with the window and needs the core and Qt too: it closes the Session halfway through a send and checks that the file still arrives. CTest also runs two packet fuzzers, for the screen (`nexus_fuzz_desktop`) and the pointer (`nexus_fuzz_pointer`), on random input; `NEXUS_FUZZ_RUNS` sets how many inputs.
+Each feature has its own test in `features/<name>/Tests`. They need neither a screen nor Qt. The tests `nexus-app/Tests/LaunchSplashTests.cpp` (CTest `nexus-app/splash`, when the launch animation plays) and `nexus-app/Tests/SectionStateTests.cpp` (CTest `nexus-app/sections`) checks the section tabs and which device a section's menu chooses, and `nexus-app/Tests/DevicePermissionsTests.cpp` (CTest `nexus-app/permissions`) the device permissions and their JSON. The shared-pointer test needs the built core. The test `nexus-app/Tests/SessionTests.cpp` (CTest `nexus-app/session`) builds with the window and needs the core and Qt too: it closes the Session halfway through a send and checks that the file still arrives. CTest also runs two packet fuzzers, for the screen (`nexus_fuzz_desktop`) and the pointer (`nexus_fuzz_pointer`), on random input; `NEXUS_FUZZ_RUNS` sets how many inputs.
 
 Only the tests, without Qt or the media packages, under ASan and UBSan:
 
@@ -224,7 +228,7 @@ With clang and `-DNEXUS_FUZZ=ON` the fuzzers build with libFuzzer: `build/nexus_
 - While Share pointer is on, an invisible one-pixel strip sits on the left and right edges of the primary monitor: that is how Nexus learns which file is being carried to the other computer.
 - A file from another computer cannot be dropped straight into a Linux app: GNOME accepts such a drag but never reads the file. So it lands in the download folder.
 - The Nexus Camera is `/dev/video42`. The Nexus Microphone exists while Nexus runs.
-- With automatic login there is no sign-in screen to pick the session on; then the "Use Wayland from the next sign-in" button on the Virtual display page or `busctl call org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) org.freedesktop.Accounts.User SetSession s ubuntu-wayland` and a restart pick Wayland. In X11 GNOME at times stops sending screen pictures for a couple of seconds.
+- With automatic login there is no sign-in screen to pick the session on; then the "Use Wayland from the next sign-in" button on Screen › Display or `busctl call org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) org.freedesktop.Accounts.User SetSession s ubuntu-wayland` and a restart pick Wayland. In X11 GNOME at times stops sending screen pictures for a couple of seconds.
 - After the NVIDIA driver is installed, Ubuntu may sign in to an X11 session. Remote desktop works there too, while Nexus adds its own virtual monitor only in a Wayland session ("Ubuntu on Wayland" on the sign-in screen).
 - The screen is taken from the graphics card (DMA-BUF), and on NVIDIA the picture is turned into NV12 and encoded there too: on an RTX 3070 at 2560×1440 that is 0.35 ms to convert and 2.3 ms to encode. GNOME sends no more pictures than the monitor's refresh rate and loses some at exactly that rate: a 60 Hz monitor gives 40–48 fps, 120 Hz or more gives a steady 60. For 120 fps the monitor has to run at 240 Hz (Settings › Displays). The virtual monitor gets exactly the rate picked, 60 or 120 Hz. `NEXUS_DESKTOP_SELFTEST=120 ./app/Nexus` prints once a second how many frames came and how long encoding took, with no second computer; `NEXUS_DESKTOP_SHM=1` brings back the old shared-memory path.
 - A Control-click from a Mac is a right click, as on the Mac itself.

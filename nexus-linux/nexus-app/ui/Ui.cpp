@@ -8,10 +8,14 @@
 #include <QLabel>
 #include <QLayout>
 #include <QPainter>
+#include <QStyle>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
+#include <functional>
+#include <QEvent>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -45,6 +49,14 @@ QString arrowFile(const QColor& color, bool dark) {
 
 }
 
+namespace {
+ThemeColors current;
+}
+
+const ThemeColors& themeColors() {
+    return current;
+}
+
 void applyTheme(QApplication& app, bool dark) {
     const QColor window = dark ? QColor(21, 22, 28) : QColor(246, 247, 251);
     const QColor sidebar = dark ? QColor(27, 29, 37) : QColor(236, 238, 246);
@@ -61,6 +73,7 @@ void applyTheme(QApplication& app, bool dark) {
     const QColor controlPressed = dark ? QColor(60, 64, 80) : QColor(229, 232, 242);
     const QColor field = dark ? QColor(24, 26, 33) : QColor(255, 255, 255);
 
+    current = {window, sidebar, stroke};
     QPalette palette;
     palette.setColor(QPalette::Window, window);
     palette.setColor(QPalette::WindowText, text);
@@ -89,9 +102,35 @@ QFrame#sidePanel { background: @panel; border: 1px solid @stroke; border-radius:
 QFrame#infoBar { background: @tint; border: 1px solid @tintStroke; border-radius: 10px; }
 QLabel#navGroup { color: @faint; font-size: 9pt; font-weight: 700; padding: 10px 12px 2px 12px; }
 QLabel#navDevice { color: @faint; }
+QLabel[role="note"] { color: @secondary; }
 QPushButton#navItem { text-align: left; padding: 5px 12px; border: none; border-radius: 9px; background: transparent; color: @text; }
 QPushButton#navItem:hover { background: @hover; }
 QPushButton#navItem:checked { background: @tint; color: @accent; font-weight: 600; }
+QLabel#navBadge { background: @accent; color: @accentText; border-radius: 9px; min-width: 18px; max-height: 18px; padding: 0 5px; font-size: 8pt; font-weight: 700; }
+QWidget#viewSwitcher, QWidget#dataSwitcher { background: transparent; }
+QPushButton#viewTab { border: none; border-radius: 8px; padding: 6px 14px; background: transparent; color: @text; font-weight: 600; }
+QPushButton#viewTab:hover { background: @hover; }
+QPushButton#viewTab:checked { background: @tint; color: @accent; }
+QPushButton#dataTab { border: 1px solid @controlStroke; border-radius: 11px; padding: 3px 12px; background: transparent; color: @text; }
+QPushButton#dataTab:hover { background: @hover; }
+QPushButton#dataTab:checked { background: @tint; border-color: @accent; color: @accent; }
+QToolButton#deviceMenu { border: 1px solid @controlStroke; border-radius: 8px; padding: 5px 10px; background: @control; color: @text; }
+QToolButton#deviceMenu:hover { background: @controlHover; }
+QToolButton#deviceMenu::menu-indicator { image: none; width: 0; }
+QFrame#listRow { background: transparent; border: none; }
+QFrame#listRow[separated="true"] { border-top: 1px solid @stroke; }
+QFrame#listRow QPushButton { padding: 4px 12px; }
+QFrame#listRow QComboBox { padding: 3px 10px; }
+QAbstractButton#deviceCard, QAbstractButton#actionTile { background: @card; border: 1px solid @stroke; border-radius: 12px; }
+QAbstractButton#deviceCard:hover, QAbstractButton#actionTile:hover { background: @controlHover; }
+QAbstractButton#actionTile:checked { border-color: @accent; }
+QAbstractButton#actionTile:disabled { background: @window; }
+QPushButton#expanderHeader { background: transparent; border: none; border-radius: 12px; padding: 0; text-align: left; }
+QPushButton#expanderHeader:hover { background: @hover; }
+QPushButton#backLink { background: transparent; border: none; color: @accent; padding: 2px 4px; font-weight: 600; }
+QPushButton#backLink:hover { text-decoration: underline; }
+QPushButton#destructive { background: #E01B24; color: white; border: 1px solid #E01B24; font-weight: 600; }
+QPushButton#destructive:hover { background: #C01C28; border-color: #C01C28; }
 QPushButton { background: @control; border: 1px solid @controlStroke; border-radius: 8px; padding: 6px 14px; color: @text; }
 QPushButton:hover { background: @controlHover; }
 QPushButton:pressed { background: @controlPressed; }
@@ -106,7 +145,7 @@ QToolButton:hover { background: @hover; }
 QToolButton:pressed { background: @controlPressed; }
 QLineEdit, QPlainTextEdit, QTextEdit { background: @field; border: 1px solid @controlStroke; border-radius: 8px; padding: 6px 10px; color: @text; selection-background-color: @accent; selection-color: @accentText; }
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid @accent; }
-QComboBox { background: @control; border: 1px solid @controlStroke; border-radius: 8px; padding: 5px 10px; color: @text; }
+QComboBox { combobox-popup: 0; background: @control; border: 1px solid @controlStroke; border-radius: 8px; padding: 5px 10px; color: @text; }
 QComboBox:hover { background: @controlHover; }
 QComboBox::drop-down { border: none; width: 26px; }
 QComboBox::down-arrow { image: url(@arrow); width: 12px; height: 12px; }
@@ -141,6 +180,7 @@ QCheckBox { spacing: 8px; color: @text; }
         {"@tint", rgba(accent, dark ? 52 : 34)},
         {"@stroke", stroke.name()},
         {"@faint", rgba(faint, 150)},
+        {"@secondary", rgba(text, 158)},
         {"@text", text.name()},
         {"@hover", "rgba(127,127,127,34)"},
         {"@scroll", "rgba(127,127,127,110)"},
@@ -195,9 +235,8 @@ QLabel* noteLabel(const QString& text, QWidget* parent) {
     auto* note = new QLabel(L::t(text), parent);
     note->setWordWrap(true);
     note->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    QPalette palette = note->palette();
-    palette.setColor(QPalette::WindowText, secondaryColor(note));
-    note->setPalette(palette);
+    // The colour comes from the style sheet, so it follows a change of the system theme.
+    note->setProperty("role", "note");
     return note;
 }
 
@@ -229,9 +268,35 @@ QPushButton* accentButton(const QString& text, QWidget* parent) {
     return accent;
 }
 
+namespace {
+
+// Calls back when the widget's palette changes: the system went light or dark.
+class PaletteWatch : public QObject {
+public:
+    PaletteWatch(QWidget* widget, std::function<void()> changed) : QObject(widget), changed_(std::move(changed)) { widget->installEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::PaletteChange) {
+            changed_();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void()> changed_;
+};
+
+}
+
+void onPaletteChange(QWidget* widget, std::function<void()> changed) {
+    new PaletteWatch(widget, std::move(changed));
+}
+
 QToolButton* iconButton(Glyph glyph, const QString& tip, QWidget* parent) {
     auto* tool = new QToolButton(parent);
     tool->setIcon(glyphIcon(glyph, tool->palette().color(QPalette::ButtonText)));
+    onPaletteChange(tool, [tool, glyph] { tool->setIcon(glyphIcon(glyph, tool->palette().color(QPalette::ButtonText))); });
     tool->setIconSize(QSize(20, 20));
     tool->setToolTip(L::t(tip));
     tool->setAccessibleName(L::t(tip));
@@ -249,6 +314,7 @@ QFrame* card(const QString& title, const QString& caption, const std::vector<QPu
     if (!platform.isEmpty()) {
         auto* mark = new QLabel(frame);
         mark->setPixmap(platformIcon(platform, accentColor(frame), 28).pixmap(28, 28));
+        onPaletteChange(mark, [mark, frame, platform] { mark->setPixmap(platformIcon(platform, accentColor(frame), 28).pixmap(28, 28)); });
         mark->setFixedSize(28, 28);
         row->addWidget(mark);
     }
@@ -338,6 +404,114 @@ QVBoxLayout* scrollColumn(QScrollArea*& scroll, QWidget* parent, int maxWidth) {
     return column;
 }
 
+ActionRow actionRow(const QString& title, QWidget* parent) {
+    ActionRow row;
+    QVBoxLayout* column = cardColumn(row.frame, parent);
+    auto* line = new QHBoxLayout;
+    line->setSpacing(12);
+    auto* text = new QVBoxLayout;
+    text->setSpacing(2);
+    row.title = label(title, row.frame);
+    row.state = noteLabel("", row.frame);
+    text->addWidget(row.title);
+    text->addWidget(row.state);
+    line->addLayout(text, 1);
+    row.controls = new QHBoxLayout;
+    row.controls->setSpacing(8);
+    line->addLayout(row.controls);
+    column->addLayout(line);
+    row.error = errorLabel(row.frame);
+    column->addWidget(row.error);
+    row.below = new QVBoxLayout;
+    row.below->setContentsMargins(0, 0, 0, 0);
+    column->addLayout(row.below);
+    return row;
+}
+
+ActionRow listRow(const QString& title, Glyph glyph, const QColor& tint, QWidget* parent) {
+    ActionRow row;
+    row.frame = new QFrame(parent);
+    row.frame->setObjectName("listRow");
+    auto* column = new QVBoxLayout(row.frame);
+    column->setContentsMargins(14, 9, 14, 9);
+    column->setSpacing(6);
+    auto* line = new QHBoxLayout;
+    line->setSpacing(12);
+    if (tint.isValid()) {
+        // A line glyph in the text colour, as the sidebar's icons: the window's own style, not coloured tiles.
+        auto* icon = new QLabel(row.frame);
+        icon->setFixedSize(22, 22);
+        const auto paint = [icon, glyph] { icon->setPixmap(glyphIcon(glyph, icon->palette().color(QPalette::WindowText), 22).pixmap(22, 22)); };
+        paint();
+        onPaletteChange(icon, paint);
+        line->addWidget(icon, 0, Qt::AlignVCenter);
+    }
+    auto* text = new QVBoxLayout;
+    text->setSpacing(0);
+    row.title = label(title, row.frame);
+    row.title->setWordWrap(false);
+    row.state = noteLabel("", row.frame);
+    QFont small = row.state->font();
+    small.setPointSizeF(small.pointSizeF() * 0.92);
+    row.state->setFont(small);
+    text->addWidget(row.title);
+    text->addWidget(row.state);
+    line->addLayout(text, 1);
+    row.controls = new QHBoxLayout;
+    row.controls->setSpacing(8);
+    line->addLayout(row.controls);
+    column->addLayout(line);
+    row.error = errorLabel(row.frame);
+    column->addWidget(row.error);
+    row.below = new QVBoxLayout;
+    row.below->setContentsMargins(tint.isValid() ? 34 : 0, 0, 0, 0);
+    row.below->setSpacing(6);
+    column->addLayout(row.below);
+    return row;
+}
+
+QFrame* boxedList(QVBoxLayout*& rows, QWidget* parent) {
+    auto* frame = new QFrame(parent);
+    frame->setObjectName("card");
+    rows = new QVBoxLayout(frame);
+    rows->setContentsMargins(0, 2, 0, 2);
+    rows->setSpacing(0);
+    return frame;
+}
+
+void separate(QWidget* row) {
+    row->setProperty("separated", true);
+    row->style()->unpolish(row);
+    row->style()->polish(row);
+}
+
+QFrame* listSetting(const QString& title, QWidget* control, QWidget* parent) {
+    ActionRow row = listRow(title, Glyph::Info, QColor(), parent);
+    row.state->hide();
+    row.controls->addWidget(control);
+    return row.frame;
+}
+
+void setRowError(const ActionRow& row, const QString& text) {
+    row.error->setText(text);
+    row.error->setVisible(!text.isEmpty());
+}
+
+void fitToCurrent(QStackedWidget* stack) {
+    const auto fit = [stack](int current) {
+        // QStackedLayout takes the minimum height of every page, hidden ones too, unless their maximum is lower.
+        for (int index = 0; index < stack->count(); ++index) {
+            QWidget* page = stack->widget(index);
+            page->setSizePolicy(QSizePolicy::Preferred, index == current ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+            page->setMaximumHeight(index == current ? QWIDGETSIZE_MAX : 0);
+        }
+        stack->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+        stack->updateGeometry();
+    };
+    QObject::connect(stack, &QStackedWidget::currentChanged, stack, fit);
+    fit(stack->currentIndex());
+}
+
 Switch::Switch(QWidget* parent) : QAbstractButton(parent) {
     setCheckable(true);
     setCursor(Qt::PointingHandCursor);
@@ -402,6 +576,8 @@ void clearLayout(QLayout* layout) {
     }
     while (QLayoutItem* item = layout->takeAt(0)) {
         if (QWidget* widget = item->widget()) {
+            // Hidden at once: until it is deleted it would still draw over what replaces it.
+            widget->hide();
             widget->deleteLater();
         }
         if (QLayout* child = item->layout()) {

@@ -14,7 +14,6 @@ class QTimer;
 
 namespace nexus {
 
-class DeviceListWidget;
 class Session;
 
 // Browses the photo library of a trusted phone while Nexus is open there. Thumbnails come as feature
@@ -26,9 +25,12 @@ public:
     PhotosPage(Session* session, QWidget* parent);
 
     QString title() const override { return "Photos"; }
-    QString group() const override { return "Phone"; }
+    QString section() const override { return "phone"; }
+    QString tab() const override { return "data"; }
+    QString dataTab() const override { return "photos"; }
+    Pick pick() const override { return Pick::Phones; }
+    void select(const QString& id) override;
     Glyph glyph() const override { return Glyph::Photo; }
-    QWidget* side() override { return side_; }
     QWidget* detail() override { return detail_; }
     void shown() override;
     void render() override;
@@ -43,9 +45,7 @@ private:
     void update();
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QWidget* detail_ = nullptr;
-    DeviceListWidget* phones_ = nullptr;
     QListWidget* grid_ = nullptr;
     QLabel* status_ = nullptr;
     QPushButton* download_ = nullptr;

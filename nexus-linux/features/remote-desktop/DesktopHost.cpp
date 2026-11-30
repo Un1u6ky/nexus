@@ -846,6 +846,42 @@ void DesktopHost::encodeLoop() {
     av_frame_free(&card);
 }
 
+// As a virtual monitor the pointer moves by steps, as a mouse moves it, not by jumps to a place. GNOME 46 does not
+// redraw the old place of a pointer that jumps on a virtual monitor, so the other computer saw a trail of pointers;
+// a pointer moved by steps, as this computer's own mouse does, is redrawn properly. The step goes from where this
+// host last put the pointer, or from where the stream says it is after the person used this computer's own mouse.
+void DesktopHost::pointTo(double x, double y) {
+    if (!display_) {
+        portal_->moveTo(x, y);
+        return;
+    }
+    const std::int64_t now = nowMs();
+    double fromX = 0;
+    double fromY = 0;
+    bool known = false;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (pointedMs_ != 0 && now - pointedMs_ < 250) {
+            fromX = pointedX_;
+            fromY = pointedY_;
+            known = true;
+        } else if (cursorKnown_ && cursorVisible_) {
+            fromX = cursorX_;
+            fromY = cursorY_;
+            known = true;
+        }
+        pointedX_ = x;
+        pointedY_ = y;
+        pointedMs_ = now;
+    }
+    if (!known) {
+        // Not on this monitor yet: the first place is a jump.
+        portal_->moveTo(x, y);
+    } else if (x != fromX || y != fromY) {
+        portal_->moveBy(x - fromX, y - fromY);
+    }
+}
+
 void DesktopHost::input(DesktopPacket packet) {
     if (packet.kind == DesktopKind::MouseMove) {
         if (!FrameAssembler::newer(packet.frameId, lastMouse_) && lastMouse_ != 0) {
@@ -864,11 +900,11 @@ void DesktopHost::input(DesktopPacket packet) {
     const double areaHeight = area.height() > 0 ? area.height() : frameHeight;
     switch (packet.kind) {
     case DesktopKind::MouseMove:
-        portal_->moveTo(packet.width / frameWidth * areaWidth, packet.height / frameHeight * areaHeight);
+        pointTo(packet.width / frameWidth * areaWidth, packet.height / frameHeight * areaHeight);
         break;
     case DesktopKind::MouseButton:
         if (packet.payload.size() >= 2) {
-            portal_->moveTo(packet.width / frameWidth * areaWidth, packet.height / frameHeight * areaHeight);
+            pointTo(packet.width / frameWidth * areaWidth, packet.height / frameHeight * areaHeight);
             const bool down = packet.payload[1] != 0;
             int code = packet.payload[0] == 1 ? 0x111 : 0x110;
             // Control-click is the right click on a Mac. Mac Control arrives here as Super (the

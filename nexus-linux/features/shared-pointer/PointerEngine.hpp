@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DropPlan.hpp"
+#include "PointerSide.hpp"
 #include "PointerWire.hpp"
 
 #include <QObject>
@@ -43,6 +44,9 @@ public:
     void setEnabled(bool on);
     void setKeyboard(bool on) { keyboard_ = on; }
     void setTarget(const QString& id) { target_ = id; }
+    // Arrangement: the pointer leaves only by the side the other computer stands on; Automatic, by both.
+    void setSide(PointerSide side);
+    PointerSide side() const { return side_; }
     bool enabled() const { return enabled_; }
     bool away() const { return away_; }
     bool heard(const QString& id) const;
@@ -90,6 +94,9 @@ private:
     std::set<QString> announced_;
     std::map<QString, QString> mdnsHosts_;
     QString target_;
+    PointerSide side_ = PointerSide::Automatic;
+    // Puts the edge targets and barriers on the sides Arrangement allows.
+    void placeEdges();
 
     bool away_ = false;
     // How many times this crossing waited for the paths of a file being dragged over the edge.

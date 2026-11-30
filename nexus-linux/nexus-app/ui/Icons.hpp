@@ -44,5 +44,8 @@ QIcon platformIcon(const QString& platform, const QColor& color, int size = 28);
 // The platform's own colour, as on the Mac and Windows tiles: Mac grey, Windows blue, Linux orange,
 // iPhone light blue, Android green.
 QColor platformColor(const QString& platform);
+// The colour of a platform mark drawn on the window's own background: the platform's colour, and the text
+// colour for a Mac, whose grey is lost on a dark sidebar.
+QColor markColor(const QString& platform, const QColor& text);
 
 }

@@ -21,7 +21,7 @@ struct TrustSections {
     std::vector<TrustCard> blocked;
 };
 
-// The Confirm devices page, as on Windows: waiting devices that are online and unknown,
+// The Devices section, as on Windows: waiting devices that are online and unknown,
 // confirmed and blocked records, each sorted by name ignoring case.
 TrustSections trustSections(const std::vector<Device>& devices, const std::vector<TrustedRecord>& records, const std::string& localId);
 std::string platformName(const std::string& platform);

@@ -7,7 +7,9 @@
 #include "SendDialog.hpp"
 #include "Session.hpp"
 #include "Sidebar.hpp"
+#include "TrustSections.hpp"
 #include "ui/Ui.hpp"
+#include "ui/WindowChrome.hpp"
 
 #include "AudioPage.hpp"
 #include "ByteFormat.hpp"
@@ -15,7 +17,8 @@
 #include "CallsPage.hpp"
 #include "CameraPage.hpp"
 #include "ClipboardPage.hpp"
-#include "ConfirmDevicesPage.hpp"
+#include "DevicesPage.hpp"
+#include "SplashView.hpp"
 #include "ContactsPage.hpp"
 #include "DesktopPage.hpp"
 #include "DeviceApproval.hpp"
@@ -41,9 +44,13 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QFileDialog>
+#include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
@@ -57,54 +64,64 @@
 #include <QUrlQuery>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
 namespace nexus {
 
+namespace {
+
+const std::map<QString, QString> kSectionTitles = {
+    {"devices", "Devices"},
+    {"share", "Share"},
+    {"screen", "Screen"},
+    {"phone", "Phone"},
+    {"settings", "Settings"},
+};
+
+bool isPhone(const std::string& platform) {
+    return platform == "ios" || platform == "android";
+}
+
+}
+
 MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent), session_(session) {
     setWindowTitle("Nexus");
     setWindowIcon(QIcon(":/nexus/logo.png"));
-    resize(1240, 840);
-    setMinimumSize(920, 560);
+    resize(1180, 800);
+    setMinimumSize(880, 600);
 
-    auto* root = new QWidget(this);
+    // With our own title bar the window has its own edge, which resizes it; see changeEvent.
+    ResizeFrame* edge = ownsDecoration() ? new ResizeFrame(this) : nullptr;
+    QWidget* root = edge != nullptr ? edge : new QWidget(this);
     setCentralWidget(root);
     auto* rootLayout = new QHBoxLayout(root);
-    rootLayout->setContentsMargins(0, 0, 0, 0);
+    const int band = edge != nullptr ? edge->band() : 0;
+    rootLayout->setContentsMargins(band, band, band, band);
+    frame_ = rootLayout;
+    edge_ = edge;
     rootLayout->setSpacing(0);
 
-    // The menu, then the page's own list, then the page.
+    // The sections and My devices on the left; the page takes all the room to their right.
     sidebar_ = new Sidebar(root);
     rootLayout->addWidget(sidebar_);
+    if (edge_ != nullptr) {
+        edge_->setSplit(sidebar_);
+    }
 
     auto* content = new QWidget(root);
-    content->setObjectName("content");
+    // Opaque, like the page behind it: with a transparent area the pixels of a page shown before came back
+    // where a hover repainted only part of the window.
+    content->setObjectName("detailArea");
     content->setAttribute(Qt::WA_StyledBackground);
-    auto* contentRow = new QHBoxLayout(content);
-    contentRow->setContentsMargins(16, 16, 0, 16);
-    contentRow->setSpacing(16);
+    auto* column = new QVBoxLayout(content);
+    // No top margin of the page itself: the header takes that room, so all of the top of the window moves it.
+    column->setContentsMargins(28, 0, 24, 0);
+    column->setSpacing(12);
     rootLayout->addWidget(content, 1);
 
-    auto* panel = new QFrame(content);
-    panel->setObjectName("sidePanel");
-    panel->setFixedWidth(296);
-    auto* panelColumn = new QVBoxLayout(panel);
-    panelColumn->setContentsMargins(10, 10, 10, 12);
-    sides_ = new QStackedWidget(panel);
-    panelColumn->addWidget(sides_);
-    sidePanel_ = panel;
-    contentRow->addWidget(panel);
-
-    auto* right = new QWidget(content);
-    // Opaque, like the page behind it: with a transparent area the pixels of a page shown before (its side
-    // panel, its rows) came back where a hover repainted only part of the window.
-    right->setObjectName("detailArea");
-    right->setAttribute(Qt::WA_StyledBackground);
-    auto* rightColumn = new QVBoxLayout(right);
-    rightColumn->setContentsMargins(8, 4, 24, 0);
-    rightColumn->setSpacing(12);
-    findBar_ = new QFrame(right);
+    findBar_ = new QFrame(content);
     findBar_->setObjectName("infoBar");
     auto* findRow = new QHBoxLayout(findBar_);
     findRow->setContentsMargins(14, 8, 8, 8);
@@ -112,73 +129,110 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     auto* stopFind = button("Stop", findBar_);
     findRow->addWidget(stopFind);
     findBar_->hide();
-    rightColumn->addWidget(findBar_);
+    column->addWidget(findBar_);
     connect(stopFind, &QPushButton::clicked, this, &MainWindow::stopFindRequested);
-    details_ = new QStackedWidget(right);
-    rightColumn->addWidget(details_, 1);
-    contentRow->addWidget(right, 1);
+
+    // The big title on the left, the section's one device menu on the right, and on Wayland the window buttons:
+    // the header is the title bar there, and it moves the window.
+    auto* headerBar = new QWidget(content);
+    auto* header = new QHBoxLayout(headerBar);
+    header->setContentsMargins(0, 18, 0, 4);
+    header->setSpacing(12);
+    title_ = pageTitle("", headerBar);
+    title_->setWordWrap(false);
+    header->addWidget(title_, 1);
+    menu_ = new DeviceMenu(headerBar);
+    header->addWidget(menu_, 0, Qt::AlignVCenter);
+    column->addWidget(headerBar);
+    if (ownsDecoration()) {
+        new WindowChrome(this);
+        header->addSpacing(6);
+        header->addWidget(new WindowButtons(this, headerBar), 0, Qt::AlignVCenter);
+        WindowChrome::markDrag(headerBar);
+        WindowChrome::markDrag(sidebar_);
+    }
+    connect(menu_, &DeviceMenu::picked, this, &MainWindow::pickDevice);
+
+    // The section's tabs as an AdwViewSwitcher, and under Phone data a second row.
+    for (TabBar* tabs : {&tabs_, &dataTabs_}) {
+        tabs->bar = new QWidget(content);
+        tabs->row = new QHBoxLayout(tabs->bar);
+        tabs->row->setContentsMargins(0, 0, 0, 0);
+        tabs->row->setSpacing(4);
+        tabs->row->addStretch();
+        column->addWidget(tabs->bar);
+    }
+    tabs_.bar->setObjectName("viewSwitcher");
+    if (ownsDecoration()) {
+        // The free room around the tabs moves the window too; a tab itself is a button and takes the press.
+        WindowChrome::markDrag(tabs_.bar);
+        WindowChrome::markDrag(dataTabs_.bar);
+    }
+    dataTabs_.bar->setObjectName("dataSwitcher");
+
+    details_ = new QStackedWidget(content);
+    column->addWidget(details_, 1);
 
     presence_ = new PresenceCenter(session_, this);
-    settings_ = buildSettings();
-    details_->addWidget(settings_);
 
-    // The menu order and its groups follow Windows.
     auto* mdns = new Mdns(this);
     auto* media = new PhoneMedia(session_, this);
     auto* find = new FindPage(session_, this);
     auto* contacts = new ContactsPage(session_, this);
-    auto* notifications = new NotificationsPage(session_, this);
+    auto* remote = new RemotePage(session_, this);
+    auto* quiet = new QuietPage(session_, this);
+    notifications_ = new NotificationsPage(session_, this);
+    // Device info and Find are no pages of their own any more: the Devices section uses them.
+    devicePage_ = new DevicePage(session_, this);
+    devicePage_->detail()->hide();
+    find->detail()->hide();
+    // Find is no page now, but its render starts the Bluetooth radio: this computer's advertisement and the
+    // listening that finds the others nearby. Without it Linux was seen and saw others only over the LAN.
+    connect(session_, &Session::changed, find, &FindPage::render);
+    devicesPage_ = new DevicesPage(session_, presence_, devicePage_, find, quiet, this);
     calls_ = new CallsPage(session_, this);
     const std::vector<Page*> all = {
-        new ConfirmDevicesPage(session_, presence_, this),
-        new DevicePage(session_, this),
-        find,
-        new RemotePage(session_, this),
+        devicesPage_,
         new FilePage(session_, this),
         new ClipboardPage(session_, this),
         new HandoffPage(session_, this),
         new DesktopPage(session_, mdns, this),
         new VirtualDisplayPage(session_, mdns, this),
-        new PointerPage(session_, mdns, this),
-        new SoundPage(session_, this),
+        pointerPage_ = new PointerPage(session_, mdns, this),
+        notifications_,
+        calls_,
         new CameraPage(session_, media, this),
         new AudioPage(session_, media, this),
+        new SoundPage(session_, this),
         new PhotosPage(session_, this),
         contacts,
         new CalendarPage(session_, this),
-        calls_,
-        notifications,
-        new QuietPage(session_, this),
     };
-    QString group;
     for (Page* page : all) {
-        if (page->group() != group) {
-            group = page->group();
-            sidebar_->addGroup(group);
-        }
         addPage(page);
-        sidebar_->addItem(page->title(), page->glyph());
     }
-    const auto indexOf = [this](Page* page) { return static_cast<int>(std::find(pages_.begin(), pages_.end(), page) - pages_.begin()); };
-    callsIndex_ = indexOf(calls_);
-    const int notificationsIndex = indexOf(notifications);
+    // Quiet mode sits on Phone › Notifications, Remote control in Settings.
+    notifications_->addGroup("On this computer", quiet->detail());
+    connect(session_, &Session::changed, quiet, &QuietPage::render);
+    settings_ = buildSettings(remote->detail());
+    details_->addWidget(settings_);
 
     connect(find, &FindPage::playingChanged, this, &MainWindow::setFindPlaying);
     // Lock when away hears the phone over Bluetooth, and an iPhone also while it is connected for its notifications.
     find->onSignal = [this](const QString& id, int rssi) { presence_->heard(id, rssi); };
     find->setWatch(presence_->awayOn());
     connect(presence_, &PresenceCenter::awayChanged, find, &FindPage::setWatch);
-    presence_->connectedOtherwise = [this, notifications](const QString& phoneId) {
+    presence_->connectedOtherwise = [this](const QString& phoneId) {
         const Device* device = session_->device(phoneId);
         const TrustedRecord* record = session_->trustedRecord(phoneId);
         const std::string platform = device != nullptr ? device->platform : record != nullptr ? record->platform : std::string();
-        return platform == "ios" && notifications->iphoneConnected();
+        return platform == "ios" && notifications_->iphoneConnected();
     };
     // An iPhone paired for its notifications is heard under its own BlueZ path whatever address it
     // advertises from, also while Nexus on it is in the background.
-    find->signalOwner = [this, notifications](const QString& path) {
+    find->signalOwner = [this](const QString& path) {
         const QString phone = presence_->awayPhone();
-        if (phone.isEmpty() || path.isEmpty() || path != notifications->iphoneDevicePath()) {
+        if (phone.isEmpty() || path.isEmpty() || path != notifications_->iphoneDevicePath()) {
             return QString();
         }
         const Device* device = session_->device(phone);
@@ -207,14 +261,45 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         return closed;
     };
     connect(presence_, &PresenceCenter::changed, this, &MainWindow::renderAway);
+    // The pointer's arrangement travels in the presence message, so both computers agree on it, also while
+    // the shared pointer is off. Fields pointerSide and pointerStamp, as on the Mac and Windows.
+    presence_->decorate = [this](const QString& peerId, QJsonObject& message) {
+        const PointerPlace place = pointerPage_->place();
+        if (place.stamp > 0 && pointerPage_->placeReceiver(peerId)) {
+            message.insert("pointerSide", QString::fromStdString(sideWire(place.side)));
+            message.insert("pointerStamp", static_cast<double>(place.stamp));
+        }
+    };
+    connect(presence_, &PresenceCenter::stateHeard, this, [this](const QString& peerId, const QJsonObject& message) {
+        const QJsonValue stamp = message.value("pointerStamp");
+        if (message.value("pointerSide").isString() && stamp.isDouble() && stamp.toDouble() > 0 && stamp.toDouble() <= 4294967295.0) {
+            pointerPage_->placeHeard(peerId, message.value("pointerSide").toString(), static_cast<std::uint32_t>(stamp.toDouble()));
+        }
+    });
+    connect(pointerPage_, &PointerPage::placeChosen, presence_, &PresenceCenter::announce);
     connect(this, &MainWindow::stopFindRequested, find, &FindPage::stopHere);
     connect(contacts, &ContactsPage::callRequested, this, [this](const QString& number, const QString& name) {
-        showPage(callsIndex_);
+        showPath("phone/calls");
         calls_->dial(number, name);
     });
-    connect(notifications, &NotificationsPage::unreadChanged, this, [this, notificationsIndex](int count) { sidebar_->setBadge(notificationsIndex, count); });
-    connect(sidebar_, &Sidebar::chosen, this, &MainWindow::showPage);
-    connect(sidebar_, &Sidebar::settingsChosen, this, &MainWindow::showSettings);
+    // New notifications are counted on Phone.
+    connect(notifications_, &NotificationsPage::unreadChanged, this, [this](int count) { sidebar_->setBadge("phone", count); });
+    connect(devicePage_, &DevicePage::detailsChanged, this, &MainWindow::renderSidebar);
+    connect(sidebar_, &Sidebar::sectionChosen, this, &MainWindow::showSection);
+    connect(sidebar_, &Sidebar::deviceChosen, this, [this](const QString& id) {
+        showSection("devices");
+        devicesPage_->openDevice(id);
+    });
+    connect(devicesPage_, &DevicesPage::pageChanged, this, [this](const QString& id) {
+        if (section_ == "devices") {
+            sidebar_->setCurrent("devices", id);
+        }
+    });
+    // A tile on a device's page opens a tab of another section with that device chosen there.
+    connect(devicesPage_, &DevicesPage::openTab, this, [this](const QString& path, const QString& id) {
+        memory_.devices[path.section('/', 0, 0).toStdString()] = id.toStdString();
+        showPath(path);
+    });
 
     connect(session_, &Session::changed, this, &MainWindow::render);
     connect(session_, &Session::pairingRequested, this, &MainWindow::askPairing);
@@ -236,7 +321,277 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         }
         showOffer();
     });
-    showPage(0);
+    loadSections();
+    renderSidebar();
+    showSection("devices");
+}
+
+void MainWindow::loadSections() {
+    QFile file(Session::dataDirectory() + "/window-sections.txt");
+    if (file.open(QIODevice::ReadOnly)) {
+        memory_ = readSections(file.readAll().toStdString());
+    }
+}
+
+void MainWindow::saveSections() const {
+    QFile file(Session::dataDirectory() + "/window-sections.txt");
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.write(QByteArray::fromStdString(writeSections(memory_)));
+    }
+}
+
+void MainWindow::addPage(Page* page) {
+    pages_.push_back(page);
+    hostOf(page->section(), page->tab(), page->dataTab());
+    QVBoxLayout* column = columns_.at(page->section() + "/" + page->tab() + "/" + page->dataTab());
+    page->detail()->setParent(column->parentWidget());
+    if (page->tab() == "media") {
+        // Camera, microphone, and sound are one list, as on the Mac: a line between the pages' rows.
+        if (column->count() > 0) {
+            if (auto* first = page->detail()->findChild<QFrame*>("listRow")) {
+                separate(first);
+            }
+        }
+        column->addWidget(page->detail());
+        return;
+    }
+    // A page alone fills the tab.
+    column->insertWidget(column->count() - 1, page->detail(), 1);
+}
+
+QWidget* MainWindow::hostOf(const QString& section, const QString& tab, const QString& data) {
+    const QString key = section + "/" + tab + "/" + data;
+    const auto found = hosts_.find(key);
+    if (found != hosts_.end()) {
+        return found->second;
+    }
+    // A tab can hold more than one page (Camera and sound): they stand one under the other in one scroll.
+    QWidget* host = nullptr;
+    QVBoxLayout* column = nullptr;
+    if (tab == "media") {
+        QScrollArea* scroll = nullptr;
+        QVBoxLayout* page = scrollColumn(scroll, details_);
+        page->addWidget(boxedList(column));
+        page->addWidget(noteLabel("Camera and microphone share one session: stopping one leaves the other running."));
+        page->addStretch();
+        host = scroll;
+    } else {
+        host = new QWidget(details_);
+        column = new QVBoxLayout(host);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->addStretch(0);
+    }
+    details_->addWidget(host);
+    hosts_[key] = host;
+    columns_[key] = column;
+    return host;
+}
+
+std::vector<Page*> MainWindow::pagesOn(const QString& section, const QString& tab, const QString& data) const {
+    std::vector<Page*> found;
+    for (Page* page : pages_) {
+        if (page->section() == section && page->tab() == tab && page->dataTab() == data) {
+            found.push_back(page);
+        }
+    }
+    return found;
+}
+
+void MainWindow::setFindPlaying(bool playing) {
+    findBar_->setVisible(playing);
+}
+
+void MainWindow::showPath(const QString& path) {
+    const QStringList parts = path.split('/', Qt::SkipEmptyParts);
+    const QString section = parts.value(0);
+    if (!kSectionTitles.count(section)) {
+        return;
+    }
+    if (section == "devices") {
+        showSection(section);
+        if (parts.value(1) == "+") {
+            devicesPage_->showHome();
+            devicesPage_->expandAll();
+        } else if (parts.size() > 1) {
+            devicesPage_->openDevice(parts.value(1));
+        } else {
+            devicesPage_->showHome();
+        }
+        return;
+    }
+    if (parts.size() > 1) {
+        const auto& tabs = sectionTabs(section.toStdString());
+        if (std::any_of(tabs.begin(), tabs.end(), [&](const SectionTab& tab) { return QString::fromStdString(tab.key) == parts.value(1); })) {
+            memory_.tabs[section.toStdString()] = parts.value(1).toStdString();
+        }
+        if (parts.value(1) == "data" && parts.size() > 2) {
+            const auto& data = dataTabs();
+            if (std::any_of(data.begin(), data.end(), [&](const SectionTab& tab) { return QString::fromStdString(tab.key) == parts.value(2); })) {
+                memory_.data = parts.value(2).toStdString();
+            }
+        }
+        saveSections();
+    }
+    showSection(section);
+}
+
+void MainWindow::showSection(const QString& section) {
+    const bool again = section_ == section;
+    section_ = section;
+    // The Devices section opens on its list; pressing it again from a device's page goes back too.
+    if (section_ == "devices" && (!again || !devicesPage_->openId().isEmpty())) {
+        devicesPage_->showHome();
+    }
+    devicesPage_->setOnScreen(section_ == "devices");
+    renderFrame();
+    if (section_ == "settings") {
+        saveFolder_->setText(session_->saveDir());
+        renderAway();
+    }
+}
+
+void MainWindow::showSettings() {
+    showSection("settings");
+}
+
+QString MainWindow::currentTab() const {
+    if (section_ == "devices") {
+        return "home";
+    }
+    return QString::fromStdString(tabOf(memory_, section_.toStdString()));
+}
+
+QString MainWindow::currentData() const {
+    return section_ == "phone" && currentTab() == "data" ? QString::fromStdString(memory_.data) : QString();
+}
+
+void MainWindow::fillTabs(TabBar& tabs, const std::vector<SectionTab>& list, const QString& current, bool data) {
+    QString key = current;
+    for (const auto& tab : list) {
+        key += '\n' + QString::fromStdString(tab.key);
+    }
+    tabs.bar->setVisible(!list.empty());
+    if (key == tabs.shown) {
+        return;
+    }
+    const bool sameTabs = !tabs.shown.isEmpty() && tabs.shown.section('\n', 1) == key.section('\n', 1);
+    tabs.shown = key;
+    if (!sameTabs) {
+        for (auto& [name, button] : tabs.buttons) {
+            delete button;
+        }
+        tabs.buttons.clear();
+        for (const auto& tab : list) {
+            auto* item = new QPushButton(L::t(QString::fromStdString(tab.name)), tabs.bar);
+            item->setObjectName(data ? "dataTab" : "viewTab");
+            item->setCheckable(true);
+            item->setCursor(Qt::PointingHandCursor);
+            const QString tabKey = QString::fromStdString(tab.key);
+            connect(item, &QPushButton::clicked, this, [this, tabKey, data] {
+                if (data) {
+                    memory_.data = tabKey.toStdString();
+                    saveSections();
+                } else {
+                    memory_.tabs[section_.toStdString()] = tabKey.toStdString();
+                    saveSections();
+                }
+                renderFrame();
+            });
+            tabs.row->insertWidget(tabs.row->count() - 1, item);
+            tabs.buttons.emplace_back(tabKey, item);
+        }
+    }
+    for (auto& [name, button] : tabs.buttons) {
+        button->setChecked(name == current);
+    }
+}
+
+std::vector<MenuEntry> MainWindow::menuEntries(Pick pick) const {
+    std::vector<MenuEntry> entries;
+    if (pick == Pick::None) {
+        return entries;
+    }
+    for (const auto& device : session_->devices()) {
+        if (device.trust != 1) {
+            continue;
+        }
+        const bool phone = isPhone(device.platform);
+        if ((pick == Pick::Phones && !phone) || (pick == Pick::Computers && phone)) {
+            continue;
+        }
+        entries.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), device.online});
+    }
+    std::sort(entries.begin(), entries.end(), [](const MenuEntry& a, const MenuEntry& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+    return entries;
+}
+
+void MainWindow::pickDevice(const QString& id) {
+    memory_.devices[section_.toStdString()] = id.toStdString();
+    saveSections();
+    renderFrame();
+}
+
+void MainWindow::renderFrame(bool entered) {
+    const bool settings = section_ == "settings";
+    sidebar_->setCurrent(section_, section_ == "devices" ? devicesPage_->openId() : QString());
+    title_->setText(L::t(kSectionTitles.at(section_)));
+    const QString tab = currentTab();
+    const QString data = currentData();
+    fillTabs(tabs_, sectionTabs(section_.toStdString()), tab, false);
+    fillTabs(dataTabs_, section_ == "phone" && tab == "data" ? dataTabs() : std::vector<SectionTab>{}, data, true);
+    if (settings) {
+        menu_->hide();
+        details_->setCurrentWidget(settings_);
+        update();
+        return;
+    }
+    const std::vector<Page*> pages = pagesOn(section_, tab, data);
+    // The menu lists what the tab's pages ask for; a tab whose pages need no device has none.
+    Pick pick = Pick::None;
+    for (Page* page : pages) {
+        if (page->pick() != Pick::None) {
+            pick = page->pick();
+        }
+    }
+    const auto entries = menuEntries(pick);
+    std::vector<MenuDevice> listed;
+    for (const auto& entry : entries) {
+        listed.push_back({entry.id.toStdString(), entry.online});
+    }
+    const auto saved = memory_.devices.find(section_.toStdString());
+    const QString chosen = QString::fromStdString(chooseDevice(listed, saved == memory_.devices.end() ? std::string() : saved->second));
+    menu_->setVisible(pick != Pick::None);
+    menu_->setEntries(entries, chosen);
+    details_->setCurrentWidget(hostOf(section_, tab, data));
+    for (Page* page : pages) {
+        page->select(page->pick() == Pick::None ? QString() : chosen);
+        if (entered) {
+            page->render();
+            page->shown();
+        }
+    }
+    // The tabs and the menu come and go with the section: draw the whole window again, not only what changed.
+    update();
+}
+
+void MainWindow::renderSidebar() {
+    sidebar_->setDeviceName(session_->deviceName());
+    const TrustSections sections = trustSections(session_->devices(), session_->trusted(), session_->localId().toStdString());
+    sidebar_->setBadge("devices", static_cast<int>(sections.waiting.size()));
+    std::vector<SidebarDevice> rows;
+    for (const auto& device : session_->devices()) {
+        if (device.trust != 1) {
+            continue;
+        }
+        SidebarDevice row{QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), device.online, {}};
+        const auto detail = devicePage_->details().find(device.id);
+        if (detail != devicePage_->details().end() && detail->second.percent >= 0) {
+            row.battery = QString("%1%").arg(detail->second.percent);
+        }
+        rows.push_back(row);
+    }
+    std::sort(rows.begin(), rows.end(), [](const SidebarDevice& a, const SidebarDevice& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+    sidebar_->setDevices(rows);
 }
 
 void MainWindow::showOffer() {
@@ -267,12 +622,30 @@ void MainWindow::showOffer() {
     box->open();
 }
 
-void MainWindow::start(bool hidden) {
+void MainWindow::start(bool hidden, bool tray, bool quiet) {
     hidden_ = hidden;
+    trayWanted_ = tray;
+    // The launch animation covers the window before it first shows, so no empty light frame comes first.
+    if (splash_.take(hidden_ || !tray, quiet)) {
+        showSplash();
+    }
+    if (!trayWanted_) {
+        show();
+        return;
+    }
     if (!hidden_) {
         show();
     }
     waitForTray(30);
+}
+
+void MainWindow::showSplash(double freezeAt) {
+    auto* splash = new SplashView(this, SplashView::animationsOff());
+    if (freezeAt >= 0) {
+        splash->freeze(freezeAt);
+    }
+    splash->show();
+    splash->raise();
 }
 
 // At sign-in the tray of the desktop may come up a few seconds after Nexus.
@@ -288,55 +661,6 @@ void MainWindow::waitForTray(int attempts) {
         return;
     }
     QTimer::singleShot(1000, this, [this, attempts] { waitForTray(attempts - 1); });
-}
-
-void MainWindow::addPage(Page* page) {
-    pages_.push_back(page);
-    if (QWidget* side = page->side()) {
-        auto* host = new QWidget(sides_);
-        auto* column = new QVBoxLayout(host);
-        column->setContentsMargins(0, 0, 0, 0);
-        const bool compact = side->sizePolicy().verticalPolicy() == QSizePolicy::Maximum;
-        column->addWidget(side, compact ? 0 : 1);
-        if (compact) {
-            column->addStretch();
-        }
-        sides_->addWidget(host);
-        page->setProperty("sideIndex", sides_->indexOf(host));
-    }
-    details_->addWidget(page->detail());
-}
-
-void MainWindow::setFindPlaying(bool playing) {
-    findBar_->setVisible(playing);
-}
-
-void MainWindow::showPage(int index) {
-    if (index < 0 || index >= static_cast<int>(pages_.size())) {
-        return;
-    }
-    current_ = index;
-    sidebar_->setCurrent(index);
-    Page* page = pages_[static_cast<size_t>(index)];
-    const QVariant side = page->property("sideIndex");
-    sidePanel_->setVisible(side.isValid());
-    if (side.isValid()) {
-        sides_->setCurrentIndex(side.toInt());
-    }
-    details_->setCurrentWidget(page->detail());
-    page->render();
-    page->shown();
-    // The side panel comes and goes with the page: draw the whole window again, not only what changed.
-    update();
-}
-
-void MainWindow::showSettings() {
-    sidebar_->setCurrent(-1);
-    sidePanel_->hide();
-    details_->setCurrentWidget(settings_);
-    saveFolder_->setText(session_->saveDir());
-    update();
-    renderAway();
 }
 
 void MainWindow::renderAway() {
@@ -384,7 +708,7 @@ void MainWindow::open(const QStringList& arguments) {
     for (const QString& argument : arguments) {
         if (argument.startsWith("tel:", Qt::CaseInsensitive) || argument.startsWith("sms:", Qt::CaseInsensitive)) {
             raiseWindow();
-            showPage(callsIndex_);
+            showPath("phone/calls");
             calls_->openLink(argument);
             return;
         }
@@ -432,6 +756,16 @@ void MainWindow::buildTray() {
     tray_->show();
 }
 
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    // Our own title bar: the window edge band, none while maximized.
+    if (event->type() == QEvent::WindowStateChange && edge_ != nullptr) {
+        const int band = edge_->band();
+        frame_->setContentsMargins(band, band, band, band);
+        edge_->update();
+    }
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
     // With a tray icon the window only hides: files, the clipboard, and notifications keep coming.
     if (tray_ != nullptr && tray_->isVisible() && !quitting_) {
@@ -445,30 +779,44 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QApplication::quit();
 }
 
-QWidget* MainWindow::buildSettings() {
+QWidget* MainWindow::buildSettings(QWidget* remote) {
     QScrollArea* scroll = nullptr;
     auto* column = scrollColumn(scroll, this);
-    column->addWidget(pageTitle("Settings"));
 
-    column->addWidget(sectionTitle("Startup"));
+    column->addWidget(sectionTitle("This PC"));
+    auto* nameRow = new QWidget;
+    auto* nameLine = new QHBoxLayout(nameRow);
+    nameLine->setContentsMargins(0, 0, 0, 0);
+    auto* name = new QLineEdit(session_->deviceName());
+    name->setMinimumWidth(220);
+    auto* saveName = button("Save name");
+    nameLine->addWidget(name);
+    nameLine->addWidget(saveName);
+    column->addWidget(settingRow("Name of this PC", "Your other devices show this name.", nameRow));
+    connect(saveName, &QPushButton::clicked, this, [this, name] { session_->rename(name->text()); });
+    connect(name, &QLineEdit::returnPressed, this, [this, name] { session_->rename(name->text()); });
+    connect(session_, &Session::changed, name, [this, name] {
+        if (!name->hasFocus() && name->text() != session_->deviceName()) {
+            name->setText(session_->deviceName());
+        }
+    });
+
     auto* autostart = new Switch;
     autostart->setChecked(autostartOn());
     connect(autostart, &Switch::toggled, this, [](bool on) { setAutostart(on); });
     column->addWidget(settingRow("Start with Linux", "Nexus starts in the tray when you sign in.", autostart));
 
-    column->addWidget(sectionTitle("Save folder"));
-    QFrame* folder = nullptr;
-    auto* folderColumn = cardColumn(folder);
-    saveFolder_ = new QLabel(folder);
-    saveFolder_->setWordWrap(true);
-    saveFolder_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    auto* folderRow = new QHBoxLayout;
-    folderRow->addWidget(saveFolder_, 1);
-    auto* choose = button("Choose folder", folder);
-    folderRow->addWidget(choose);
-    folderColumn->addLayout(folderRow);
-    folderColumn->addWidget(noteLabel("Incoming files are saved here.", folder));
-    column->addWidget(folder);
+    // The save folder: the path in the row, Choose folder at its right.
+    auto* folderControl = new QWidget;
+    auto* folderLine = new QHBoxLayout(folderControl);
+    folderLine->setContentsMargins(0, 0, 0, 0);
+    folderLine->setSpacing(12);
+    saveFolder_ = noteLabel("");
+    saveFolder_->setWordWrap(false);
+    folderLine->addWidget(saveFolder_);
+    auto* choose = button("Choose folder");
+    folderLine->addWidget(choose);
+    column->addWidget(settingRow("Save folder", "Incoming files are saved here.", folderControl));
     connect(choose, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, L::t("Save folder"), session_->saveDir());
         if (!path.isEmpty() && session_->setSaveDir(path)) {
@@ -476,7 +824,6 @@ QWidget* MainWindow::buildSettings() {
         }
     });
 
-    column->addWidget(sectionTitle("Language"));
     auto* language = new QComboBox;
     language->addItem(L::t("System"), "system");
     language->addItem(QString::fromUtf8("English"), "en");
@@ -514,11 +861,29 @@ QWidget* MainWindow::buildSettings() {
         presence_->setAway(presence_->awayOn(), awayPhone_->itemData(index).toString());
     });
 
-    column->addWidget(sectionTitle("File manager"));
+    // Security: a new device is confirmed with the session password through polkit, as Windows Hello does.
+    column->addWidget(sectionTitle("Security"));
+    const bool polkitRule = QFile::exists("/usr/share/polkit-1/actions/local.nexus.pair.policy");
+    auto* polkitState = label(polkitRule ? "Set up" : "Not set up");
+    column->addWidget(settingRow("Password for new devices",
+        polkitRule ? "Asked for each new device you confirm." : "Run sudo Scripts/install-deps.sh once: it installs the polkit rule. Until then a new device is allowed in the dialog alone.",
+        polkitState));
+
+    // Remote control: the Remote tab of a trusted phone drives this PC.
+    column->addWidget(sectionTitle("Remote control"));
+    column->addWidget(remote);
+
+    // What Nexus adds to the system, and what to do when it is missing.
+    column->addWidget(sectionTitle("Drivers and plug-ins"));
+    const bool camera = QFile::exists("/sys/module/v4l2loopback");
+    column->addWidget(settingRow("Nexus Camera",
+        camera ? "The phone camera as a camera for other apps (v4l2loopback)." : "Run sudo Scripts/install-deps.sh once, restart, and enroll the key when the computer asks (MOK).",
+        label(camera ? "Installed" : "Not installed")));
+    column->addWidget(settingRow("Nexus Microphone", "The phone microphone as an input for other apps, through PipeWire. Nothing to install.", label("Installed")));
     auto* share = new Switch;
     share->setChecked(shareMenuInstalled());
     connect(share, &Switch::toggled, this, [](bool on) { setShareMenu(on); });
-    column->addWidget(settingRow("Share with Nexus in the file manager", "Right-click a file in Files and choose Share with Nexus. Without the Nautilus Python package it is under Scripts.", share));
+    column->addWidget(settingRow("Share with Nexus in Files", "Right-click a file in Files and choose Share with Nexus. Without the python3-nautilus package it is under Scripts.", share));
 
     column->addWidget(sectionTitle("Feedback"));
     static const QString feedbackMail = QStringLiteral("nexus_app_feedback@proton.me");
@@ -588,12 +953,56 @@ QWidget* MainWindow::buildSettings() {
     connect(boosty, &QPushButton::clicked, this, [openDonate] { openDonate(boostyUrl); });
     connect(tribute, &QPushButton::clicked, this, [openDonate] { openDonate(tributeUrl); });
 
+    // The log is last: what Nexus did, in a window of its own.
+    column->addWidget(sectionTitle("Log"));
+    auto* showLog = button("Show log");
+    column->addWidget(settingRow("Connection log", "Connections, transfers, and errors since Nexus started.", showLog));
+    connect(showLog, &QPushButton::clicked, this, &MainWindow::showLog);
+
     column->addStretch();
     auto* version = noteLabel("", nullptr);
     version->setText(L::f("Version %@", QApplication::applicationVersion()));
     version->setTextInteractionFlags(Qt::TextSelectableByMouse);
     column->addWidget(version, 0, Qt::AlignHCenter);
     return scroll;
+}
+
+void MainWindow::showLog() {
+    if (logWindow_) {
+        logWindow_->raise();
+        logWindow_->activateWindow();
+        return;
+    }
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(L::t("Log"));
+    dialog->resize(720, 480);
+    auto* column = new QVBoxLayout(dialog);
+    column->setContentsMargins(16, 16, 16, 16);
+    // Verbose also logs every device found and lost on the network, as on Windows.
+    auto* verbose = new Switch(dialog);
+    verbose->setChecked(session_->verbose());
+    connect(verbose, &Switch::toggled, session_, &Session::setVerbose);
+    column->addWidget(settingRow("Verbose", "Devices found and lost on the network go into the log too.", verbose, dialog));
+    auto* list = new QListWidget(dialog);
+    list->setWordWrap(true);
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    column->addWidget(list, 1);
+    auto* empty = noteLabel("Connections, transfers, and errors show up here once Nexus finds a device.", dialog);
+    column->addWidget(empty);
+    const auto fill = [this, list, empty] {
+        const auto& lines = session_->log();
+        empty->setVisible(lines.isEmpty());
+        if (list->count() != lines.size()) {
+            list->clear();
+            list->addItems(lines);
+            list->scrollToBottom();
+        }
+    };
+    fill();
+    connect(session_, &Session::changed, list, fill);
+    logWindow_ = dialog;
+    dialog->show();
 }
 
 // The six pairing digits, large enough to read next to the other screen.
@@ -695,7 +1104,12 @@ void MainWindow::askPairing(const QString& id, const QString& name, const QStrin
 }
 
 void MainWindow::render() {
-    sidebar_->setDeviceName(session_->deviceName());
+    renderSidebar();
+    if (section_ == "settings") {
+        return;
+    }
+    // The device menu follows devices that come and go; the pages draw again below.
+    renderFrame(false);
     for (auto* page : pages_) {
         page->render();
     }

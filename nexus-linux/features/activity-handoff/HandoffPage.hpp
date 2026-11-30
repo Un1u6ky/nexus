@@ -14,7 +14,6 @@ class QVBoxLayout;
 
 namespace nexus {
 
-class DeviceListWidget;
 class Session;
 class Switch;
 
@@ -27,7 +26,9 @@ public:
 
     QString title() const override { return "Activity handoff"; }
     Glyph glyph() const override { return Glyph::Link; }
-    QWidget* side() override { return side_; }
+    QString tab() const override { return "handoff"; }
+    Pick pick() const override { return Pick::Any; }
+    void select(const QString& id) override { selected_ = id; }
     QWidget* detail() override { return detail_; }
     void render() override;
 
@@ -48,9 +49,7 @@ private:
     void fillHistory();
 
     Session* session_;
-    QWidget* side_ = nullptr;
     QWidget* detail_ = nullptr;
-    DeviceListWidget* peers_ = nullptr;
     QPlainTextEdit* draft_ = nullptr;
     QPushButton* sendButton_ = nullptr;
     QLabel* status_ = nullptr;

@@ -75,6 +75,13 @@ bool PhoneMedia::canStartAudio() const {
     return target(audioSelection_) != nullptr && audioConnection != "Connecting" && audioConnection != "Connected";
 }
 
+QString PhoneMedia::whyNot(const QString& id) const {
+    if (id.isEmpty()) {
+        return "Add a device on the Devices page first.";
+    }
+    return target(id) == nullptr ? QString("The phone is not on this network.") : QString();
+}
+
 void PhoneMedia::startCamera() {
     const Device* phone = target(cameraSelection_);
     if (phone == nullptr) {
@@ -84,6 +91,7 @@ void PhoneMedia::startCamera() {
         audioSelection_ = cameraSelection_;
     }
     cameraWanted_ = true;
+    noticeFor = "camera";
     host_ = phone->host;
     port_ = phone->port;
     reconcile();
@@ -108,6 +116,7 @@ void PhoneMedia::startAudio() {
         cameraSelection_ = audioSelection_;
     }
     audioWanted_ = true;
+    noticeFor = "audio";
     host_ = phone->host;
     port_ = phone->port;
     reconcile();

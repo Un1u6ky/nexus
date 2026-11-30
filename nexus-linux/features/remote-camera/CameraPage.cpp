@@ -61,54 +61,28 @@ double monotonicMs() {
 }
 
 CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : Page(parent), session_(session), media_(media) {
-    side_ = new QWidget(parent);
-    auto* sideColumn = new QVBoxLayout(side_);
-    sideColumn->setContentsMargins(0, 0, 0, 0);
-    phones_ = new DeviceListWidget(side_);
-    sideColumn->addWidget(phones_, 1);
-    connect(phones_, &DeviceListWidget::picked, media_, &PhoneMedia::selectCamera);
-
-    detail_ = new QStackedWidget(parent);
-    auto* empty = new QWidget(detail_);
-    auto* emptyColumn = new QVBoxLayout(empty);
-    emptyColumn->addStretch();
-    auto* emptyTitle = pageTitle("Remote camera", empty);
-    emptyTitle->setAlignment(Qt::AlignCenter);
-    auto* emptyHint = noteLabel("No trusted phone is on this network.", empty);
-    emptyHint->setAlignment(Qt::AlignCenter);
-    emptyColumn->addWidget(emptyTitle);
-    emptyColumn->addWidget(emptyHint);
-    emptyColumn->addStretch();
-    detail_->addWidget(empty);
-
-    auto* panel = new QWidget(detail_);
-    auto* column = new QVBoxLayout(panel);
+    // One row of the Camera and sound list, as on the Mac: Camera with Start, Preview under it, the picture below.
+    detail_ = new QWidget(parent);
+    auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(12);
-    name_ = pageTitle("", panel);
-    connection_ = noteLabel("", panel);
-    state_ = noteLabel("", panel);
-    notice_ = errorLabel(panel);
-    column->addWidget(name_);
-    column->addWidget(connection_);
-    column->addWidget(state_);
-    column->addWidget(notice_);
-    auto* buttons = new QHBoxLayout;
-    start_ = accentButton("Start", panel);
-    stop_ = button("Stop", panel);
-    previewButton_ = button("Show preview", panel);
-    buttons->addWidget(start_);
-    buttons->addWidget(stop_);
-    buttons->addWidget(previewButton_);
-    buttons->addStretch();
-    column->addLayout(buttons);
-    previewOff_ = noteLabel("Preview is off. Apps that use Nexus Camera still get the picture.", panel);
-    column->addWidget(previewOff_);
-    preview_ = new CameraPreview(panel);
+    column->setSpacing(0);
+    row_ = listRow("Camera", Glyph::Camera, QColor(0xFF, 0x45, 0x5A), detail_);
+    start_ = button("Start", row_.frame);
+    stop_ = button("Stop", row_.frame);
+    row_.controls->addWidget(start_);
+    row_.controls->addWidget(stop_);
+    // Without v4l2loopback other apps get no Nexus Camera; the line says what to do.
+    install_ = noteLabel("", row_.frame);
+    row_.below->addWidget(install_);
+    previewSwitch_ = new Switch;
+    auto* previewLine = new QHBoxLayout;
+    previewLine->addWidget(label("Preview", row_.frame), 1);
+    previewLine->addWidget(previewSwitch_);
+    row_.below->addLayout(previewLine);
+    preview_ = new CameraPreview(row_.frame);
     preview_->hide();
-    column->addWidget(preview_, 1);
-    column->addStretch();
-    detail_->addWidget(panel);
+    row_.below->addWidget(preview_);
+    column->addWidget(row_.frame);
 
     decoder_ = std::make_unique<CameraDecoder>();
     QPointer<CameraPreview> target = preview_;
@@ -167,6 +141,12 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
     watchdog->start(250);
 
     connect(start_, &QPushButton::clicked, this, [this] {
+        // Start is never grey: pressed while the phone is away, it says why under the row.
+        error_ = media_->whyNot(media_->cameraSelection());
+        if (!error_.isEmpty()) {
+            render();
+            return;
+        }
         stopped_.store(false);
         media_->startCamera();
     });
@@ -180,8 +160,8 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
         decoder_->reset();
         media_->stopCamera();
     });
-    connect(previewButton_, &QPushButton::clicked, this, [this] {
-        previewOn_ = !previewOn_;
+    connect(previewSwitch_, &Switch::toggled, this, [this](bool on) {
+        previewOn_ = on;
         decoder_->setPreview(previewOn_);
         pacer_.reset();
         if (!previewOn_) {
@@ -193,32 +173,32 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
     connect(media_, &PhoneMedia::changed, this, &CameraPage::render);
 }
 
+void CameraPage::select(const QString& id) {
+    // The section's phone is the one the camera opens, unless the camera or the microphone is live.
+    if (id != media_->cameraSelection() && media_->cameraConnection == "Not connected" && media_->audioConnection == "Not connected") {
+        error_.clear();
+        media_->selectCamera(id);
+    }
+}
+
 void CameraPage::render() {
-    std::vector<ListRow> rows;
-    for (const auto* phone : media_->phones()) {
-        rows.push_back({QString::fromStdString(phone->id), QString::fromStdString(phone->name), phone->platform == "ios" ? "iPhone" : "Android", QString::fromStdString(phone->platform)});
+    const QString& connection = media_->cameraConnection;
+    const bool on = connection == "Connected";
+    row_.state->setText(on ? L::t(media_->cameraState) : L::t(connection == "Connecting" ? "Connecting" : "Off"));
+    const bool running = connection != "Not connected";
+    start_->setVisible(!running);
+    stop_->setVisible(running);
+    if (running) {
+        error_.clear();
     }
-    phones_->setRows(rows, media_->cameraSelection());
-    const auto selected = std::find_if(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == media_->cameraSelection(); });
-    if (selected == rows.end()) {
-        detail_->setCurrentIndex(0);
-        return;
-    }
-    detail_->setCurrentIndex(1);
-    name_->setText(selected->name);
-    connection_->setText(L::f("Connection: %@", L::t(media_->cameraConnection)));
-    state_->setText(L::t(media_->cameraState));
-    QString notice = media_->notice;
-    if (notice.isEmpty() && !decoder_->cameraInstalled()) {
-        notice = "Nexus Camera is not installed. Run Scripts/install-deps.sh once, then restart.";
-    }
-    notice_->setText(L::t(notice));
-    notice_->setVisible(!notice.isEmpty());
-    start_->setEnabled(media_->canStartCamera());
-    stop_->setEnabled(media_->cameraConnection != "Not connected");
-    previewButton_->setText(L::t(previewOn_ ? "Hide preview" : "Show preview"));
-    previewOff_->setVisible(!previewOn_);
-    preview_->setVisible(previewOn_);
+    const QString notice = !error_.isEmpty() ? error_ : media_->noticeFor == "camera" ? media_->notice : QString();
+    setRowError(row_, notice.isEmpty() ? QString() : L::t(notice));
+    const bool installed = decoder_->cameraInstalled();
+    install_->setText(installed ? QString() : L::t("Nexus Camera is not installed. Run Scripts/install-deps.sh once, restart, and enroll the key when the computer asks (MOK)."));
+    install_->setVisible(!installed);
+    previewSwitch_->setEnabled(on);
+    preview_->setVisible(on && previewOn_);
+    preview_->setMinimumHeight(on && previewOn_ ? 280 : 0);
 }
 
 }

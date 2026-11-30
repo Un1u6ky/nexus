@@ -1,6 +1,13 @@
 #include "ChildProcess.hpp"
 #include "L.hpp"
 #include "DesktopViewer.hpp"
+#include "ui/WindowChrome.hpp"
+
+#include <QEnterEvent>
+#include <QGuiApplication>
+#include <QMouseEvent>
+#include <QCursor>
+#include <QWindow>
 
 #include "BandPool.hpp"
 #include "MacKeys.hpp"
@@ -124,6 +131,12 @@ DesktopViewer::DesktopViewer(Session* session, QString peerId, QString peerName,
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
+    // As a monitor of the other computer the window fills the screen and its picture already has that computer's
+    // pointer in it: this computer's own pointer over it would be a second one. The remote desktop window keeps it.
+    if (display_) {
+        setCursor(Qt::BlankCursor);
+    }
+    chrome_ = !display_ && ownsDecoration();
     host_.sin_family = AF_INET;
     host_.sin_port = htons(kHostPort);
     inet_pton(AF_INET, host.toLatin1().constData(), &host_.sin_addr);
@@ -537,7 +550,8 @@ void DesktopViewer::decodeLoop() {
                 ++frames_count_;
                 const std::int64_t now = nowMs();
                 if (now - fpsStart_ >= 1000) {
-                    setWindowTitle(L::f("%@ · %lld fps", peerName_, qRound(frames_count_ * 1000.0 / (now - fpsStart_))));
+                    // The rate the other computer's picture comes at, shown in the header.
+                    shownFps_ = qRound(frames_count_ * 1000.0 / static_cast<double>(now - fpsStart_));
                     frames_count_ = 0;
                     fpsStart_ = now;
                 }
@@ -632,11 +646,127 @@ void DesktopViewer::decodeLoop() {
 }
 
 QRect DesktopViewer::pictureRect() const {
+    const QRect room = rect().adjusted(0, header(), 0, 0);
     if (picture_.isNull()) {
-        return rect();
+        return room;
     }
-    const QSize size = picture_.size().scaled(this->size(), Qt::KeepAspectRatio);
-    return QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size);
+    const QSize size = picture_.size().scaled(room.size(), Qt::KeepAspectRatio);
+    return QRect(QPoint(room.left() + (room.width() - size.width()) / 2, room.top() + (room.height() - size.height()) / 2), size);
+}
+
+namespace {
+constexpr int kHeader = 40;
+constexpr int kEdge = 5;
+}
+
+int DesktopViewer::header() const {
+    return chrome_ && !isFullScreen() ? kHeader : 0;
+}
+
+QString DesktopViewer::headerButton(const QPointF& point) const {
+    if (header() == 0 || point.y() >= header()) {
+        return {};
+    }
+    const QStringList buttons = windowButtons();
+    double right = width() - 12;
+    for (int index = static_cast<int>(buttons.size()) - 1; index >= 0; --index) {
+        const QRectF box(right - 24, (kHeader - 24) / 2.0, 24, 24);
+        if (box.adjusted(-4, -4, 4, 4).contains(point)) {
+            return buttons[index];
+        }
+        right -= 24 + 12;
+    }
+    return {};
+}
+
+Qt::Edges DesktopViewer::edgesAt(const QPointF& point) const {
+    if (!chrome_ || isFullScreen() || isMaximized()) {
+        return {};
+    }
+    Qt::Edges edges;
+    if (point.x() < kEdge) edges |= Qt::LeftEdge;
+    if (point.x() >= width() - kEdge) edges |= Qt::RightEdge;
+    if (point.y() < kEdge) edges |= Qt::TopEdge;
+    if (point.y() >= height() - kEdge) edges |= Qt::BottomEdge;
+    return edges;
+}
+
+bool DesktopViewer::chromePress(QMouseEvent* event) {
+    if (!chrome_ || event->button() != Qt::LeftButton || windowHandle() == nullptr) {
+        return false;
+    }
+    const QPointF point = event->position();
+    if (const Qt::Edges edges = edgesAt(point); edges != Qt::Edges()) {
+        windowHandle()->startSystemResize(edges);
+        return true;
+    }
+    if (header() == 0 || point.y() >= header()) {
+        return false;
+    }
+    const QString button = headerButton(point);
+    if (button == "close") {
+        close();
+    } else if (button == "maximize") {
+        isMaximized() ? showNormal() : showMaximized();
+    } else if (button == "minimize") {
+        showMinimized();
+    } else {
+        windowHandle()->startSystemMove();
+    }
+    return true;
+}
+
+void DesktopViewer::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (chrome_ && header() > 0 && event->position().y() < header() && headerButton(event->position()).isEmpty()) {
+        isMaximized() ? showNormal() : showMaximized();
+        return;
+    }
+    mousePressEvent(event);
+}
+
+// A dark bar in the colours of a GNOME header over a video, the computer's name in the middle, the buttons right.
+void DesktopViewer::paintHeader(QPainter& painter) {
+    if (header() == 0) {
+        return;
+    }
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.fillRect(QRect(0, 0, width(), header()), QColor(36, 36, 42));
+    painter.fillRect(QRect(0, header() - 1, width(), 1), QColor(255, 255, 255, 24));
+    QFont font = this->font();
+    font.setWeight(QFont::DemiBold);
+    painter.setFont(font);
+    painter.setPen(QColor(255, 255, 255, 225));
+    painter.drawText(QRect(120, 0, width() - 240, header()), Qt::AlignCenter, peerName_);
+    // How many pictures a second the other computer's screen comes at, on the left.
+    if (shownFps_ > 0) {
+        QFont small = this->font();
+        painter.setFont(small);
+        painter.setPen(QColor(255, 255, 255, 150));
+        painter.drawText(QRect(14, 0, 120, header()), Qt::AlignVCenter | Qt::AlignLeft, L::f("%lld fps", shownFps_));
+    }
+    const QStringList buttons = windowButtons();
+    const QPointF mouse = mapFromGlobal(QCursor::pos());
+    double right = width() - 12;
+    for (int index = static_cast<int>(buttons.size()) - 1; index >= 0; --index) {
+        const QRectF box(right - 24, (kHeader - 24) / 2.0, 24, 24);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(255, 255, 255, box.adjusted(-4, -4, 4, 4).contains(mouse) ? 50 : 26));
+        painter.drawEllipse(box);
+        painter.setPen(QPen(QColor(255, 255, 255, 230), 1.4, Qt::SolidLine, Qt::RoundCap));
+        painter.setBrush(Qt::NoBrush);
+        const QPointF c = box.center();
+        if (buttons[index] == "close") {
+            painter.drawLine(c + QPointF(-3.5, -3.5), c + QPointF(3.5, 3.5));
+            painter.drawLine(c + QPointF(3.5, -3.5), c + QPointF(-3.5, 3.5));
+        } else if (buttons[index] == "maximize") {
+            painter.drawRect(QRectF(c.x() - 4, c.y() - 4, 8, 8));
+        } else {
+            painter.drawLine(c + QPointF(-4, 3), c + QPointF(4, 3));
+        }
+        right -= 24 + 12;
+    }
+    painter.restore();
 }
 
 std::pair<std::uint16_t, std::uint16_t> DesktopViewer::framePoint(const QPointF& point) const {
@@ -662,9 +792,11 @@ void DesktopViewer::paintEvent(QPaintEvent*) {
     } timed{paintStart};
     QPainter painter(this);
     painter.fillRect(rect(), Qt::black);
+    paintHeader(painter);
+    painter.setClipRect(rect().adjusted(0, header(), 0, 0));
     if (picture_.isNull()) {
         painter.setPen(Qt::white);
-        painter.drawText(rect(), Qt::AlignCenter, L::f("Connecting to %@…", peerName_));
+        painter.drawText(pictureRect(), Qt::AlignCenter, L::f("Connecting to %@…", peerName_));
         return;
     }
     const QRect area = pictureRect();
@@ -698,11 +830,32 @@ void DesktopViewer::sendInput(DesktopKind kind, std::uint16_t x, std::uint16_t y
 }
 
 void DesktopViewer::mouseMoveEvent(QMouseEvent* event) {
+    if (chrome_) {
+        // Over the header or an edge the pointer belongs to this window, not to the other computer.
+        const Qt::Edges edges = edgesAt(event->position());
+        const bool horizontal = edges == Qt::LeftEdge || edges == Qt::RightEdge;
+        const bool vertical = edges == Qt::TopEdge || edges == Qt::BottomEdge;
+        const bool backslash = edges == (Qt::TopEdge | Qt::LeftEdge) || edges == (Qt::BottomEdge | Qt::RightEdge);
+        if (edges != Qt::Edges()) {
+            setCursor(horizontal ? Qt::SizeHorCursor : vertical ? Qt::SizeVerCursor : backslash ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+        } else {
+            unsetCursor();
+        }
+        if (header() > 0) {
+            update(QRect(0, 0, width(), header()));
+        }
+        if (edges != Qt::Edges() || event->position().y() < header()) {
+            return;
+        }
+    }
     const auto [x, y] = framePoint(event->position());
     sendInput(DesktopKind::MouseMove, x, y, {});
 }
 
 void DesktopViewer::mousePressEvent(QMouseEvent* event) {
+    if (chromePress(event)) {
+        return;
+    }
     const auto [x, y] = framePoint(event->position());
     if (event->button() == Qt::LeftButton || event->button() == Qt::RightButton) {
         sendInput(DesktopKind::MouseButton, x, y, {static_cast<std::uint8_t>(event->button() == Qt::RightButton ? 1 : 0), 1});
@@ -710,6 +863,9 @@ void DesktopViewer::mousePressEvent(QMouseEvent* event) {
 }
 
 void DesktopViewer::mouseReleaseEvent(QMouseEvent* event) {
+    if (chrome_ && (event->position().y() < header() || edgesAt(event->position()) != Qt::Edges())) {
+        return;
+    }
     const auto [x, y] = framePoint(event->position());
     if (event->button() == Qt::LeftButton || event->button() == Qt::RightButton) {
         sendInput(DesktopKind::MouseButton, x, y, {static_cast<std::uint8_t>(event->button() == Qt::RightButton ? 1 : 0), 0});
@@ -794,6 +950,25 @@ bool DesktopViewer::event(QEvent* event) {
     return QWidget::event(event);
 }
 
+// As a monitor of the other computer this computer's pointer is hidden while it is over the window: the other
+// computer's pointer is in the picture. A blank cursor on the window alone was not applied on Wayland, so it is
+// also set for the whole app while the pointer is over the window.
+void DesktopViewer::enterEvent(QEnterEvent* event) {
+    QWidget::enterEvent(event);
+    if (display_ && !cursorOverridden_) {
+        QGuiApplication::setOverrideCursor(Qt::BlankCursor);
+        cursorOverridden_ = true;
+    }
+}
+
+void DesktopViewer::leaveEvent(QEvent* event) {
+    QWidget::leaveEvent(event);
+    if (cursorOverridden_) {
+        QGuiApplication::restoreOverrideCursor();
+        cursorOverridden_ = false;
+    }
+}
+
 void DesktopViewer::resizeEvent(QResizeEvent* event) {
     const qreal ratio = devicePixelRatioF();
     targetWidth_.store(std::max(2, static_cast<int>(width() * ratio)));
@@ -818,6 +993,10 @@ void DesktopViewer::finish(const QString& message) {
 
 void DesktopViewer::closeEvent(QCloseEvent* event) {
     releaseKeyboard();
+    if (cursorOverridden_) {
+        QGuiApplication::restoreOverrideCursor();
+        cursorOverridden_ = false;
+    }
     if (layoutWatch_ != nullptr) {
         layoutWatch_->kill();
         layoutWatch_->waitForFinished(500);
