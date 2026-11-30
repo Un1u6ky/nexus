@@ -172,7 +172,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
             }
             lastNearby[sighting.id] = Date()
             if sighting.hosts.isEmpty {
-                if infoDue(sighting.id), seen[peripheral.identifier] == nil {
+                // `remember` has just marked the peripheral as seen, so `seen` cannot tell whether a read is
+                // under way: a phone that advertised without addresses was never read and stayed off BLE.
+                if RadioTiming.readsAdvertised(due: infoDue(sighting.id), reading: reading[peripheral.identifier] != nil) {
                     read(peripheral, central)
                 }
             } else {

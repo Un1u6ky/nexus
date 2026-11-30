@@ -24,6 +24,12 @@ public enum RadioTiming {
         !watchingSignal
     }
 
+    /// Whether a device whose advertisement names it but carries no addresses (a phone that left the network,
+    /// or whose addresses did not fit) is read over a link now: when its last read is old and none is under way.
+    public static func readsAdvertised(due: Bool, reading: Bool) -> Bool {
+        due && !reading
+    }
+
     /// Whether a read still open after `readLinkSeconds` is given up so the device can be read again. A ring
     /// keeps its own watch.
     public static func readGivesUp(stillReading: Bool, ringPending: Bool) -> Bool {
