@@ -67,6 +67,8 @@ open ./App/Nexus.app
 
 Сборка из исходников (`./Scripts/package-app.sh`) этого не требует: она не скачана из интернета.
 
+Установщик `.pkg` собирает из готового бандла `./Scripts/build-pkg.sh` (сначала `./Scripts/package-app.sh`): он кладёт `build/Nexus-<версия>.pkg`, который ставит Nexus в `/Applications`. Сам пакет не подписан (для этого нужен сертификат Developer ID Installer), поэтому на другом Mac его первый раз открывают так же, через «Всё равно открыть». Драйвер Nexus Microphone пакет в систему не ставит: он лежит в приложении и ставится со страницы «Микрофон телефона». Удалить: `sudo rm -rf /Applications/Nexus.app && sudo pkgutil --forget local.nexus.macos.pkg`.
+
 Для разработки окно можно запустить без бандла: `swift run Nexus`. `./Scripts/package-app.sh` собирает плагин OBS в бандл (`Contents/Resources/nexus-camera.plugin`) и, если OBS уже есть, сразу ставит его. Если OBS поставили позже, плагин ставит Settings › Drivers and plug-ins › Install или `./Scripts/install-obs-plugin.sh`.
 
 Камера в OBS:
@@ -175,6 +177,8 @@ A build from GitHub is not notarized by Apple, so macOS will not open it at firs
 - or in Terminal: `xattr -dr com.apple.quarantine /Applications/Nexus.app`.
 
 A build from source (`./Scripts/package-app.sh`) needs neither: it was not downloaded from the internet.
+
+`./Scripts/build-pkg.sh` wraps the built bundle into an installer (run `./Scripts/package-app.sh` first): it writes `build/Nexus-<version>.pkg`, which installs Nexus into `/Applications`. The package itself is not signed (that needs a Developer ID Installer certificate), so on another Mac it is opened the first time the same way, with Open Anyway. The package does not install the Nexus Microphone driver into the system: it sits inside the app and the Phone microphone page installs it. To remove: `sudo rm -rf /Applications/Nexus.app && sudo pkgutil --forget local.nexus.macos.pkg`.
 
 During development the window can run without a bundle: `swift run Nexus`. `./Scripts/package-app.sh` builds the OBS plug-in into the bundle (`Contents/Resources/nexus-camera.plugin`) and installs it at once when OBS is there. When OBS came later, Settings › Drivers and plug-ins › Install or `./Scripts/install-obs-plugin.sh` installs it.
 
