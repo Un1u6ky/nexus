@@ -75,6 +75,8 @@ private:
     std::int64_t idleSeconds_ = 0;
     bool locked_ = false;
     QHash<QString, QString> states_;
+    // When this computer last told each device how it is doing.
+    QHash<QString, std::int64_t> sentAt_;
     QString file_;
     bool awayOn_ = false;
     QString awayPhone_;

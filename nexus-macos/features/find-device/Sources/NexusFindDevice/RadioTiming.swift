@@ -6,6 +6,11 @@ public enum RadioTiming {
     /// How often the scan starts over, so each device nearby is heard and read again. The same as the
     /// time between reads, and well inside the 45 seconds the core keeps a Bluetooth sighting.
     public static let rescanSeconds: TimeInterval = 20
+    /// A device that advertises only the service (a Linux or Windows PC) is read again once its last read is
+    /// this old. Less than `rescanSeconds`, so a read lands on every scan: at 20 seconds, the same as the scan,
+    /// the read a few seconds late was not due yet, it fell to every other scan, about 40 seconds, and one slow
+    /// or failed read took the PC past the core's 45 seconds and off BLE. The same 15 seconds as on Linux.
+    public static let readAgainSeconds: TimeInterval = 15
     /// How long a ring waits for its link before the device is looked for anew.
     public static let ringLinkSeconds: TimeInterval = 3
     /// How long a read of a device's info may take, link included. A connect never times out on its own, and a

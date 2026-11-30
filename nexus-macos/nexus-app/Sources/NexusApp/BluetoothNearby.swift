@@ -314,7 +314,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private func infoDue(_ id: UUID) -> Bool {
         if let failed = infoFailed[id], Date().timeIntervalSince(failed) < 5 { return false }
         guard let known = infoAt[id] else { return true }
-        return Date().timeIntervalSince(known) >= 20
+        return Date().timeIntervalSince(known) >= RadioTiming.readAgainSeconds
     }
 
     private func remember(_ peripheral: CBPeripheral, nexus: UUID) {

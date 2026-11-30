@@ -15,6 +15,15 @@ public class PresenceTests
     }
 
     [Fact]
+    public void AStateHeardIsAnsweredOncePerHalfMinute()
+    {
+        var sent = DateTimeOffset.FromUnixTimeSeconds(1_000);
+        Assert.True(PresenceRule.Answers(null, sent));
+        Assert.False(PresenceRule.Answers(sent, sent.AddSeconds(5)));
+        Assert.True(PresenceRule.Answers(sent, sent.AddSeconds(31)));
+    }
+
+    [Fact]
     public void BookKeepsTheLastKnownState()
     {
         var book = new PresenceBook();

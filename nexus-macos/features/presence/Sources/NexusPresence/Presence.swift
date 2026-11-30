@@ -10,6 +10,15 @@ public enum PresenceRule {
         if locked { return .locked }
         return idleSeconds >= idleAfter ? .idle : .active
     }
+
+    /// A device heard from gets this computer's state back when it was not told in the last half minute. Two
+    /// computers that both answer stop after one round: the answer finds the state just sent.
+    public static let answerAfter: TimeInterval = 30
+
+    public static func answers(lastSent: Date?, now: Date) -> Bool {
+        guard let lastSent else { return true }
+        return now.timeIntervalSince(lastSent) >= answerAfter
+    }
 }
 
 /// Watches whether someone is at this Mac: active, idle for five minutes, or locked.

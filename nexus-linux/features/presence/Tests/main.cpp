@@ -20,6 +20,9 @@ int main() {
     expect(presenceState(false, 299) == "active" && presenceState(false, 300) == "idle", "idle after five minutes");
     expect(presenceLabel("background") == "In background" && presenceLabel("locked") == "Locked", "the words for the states");
     expect(presenceLabel("asleep").empty(), "an unknown state has no word");
+    expect(presenceAnswers(std::nullopt, 1000), "a device never told hears this computer's state back");
+    expect(!presenceAnswers(1000, 1005), "an answer right after a send is not answered again");
+    expect(presenceAnswers(1000, 1031), "after half a minute the state goes back again");
 
     AwayWatch watch;
     expect(!watch.shouldLock(100, 600, false), "a phone that was never heard does not lock the PC");

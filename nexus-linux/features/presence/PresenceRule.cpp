@@ -17,6 +17,10 @@ std::string presenceLabel(const std::string& state) {
     return {};
 }
 
+bool presenceAnswers(std::optional<std::int64_t> lastSentSeconds, std::int64_t nowSeconds) {
+    return !lastSentSeconds || nowSeconds - *lastSentSeconds >= kAnswerAfterSeconds;
+}
+
 void AwayWatch::heard(int rssi, std::int64_t nowSeconds) {
     // Smoothed, so one weak packet does not count as the phone leaving. After a pause the old
     // average says nothing about where the phone is now, so it starts again.

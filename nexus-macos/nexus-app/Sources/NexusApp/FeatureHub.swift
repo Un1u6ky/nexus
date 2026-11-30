@@ -161,7 +161,19 @@ final class FeatureHub: ObservableObject {
     private func sendPresence(_ state: PresenceState, to id: UUID) {
         var state = state
         decoratePresence?(&state, id)
+        presenceSentAt[id] = Date()
         send(state, to: id)
+    }
+
+    /// When this Mac last told each device how it is doing.
+    private var presenceSentAt: [UUID: Date] = [:]
+
+    /// A device that says how it is doing hears this Mac's state back, unless it heard it a moment ago. The
+    /// greeting goes out while the connection is still being set up and could be lost, and the state is sent
+    /// again only when it changes: a Linux PC showed no state for this Mac at all.
+    private func answerPresence(from id: UUID) {
+        guard PresenceRule.answers(lastSent: presenceSentAt[id], now: Date()) else { return }
+        greet(id)
     }
 
     /// Whether an incoming transfer is one this Mac asked for. Each call counts one transfer.
@@ -232,6 +244,7 @@ final class FeatureHub: ObservableObject {
             presence.receive(json, from: id)
             if let state = FeatureWire.decode(PresenceState.self, json) {
                 onPresence?(id, state)
+                answerPresence(from: id)
             }
         case FeatureName.photos:
             if request?.kind == "list" || request?.kind == "thumbs" || request?.kind == "fetch" {

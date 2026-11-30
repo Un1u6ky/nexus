@@ -17,6 +17,13 @@ public static class PresenceRule
 
         return idle >= IdleAfter ? PresenceKind.Idle : PresenceKind.Active;
     }
+
+    /// A device heard from gets this computer's state back when it was not told in the last half minute. Two
+    /// computers that both answer stop after one round: the answer finds the state just sent.
+    public static readonly TimeSpan AnswerAfter = TimeSpan.FromSeconds(30);
+
+    public static bool Answers(DateTimeOffset? lastSent, DateTimeOffset now) =>
+        lastSent is not { } sent || now - sent >= AnswerAfter;
 }
 
 /// Watches whether someone is at this PC: active, idle for five minutes, or locked.

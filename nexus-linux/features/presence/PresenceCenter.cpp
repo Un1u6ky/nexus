@@ -45,6 +45,11 @@ PresenceCenter::PresenceCenter(Session* session, QObject* parent) : QObject(pare
         const QJsonObject message = wire::parse(json);
         if (message.value("kind").toString() == "state") {
             emit stateHeard(peerId, message);
+            // The greeting of the other side may have been lost, and it sends again only on a change.
+            const auto sent = sentAt_.find(peerId);
+            if (presenceAnswers(sent == sentAt_.end() ? std::nullopt : std::optional<std::int64_t>(*sent), nowSeconds())) {
+                send(peerId);
+            }
         }
         const QString state = message.value("state").toString();
         if (message.value("kind").toString() == "state" && !presenceLabel(state.toStdString()).empty() && states_.value(peerId) != state) {
@@ -104,6 +109,7 @@ void PresenceCenter::send(const QString& peerId) {
     if (decorate) {
         decorate(peerId, message);
     }
+    sentAt_.insert(peerId, nowSeconds());
     session_->sendFeature(peerId, wire::encode(message));
 }
 

@@ -14,6 +14,10 @@ std::string presenceState(bool locked, std::int64_t idleSeconds);
 // The word shown next to a confirmed device for a state it sent: Active, Idle, Locked, or
 // In background (a phone). Empty for a state this app does not know.
 std::string presenceLabel(const std::string& state);
+// A device heard from gets this computer's state back when it was not told in the last half minute,
+// as on the Mac and Windows. Two computers that both answer stop after one round.
+inline constexpr std::int64_t kAnswerAfterSeconds = 30;
+bool presenceAnswers(std::optional<std::int64_t> lastSentSeconds, std::int64_t nowSeconds);
 
 // When to lock this PC because the chosen phone went away, as on the Mac and Windows: the phone's
 // Bluetooth signal is gone or weak for a while, and nobody has used the PC for half a minute.

@@ -230,7 +230,22 @@ public sealed class FeatureHub : IDisposable
     {
         var copy = new Nexus.Protocol.PresenceState { State = state.State, Since = state.Since };
         DecoratePresence?.Invoke(copy, id);
+        presenceSentAt[id] = DateTimeOffset.Now;
         Send(copy, id);
+    }
+
+    /// When this PC last told each device how it is doing.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTimeOffset> presenceSentAt = new();
+
+    /// A device that says how it is doing hears this PC's state back, unless it heard it a moment ago. The
+    /// greeting goes out while the connection is still being set up and could be lost, and the state is sent
+    /// again only when it changes: a Linux PC showed no state for this PC at all.
+    void AnswerPresence(Guid id)
+    {
+        if (PresenceRule.Answers(presenceSentAt.TryGetValue(id, out var sent) ? sent : null, DateTimeOffset.Now))
+        {
+            Greet(id);
+        }
     }
 
     /// Whether an incoming transfer is one this PC asked for. Each call counts one transfer. Any thread.
@@ -388,6 +403,7 @@ public sealed class FeatureHub : IDisposable
                 if (FeatureWire.Decode<Nexus.Protocol.PresenceState>(json) is { } heard)
                 {
                     PresenceHeard?.Invoke(id, heard);
+                    AnswerPresence(id);
                 }
 
                 break;

@@ -451,7 +451,9 @@ private:
     Glyph glyph_;
 };
 
-QString statusLine(const Device& device, const QString& presence) {
+// "Online · LAN · BLE" or "Not online". Only a device's own page adds what it is doing (Active, In background),
+// as on the Mac and Windows: the list says only whether a device is there.
+QString statusLine(const Device& device, const QString& presence = {}) {
     QStringList parts;
     parts << L::t(device.online ? "Online" : "Not online");
     if (device.online && device.lan) parts << "LAN";
@@ -603,7 +605,7 @@ void DevicesPage::renderHome() {
         data.name = QString::fromStdString(device.name);
         data.platform = QString::fromStdString(device.platform);
         data.online = device.online;
-        data.status = statusLine(device, presence_->label(data.id));
+        data.status = statusLine(device);
         const auto detail = known.find(device.id);
         if (detail != known.end()) {
             data.percent = detail->second.percent;

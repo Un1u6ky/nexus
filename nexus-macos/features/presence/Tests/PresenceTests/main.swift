@@ -47,4 +47,9 @@ let placedJSON = FeatureWire.encode(placed) ?? ""
 let placedBack = FeatureWire.decode(PresenceState.self, placedJSON)
 check(placedBack?.pointerSide == "left" && placedBack?.pointerStamp == 1_796_000_000, "the pointer's place rides in the presence message")
 check(FeatureWire.decode(PresenceState.self, #"{"feature":"presence","kind":"state","state":"idle","since":2}"#)?.pointerSide == nil, "an older presence has no place")
+
+let sent = Date(timeIntervalSince1970: 1_000)
+check(PresenceRule.answers(lastSent: nil, now: sent), "a device never told hears this computer's state back")
+check(!PresenceRule.answers(lastSent: sent, now: sent.addingTimeInterval(5)), "an answer right after a send is not answered again")
+check(PresenceRule.answers(lastSent: sent, now: sent.addingTimeInterval(31)), "after half a minute the state goes back again")
 print("presence tests passed")
