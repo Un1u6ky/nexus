@@ -6,7 +6,7 @@
 
 Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
 
-### 1.0 — не выпущена
+### 1.0 — 1 декабря 2026
 
 Первая публичная версия. Приложения для macOS, Windows, iPhone, Android и Linux на общем ядре на Rust.
 
@@ -33,7 +33,7 @@
 
 This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
 
-### 1.0 — unreleased
+### 1.0 — December 1, 2026
 
 The first public version. Apps for macOS, Windows, iPhone, Android, and Linux on a shared Rust core.
 

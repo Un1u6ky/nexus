@@ -1,5 +1,6 @@
 # The unsigned iPhone app as an .ipa, for people to install with their own Apple ID (AltStore, Sideloadly).
-# A tag v* puts Nexus-<version>.ipa on the GitHub release of that tag; a manual run keeps it as a build artifact.
+# A tag v* puts Nexus-<version>.ipa on the GitHub release of that tag unless the release already has one;
+# a manual run keeps it as a build artifact.
 name: iPhone .ipa
 
 on:
@@ -34,4 +35,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes ""
-          gh release upload "$GITHUB_REF_NAME" nexus-ios/build/Nexus-*.ipa --clobber
+          # A release published with its own .ipa lists it in SHA256SUMS; that file stays as it is.
+          if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -q '\.ipa$'; then
+            echo "The release already has an .ipa; this build stays an artifact."
+          else
+            gh release upload "$GITHUB_REF_NAME" nexus-ios/build/Nexus-*.ipa
+          fi
