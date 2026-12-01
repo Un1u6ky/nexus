@@ -3,7 +3,10 @@
 # in Settings › Drivers and plug-ins run it through pkexec, so it runs as root and takes one word only:
 #   camera  the v4l2loopback module for Nexus Camera, then loads it
 #   files   the Python extension of Files (Nautilus), for Share with Nexus in the menu itself
-# The package installs it as /usr/lib/nexus/install-extra.
+#   pairing the polkit rule for pairing, whose text is the second argument: Nexus as an AppImage brings
+#           it but cannot put it in the system. From an AppImage Nexus hands this script's text to
+#           pkexec's shell, since root cannot read the mounted AppImage.
+# The package installs it as /usr/lib/nexus/install-extra; the AppImage holds it at the same path.
 # Exit codes, read by Nexus: 0 done, 3 no such package in this system's repositories,
 # 4 the camera module is there but did not load (with Secure Boot on: restart and enroll the key), 1 anything else.
 set -u
@@ -13,9 +16,19 @@ export LC_ALL=C
 
 what="${1:-}"
 case "$what" in
-    camera|files) ;;
-    *) echo "Usage: install-extra camera|files" >&2; exit 1 ;;
+    camera|files|pairing) ;;
+    *) echo "Usage: install-extra camera|files|pairing" >&2; exit 1 ;;
 esac
+
+if [ "$what" = pairing ]; then
+    case "${2:-}" in
+        *'<action id="local.nexus.pair">'*) ;;
+        *) echo "No polkit rule for Nexus was given." >&2; exit 1 ;;
+    esac
+    mkdir -p /usr/share/polkit-1/actions &&
+        printf '%s\n' "$2" > /usr/share/polkit-1/actions/local.nexus.pair.policy || exit 1
+    exit 0
+fi
 
 # shellcheck disable=SC1091
 . /etc/os-release

@@ -16,7 +16,7 @@ QString dataHome() {
 }
 
 QString binary() {
-    return QCoreApplication::applicationFilePath();
+    return launchPath();
 }
 
 // Writes the file only when its text changed. True when it was written.
@@ -57,7 +57,17 @@ const char* const kScriptNames[] = {"Share with Nexus", "Поделиться ч
 }
 
 bool installedFromPackage() {
-    return binary().startsWith("/usr/");
+    return QCoreApplication::applicationFilePath().startsWith("/usr/") && !portableApp();
+}
+
+bool portableApp() {
+    // The AppImage runtime sets APPIMAGE to the file it was started from.
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    return !image.isEmpty() && QFileInfo(image).isFile();
+}
+
+QString launchPath() {
+    return portableApp() ? qEnvironmentVariable("APPIMAGE") : QCoreApplication::applicationFilePath();
 }
 
 void installDesktopEntry() {

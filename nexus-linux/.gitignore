@@ -2,3 +2,4 @@ build/
 app/
 build-package/
 dist/
+build-appimage/

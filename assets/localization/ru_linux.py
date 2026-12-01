@@ -278,4 +278,7 @@ RU_LINUX = {
     "Microphone → Nexus Microphone": "Микрофон → Nexus Microphone",
     # The remote desktop window's header.
     "%lld fps": "%lld кадр/с",
+    # Nexus as an AppImage: Settings › Security › Password for new devices.
+    "Install adds the polkit rule and asks for the administrator password. Until then a new device is allowed in the dialog alone.": "«Установить» ставит правило polkit и спрашивает пароль администратора. До тех пор новое устройство разрешается одной кнопкой в окне.",
+    "The polkit rule was not installed. Until then a new device is allowed in the dialog alone.": "Правило polkit не установлено. До тех пор новое устройство разрешается одной кнопкой в окне.",
 }

@@ -15,21 +15,26 @@ cd "$(dirname "$0")/.."
 LINUX="$(pwd)"
 export PATH="$PATH:$HOME/.cargo/bin:$HOME/.local/bin"
 
-format="${1:-}"
-if [ -z "$format" ]; then
-    # shellcheck disable=SC1091
-    . /etc/os-release
-    case " ${ID:-} ${ID_LIKE:-} " in
-        *" debian "*|*" ubuntu "*) format=deb ;;
-        *" fedora "*|*" rhel "*|*" suse "*|*" opensuse "*) format=rpm ;;
-        *" arch "*) format=archlinux ;;
-        *) echo "Unknown distribution '${ID:-}'. Say the format: deb, rpm, or archlinux." >&2; exit 1 ;;
-    esac
-fi
+# shellcheck disable=SC1091
+. /etc/os-release
+case " ${ID:-} ${ID_LIKE:-} " in
+    *" debian "*|*" ubuntu "*) native=deb ;;
+    *" fedora "*|*" rhel "*|*" suse "*|*" opensuse "*) native=rpm ;;
+    *" arch "*) native=archlinux ;;
+    *) native="" ;;
+esac
+format="${1:-$native}"
 case "$format" in
     deb|rpm|archlinux) ;;
+    "") echo "Unknown distribution '${ID:-}'. Say the format: deb, rpm, or archlinux." >&2; exit 1 ;;
     *) echo "Unknown format '$format'. Use deb, rpm, or archlinux." >&2; exit 1 ;;
 esac
+# A package of another family would carry this system's FFmpeg and install there without starting
+# (an Arch package built on Ubuntu asks for libavcodec.so.60, which Arch does not have).
+if [ "$format" != "$native" ]; then
+    echo "This is ${PRETTY_NAME:-${ID:-an unknown distribution}}: build the $format package on its own family of distributions." >&2
+    exit 1
+fi
 command -v nfpm >/dev/null || { echo "nfpm is missing. Install it from https://nfpm.goreleaser.com/install/" >&2; exit 1; }
 
 case "$(uname -m)" in
@@ -62,7 +67,23 @@ case "$format" in
         libraries="$(objdump -p "$STAGE/nexus" | awk '/NEEDED/ { print $2 "()(64bit)" }')"
         ;;
     archlinux)
-        libraries=""
+        # makepkg's way: a library whose package lists it under provides becomes its soname with the
+        # major version (libavcodec.so=61-64), so pacman refuses the package next to another FFmpeg;
+        # any other library becomes the name of the package that holds it.
+        libraries="$(objdump -p "$STAGE/nexus" | awk '/NEEDED/ { print $2 }' | while read -r soname; do
+            path="$(ldconfig -p | awk -v s="$soname" '$1 == s { print $NF; exit }')"
+            [ -n "$path" ] || { echo "No library $soname on this system." >&2; exit 1; }
+            owner="$(pacman -Qqo "$path")"
+            base="${soname%%.so*}.so"
+            major="${soname#"$base"}"; major="${major#.}"; major="${major%%.*}"
+            provided=""
+            if [ -n "$major" ]; then
+                provided="$(LC_ALL=C pacman -Qi "$owner" \
+                    | awk '/^Provides/ { p = 1; sub(/^[^:]*: */, ""); print; next } p && /^ / { print; next } { p = 0 }' \
+                    | tr -s ' ' '\n' | grep -x -m1 "$base=$major-[0-9]*" || true)"
+            fi
+            echo "${provided:-$owner}"
+        done | sort -u)"
         ;;
 esac
 

@@ -9,6 +9,11 @@ namespace nexus {
 
 // True when Nexus runs from an installed package (/usr/bin/nexus), not from a checkout.
 bool installedFromPackage();
+// True when Nexus runs from an AppImage, the portable build.
+bool portableApp();
+// The file that starts Nexus: the AppImage itself when Nexus runs from one (the files inside it are
+// mounted only while it runs), otherwise the binary. Launchers, autostart, and a restart use it.
+QString launchPath();
 
 // The launcher entry (~/.local/share/applications/nexus.desktop) and the icons, rewritten when
 // the binary moved. It also makes Nexus the app for tel: and sms: links when the person picks it.

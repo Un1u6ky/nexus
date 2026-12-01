@@ -73,9 +73,17 @@ cmake --build build
 ./Scripts/build-package.sh
 ```
 
-Скрипт сам узнаёт формат по `/etc/os-release`; его можно указать: `deb`, `rpm` или `archlinux`. Он собирает ядро и окно в Release в своей папке `build-package/` (`app/Nexus` не трогается) и кладёт пакет в `dist/`: `nexus_<версия>-1_amd64.deb`, `nexus-<версия>-1.x86_64.rpm` или `nexus-<версия>-1-x86_64.pkg.tar.zst`. Всё, что входит в пакет, описано в `packaging/nfpm.yaml`: программа `/usr/bin/nexus`, ярлык и значки, действие polkit для сопряжения, настройки Nexus Camera (v4l2loopback) и буферы UDP для удалённого стола. После установки пакет сразу загружает камеру и применяет буферы. Зависимости .deb берутся из `dpkg-shlibdeps`, у .rpm это имена библиотек, у Arch — имена пакетов; расширение «Файлов» и XWayland идут рекомендованными пакетами. Модуль камеры .deb не тянет сам: Ubuntu поставляет v4l2loopback подписанным вместе с ядром, а сборка через DKMS при Secure Boot требует ключ MOK. В пакет входит и `/usr/lib/nexus/install-extra` (в исходниках `packaging/install-extra.sh`): кнопки «Установить» в Настройках › «Драйверы и плагины» запускают его через `pkexec`, и он ставит модуль камеры или расширение «Файлов» менеджером пакетов этой системы.
+Скрипт сам узнаёт формат по `/etc/os-release`; его можно указать: `deb`, `rpm` или `archlinux`. Он собирает ядро и окно в Release в своей папке `build-package/` (`app/Nexus` не трогается) и кладёт пакет в `dist/`: `nexus_<версия>-1_amd64.deb`, `nexus-<версия>-1.x86_64.rpm` или `nexus-<версия>-1-x86_64.pkg.tar.zst`. Всё, что входит в пакет, описано в `packaging/nfpm.yaml`: программа `/usr/bin/nexus`, ярлык и значки, действие polkit для сопряжения, настройки Nexus Camera (v4l2loopback) и буферы UDP для удалённого стола. После установки пакет сразу загружает камеру и применяет буферы. Зависимости .deb берутся из `dpkg-shlibdeps`, у .rpm это имена библиотек, у Arch — библиотеки с их старшей версией (`libavcodec.so=61-64`), как пишет makepkg, а прочее — имена пакетов; расширение «Файлов» и XWayland идут рекомендованными пакетами. Модуль камеры .deb не тянет сам: Ubuntu поставляет v4l2loopback подписанным вместе с ядром, а сборка через DKMS при Secure Boot требует ключ MOK. В пакет входит и `/usr/lib/nexus/install-extra` (в исходниках `packaging/install-extra.sh`): кнопки «Установить» в Настройках › «Драйверы и плагины» запускают его через `pkexec`, и он ставит модуль камеры или расширение «Файлов» менеджером пакетов этой системы.
 
-Каждый пакет собирается на своём семействе дистрибутивов: `.deb` — на Ubuntu или Debian, `.rpm` — на Fedora, пакет Arch — на Arch или Manjaro. Программа линкуется с библиотеками той системы, а версии FFmpeg везде разные, поэтому пакет, собранный на другой системе, там не установится. `.deb`, собранный на Ubuntu 24.04, подходит для Ubuntu 24.04 и систем на ней (Linux Mint 22, Pop!_OS 24.04).
+Каждый пакет собирается на своём семействе дистрибутивов: `.deb` — на Ubuntu или Debian, `.rpm` — на Fedora, пакет Arch — на Arch или Manjaro. Программа линкуется с библиотеками той системы, а версии FFmpeg везде разные, поэтому пакет, собранный на другой системе, там не установится. Скрипт и не соберёт пакет чужого формата: пакет Arch, собранный на Ubuntu, встал бы на Manjaro, но не запустился бы без `libavcodec.so.60`. `.deb`, собранный на Ubuntu 24.04, подходит для Ubuntu 24.04 и систем на ней (Linux Mint 22, Pop!_OS 24.04).
+
+#### Портативная версия: AppImage
+
+```bash
+./Scripts/build-appimage.sh
+```
+
+Скрипт собирает ядро и окно в Release в своей папке `build-appimage/` и кладёт в `dist/` один файл `Nexus-<версия>-x86_64.AppImage`, который запускается без установки на большинстве нынешних дистрибутивов. В первый раз он скачивает в `build-appimage/tools` linuxdeploy, его плагин Qt и appimagetool. Внутри AppImage лежат Qt с плагинами Wayland и X11, FFmpeg и прочие библиотеки программы, `install-extra` и правило polkit для сопряжения. Не кладутся glibc, графические драйверы и PipeWire: PipeWire грузит свои плагины из папок той системы, где собран. `libva` (VA-API) берётся из системы, ведь драйверу видеокарты нужна `libva` не старее его самого, а копия из AppImage идёт в ход только там, где своей `libva` нет. Поэтому AppImage собирают на самой старой системе, где он должен работать: собранный на Ubuntu 24.04, он идёт на Ubuntu 24.04 и новее, Debian 13, Fedora 40 и новее, Arch и Manjaro. Среда выполнения статическая, ей нужен `fusermount3`, а не старый `libfuse2`.
 
 ### Установка и запуск
 
@@ -96,6 +104,14 @@ sudo pacman -U nexus-1.0.0-1-x86_64.pkg.tar.zst
 `apt` и `dnf` сами ставят нужные библиотеки и рекомендованные пакеты; `pacman` на Arch и Manjaro рекомендованные только показывает. Модуль камеры и расширение «Файлов», если их нет, ставятся кнопкой «Установить» в Настройках › «Драйверы и плагины»: она спрашивает пароль администратора и берёт пакет, подходящий системе (на Ubuntu — модуль из пакета ядра, на Manjaro — модуль для своего ядра, иначе `v4l2loopback-dkms`). Модуль камеры на Fedora лежит в RPM Fusion. Модуль, собранный через DKMS, при включённом Secure Boot попросит пароль MOK, как при сборке из исходников. Удалить: `sudo apt remove nexus`, `sudo dnf remove nexus` или `sudo pacman -R nexus`. Настройки и ключ устройства в домашней папке при этом остаются.
 
 Nexus из пакета (`/usr/bin/nexus`) пользуется ярлыком пакета и убирает ярлык, оставшийся в домашней папке от запуска из исходников. Если потом снова запустить `app/Nexus`, он положит свой ярлык обратно, и меню будет открывать его.
+
+**AppImage.** Ничего не ставится:
+
+```bash
+chmod +x Nexus-1.0-x86_64.AppImage && ./Nexus-1.0-x86_64.AppImage
+```
+
+Nexus сам кладёт ярлык в меню и включает автозапуск, указывая на этот файл, так что его лучше сразу положить туда, где он будет жить (например, `~/Applications`). Без пакета системе не хватает трёх вещей, и две из них ставятся из настроек с паролем администратора: правило polkit для сопряжения — кнопкой «Установить» в Настройках › «Безопасность» (пока его нет, новое устройство разрешается одной кнопкой в окне), модуль камеры и расширение «Файлов» — как и с пакетом, в «Драйверах и плагинах». Третье — увеличенные буферы UDP для удалённого стола: без них экран работает, но на потерях может чаще подтормаживать. Удалить: удалить файл, ярлык `~/.local/share/applications/nexus.desktop` и автозапуск `~/.config/autostart/nexus.desktop`.
 
 **Из исходников.**
 
@@ -223,9 +239,17 @@ The installer is one command from `nexus-linux` (it needs the same dependencies,
 ./Scripts/build-package.sh
 ```
 
-The script picks the format from `/etc/os-release`; you can name it: `deb`, `rpm`, or `archlinux`. It builds the core and the window in Release in a folder of its own, `build-package/` (`app/Nexus` is left alone), and writes the package into `dist/`: `nexus_<version>-1_amd64.deb`, `nexus-<version>-1.x86_64.rpm`, or `nexus-<version>-1-x86_64.pkg.tar.zst`. What the package holds is in `packaging/nfpm.yaml`: the program `/usr/bin/nexus`, the launcher and icons, the polkit action for pairing, the Nexus Camera settings (v4l2loopback), and the UDP buffers for remote desktop. Once installed, the package loads the camera and applies the buffers at once. The .deb dependencies come from `dpkg-shlibdeps`, the .rpm ones are library names, and the Arch ones are package names; the Files extension and XWayland come as recommended packages. The .deb does not pull the camera module itself: Ubuntu ships v4l2loopback signed with its kernel, and a DKMS build needs a MOK key with Secure Boot on. The package also holds `/usr/lib/nexus/install-extra` (`packaging/install-extra.sh` in the source): the Install buttons in Settings › Drivers and plug-ins run it through `pkexec`, and it installs the camera module or the Files extension with this system's package manager.
+The script picks the format from `/etc/os-release`; you can name it: `deb`, `rpm`, or `archlinux`. It builds the core and the window in Release in a folder of its own, `build-package/` (`app/Nexus` is left alone), and writes the package into `dist/`: `nexus_<version>-1_amd64.deb`, `nexus-<version>-1.x86_64.rpm`, or `nexus-<version>-1-x86_64.pkg.tar.zst`. What the package holds is in `packaging/nfpm.yaml`: the program `/usr/bin/nexus`, the launcher and icons, the polkit action for pairing, the Nexus Camera settings (v4l2loopback), and the UDP buffers for remote desktop. Once installed, the package loads the camera and applies the buffers at once. The .deb dependencies come from `dpkg-shlibdeps`, the .rpm ones are library names, and the Arch ones are libraries with their major version (`libavcodec.so=61-64`), as makepkg writes them, and package names for the rest; the Files extension and XWayland come as recommended packages. The .deb does not pull the camera module itself: Ubuntu ships v4l2loopback signed with its kernel, and a DKMS build needs a MOK key with Secure Boot on. The package also holds `/usr/lib/nexus/install-extra` (`packaging/install-extra.sh` in the source): the Install buttons in Settings › Drivers and plug-ins run it through `pkexec`, and it installs the camera module or the Files extension with this system's package manager.
 
-Build each package on its own family of distributions: the `.deb` on Ubuntu or Debian, the `.rpm` on Fedora, the Arch package on Arch or Manjaro. The program links that system's libraries, and the FFmpeg version differs on each, so a package built on another system does not install there. A `.deb` built on Ubuntu 24.04 fits Ubuntu 24.04 and the systems built on it (Linux Mint 22, Pop!_OS 24.04).
+Build each package on its own family of distributions: the `.deb` on Ubuntu or Debian, the `.rpm` on Fedora, the Arch package on Arch or Manjaro. The program links that system's libraries, and the FFmpeg version differs on each, so a package built on another system does not install there. Nor does the script build a package of another format: an Arch package built on Ubuntu would install on Manjaro but not start without `libavcodec.so.60`. A `.deb` built on Ubuntu 24.04 fits Ubuntu 24.04 and the systems built on it (Linux Mint 22, Pop!_OS 24.04).
+
+#### Portable: AppImage
+
+```bash
+./Scripts/build-appimage.sh
+```
+
+The script builds the core and the window in Release in a folder of its own, `build-appimage/`, and writes one file into `dist/`, `Nexus-<version>-x86_64.AppImage`, which runs without installing on most current distributions. The first time it downloads linuxdeploy, its Qt plug-in, and appimagetool into `build-appimage/tools`. The AppImage holds Qt with its Wayland and X11 plug-ins, FFmpeg and the program's other libraries, `install-extra`, and the polkit rule for pairing. It leaves out glibc, the graphics drivers, and PipeWire: PipeWire loads its plug-ins from the folders of the system it was built on. `libva` (VA-API) comes from the system, since the graphics driver needs a `libva` as new as itself; the AppImage's copy is used only where the system has none. So build the AppImage on the oldest system it should run on: built on Ubuntu 24.04, it runs on Ubuntu 24.04 and later, Debian 13, Fedora 40 and later, Arch, and Manjaro. Its runtime is static and needs `fusermount3`, not the old `libfuse2`.
 
 ### Install and run
 
@@ -246,6 +270,14 @@ sudo pacman -U nexus-1.0.0-1-x86_64.pkg.tar.zst
 `apt` and `dnf` install the libraries and the recommended packages themselves; `pacman` on Arch and Manjaro only lists the recommended ones. When the camera module or the Files extension is missing, the Install button in Settings › Drivers and plug-ins installs it: it asks for the administrator password and picks the package that fits the system (on Ubuntu the module from the kernel's package, on Manjaro the module for its kernel, otherwise `v4l2loopback-dkms`). On Fedora the camera module is in RPM Fusion. A module built through DKMS asks for a MOK password with Secure Boot on, as in a build from source. To remove: `sudo apt remove nexus`, `sudo dnf remove nexus`, or `sudo pacman -R nexus`. Settings and the device key in the home folder stay.
 
 Nexus from a package (`/usr/bin/nexus`) uses the package's launcher and removes the one a run from source left in the home folder. If you run `app/Nexus` again later, it puts its own launcher back, and the menu opens that one.
+
+**AppImage.** Nothing is installed:
+
+```bash
+chmod +x Nexus-1.0-x86_64.AppImage && ./Nexus-1.0-x86_64.AppImage
+```
+
+Nexus puts its launcher in the menu and turns on autostart by itself, pointing at this file, so move the file to where it will stay first (for example `~/Applications`). Without a package the system misses three things, and two of them are installed from Settings with the administrator password: the polkit rule for pairing, with Install in Settings › Security (until then a new device is allowed in the dialog alone), and the camera module and the Files extension, in Drivers and plug-ins as with the package. The third is the larger UDP buffers for remote desktop: without them the screen works, but may stutter more on losses. To remove: delete the file, the launcher `~/.local/share/applications/nexus.desktop`, and the autostart entry `~/.config/autostart/nexus.desktop`.
 
 **From source.**
 

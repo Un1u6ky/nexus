@@ -841,7 +841,7 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
     });
     connect(restart, &QPushButton::clicked, this, [this] {
         quitting_ = true;
-        QProcess::startDetached(QApplication::applicationFilePath(), {"--restarted"});
+        QProcess::startDetached(launchPath(), {"--restarted"});
         QApplication::quit();
     });
 
@@ -865,12 +865,46 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
     // Security: a new device is confirmed with the session password through polkit, as Windows Hello does.
     column->addWidget(sectionTitle("Security"));
     const bool polkitRule = QFile::exists("/usr/share/polkit-1/actions/local.nexus.pair.policy");
-    auto* polkitState = label(polkitRule ? "Set up" : "Not set up");
-    column->addWidget(settingRow("Password for new devices",
-        polkitRule ? "Asked for each new device you confirm."
-        : installedFromPackage() ? "Install the Nexus package again: it installs the polkit rule. Until then a new device is allowed in the dialog alone."
-        : "Run sudo Scripts/install-deps.sh once: it installs the polkit rule. Until then a new device is allowed in the dialog alone.",
-        polkitState));
+    {
+        auto* control = new QWidget;
+        auto* line = new QHBoxLayout(control);
+        line->setContentsMargins(0, 0, 0, 0);
+        line->setSpacing(10);
+        auto* polkitState = label(polkitRule ? "Set up" : "Not set up");
+        // The AppImage brings the rule; Install puts it in the system.
+        auto* install = button("Install");
+        const bool canInstall = !polkitRule && !bundledPairingRule().isEmpty() && !extraInstaller().isEmpty();
+        polkitState->setVisible(!canInstall);
+        install->setVisible(canInstall);
+        line->addWidget(polkitState);
+        line->addWidget(install);
+        QLabel* note = nullptr;
+        column->addWidget(settingRow("Password for new devices",
+            polkitRule ? "Asked for each new device you confirm."
+            : canInstall ? "Install adds the polkit rule and asks for the administrator password. Until then a new device is allowed in the dialog alone."
+            : installedFromPackage() ? "Install the Nexus package again: it installs the polkit rule. Until then a new device is allowed in the dialog alone."
+            : "Run sudo Scripts/install-deps.sh once: it installs the polkit rule. Until then a new device is allowed in the dialog alone.",
+            control, nullptr, &note));
+        connect(install, &QPushButton::clicked, install, [install, polkitState, note] {
+            install->setEnabled(false);
+            install->setText(L::t("Installing…"));
+            installPairingRule(install, [install, polkitState, note](InstallResult result) {
+                const bool done = QFile::exists("/usr/share/polkit-1/actions/local.nexus.pair.policy");
+                install->setEnabled(true);
+                install->setText(L::t("Install"));
+                install->setVisible(!done);
+                polkitState->setText(L::t(done ? "Set up" : "Not set up"));
+                polkitState->setVisible(done);
+                if (done) {
+                    note->setText(L::t("Asked for each new device you confirm."));
+                } else if (result == InstallResult::NotAuthorized) {
+                    note->setText(L::t("The password was not entered, so nothing was installed."));
+                } else {
+                    note->setText(L::t("The polkit rule was not installed. Until then a new device is allowed in the dialog alone."));
+                }
+            });
+        });
+    }
 
     // Remote control: the Remote tab of a trusted phone drives this PC.
     column->addWidget(sectionTitle("Remote control"));

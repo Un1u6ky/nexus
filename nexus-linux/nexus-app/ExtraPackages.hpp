@@ -9,7 +9,9 @@ namespace nexus {
 
 // What Settings › Drivers and plug-ins can install with this system's package manager: the v4l2loopback
 // module for Nexus Camera and the Python extension of Files. The installer is /usr/lib/nexus/install-extra
-// from the package, or packaging/install-extra.sh next to a build from source; pkexec runs it as root.
+// from the package, the same file inside the AppImage, or packaging/install-extra.sh next to a build
+// from source; pkexec runs it as root. Root cannot read the mounted AppImage, so from an AppImage the
+// installer's text goes to pkexec's shell instead of its path.
 
 enum class CameraModule {
     Loaded,      // Nexus Camera works.
@@ -37,5 +39,10 @@ InstallResult installResult(int exitCode, bool crashed);
 
 // Runs the installer for "camera" or "files" and calls `done` on the thread of `context`.
 void installExtra(const QString& what, QObject* context, std::function<void(InstallResult)> done);
+
+// The AppImage brings the polkit rule for pairing (local.nexus.pair) but cannot put it in the system:
+// Install in Settings does, through the same installer. Empty when this is not an AppImage.
+QString bundledPairingRule();
+void installPairingRule(QObject* context, std::function<void(InstallResult)> done);
 
 }

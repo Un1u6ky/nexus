@@ -91,18 +91,14 @@ overrides:
       - nautilus-python
       - xorg-x11-server-Xwayland
   archlinux:
+    # The libraries come from the built binary: sonames with their major version where the package
+    # provides them (libavcodec.so=61-64), otherwise the package that holds the library.
     depends:
-      - qt6-base
+      - "@LIBRARIES_ARCHLINUX@"
       - qt6-wayland
-      - ffmpeg
-      - libpipewire
       - pipewire
       - wireplumber
       - avahi
-      - libei
-      - libsecret
-      - libx11
-      - openssl
       - polkit
     # Shown by pacman as optional dependencies.
     suggests:

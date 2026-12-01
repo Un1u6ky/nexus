@@ -17,11 +17,22 @@ extern "C" {
 #include <thread>
 #include <tuple>
 
-// hwcontext_cuda.h wants cuda.h, which only the CUDA toolkit brings. Its two types are pointers.
+// hwcontext_cuda.h wants cuda.h, which only the CUDA toolkit brings. These are its types as cuda.h
+// lays them out; FFmpeg 8 added the array ones to AVCUDAFramesContext.
 #ifndef CUDA_VERSION
 #define CUDA_VERSION 11000
 typedef struct CUctx_st* CUcontext;
 typedef struct CUstream_st* CUstream;
+typedef struct CUarray_st* CUarray;
+typedef int CUarray_format;
+typedef struct CUDA_ARRAY3D_DESCRIPTOR_st {
+    size_t Width;
+    size_t Height;
+    size_t Depth;
+    CUarray_format Format;
+    unsigned int NumChannels;
+    unsigned int Flags;
+} CUDA_ARRAY3D_DESCRIPTOR;
 #endif
 extern "C" {
 #include <libavutil/hwcontext_cuda.h>
@@ -96,7 +107,6 @@ constexpr GLenum kGlPackAlignment = 0x0D05;
 // CUDA driver API, as far as this file needs it.
 using CUresult = int;
 using CUdeviceptr = unsigned long long;
-using CUarray = void*;
 using CUgraphicsResource = void*;
 struct CudaCopy2D {
     std::size_t srcXInBytes = 0, srcY = 0;
