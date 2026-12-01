@@ -56,7 +56,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 - **Bluetooth** показывает, что устройство рядом, и несёт команду «найти устройство». Байты файлов по нему не идут.
 - **Экран у каждой системы свой.** Захват экрана, видео и ввод остаются в Swift, C# и Kotlin, а не в Rust.
 
-Подробно: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md). От чего Nexus защищает и от чего нет: [модель угроз](nexus-core/docs/security.md). Как сообщить об уязвимости: [SECURITY.md](SECURITY.md). Какие данные Nexus читает и хранит: [PRIVACY.md](PRIVACY.md). Что менялось: [CHANGELOG.md](CHANGELOG.md).
+Подробно: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md). От чего Nexus защищает и от чего нет: [модель угроз](nexus-core/docs/security.md). Как сообщить об уязвимости: [SECURITY.md](SECURITY.md). Какие данные Nexus читает и хранит: [PRIVACY.md](PRIVACY.md). Что менялось: [CHANGELOG.md](CHANGELOG.md). Ошибки, идеи, pull request и форки: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Где что собирается
 
@@ -163,7 +163,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 - **Bluetooth** shows that a device is nearby and carries the Find device command. File bytes never go over it.
 - **Each system keeps its own screen.** Screen capture, video, and input stay in Swift, C#, and Kotlin, not in Rust.
 
-Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md). What Nexus protects against and what it does not: [threat model](nexus-core/docs/security.md). How to report a vulnerability: [SECURITY.md](SECURITY.md). What data Nexus reads and stores: [PRIVACY.md](PRIVACY.md). What changed: [CHANGELOG.md](CHANGELOG.md).
+Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus-core/docs/protocol.md), [ffi.md](nexus-core/docs/ffi.md). What Nexus protects against and what it does not: [threat model](nexus-core/docs/security.md). How to report a vulnerability: [SECURITY.md](SECURITY.md). What data Nexus reads and stores: [PRIVACY.md](PRIVACY.md). What changed: [CHANGELOG.md](CHANGELOG.md). Bugs, ideas, pull requests, and forks: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Where each app builds
 

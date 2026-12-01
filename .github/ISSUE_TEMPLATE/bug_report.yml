@@ -1,0 +1,76 @@
+name: Ошибка / Bug report
+description: Что-то работает не так / Something does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Можно писать по-русски или по-английски. Об уязвимости не пишите здесь: см. [SECURITY.md](https://github.com/Un1u6ky/nexus/blob/main/SECURITY.md).
+        You can write in Russian or English. Do not report a vulnerability here: see [SECURITY.md](https://github.com/Un1u6ky/nexus/blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Функция / Feature
+      options:
+        - Файлы и папки / Files and folders
+        - Буфер обмена / Clipboard
+        - Удалённый рабочий стол / Remote desktop
+        - Виртуальный дисплей / Virtual display
+        - Общий курсор и клавиатура / Shared pointer and keyboard
+        - Камера телефона / Phone camera
+        - Микрофон телефона / Phone microphone
+        - Звук / Sound
+        - Уведомления / Notifications
+        - Звонки и SMS / Calls and SMS
+        - Фото, контакты, календарь / Photos, contacts, calendar
+        - Пульт, найти устройство, присутствие / Remote, find device, presence
+        - Обнаружение и сопряжение / Discovery and pairing
+        - Установка и запуск / Install and launch
+        - Другое / Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: from
+    attributes:
+      label: С какого устройства / From which device
+      description: Где это началось или откуда отправляли / Where it started or what sent
+      options: [macOS, Windows, iPhone, Android, Linux]
+    validations:
+      required: true
+
+  - type: dropdown
+    id: to
+    attributes:
+      label: На какое устройство / To which device
+      description: Если участвовало второе устройство / If a second device was involved
+      options: [macOS, Windows, iPhone, Android, Linux, "Нет / None"]
+
+  - type: input
+    id: versions
+    attributes:
+      label: Версии / Versions
+      description: Версия Nexus и систем на обоих устройствах / Nexus version and both systems' versions
+      placeholder: "Nexus 1.0.0; macOS 26.1 → Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: Что случилось / What happened
+      description: Что вы делали, что ожидали увидеть, что получили / What you did, what you expected, what you got
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Журнал / Log
+      description: Журнал подключений из приложения или вывод `nexus`, если есть. Уберите то, что не хотите показывать / The connection log from the app or `nexus` output, if any. Remove anything you do not want to share
+      render: text

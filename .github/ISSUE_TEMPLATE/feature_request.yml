@@ -1,0 +1,28 @@
+name: Предложение / Feature request
+description: Идея, чего не хватает / An idea or something missing
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Можно писать по-русски или по-английски. Список того, что есть и что в планах: [features.md](https://github.com/Un1u6ky/nexus/blob/main/nexus-core/docs/features.md).
+        You can write in Russian or English. What exists and what is planned: [features.md](https://github.com/Un1u6ky/nexus/blob/main/nexus-core/docs/features.md).
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Что хочется / What you want
+      description: Что должно происходить и зачем это вам / What should happen and why you need it
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: На каких устройствах / On which devices
+      options:
+        - label: macOS
+        - label: Windows
+        - label: iPhone
+        - label: Android
+        - label: Linux
