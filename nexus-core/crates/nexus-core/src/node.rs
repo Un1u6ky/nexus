@@ -2146,6 +2146,27 @@ mod tests {
         }
     }
 
+    /// A receiver that cancels after the sender already sent the last piece and its "complete" reads that
+    /// "complete" once the transfer is over here. It used to close the session as an unexpected frame, and the
+    /// next send failed with "session closed": now and then on the Windows CI, where the 8 MB of the test above
+    /// sometimes all left before the cancel. A file of one piece makes that order certain.
+    #[test]
+    fn a_complete_after_the_receiver_cancelled_keeps_the_session() {
+        let server = temp_node("late-complete-s", true);
+        let port = server.start().unwrap();
+        let client = temp_node("late-complete-c", true);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let small = client.inner.config.data_dir.join("note.txt");
+        std::fs::write(&small, b"one").unwrap();
+        cancel_first_transfer(&server);
+        assert_eq!(client.send_file(id, &small).unwrap_err(), NexusError::Cancelled);
+        server.set_event_hook(None);
+        client.send_file(id, &small).unwrap();
+        client.send_file(id, &small).unwrap();
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
     #[test]
     fn a_received_transfer_reports_where_it_was_saved() {
         let server = temp_node("saved-s", true);

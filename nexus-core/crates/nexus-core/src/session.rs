@@ -2271,9 +2271,9 @@ async fn handle_server_message(
             Err(NexusError::Cancelled) => Ok(()),
             other => other,
         },
-        // A piece or the cancel answer of a transfer that already ended here: the other side sent it before it
-        // heard the cancel.
-        ProtocolMessage::FileChunk(_) | ProtocolMessage::FileTransferCancel(_) => Ok(()),
+        // A piece, the "complete", or the cancel answer of a transfer that already ended here: the other side sent
+        // it before it heard the cancel. The sender reads that cancel as the answer to its "complete".
+        ProtocolMessage::FileChunk(_) | ProtocolMessage::FileTransferComplete(_) | ProtocolMessage::FileTransferCancel(_) => Ok(()),
         // The other device forgot this one. Only a trusted device, with the key it paired with, may say so: another
         // key under its id would otherwise remove a trusted device, and a blocked one would lift its own block.
         // The session ends, as when the person removes the device here.
