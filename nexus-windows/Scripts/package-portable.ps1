@@ -9,8 +9,15 @@ if (-not (Test-Path $ffi)) {
     throw "nexus_ffi.dll is missing. From the repository root: cargo build -p nexus-ffi --release --target x86_64-pc-windows-msvc"
 }
 
+$version = ([xml](Get-Content (Join-Path $windows "Directory.Build.props"))).Project.PropertyGroup.Version | Select-Object -First 1
+if (-not $version) {
+    throw "No <Version> in Directory.Build.props."
+}
+
 # A running Nexus from this checkout holds its files, so the build would warn that they are in use. Close it first.
-Get-Process Nexus.App -ErrorAction SilentlyContinue |
+# The window build is Nexus.App.exe; the portable file carries its own name, and so does its process.
+Get-Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq "Nexus.App" -or $_.Name -like "Nexus-*-Portable*" } |
     Where-Object { $_.Path -and $_.Path.StartsWith($windows, [StringComparison]::OrdinalIgnoreCase) } |
     ForEach-Object {
         Write-Host "Closing Nexus (process $($_.Id)) so the build can replace it."
@@ -77,23 +84,27 @@ function Test-Writable([string]$Path) {
     catch { return $false }
 }
 
-$exe = Join-Path $dist "Nexus.App.exe"
-$updated = Join-Path $dist "Nexus.App.updated.exe"
+# Named apart from the installer (build-installer.ps1 writes Nexus-<version>-Setup.exe next to it).
+$name = "Nexus-$version-Portable.exe"
+$updatedName = "Nexus-$version-Portable.updated.exe"
+$exe = Join-Path $dist $name
+$updated = Join-Path $dist $updatedName
 if (-not (Test-Writable $exe)) {
     if (-not (Test-Writable $updated)) {
-        throw "Nexus.App.exe and Nexus.App.updated.exe are both in use. Close them and run the script again."
+        throw "$name and $updatedName are both in use. Close them and run the script again."
     }
     Copy-Item $built $updated -Force
     $exe = $updated
-    Write-Host "Nexus.App.exe is running, so it was left in place."
+    Write-Host "$name is running, so it was left in place."
 }
 else {
     Copy-Item $built $exe -Force
     if (Test-Path $updated) { Remove-Item $updated -Force }
 }
 Remove-Item $stage -Recurse -Force
+# Older builds and their other names go; the installer stays.
 Get-ChildItem $dist -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notin @("Nexus.App.exe", "Nexus.App.updated.exe") } |
+    Where-Object { $_.Name -notin @($name, $updatedName) -and $_.Name -notlike "Nexus-*-Setup.exe" } |
     Remove-Item -Force
 
 $item = Get-Item $exe

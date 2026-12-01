@@ -39,6 +39,7 @@
 - Для микрофона телефона в других программах: виртуальный микрофон, например [VB-CABLE](https://vb-audio.com/Cable/) или Virtual Audio Cable.
 - Для уведомлений iPhone: Bluetooth 4.0 (LE) на ПК.
 - Для сопряжения: Windows Hello с ПИН-кодом (Параметры › Учётные записи › Варианты входа). Без него Nexus скажет, что Hello не настроен, и новое устройство не подтвердит.
+- Для установщика: [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`).
 - Для сборки драйвера виртуального монитора: Visual Studio с C++ (v143) и [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Без WDK сборка идёт дальше с предупреждением, а у Nexus нет драйвера монитора.
 
 ### Сборка
@@ -71,9 +72,17 @@ dotnet run --project src\Nexus.App\Nexus.App.csproj
 .\Scripts\package-portable.ps1
 ```
 
-Скрипт пишет `dist\Nexus.App.exe` и печатает его размер. Если этот файл сейчас запущен, он остаётся на месте, а новый файл — `dist\Nexus.App.updated.exe`.
+Скрипт пишет `dist\Nexus-<версия>-Portable.exe` и печатает его размер. Если этот файл сейчас запущен, он остаётся на месте, а новый файл — `dist\Nexus-<версия>-Portable.updated.exe`.
 
 Сборка не подписана, поэтому при первом запуске скачанного файла SmartScreen покажет «Система Windows защитила ваш компьютер»: нажмите «Подробнее», затем «Выполнить в любом случае». Это нужно один раз.
+
+Установщик с ярлыком в «Пуске» и удалением через «Параметры › Приложения»:
+
+```powershell
+.\Scripts\build-installer.ps1
+```
+
+Скрипт сначала собирает тот же `dist\Nexus-<версия>-Portable.exe` (с `-NoBuild` берёт уже собранный) и пакует его Inno Setup из `installer\Nexus.iss` в `dist\Nexus-<версия>-Setup.exe`, рядом с портативным; внутри установки программа называется `Nexus.App.exe`. Установщик ставит Nexus только для текущего пользователя в `%LOCALAPPDATA%\Programs\Nexus`, пароль администратора не нужен; язык мастера — русский или английский, по языку Windows. Можно добавить значок на рабочий стол. Новая версия ставится поверх: установщик закрывает Nexus из этой папки; после тихой установки (`/VERYSILENT`) он запускает его снова в трее, а мастер предлагает запустить его галочкой. Удаление закрывает Nexus из этой папки и убирает то, что он записал для себя: автозапуск, регистрацию уведомлений и пункт меню Проводника. Настройки и ключ устройства в `%LOCALAPPDATA%\Nexus` остаются, как и драйвер Nexus Display, если его ставили: он удаляется отдельно (см. «Полезно знать»). Установщик тоже не подписан, и SmartScreen спросит один раз.
 
 ### Тесты
 
@@ -154,6 +163,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - For the phone microphone in other apps: a virtual microphone, such as [VB-CABLE](https://vb-audio.com/Cable/) or Virtual Audio Cable.
 - For iPhone notifications: Bluetooth 4.0 (LE) on the PC.
 - For pairing: Windows Hello with a PIN (Settings › Accounts › Sign-in options). Without it Nexus says Hello is not set up and does not confirm a new device.
+- For the installer: [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`).
 - To build the virtual display driver: Visual Studio with C++ (v143) and the [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Without the WDK the build goes on with a warning, and Nexus has no display driver.
 
 ### Build
@@ -186,9 +196,17 @@ One file to hand to another PC, together with the Explorer menu item:
 .\Scripts\package-portable.ps1
 ```
 
-The script writes `dist\Nexus.App.exe` and prints its size. When that file is running, it is left in place and the new file is `dist\Nexus.App.updated.exe`.
+The script writes `dist\Nexus-<version>-Portable.exe` and prints its size. When that file is running, it is left in place and the new file is `dist\Nexus-<version>-Portable.updated.exe`.
 
 The build is not signed, so the first time a downloaded copy runs, SmartScreen shows "Windows protected your PC": click More info, then Run anyway. This is needed once.
+
+An installer with a Start menu shortcut and removal from Settings › Apps:
+
+```powershell
+.\Scripts\build-installer.ps1
+```
+
+The script first builds the same `dist\Nexus-<version>-Portable.exe` (with `-NoBuild` it takes the one already built) and packs it with Inno Setup from `installer\Nexus.iss` into `dist\Nexus-<version>-Setup.exe`, next to the portable one; once installed the program is `Nexus.App.exe`. The installer puts Nexus in `%LOCALAPPDATA%\Programs\Nexus` for the current user only, with no administrator password; the wizard speaks Russian or English, after the Windows language. It can add a desktop icon. A new version installs over the old one: the installer closes the Nexus from that folder; after a silent install (`/VERYSILENT`) it starts it again in the tray, and the wizard offers to start it with a box. Uninstalling closes the Nexus from that folder and removes what it wrote for itself: autostart, the notification registration, and the Explorer menu item. Settings and the device key in `%LOCALAPPDATA%\Nexus` stay, and so does the Nexus Display driver if it was installed: it is removed separately (see Good to know). The installer is not signed either, and SmartScreen asks once.
 
 ### Tests
 
