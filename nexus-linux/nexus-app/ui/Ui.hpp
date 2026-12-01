@@ -48,7 +48,8 @@ QPushButton* accentButton(const QString& text, QWidget* parent = nullptr);
 QToolButton* iconButton(Glyph glyph, const QString& tip, QWidget* parent = nullptr);
 QFrame* card(const QString& title, const QString& caption, const std::vector<QPushButton*>& buttons, const QString& platform = {}, QWidget* parent = nullptr);
 // A card with a title and a note on the left and one control on the right, as in Settings.
-QFrame* settingRow(const QString& title, const QString& note, QWidget* control, QWidget* parent = nullptr);
+// `noteOut`, when given, gets the note's label, so the row can say something else later.
+QFrame* settingRow(const QString& title, const QString& note, QWidget* control, QWidget* parent = nullptr, QLabel** noteOut = nullptr);
 // A row of a group, as on Windows' Camera and sound: a title and a state line on the left, its buttons on the
 // right, a red line for its own error under it, and room for more (a level meter, a picture) at the bottom.
 struct ActionRow {

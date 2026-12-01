@@ -337,7 +337,7 @@ QFrame* card(const QString& title, const QString& caption, const std::vector<QPu
     return frame;
 }
 
-QFrame* settingRow(const QString& title, const QString& note, QWidget* control, QWidget* parent) {
+QFrame* settingRow(const QString& title, const QString& note, QWidget* control, QWidget* parent, QLabel** noteOut) {
     auto* frame = new QFrame(parent);
     frame->setObjectName("card");
     auto* row = new QHBoxLayout(frame);
@@ -348,8 +348,13 @@ QFrame* settingRow(const QString& title, const QString& note, QWidget* control, 
     auto* name = new QLabel(L::t(title), frame);
     name->setWordWrap(true);
     text->addWidget(name);
-    if (!note.isEmpty()) {
-        text->addWidget(noteLabel(note, frame));
+    if (!note.isEmpty() || noteOut != nullptr) {
+        auto* noteText = noteLabel(note, frame);
+        noteText->setVisible(!note.isEmpty());
+        text->addWidget(noteText);
+        if (noteOut != nullptr) {
+            *noteOut = noteText;
+        }
     }
     row->addLayout(text, 1);
     if (control != nullptr) {

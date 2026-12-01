@@ -1,0 +1,121 @@
+# One description for the .deb, the .rpm, and the Arch package of Nexus.
+# Scripts/build-package.sh fills the @…@ marks and runs nfpm from nexus-linux; do not run nfpm on this file directly.
+# The libraries a package needs differ between distributions (FFmpeg above all), so each package is
+# built on its own family: the .deb on Ubuntu or Debian, the .rpm on Fedora, the Arch package on Arch or Manjaro.
+name: nexus
+arch: "@ARCH@"
+platform: linux
+version: "@VERSION@"
+release: 1
+section: net
+priority: optional
+maintainer: "Nexus <nexus_app_feedback@proton.me>"
+vendor: Nexus
+homepage: https://github.com/Un1u6ky/nexus
+license: GPL-3.0-or-later
+description: |-
+  Files, clipboard, screen, and phone between your own devices.
+  Nexus sends files between your own computers and phones, shares the clipboard,
+  shows one computer's screen on another on the same network, shares one pointer
+  and keyboard, and brings a phone's camera and microphone to this computer.
+
+contents:
+  - src: "@STAGE@/nexus"
+    dst: /usr/bin/nexus
+    file_info:
+      mode: 0755
+  - src: packaging/nexus.desktop
+    dst: /usr/share/applications/nexus.desktop
+  - src: ../assets/linux/nexus-48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/nexus.png
+  - src: ../assets/linux/nexus-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/nexus.png
+  - src: ../assets/linux/nexus-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/nexus.png
+  - src: ../assets/linux/nexus-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/nexus.png
+  - src: ../assets/linux/nexus-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/nexus.png
+  # Settings › Drivers and plug-ins › Install runs it through pkexec.
+  - src: packaging/install-extra.sh
+    dst: /usr/lib/nexus/install-extra
+    file_info:
+      mode: 0755
+  # Pairing approval asks for the session password, like Windows Hello or Touch ID.
+  - src: packaging/local.nexus.pair.policy
+    dst: /usr/share/polkit-1/actions/local.nexus.pair.policy
+  # Nexus Camera as /dev/video42, loaded at every boot.
+  - src: packaging/nexus-camera.modprobe.conf
+    dst: /usr/lib/modprobe.d/nexus-camera.conf
+  - src: packaging/nexus-camera.modules-load.conf
+    dst: /usr/lib/modules-load.d/nexus-camera.conf
+  - src: packaging/60-nexus.sysctl.conf
+    dst: /usr/lib/sysctl.d/60-nexus.conf
+  - src: ../LICENSE
+    dst: /usr/share/licenses/nexus/LICENSE
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: packaging/postinstall.sh
+
+overrides:
+  deb:
+    # The libraries come from dpkg-shlibdeps on the built binary.
+    depends:
+      - "@LIBRARIES_DEB@"
+      - qt6-wayland
+      - pipewire
+      - wireplumber
+      - polkitd | policykit-1
+      - pkexec | policykit-1
+      - avahi-daemon
+    # v4l2loopback-dkms only as a suggestion: Ubuntu ships the module signed with its kernels, and a DKMS
+    # build of it needs a key enrolled with Secure Boot on. Settings › Install picks the right one.
+    recommends:
+      - python3-nautilus
+      - xwayland
+    suggests:
+      - v4l2loopback-dkms
+  rpm:
+    # The libraries by their file names, as rpmbuild writes them itself.
+    depends:
+      - "@LIBRARIES_RPM@"
+      - qt6-qtwayland
+      - pipewire
+      - wireplumber
+      - polkit
+      - avahi
+    recommends:
+      - v4l2loopback
+      - nautilus-python
+      - xorg-x11-server-Xwayland
+  archlinux:
+    depends:
+      - qt6-base
+      - qt6-wayland
+      - ffmpeg
+      - libpipewire
+      - pipewire
+      - wireplumber
+      - avahi
+      - libei
+      - libsecret
+      - libx11
+      - openssl
+      - polkit
+    # Shown by pacman as optional dependencies.
+    suggests:
+      - v4l2loopback-dkms
+      - python-nautilus
+      - xorg-xwayland
+
+deb:
+  fields:
+    Bugs: mailto:nexus_app_feedback@proton.me
+
+archlinux:
+  packager: "Nexus <nexus_app_feedback@proton.me>"
+  # deb and rpm run postinstall on an upgrade too; pacman has a hook of its own for it.
+  scripts:
+    postupgrade: packaging/postinstall.sh

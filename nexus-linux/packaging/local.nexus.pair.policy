@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Nexus</vendor>
+  <action id="local.nexus.pair">
+    <description>Pair a new device with Nexus</description>
+    <description xml:lang="ru">Сопряжение нового устройства с Nexus</description>
+    <message>Allow a new device to pair with this computer.</message>
+    <message xml:lang="ru">Разрешить новому устройству сопряжение с этим компьютером.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+  <!-- Settings › Drivers and plug-ins › Install: the camera module or the extension of Files. -->
+  <action id="local.nexus.install-extra">
+    <description>Install a system package for Nexus</description>
+    <description xml:lang="ru">Установка системного пакета для Nexus</description>
+    <message>Nexus installs a system package: the camera module or the extension of Files.</message>
+    <message xml:lang="ru">Nexus ставит системный пакет: модуль камеры или расширение «Файлов».</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/nexus/install-extra</annotate>
+  </action>
+</policyconfig>

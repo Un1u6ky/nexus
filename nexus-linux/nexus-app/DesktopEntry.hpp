@@ -7,8 +7,12 @@ namespace nexus {
 // What makes Nexus an app of this desktop, written under the home folder, no password needed:
 // the launcher entry and its icons, the autostart entry, and Share with Nexus in the file manager.
 
+// True when Nexus runs from an installed package (/usr/bin/nexus), not from a checkout.
+bool installedFromPackage();
+
 // The launcher entry (~/.local/share/applications/nexus.desktop) and the icons, rewritten when
 // the binary moved. It also makes Nexus the app for tel: and sms: links when the person picks it.
+// Installed from a package, the package's own entry is used and the copy under the home folder is removed.
 void installDesktopEntry();
 
 bool autostartOn();

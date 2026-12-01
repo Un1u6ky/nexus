@@ -177,6 +177,7 @@ add_executable(Nexus
     nexus-app/Sidebar.cpp
     nexus-app/L.cpp
     nexus-app/DesktopEntry.cpp
+    nexus-app/ExtraPackages.cpp
     nexus-app/DesktopNotify.cpp
     nexus-app/SendDialog.cpp
     nexus-app/Page.hpp
@@ -277,13 +278,15 @@ target_link_libraries(Nexus PRIVATE
     gcc_s
 )
 
+# Scripts/build-package.sh builds into a folder of its own, so app/Nexus and a Nexus running from it stay.
+set(NEXUS_APP_DIR "${CMAKE_SOURCE_DIR}/app" CACHE PATH "Folder the Nexus binary is written to")
 set_target_properties(Nexus PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/app"
+    RUNTIME_OUTPUT_DIRECTORY "${NEXUS_APP_DIR}"
 )
 # A Nexus running from this checkout is closed before app/Nexus is replaced, as the Windows build does;
 # a Nexus started from another folder is left alone.
 add_custom_command(TARGET Nexus PRE_LINK
-    COMMAND sh "${CMAKE_SOURCE_DIR}/Scripts/close-running.sh" "${CMAKE_SOURCE_DIR}/app/Nexus"
+    COMMAND sh "${CMAKE_SOURCE_DIR}/Scripts/close-running.sh" "${NEXUS_APP_DIR}/Nexus"
     VERBATIM
 )
 

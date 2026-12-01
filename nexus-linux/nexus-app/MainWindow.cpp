@@ -2,6 +2,7 @@
 #include "SystemClipboard.hpp"
 
 #include "DesktopEntry.hpp"
+#include "ExtraPackages.hpp"
 #include "L.hpp"
 #include "Page.hpp"
 #include "SendDialog.hpp"
@@ -866,7 +867,9 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
     const bool polkitRule = QFile::exists("/usr/share/polkit-1/actions/local.nexus.pair.policy");
     auto* polkitState = label(polkitRule ? "Set up" : "Not set up");
     column->addWidget(settingRow("Password for new devices",
-        polkitRule ? "Asked for each new device you confirm." : "Run sudo Scripts/install-deps.sh once: it installs the polkit rule. Until then a new device is allowed in the dialog alone.",
+        polkitRule ? "Asked for each new device you confirm."
+        : installedFromPackage() ? "Install the Nexus package again: it installs the polkit rule. Until then a new device is allowed in the dialog alone."
+        : "Run sudo Scripts/install-deps.sh once: it installs the polkit rule. Until then a new device is allowed in the dialog alone.",
         polkitState));
 
     // Remote control: the Remote tab of a trusted phone drives this PC.
@@ -875,15 +878,86 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
 
     // What Nexus adds to the system, and what to do when it is missing.
     column->addWidget(sectionTitle("Drivers and plug-ins"));
-    const bool camera = QFile::exists("/sys/module/v4l2loopback");
-    column->addWidget(settingRow("Nexus Camera",
-        camera ? "The phone camera as a camera for other apps (v4l2loopback)." : "Run sudo Scripts/install-deps.sh once, restart, and enroll the key when the computer asks (MOK).",
-        label(camera ? "Installed" : "Not installed")));
+    const QString installer = extraInstaller();
+    // Nexus Camera: Install puts in the v4l2loopback module with the system's package manager.
+    {
+        auto* control = new QWidget;
+        auto* line = new QHBoxLayout(control);
+        line->setContentsMargins(0, 0, 0, 0);
+        line->setSpacing(10);
+        auto* state = label("");
+        auto* install = button("Install");
+        line->addWidget(state);
+        line->addWidget(install);
+        QLabel* note = nullptr;
+        column->addWidget(settingRow("Nexus Camera", "", control, nullptr, &note));
+        const auto show = [state, install, note, installer](const char* extra) {
+            const CameraModule module = cameraModule();
+            state->setText(L::t(module == CameraModule::Loaded ? "Installed" : module == CameraModule::NotLoaded ? "Restart needed" : "Not installed"));
+            state->setVisible(module != CameraModule::Missing || installer.isEmpty());
+            install->setVisible(module == CameraModule::Missing && !installer.isEmpty());
+            install->setEnabled(true);
+            install->setText(L::t("Install"));
+            QString text = L::t(module == CameraModule::Loaded ? "The phone camera as a camera for other apps (v4l2loopback)."
+                : module == CameraModule::NotLoaded ? "The v4l2loopback module is installed but not loaded. Restart the computer; with Secure Boot on, enroll the key when it asks (MOK)."
+                : installer.isEmpty() ? "Run sudo Scripts/install-deps.sh once, restart, and enroll the key when the computer asks (MOK)."
+                : "The phone camera as a camera for other apps. Install adds the v4l2loopback module and asks for the administrator password.");
+            if (extra != nullptr) {
+                text = L::t(extra) + " " + text;
+            }
+            note->setText(text);
+            note->show();
+        };
+        show(nullptr);
+        connect(install, &QPushButton::clicked, install, [install, show] {
+            install->setEnabled(false);
+            install->setText(L::t("Installing…"));
+            // The button is the context: if the page goes away meanwhile, the answer is dropped.
+            installExtra("camera", install, [show](InstallResult result) {
+                switch (result) {
+                case InstallResult::Done:
+                case InstallResult::NeedsRestart: show(nullptr); break;
+                case InstallResult::NoPackage: show("This system's repositories have no v4l2loopback package. On Fedora, turn on RPM Fusion first."); break;
+                case InstallResult::NotAuthorized: show("The password was not entered, so nothing was installed."); break;
+                case InstallResult::Failed: show("The package was not installed. Install it with the system's package manager."); break;
+                }
+            });
+        });
+    }
     column->addWidget(settingRow("Nexus Microphone", "The phone microphone as an input for other apps, through PipeWire. Nothing to install.", label("Installed")));
-    auto* share = new Switch;
-    share->setChecked(shareMenuInstalled());
-    connect(share, &Switch::toggled, this, [](bool on) { setShareMenu(on); });
-    column->addWidget(settingRow("Share with Nexus in Files", "Right-click a file in Files and choose Share with Nexus. Without the python3-nautilus package it is under Scripts.", share));
+    // Share with Nexus: the switch writes the script and the extension; Install puts in the Python
+    // extension of Files, which shows the entry in the menu itself instead of under Scripts.
+    {
+        auto* control = new QWidget;
+        auto* line = new QHBoxLayout(control);
+        line->setContentsMargins(0, 0, 0, 0);
+        line->setSpacing(10);
+        auto* install = button("Install");
+        auto* share = new Switch;
+        share->setChecked(shareMenuInstalled());
+        connect(share, &Switch::toggled, this, [](bool on) { setShareMenu(on); });
+        line->addWidget(install);
+        line->addWidget(share);
+        QLabel* note = nullptr;
+        column->addWidget(settingRow("Share with Nexus in Files", "Right-click a file in Files and choose Share with Nexus. Without the python3-nautilus package it is under Scripts.", control, nullptr, &note));
+        install->setVisible(!installer.isEmpty() && filesInstalled() && !filesExtensionInstalled());
+        connect(install, &QPushButton::clicked, install, [install, note] {
+            install->setEnabled(false);
+            install->setText(L::t("Installing…"));
+            installExtra("files", install, [install, note](InstallResult result) {
+                install->setEnabled(true);
+                install->setText(L::t("Install"));
+                install->setVisible(!filesExtensionInstalled());
+                switch (result) {
+                case InstallResult::Done:
+                case InstallResult::NeedsRestart: note->setText(L::t("Installed. Close every Files window and open Files again: Share with Nexus is then in the menu itself.")); break;
+                case InstallResult::NoPackage: note->setText(L::t("This system's repositories have no Python extension for Files.")); break;
+                case InstallResult::NotAuthorized: note->setText(L::t("The password was not entered, so nothing was installed.")); break;
+                case InstallResult::Failed: note->setText(L::t("The package was not installed. Install it with the system's package manager.")); break;
+                }
+            });
+        });
+    }
 
     column->addWidget(sectionTitle("Feedback"));
     static const QString feedbackMail = QStringLiteral("nexus_app_feedback@proton.me");

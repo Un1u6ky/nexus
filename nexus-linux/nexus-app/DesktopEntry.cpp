@@ -56,8 +56,22 @@ const char* const kScriptNames[] = {"Share with Nexus", "Поделиться ч
 
 }
 
+bool installedFromPackage() {
+    return binary().startsWith("/usr/");
+}
+
 void installDesktopEntry() {
-    for (const int size : {48, 128, 256, 512}) {
+    const int sizes[] = {48, 128, 256, 512};
+    if (installedFromPackage()) {
+        // The package brings the launcher and the icons under /usr/share. A copy under the home folder,
+        // left by Nexus run from a checkout, would hide them and point at a binary that may be gone.
+        QFile::remove(dataHome() + "/applications/nexus.desktop");
+        for (const int size : sizes) {
+            QFile::remove(QString("%1/icons/hicolor/%2x%2/apps/nexus.png").arg(dataHome()).arg(size));
+        }
+        return;
+    }
+    for (const int size : sizes) {
         QFile icon(QString(":/nexus/icon-%1.png").arg(size));
         if (icon.open(QIODevice::ReadOnly)) {
             writeIfChanged(QString("%1/icons/hicolor/%2x%2/apps/nexus.png").arg(dataHome()).arg(size), icon.readAll());
@@ -89,7 +103,8 @@ void setAutostart(bool on) {
         return;
     }
     // Signed in, Nexus starts in the tray without its window.
-    writeIfChanged(autostartFile(), "[Desktop Entry]\nType=Application\nName=Nexus\nIcon=nexus\nExec=\"" + binary().toUtf8() + "\" --hidden\nX-GNOME-Autostart-enabled=true\n");
+    // TryExec: after Nexus is removed, the entry left behind does nothing.
+    writeIfChanged(autostartFile(), "[Desktop Entry]\nType=Application\nName=Nexus\nIcon=nexus\nExec=\"" + binary().toUtf8() + "\" --hidden\nTryExec=" + binary().toUtf8() + "\nX-GNOME-Autostart-enabled=true\n");
 }
 
 bool shareMenuInstalled() {

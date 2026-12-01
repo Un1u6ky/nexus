@@ -39,6 +39,7 @@
 - Linux с GNOME (Mutter) на Wayland: экран и ввод идут через Mutter. В других средах — через xdg-desktop-portal.
 - Qt 6, CMake, компилятор C++ и пакеты из `Scripts/install-deps.sh`: FFmpeg, PipeWire, libei, OpenSSL, Avahi, libsecret, v4l2loopback.
 - Rust ([rustup](https://rustup.rs)).
+- Для сборки пакета: [nfpm](https://nfpm.goreleaser.com/install/). Чтобы просто установить Nexus из готового пакета, ничего из этого не нужно.
 - Для аппаратного HEVC: драйвер NVIDIA (NVENC) или Mesa с VA-API (AMD, Intel). Без них экран кодирует процессор (x265).
 
 ### Сборка
@@ -64,7 +65,39 @@ cmake --build build
 
 Сборка сама закрывает Nexus, запущенный из этой папки (`app/Nexus`), прежде чем заменить его, как сборка Windows: `Scripts/close-running.sh` шлёт ему SIGTERM, и он выходит как из меню трея; Nexus из другой папки не трогается. Новый Nexus после сборки запускается вручную.
 
+#### Пакет: .deb, .rpm и Arch
+
+Установщик собирается одной командой из `nexus-linux` (нужны те же зависимости, Rust и nfpm):
+
+```bash
+./Scripts/build-package.sh
+```
+
+Скрипт сам узнаёт формат по `/etc/os-release`; его можно указать: `deb`, `rpm` или `archlinux`. Он собирает ядро и окно в Release в своей папке `build-package/` (`app/Nexus` не трогается) и кладёт пакет в `dist/`: `nexus_<версия>-1_amd64.deb`, `nexus-<версия>-1.x86_64.rpm` или `nexus-<версия>-1-x86_64.pkg.tar.zst`. Всё, что входит в пакет, описано в `packaging/nfpm.yaml`: программа `/usr/bin/nexus`, ярлык и значки, действие polkit для сопряжения, настройки Nexus Camera (v4l2loopback) и буферы UDP для удалённого стола. После установки пакет сразу загружает камеру и применяет буферы. Зависимости .deb берутся из `dpkg-shlibdeps`, у .rpm это имена библиотек, у Arch — имена пакетов; расширение «Файлов» и XWayland идут рекомендованными пакетами. Модуль камеры .deb не тянет сам: Ubuntu поставляет v4l2loopback подписанным вместе с ядром, а сборка через DKMS при Secure Boot требует ключ MOK. В пакет входит и `/usr/lib/nexus/install-extra` (в исходниках `packaging/install-extra.sh`): кнопки «Установить» в Настройках › «Драйверы и плагины» запускают его через `pkexec`, и он ставит модуль камеры или расширение «Файлов» менеджером пакетов этой системы.
+
+Каждый пакет собирается на своём семействе дистрибутивов: `.deb` — на Ubuntu или Debian, `.rpm` — на Fedora, пакет Arch — на Arch или Manjaro. Программа линкуется с библиотеками той системы, а версии FFmpeg везде разные, поэтому пакет, собранный на другой системе, там не установится. `.deb`, собранный на Ubuntu 24.04, подходит для Ubuntu 24.04 и систем на ней (Linux Mint 22, Pop!_OS 24.04).
+
 ### Установка и запуск
+
+**Из пакета.** Двойной щелчок по `.deb` в «Файлах» открывает App Center, а `.rpm` — «Приложения» GNOME: «Установить», пароль, и Nexus появляется в списке приложений. Из терминала:
+
+```bash
+sudo apt install ./nexus_1.0.0-1_amd64.deb
+```
+
+```bash
+sudo dnf install ./nexus-1.0.0-1.x86_64.rpm
+```
+
+```bash
+sudo pacman -U nexus-1.0.0-1-x86_64.pkg.tar.zst
+```
+
+`apt` и `dnf` сами ставят нужные библиотеки и рекомендованные пакеты; `pacman` на Arch и Manjaro рекомендованные только показывает. Модуль камеры и расширение «Файлов», если их нет, ставятся кнопкой «Установить» в Настройках › «Драйверы и плагины»: она спрашивает пароль администратора и берёт пакет, подходящий системе (на Ubuntu — модуль из пакета ядра, на Manjaro — модуль для своего ядра, иначе `v4l2loopback-dkms`). Модуль камеры на Fedora лежит в RPM Fusion. Модуль, собранный через DKMS, при включённом Secure Boot попросит пароль MOK, как при сборке из исходников. Удалить: `sudo apt remove nexus`, `sudo dnf remove nexus` или `sudo pacman -R nexus`. Настройки и ключ устройства в домашней папке при этом остаются.
+
+Nexus из пакета (`/usr/bin/nexus`) пользуется ярлыком пакета и убирает ярлык, оставшийся в домашней папке от запуска из исходников. Если потом снова запустить `app/Nexus`, он положит свой ярлык обратно, и меню будет открывать его.
+
+**Из исходников.**
 
 ```bash
 ./app/Nexus
@@ -97,11 +130,11 @@ cmake --build build-san && ctest --test-dir build-san
 - При первом включении общего курсора GNOME спросит разрешение на захват ввода.
 - Bluetooth должен быть включён, иначе Find device работает только по сети.
 - iPhone, сопряжённый для уведомлений, видит этот компьютер по BLE и звонит ему без Wi-Fi: по связи для уведомлений Linux пишет iPhone свои данные и ждёт звонок уведомлением.
-- «Поделиться через Nexus» появляется в меню «Файлов» сразу, если стоит пакет `python3-nautilus` (его ставит `Scripts/install-deps.sh`); «Файлы» нужно перезапустить: `nautilus -q`. Без пакета пункт лежит в подменю «Сценарии».
+- «Поделиться через Nexus» появляется в меню «Файлов» сразу, если стоит пакет `python3-nautilus` (его ставят пакет Nexus и `Scripts/install-deps.sh`); «Файлы» нужно перезапустить: `nautilus -q`. Без пакета пункт лежит в подменю «Сценарии», а в Настройках › «Драйверы и плагины» рядом с переключателем есть кнопка «Установить».
 - Значок в трее на Ubuntu показывает расширение AppIndicator, оно включено из коробки. В чистом GNOME его нужно поставить.
 - Для «Не беспокоить» на телефоне с Android включите Nexus › Настройки › Quiet mode и дайте доступ к режиму «Не беспокоить».
 - Для уведомлений iPhone сопрягите iPhone в Настройках › Bluetooth системы, включите «Уведомления iPhone» на странице Notifications и разрешите уведомления на iPhone, когда он спросит. Заново сопряжённый iPhone Nexus подхватывает сам примерно за 15 секунд. Если не спросил: на iPhone Настройки › Bluetooth › ⓘ у этого ПК › «Показывать системные уведомления».
-- Чтобы окно пароля при сопряжении было по-русски, ещё раз запустите `sudo Scripts/install-deps.sh`: он ставит действие polkit с русским текстом.
+- Чтобы окно пароля при сопряжении было по-русски, ещё раз запустите `sudo Scripts/install-deps.sh`: он ставит действие polkit с русским текстом. Пакет Nexus ставит его сразу.
 
 ### Полезно знать
 
@@ -156,6 +189,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a sidebar of five secti
 - Linux with GNOME (Mutter) on Wayland: the screen and input go through Mutter. Other desktops use xdg-desktop-portal.
 - Qt 6, CMake, a C++ compiler, and the packages from `Scripts/install-deps.sh`: FFmpeg, PipeWire, libei, OpenSSL, Avahi, libsecret, v4l2loopback.
 - Rust ([rustup](https://rustup.rs)).
+- To build a package: [nfpm](https://nfpm.goreleaser.com/install/). Installing Nexus from a ready package needs none of this.
 - For hardware HEVC: the NVIDIA driver (NVENC) or Mesa with VA-API (AMD, Intel). Without them the processor encodes the screen (x265).
 
 ### Build
@@ -181,7 +215,39 @@ The window links `target/release/libnexus_ffi.a`. The program is `nexus-linux/ap
 
 The build closes a Nexus running from this folder (`app/Nexus`) before it replaces it, as the Windows build does: `Scripts/close-running.sh` sends it SIGTERM and it quits as Exit in the tray does; a Nexus from another folder is left alone. Start the new Nexus yourself after the build.
 
+#### Package: .deb, .rpm, and Arch
+
+The installer is one command from `nexus-linux` (it needs the same dependencies, Rust, and nfpm):
+
+```bash
+./Scripts/build-package.sh
+```
+
+The script picks the format from `/etc/os-release`; you can name it: `deb`, `rpm`, or `archlinux`. It builds the core and the window in Release in a folder of its own, `build-package/` (`app/Nexus` is left alone), and writes the package into `dist/`: `nexus_<version>-1_amd64.deb`, `nexus-<version>-1.x86_64.rpm`, or `nexus-<version>-1-x86_64.pkg.tar.zst`. What the package holds is in `packaging/nfpm.yaml`: the program `/usr/bin/nexus`, the launcher and icons, the polkit action for pairing, the Nexus Camera settings (v4l2loopback), and the UDP buffers for remote desktop. Once installed, the package loads the camera and applies the buffers at once. The .deb dependencies come from `dpkg-shlibdeps`, the .rpm ones are library names, and the Arch ones are package names; the Files extension and XWayland come as recommended packages. The .deb does not pull the camera module itself: Ubuntu ships v4l2loopback signed with its kernel, and a DKMS build needs a MOK key with Secure Boot on. The package also holds `/usr/lib/nexus/install-extra` (`packaging/install-extra.sh` in the source): the Install buttons in Settings › Drivers and plug-ins run it through `pkexec`, and it installs the camera module or the Files extension with this system's package manager.
+
+Build each package on its own family of distributions: the `.deb` on Ubuntu or Debian, the `.rpm` on Fedora, the Arch package on Arch or Manjaro. The program links that system's libraries, and the FFmpeg version differs on each, so a package built on another system does not install there. A `.deb` built on Ubuntu 24.04 fits Ubuntu 24.04 and the systems built on it (Linux Mint 22, Pop!_OS 24.04).
+
 ### Install and run
+
+**From a package.** A double click on the `.deb` in Files opens App Center, and on the `.rpm` GNOME Software: Install, the password, and Nexus shows in the app list. From a terminal:
+
+```bash
+sudo apt install ./nexus_1.0.0-1_amd64.deb
+```
+
+```bash
+sudo dnf install ./nexus-1.0.0-1.x86_64.rpm
+```
+
+```bash
+sudo pacman -U nexus-1.0.0-1-x86_64.pkg.tar.zst
+```
+
+`apt` and `dnf` install the libraries and the recommended packages themselves; `pacman` on Arch and Manjaro only lists the recommended ones. When the camera module or the Files extension is missing, the Install button in Settings › Drivers and plug-ins installs it: it asks for the administrator password and picks the package that fits the system (on Ubuntu the module from the kernel's package, on Manjaro the module for its kernel, otherwise `v4l2loopback-dkms`). On Fedora the camera module is in RPM Fusion. A module built through DKMS asks for a MOK password with Secure Boot on, as in a build from source. To remove: `sudo apt remove nexus`, `sudo dnf remove nexus`, or `sudo pacman -R nexus`. Settings and the device key in the home folder stay.
+
+Nexus from a package (`/usr/bin/nexus`) uses the package's launcher and removes the one a run from source left in the home folder. If you run `app/Nexus` again later, it puts its own launcher back, and the menu opens that one.
+
+**From source.**
 
 ```bash
 ./app/Nexus
@@ -214,11 +280,11 @@ With clang and `-DNEXUS_FUZZ=ON` the fuzzers build with libFuzzer: `build/nexus_
 - The first time the shared pointer is turned on, GNOME asks to allow input capture.
 - Bluetooth should be on, or Find device works only over the network.
 - An iPhone paired for its notifications sees this computer over BLE and rings it without Wi-Fi: over the notifications link Linux writes its details to the iPhone and takes the ring as a notification.
-- Share with Nexus shows in the Files menu itself when the `python3-nautilus` package is installed (`Scripts/install-deps.sh` installs it); restart Files with `nautilus -q`. Without the package the entry is under Scripts.
+- Share with Nexus shows in the Files menu itself when the `python3-nautilus` package is installed (the Nexus package and `Scripts/install-deps.sh` install it); restart Files with `nautilus -q`. Without the package the entry is under Scripts, and Settings › Drivers and plug-ins has an Install button next to the switch.
 - The tray icon on Ubuntu is shown by the AppIndicator extension, which is on out of the box. Plain GNOME needs it installed.
 - For Quiet mode, on the Android phone turn on Nexus › Settings › Quiet mode and allow Do Not Disturb access.
 - For iPhone notifications, pair the iPhone in the system's Settings › Bluetooth, turn on Notifications of an iPhone on the Notifications page, and allow notifications on the iPhone when it asks. Nexus takes up an iPhone paired anew by itself within about 15 seconds. If it does not ask: on the iPhone, Settings › Bluetooth › ⓘ next to this PC › Share System Notifications.
-- For the pairing password dialog in Russian, run `sudo Scripts/install-deps.sh` once more: it installs the polkit action with Russian text.
+- For the pairing password dialog in Russian, run `sudo Scripts/install-deps.sh` once more: it installs the polkit action with Russian text. The Nexus package installs it from the start.
 
 ### Good to know
 

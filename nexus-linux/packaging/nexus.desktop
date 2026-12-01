@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Nexus
+Comment=Files, clipboard, screen, and phone between your own devices
+Comment[ru]=Файлы, буфер, экран и телефон между вашими устройствами
+Exec=/usr/bin/nexus %U
+TryExec=/usr/bin/nexus
+Icon=nexus
+Terminal=false
+Categories=Network;Utility;
+MimeType=x-scheme-handler/tel;x-scheme-handler/sms;
+StartupWMClass=Nexus
+StartupNotify=true

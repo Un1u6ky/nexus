@@ -194,7 +194,7 @@ void CameraPage::render() {
     const QString notice = !error_.isEmpty() ? error_ : media_->noticeFor == "camera" ? media_->notice : QString();
     setRowError(row_, notice.isEmpty() ? QString() : L::t(notice));
     const bool installed = decoder_->cameraInstalled();
-    install_->setText(installed ? QString() : L::t("Nexus Camera is not installed. Run Scripts/install-deps.sh once, restart, and enroll the key when the computer asks (MOK)."));
+    install_->setText(installed ? QString() : L::t("Nexus Camera is not installed. Install it in Settings › Drivers and plug-ins."));
     install_->setVisible(!installed);
     previewSwitch_->setEnabled(on);
     preview_->setVisible(on && previewOn_);

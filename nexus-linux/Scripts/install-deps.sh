@@ -17,40 +17,21 @@ apt-get install -y \
     v4l2loopback-dkms v4l-utils \
     python3-nautilus wireplumber
 
+# The same files the Nexus package installs, from packaging/: the Nexus Camera loopback device,
+# larger socket buffers for remote desktop, and the polkit action for pairing approval.
+PACKAGING="$(cd "$(dirname "$0")/../packaging" && pwd)"
+
 # Nexus Camera: one loopback device that apps see as a normal camera.
-cat > /etc/modprobe.d/nexus-camera.conf <<'CONF'
-options v4l2loopback devices=1 video_nr=42 card_label="Nexus Camera" exclusive_caps=1
-CONF
-echo v4l2loopback > /etc/modules-load.d/nexus-camera.conf
+install -m 644 "$PACKAGING/nexus-camera.modprobe.conf" /etc/modprobe.d/nexus-camera.conf
+install -m 644 "$PACKAGING/nexus-camera.modules-load.conf" /etc/modules-load.d/nexus-camera.conf
 modprobe -r v4l2loopback 2>/dev/null || true
 modprobe v4l2loopback || echo "Nexus Camera loads after a reboot. With Secure Boot on, enroll the key Ubuntu asked for (MOK) at that reboot."
 
 # Remote desktop: a 50 Mbit/s picture arrives in bursts that a 200 KB socket buffer drops.
-cat > /etc/sysctl.d/60-nexus.conf <<'CONF'
-net.core.rmem_max=16777216
-net.core.wmem_max=16777216
-CONF
+install -m 644 "$PACKAGING/60-nexus.sysctl.conf" /etc/sysctl.d/60-nexus.conf
 sysctl -q -p /etc/sysctl.d/60-nexus.conf || true
 
 # Pairing approval: the session password, like Windows Hello or Touch ID.
-cat > /usr/share/polkit-1/actions/local.nexus.pair.policy <<'POLICY'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
-<policyconfig>
-  <vendor>Nexus</vendor>
-  <action id="local.nexus.pair">
-    <description>Pair a new device with Nexus</description>
-    <description xml:lang="ru">Сопряжение нового устройства с Nexus</description>
-    <message>Allow a new device to pair with this computer.</message>
-    <message xml:lang="ru">Разрешить новому устройству сопряжение с этим компьютером.</message>
-    <defaults>
-      <allow_any>auth_self</allow_any>
-      <allow_inactive>auth_self</allow_inactive>
-      <allow_active>auth_self</allow_active>
-    </defaults>
-  </action>
-</policyconfig>
-POLICY
+install -m 644 "$PACKAGING/local.nexus.pair.policy" /usr/share/polkit-1/actions/local.nexus.pair.policy
 
 echo "Done. For hardware HEVC on NVIDIA, install the NVIDIA driver too: sudo ubuntu-drivers install"
