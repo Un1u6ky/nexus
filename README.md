@@ -19,6 +19,26 @@ nexus/
 
 Nexus связывает свои устройства: Mac, ПК на Windows, iPhone, телефон на Android и Linux. Он передаёт файлы, синхронизирует буфер обмена, показывает экран одного компьютера на другом, ведёт один курсор на два компьютера и превращает телефон в камеру и микрофон для компьютера. Аккаунт, облако и сервер не нужны: устройства находят друг друга в локальной сети, запоминают друг друга по ключу и говорят напрямую.
 
+### Как выглядит
+
+<p>
+  <img src="assets/screenshots/macos-devices.png" alt="Nexus на Mac: устройства" width="100%">
+</p>
+<p>
+  <img src="assets/screenshots/macos-share.png" alt="Nexus на Mac: передача файлов" width="49%">
+  <img src="assets/screenshots/macos-phone.png" alt="Nexus на Mac: камера и звук телефона" width="49%">
+</p>
+<p>
+  <img src="assets/screenshots/ios-devices.png" alt="Nexus на iPhone: устройства" width="32%">
+  <img src="assets/screenshots/ios-share.png" alt="Nexus на iPhone: передача файлов" width="32%">
+  <img src="assets/screenshots/ios-media.png" alt="Nexus на iPhone: микрофон для компьютера" width="32%">
+</p>
+<p>
+  <img src="assets/screenshots/android-devices.png" alt="Nexus на Android: устройства" width="32%">
+  <img src="assets/screenshots/android-share.png" alt="Nexus на Android: передача файлов" width="32%">
+  <img src="assets/screenshots/android-media.png" alt="Nexus на Android: микрофон для компьютера" width="32%">
+</p>
+
 ### Что умеет
 
 | Возможность | macOS | Windows | iPhone | Android | Linux |
@@ -127,6 +147,26 @@ Nexus распространяется по лицензии GNU General Public 
 ### What it is
 
 Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phone, and Linux. It sends files, syncs the clipboard, shows one computer's screen on another, drives two computers with one pointer, and turns a phone into a camera and microphone for a computer. No account, cloud, or server is needed: devices find each other on the local network, remember each other by key, and talk directly.
+
+### What it looks like
+
+<p>
+  <img src="assets/screenshots/macos-devices.png" alt="Nexus on a Mac: devices" width="100%">
+</p>
+<p>
+  <img src="assets/screenshots/macos-share.png" alt="Nexus on a Mac: file transfer" width="49%">
+  <img src="assets/screenshots/macos-phone.png" alt="Nexus on a Mac: the phone's camera and sound" width="49%">
+</p>
+<p>
+  <img src="assets/screenshots/ios-devices.png" alt="Nexus on an iPhone: devices" width="32%">
+  <img src="assets/screenshots/ios-share.png" alt="Nexus on an iPhone: file transfer" width="32%">
+  <img src="assets/screenshots/ios-media.png" alt="Nexus on an iPhone: microphone for a computer" width="32%">
+</p>
+<p>
+  <img src="assets/screenshots/android-devices.png" alt="Nexus on Android: devices" width="32%">
+  <img src="assets/screenshots/android-share.png" alt="Nexus on Android: file transfer" width="32%">
+  <img src="assets/screenshots/android-media.png" alt="Nexus on Android: microphone for a computer" width="32%">
+</p>
 
 ### What it does
 
