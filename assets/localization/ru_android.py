@@ -170,4 +170,6 @@ RU_ANDROID = {
     "a device": "устройство",
     "file": "файл",
     "Allow %@ to pair with this phone.": "Разрешить %@ подключиться к этому телефону.",
+
+    # The phone as a second display of a computer (Media tab)
 }

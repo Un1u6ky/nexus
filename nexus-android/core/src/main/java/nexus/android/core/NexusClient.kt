@@ -149,6 +149,9 @@ class NexusClient {
     /** Ends the sound stream, whichever side opened it. */
     fun streamStop() = nativeStreamStop(handle)
 
+    /** The core's key for one screen session with a trusted computer, or null when it is not trusted. */
+    fun udpKey(id: UUID, context: ByteArray): ByteArray? = nativeUdpKey(handle, uuidBytes(id), context)?.takeIf { it.size == 32 }
+
     @Suppress("unused")
     private fun onNativeEvent(
         kind: Int,
@@ -302,6 +305,7 @@ class NexusClient {
     private external fun nativeStreamOpen(handle: Long, host: String, port: Int, rate: Int, channels: Int)
     private external fun nativeStreamSend(handle: Long, timestamp: Long, bytes: ByteArray)
     private external fun nativeStreamStop(handle: Long)
+    private external fun nativeUdpKey(handle: Long, id: ByteArray, context: ByteArray): ByteArray?
 
     companion object {
         init {

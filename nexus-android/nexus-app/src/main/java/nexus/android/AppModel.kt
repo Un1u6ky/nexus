@@ -52,6 +52,8 @@ import nexus.android.core.NexusException
 import nexus.android.core.NexusMedia
 import nexus.android.core.TRUST_BLOCKED
 import nexus.android.core.TRUST_TRUSTED
+import nexus.android.display.DisplayComputer
+import nexus.android.display.PhoneDisplay
 import nexus.android.core.TrustedDevice
 import nexus.android.device.DeviceCard
 import nexus.android.device.DeviceFacts
@@ -190,6 +192,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val watchBusy = AtomicBoolean(false)
     /** Feature messages: links, the remote, presence, photos, contacts, calendar, notifications, and sound. */
     val hub = FeatureHub(app, main, io)
+    /** The phone's screen as one more monitor of a computer. */
+    val display = PhoneDisplay()
     private var onlineTrusted = setOf<UUID>()
     private val poll = object : Runnable {
         override fun run() {
@@ -265,6 +269,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             core.start()
             client = core
             hub.client = core
+            display.key = { id, context -> client?.udpKey(id, context) }
+            display.presence = { client?.presenceId() }
+            display.resolve = { id -> client?.resolvePresence(id) ?: id }
             hub.devices = { devices }
             hub.isActive = { active }
             hub.report = { status = it }
@@ -317,6 +324,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val next = wantActive
         if (active == next) return
         active = next
+        // Off screen the phone shows no picture: the computer removes its monitor at once.
+        if (!next) display.disconnect()
         if (next) {
             main.removeCallbacks(releaseRadioTask)
             radioHeld = false
@@ -430,6 +439,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     logDevices(devices, found)
                     devices = found
                     greetNewcomers(found)
+                    display.setComputers(
+                        found.filter { it.trust == TRUST_TRUSTED && it.online && it.platform.lowercase() in setOf("macos", "windows", "linux") }
+                            .map { DisplayComputer(it.id, it.name, it.host) },
+                    )
                 }
                 if (known != null) trusted = known
                 if (details) requestDetails()

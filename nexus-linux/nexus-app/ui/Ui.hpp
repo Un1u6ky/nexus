@@ -59,6 +59,8 @@ struct ActionRow {
     QHBoxLayout* controls = nullptr;
     QLabel* error = nullptr;
     QVBoxLayout* below = nullptr;
+    // The glyph on the left of a listRow, when it has one.
+    QLabel* icon = nullptr;
 };
 ActionRow actionRow(const QString& title, QWidget* parent = nullptr);
 // The same row without a card of its own, for a boxed list as on the Mac: a line glyph in the text colour on

@@ -63,13 +63,25 @@ struct RootView: View {
     @State private var splashing = AppLaunch.takeSplash()
 
     var body: some View {
-        tabs
-            .overlay {
-                if splashing {
-                    SplashView { splashing = false }
-                        .transition(.identity)
-                }
+        // The monitor takes the window's place instead of covering it: the tabs come back laid out for the
+        // window as it is then, not for the landscape screen a cover left them in.
+        ZStack {
+            if let peer = model.display.showing {
+                DisplayFullScreen(display: model.display, peer: peer)
+            } else {
+                tabs
             }
+        }
+        .task { model.start() }
+        .onChange(of: scenePhase) { _, phase in
+            model.sceneChanged(to: phase)
+        }
+        .overlay {
+            if splashing {
+                SplashView { splashing = false }
+                    .transition(.identity)
+            }
+        }
     }
 
     private var tabs: some View {
@@ -110,10 +122,6 @@ struct RootView: View {
             if model.features.volumeViewNeeded {
                 HiddenVolumeView().frame(width: 1, height: 1).accessibilityHidden(true)
             }
-        }
-        .task { model.start() }
-        .onChange(of: scenePhase) { _, phase in
-            model.sceneChanged(to: phase)
         }
         .sheet(isPresented: $model.settingsOpen) {
             SettingsView(model: model)
@@ -326,6 +334,7 @@ struct RootView: View {
                 muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
                 sendingTo: model.features.sendingSound ? PhoneSoundShare.target : nil
             )
+            DisplaySection(display: model.display)
         }
         .listStyle(.insetGrouped)
     }

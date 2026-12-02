@@ -806,3 +806,27 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStreamStop(JNIE
         nexus_stream_stop(core_of(handle));
     }
 }
+
+/* A 32-byte key for one screen session with a trusted computer; NULL when the core gives none (not trusted). */
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeUdpKey(JNIEnv *env, jobject thiz, jlong handle, jbyteArray id, jbyteArray context) {
+    (void)thiz;
+    NexusUuid device;
+    if (!handle || !read_uuid(env, id, &device)) {
+        return NULL;
+    }
+    jsize len = context ? (*env)->GetArrayLength(env, context) : 0;
+    if (len <= 0 || len > 256) {
+        return NULL;
+    }
+    jbyte *raw = (*env)->GetByteArrayElements(env, context, NULL);
+    uint8_t key[32];
+    NexusResult result = nexus_udp_key(core_of(handle), &device, (const uint8_t *)raw, (size_t)len, key);
+    (*env)->ReleaseByteArrayElements(env, context, raw, JNI_ABORT);
+    if (result.message) {
+        nexus_string_free(result.message);
+    }
+    if (result.status != NEXUS_OK) {
+        return NULL;
+    }
+    return jbytes(env, key, sizeof(key));
+}

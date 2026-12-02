@@ -81,6 +81,14 @@
 		BE0000000000000000000003 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000001 /* Localizable.strings */; };
 		C10000000000000000000001 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* LaunchSplash.swift */; };
 		C10000000000000000000002 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* LaunchSplash.swift */; };
+		C20000000000000000000011 /* DisplayPacket.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* DisplayPacket.swift */; };
+		C20000000000000000000021 /* DisplayPacket.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* DisplayPacket.swift */; };
+		C20000000000000000000012 /* DisplaySocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000002 /* DisplaySocket.swift */; };
+		C20000000000000000000013 /* DisplayViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000003 /* DisplayViewer.swift */; };
+		C20000000000000000000014 /* DisplayProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000004 /* DisplayProbe.swift */; };
+		C20000000000000000000015 /* DisplayTouch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000005 /* DisplayTouch.swift */; };
+		C20000000000000000000025 /* DisplayTouch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000005 /* DisplayTouch.swift */; };
+		C20000000000000000000016 /* PhoneDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000006 /* PhoneDisplay.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -168,6 +176,12 @@
 		BE0000000000000000000002 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		BE00000000000000000000F1 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000003 /* LaunchSplash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchSplash.swift; sourceTree = "<group>"; };
+		C20000000000000000000001 /* DisplayPacket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayPacket.swift; sourceTree = "<group>"; };
+		C20000000000000000000002 /* DisplaySocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplaySocket.swift; sourceTree = "<group>"; };
+		C20000000000000000000003 /* DisplayViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayViewer.swift; sourceTree = "<group>"; };
+		C20000000000000000000004 /* DisplayProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayProbe.swift; sourceTree = "<group>"; };
+		C20000000000000000000005 /* DisplayTouch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayTouch.swift; sourceTree = "<group>"; };
+		C20000000000000000000006 /* PhoneDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDisplay.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -252,6 +266,7 @@
 				BC0000000000000000000028 /* NexusContacts */,
 				BC000000000000000000002C /* NexusCalendar */,
 				BC0000000000000000000030 /* NexusMediaStreaming */,
+				C20000000000000000000030 /* NexusVirtualDisplay */,
 			);
 			name = features;
 			sourceTree = "<group>";
@@ -562,6 +577,20 @@
 			path = "features/media-streaming/broadcast";
 			sourceTree = "<group>";
 		};
+		C20000000000000000000030 /* NexusVirtualDisplay */ = {
+			isa = PBXGroup;
+			children = (
+				C20000000000000000000001 /* DisplayPacket.swift */,
+				C20000000000000000000002 /* DisplaySocket.swift */,
+				C20000000000000000000003 /* DisplayViewer.swift */,
+				C20000000000000000000004 /* DisplayProbe.swift */,
+				C20000000000000000000005 /* DisplayTouch.swift */,
+				C20000000000000000000006 /* PhoneDisplay.swift */,
+			);
+			name = NexusVirtualDisplay;
+			path = "features/virtual-display/Sources/NexusVirtualDisplay";
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -757,6 +786,12 @@
 				BC0000000000000000000026 /* ContactSharing.swift in Sources */,
 				BC000000000000000000002A /* CalendarSharing.swift in Sources */,
 				BC000000000000000000002E /* MacSound.swift in Sources */,
+				C20000000000000000000011 /* DisplayPacket.swift in Sources */,
+				C20000000000000000000012 /* DisplaySocket.swift in Sources */,
+				C20000000000000000000013 /* DisplayViewer.swift in Sources */,
+				C20000000000000000000014 /* DisplayProbe.swift in Sources */,
+				C20000000000000000000015 /* DisplayTouch.swift in Sources */,
+				C20000000000000000000016 /* PhoneDisplay.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -790,6 +825,8 @@
 				BC0000000000000000000027 /* ContactSharing.swift in Sources */,
 				BC000000000000000000002B /* CalendarSharing.swift in Sources */,
 				BC000000000000000000002F /* MacSound.swift in Sources */,
+				C20000000000000000000021 /* DisplayPacket.swift in Sources */,
+				C20000000000000000000025 /* DisplayTouch.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

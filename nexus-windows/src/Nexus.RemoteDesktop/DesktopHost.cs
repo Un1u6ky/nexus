@@ -34,6 +34,7 @@ public sealed class DesktopHost : IDisposable
     Thread? encodeThread;
     Thread? sendThread;
     List<DesktopPeer> peers = new();
+    HashSet<Guid> phones = new();
     byte[]? localPublic;
     byte[]? sessionKey;
     /// The core's key for one session with a trusted device and a context, or null when it is not trusted.
@@ -174,6 +175,15 @@ public sealed class DesktopHost : IDisposable
         lock (gate)
         {
             peers = found.ToList();
+        }
+    }
+
+    /// Trusted phones. A phone is only ever a display and asks from its own Nexus, so it is let in without asking.
+    public void SetPhones(IEnumerable<Guid> ids)
+    {
+        lock (gate)
+        {
+            phones = ids.ToHashSet();
         }
     }
 
@@ -768,7 +778,7 @@ public sealed class DesktopHost : IDisposable
                 applied.Reset();
                 outcome = AnswerOutcome.Again;
             }
-            else if (destination is not null && !allowed.Known(challenge.Device))
+            else if (destination is not null && !allowed.Known(challenge.Device) && !phones.Contains(challenge.Device))
             {
                 outcome = AnswerOutcome.Busy;
             }
@@ -788,7 +798,7 @@ public sealed class DesktopHost : IDisposable
                     ?? peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
                 name = peer?.Name ?? DesktopText.Translate("A computer");
                 pendingName = name;
-                outcome = allowed.Known(challenge.Device) ? AnswerOutcome.Allow : asked ? AnswerOutcome.Wait : AnswerOutcome.Ask;
+                outcome = allowed.Known(challenge.Device) || phones.Contains(challenge.Device) ? AnswerOutcome.Allow : asked ? AnswerOutcome.Wait : AnswerOutcome.Ask;
             }
         }
 

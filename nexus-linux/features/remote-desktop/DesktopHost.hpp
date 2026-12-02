@@ -46,6 +46,8 @@ public:
     // The monitor by its connector name (DP-3); empty is the primary one.
     void setMonitor(const QString& connector);
     QString status() const { return status_; }
+    // The trusted device that shows this screen or this monitor now, a phone or a computer; empty when none.
+    QString viewerId() const;
     QString encoder() const;
 
 signals:

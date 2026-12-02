@@ -638,4 +638,20 @@ RU = {
     "Remove forgets the confirmation: the device can ask again. Block keeps it off every tab until you unblock it.": "«Удалить» забывает подтверждение: устройство сможет попросить снова. «Заблокировать» убирает его со всех вкладок, пока вы его не разблокируете.",
     "It disappears from every tab and cannot connect again until you unblock it.": "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.",
     "Tap a device for its details, Find device, Remove, and Block.": "Нажмите на устройство: там сведения о нём, «Найти устройство», «Удалить» и «Заблокировать».",
+
+    # A phone as a second display of a computer (Media tab)
+    "Second display": "Второй монитор",
+    "Disconnect": "Отключить",
+    "%lld fps": "%lld кадр/с",
+    "Press Add Display in Nexus on a Mac, Windows, or Linux computer, and it shows up here.": "Нажмите «Добавить монитор» в Nexus на Mac, Windows или Linux, и компьютер появится здесь.",
+    "Three fingers show Disconnect.": "Тремя пальцами — «Отключить».",
+    "Three fingers hide this bar.": "Три пальца прячут эту полоску.",
+    "Waiting for %@ to allow the display…": "Ждём, пока %@ разрешит монитор…",
+    "The computer declined the display.": "Компьютер отказал в мониторе.",
+    "The computer removed the display.": "Компьютер убрал монитор.",
+    "Nexus could not open the display connection.": "Nexus не смог открыть соединение для монитора.",
+    # Screen › Display: a trusted phone as this computer's display.
+    "This Mac's display now": "Сейчас монитор этого Mac",
+    "Press Use as Display in Nexus on the phone.": "Нажмите «Сделать монитором» в Nexus на телефоне.",
+    "Press Add Display, then Use as Display in Nexus on the phone.": "Нажмите «Добавить монитор», затем «Сделать монитором» в Nexus на телефоне.",
 }

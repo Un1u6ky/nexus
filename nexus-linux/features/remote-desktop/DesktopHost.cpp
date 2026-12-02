@@ -657,6 +657,11 @@ void DesktopHost::answer(const DesktopPacket& packet, sockaddr_in from) {
     allow();
 }
 
+QString DesktopHost::viewerId() const {
+    std::lock_guard<std::mutex> guard(lock_);
+    return viewer_ ? viewer_->id : QString();
+}
+
 void DesktopHost::allow() {
     std::lock_guard<std::mutex> guard(lock_);
     if (!pending_ || session_->core() == nullptr) {

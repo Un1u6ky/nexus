@@ -281,4 +281,5 @@ RU_LINUX = {
     # Nexus as an AppImage: Settings › Security › Password for new devices.
     "Install adds the polkit rule and asks for the administrator password. Until then a new device is allowed in the dialog alone.": "«Установить» ставит правило polkit и спрашивает пароль администратора. До тех пор новое устройство разрешается одной кнопкой в окне.",
     "The polkit rule was not installed. Until then a new device is allowed in the dialog alone.": "Правило polkit не установлено. До тех пор новое устройство разрешается одной кнопкой в окне.",
+    "This computer's display now": "Сейчас монитор этого компьютера",
 }

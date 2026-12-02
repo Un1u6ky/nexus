@@ -15,6 +15,10 @@ public final class DesktopController: ObservableObject {
     @Published public private(set) var displayID: UInt32 = 0
     @Published public private(set) var resolutions: [DesktopResolution] = []
     @Published public private(set) var resolutionID = ""
+    /// The trusted phones, for the virtual display page: a phone shows the new monitor from its own Nexus.
+    @Published public private(set) var phones: [DesktopComputer] = []
+    /// The device that shows this computer's virtual monitor now, a phone or a computer.
+    @Published public private(set) var displayViewer: UUID?
 
     private let browser = DesktopBrowser()
     private let probe = DesktopProbe()
@@ -125,7 +129,14 @@ public final class DesktopController: ObservableObject {
 
     public func setComputers(_ found: [DesktopComputer]) {
         computers = found
+        let trustedPhones = found.filter(\.phone).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if trustedPhones != phones { phones = trustedPhones }
         publishPeers()
+    }
+
+    /// A phone can be a display too. It is never listed as a computer, but the host names it when it asks.
+    static func phoneNames(_ computers: [DesktopComputer]) -> [DesktopPeer] {
+        computers.filter(\.phone).map { DesktopPeer(id: $0.id, name: $0.name, host: "", port: 0) }
     }
 
     private func publishPeers() {
@@ -133,7 +144,8 @@ public final class DesktopController: ObservableObject {
         let found = DesktopProbeMessage.merge(discovered: discovered, probed: probed)
         let merged = DesktopTarget.visible(discovered: found, computers: computers).filter { $0.mode == wanted }
         peers = merged
-        host?.setPeers(merged)
+        host?.setPeers(merged + Self.phoneNames(computers))
+        host?.setPhones(Set(computers.filter(\.phone).map(\.id)))
         guard let id = viewingPeer, viewing else { return }
         if merged.contains(where: { $0.id == id }) {
             viewingMissingSince = nil
@@ -246,7 +258,8 @@ public final class DesktopController: ObservableObject {
                 session.outputWidth = size.width
                 session.outputHeight = size.height
             }
-            session.setPeers(peers)
+            session.setPeers(peers + Self.phoneNames(computers))
+            session.setPhones(Set(computers.filter(\.phone).map(\.id)))
             if let ids = trustedIDs { session.keepTrusted(ids) }
             session.onHello = { [weak self] name in
                 guard let self, self.incoming == nil else { return }
@@ -297,7 +310,8 @@ public final class DesktopController: ObservableObject {
             session.resolve = resolve
             session.setIdentity(publicKey: localPublic, agree: agree)
             session.setFrameRate(framesPerSecond)
-            session.setPeers(peers)
+            session.setPeers(peers + Self.phoneNames(computers))
+            session.setPhones(Set(computers.filter(\.phone).map(\.id)))
             if let ids = trustedIDs { session.keepTrusted(ids) }
             let provider = displayProvider
             session.displayProvider = { width, height, rate in
@@ -311,15 +325,18 @@ public final class DesktopController: ObservableObject {
             session.onViewerLeft = { [weak self] in
                 guard let self, self.host === session else { return }
                 self.status = String(localized: "Waiting for a computer to use as a display.")
+                self.displayViewer = nil
                 self.onDisplayReleased?()
             }
             session.onAccepted = { [weak self] name in
                 guard let self, self.host === session else { return }
                 self.status = String(localized: "\(name) is this Mac's display.")
+                self.displayViewer = session.currentViewer
             }
             session.onDisplayFailed = { [weak self] text in
                 guard let self, self.host === session else { return }
                 self.status = text
+                self.displayViewer = nil
                 self.onDisplayReleased?()
             }
             host = session
@@ -371,6 +388,7 @@ public final class DesktopController: ObservableObject {
         hostSocket = nil
         incoming = nil
         sharing = false
+        displayViewer = nil
         status = displayMode ? String(localized: "Not offered as a display.") : String(localized: "Screen sharing is off.")
         if displayMode {
             onDisplayReleased?()

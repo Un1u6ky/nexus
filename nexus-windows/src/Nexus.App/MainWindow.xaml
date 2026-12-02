@@ -349,7 +349,8 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="&#xE8A7;" FontSize="24" VerticalAlignment="Center" />
+                                    <!-- The chosen device's tile, as on Devices: its platform mark in its colour. -->
+                                    <Grid x:Name="DisplayPeerIcon" Width="40" Height="40" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                         <TextBlock x:Name="DisplayPeerName" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="WrapWholeWords" />
                                         <TextBlock x:Name="DisplayPeerHost" Style="{StaticResource RowCaption}" />

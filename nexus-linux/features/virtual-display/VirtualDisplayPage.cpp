@@ -10,6 +10,7 @@
 #include "Mdns.hpp"
 #include "Session.hpp"
 #include "WaylandSession.hpp"
+#include "ui/Icons.hpp"
 #include "ui/Ui.hpp"
 
 #include <QComboBox>
@@ -22,6 +23,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -53,6 +55,7 @@ VirtualDisplayPage::VirtualDisplayPage(Session* session, Mdns* mdns, QWidget* pa
     ActionRow use = listRow("", Glyph::Screens, accentColor(nullptr));
     detail_ = use.frame;
     peerName_ = use.title;
+    peerIcon_ = use.icon;
     peerState_ = use.state;
     useButton_ = accentButton("Use as display");
     use.controls->addWidget(useButton_);
@@ -272,6 +275,34 @@ void VirtualDisplayPage::use() {
     viewer_->activateWindow();
 }
 
+void VirtualDisplayPage::showPlatform(const QString& platform) {
+    // Painted on every render: the row's own palette hook paints its glyph back when the theme changes.
+    if (peerIcon_ == nullptr) {
+        return;
+    }
+    const qreal ratio = peerIcon_->devicePixelRatioF();
+    if (platform.isEmpty()) {
+        peerIcon_->setFixedSize(22, 22);
+        peerIcon_->setPixmap(glyphIcon(Glyph::Screens, peerIcon_->palette().color(QPalette::WindowText), 22).pixmap(22, 22));
+        return;
+    }
+    const int size = 30;
+    QPixmap tile(QSize(size, size) * ratio);
+    tile.setDevicePixelRatio(ratio);
+    tile.fill(Qt::transparent);
+    QPainter painter(&tile);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(platformColor(platform));
+    const QRectF circle(0, 0, size, size);
+    painter.drawEllipse(circle);
+    const qreal inset = size * 0.24;
+    paintPlatform(painter, platform, circle.adjusted(inset, inset, -inset, -inset), Qt::white);
+    painter.end();
+    peerIcon_->setFixedSize(size, size);
+    peerIcon_->setPixmap(tile);
+}
+
 void VirtualDisplayPage::render() {
     const bool can = host_->canAddDisplay();
     status_->setText(!can ? L::t("A virtual display needs GNOME on Wayland.") : host_->status().isEmpty() ? L::t("Not offered as a display.") : L::t(host_->status()));
@@ -306,11 +337,24 @@ void VirtualDisplayPage::render() {
     const bool asking = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; });
     if (record == nullptr || record->trust != 1) {
         peerName_->setText(L::t("No computer"));
+        showPlatform({});
         peerState_->setText(L::t("Add a device on the Devices page. It shows up here when it is nearby."));
         useButton_->hide();
         return;
     }
     peerName_->setText(QString::fromStdString(record->name));
+    showPlatform(QString::fromStdString(record->platform));
+    if (record->platform == "ios" || record->platform == "android") {
+        // A phone asks from its own Nexus once Add Display is pressed here; this computer never calls it.
+        const Device* device = session_->device(selected_);
+        const bool online = device != nullptr && device->online;
+        peerState_->setText(host_->viewerId().compare(selected_, Qt::CaseInsensitive) == 0 ? L::t("This computer's display now")
+                            : !online         ? L::t("Offline")
+                            : host_->sharing() ? L::t("Press Use as Display in Nexus on the phone.")
+                                               : L::t("Press Add Display, then Use as Display in Nexus on the phone."));
+        useButton_->hide();
+        return;
+    }
     peerState_->setText(asking ? L::t("Wants a display") : L::f("Waiting for %@ to offer itself as a display…", QString::fromStdString(record->name)));
     useButton_->setVisible(asking);
 }

@@ -3,6 +3,7 @@ import UIKit
 
 @main
 struct NexusApp: App {
+    @UIApplicationDelegateAdaptor(NexusAppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
 
     init() {

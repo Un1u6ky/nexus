@@ -103,6 +103,8 @@ import nexus.android.handoff.HandoffScreen
 import nexus.android.notifications.InboxScreen
 import nexus.android.notifications.NotificationRelay
 import nexus.android.presence.PhonePresence
+import nexus.android.display.DisplayCard
+import nexus.android.display.DisplayFullScreen
 import nexus.android.remote.RemoteScreen
 import nexus.android.sound.ComputerSoundCard
 import nexus.android.sound.PhoneSoundCard
@@ -160,110 +162,115 @@ fun NexusApp(model: AppModel) {
     NexusTheme {
         // The whole window draws again when the language changes in Settings.
         key(model.language) {
-            val scroll = key(model.area) { TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState()) }
-            Scaffold(
-                modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-                topBar = {
-                    // A compact bar with a big title: the tab content starts right under the status bar.
-                    TopAppBar(
-                        // A page opened from Devices has a back arrow beside its title: a smaller title fits on one line.
-                        title = {
-                            Text(
-                                when {
-                                    model.area == "Device" -> model.trusted.firstOrNull { it.id == model.openedDevice }?.name.orEmpty()
-                                    info -> L.t(if (model.area == "Blocked devices") "Blocked" else model.area)
-                                    else -> L.t(tab.label)
-                                },
-                                style = if (info) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                        },
-                        navigationIcon = {
-                            if (info) {
-                                IconButton(onClick = { model.select("Confirm devices") }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = L.t("Back"))
+            // A computer's monitor fills the whole screen; the tabs come back when it ends.
+            if (model.display.showing != null) {
+                DisplayFullScreen(model.display)
+            } else {
+                val scroll = key(model.area) { TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState()) }
+                Scaffold(
+                    modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+                    topBar = {
+                        // A compact bar with a big title: the tab content starts right under the status bar.
+                        TopAppBar(
+                            // A page opened from Devices has a back arrow beside its title: a smaller title fits on one line.
+                            title = {
+                                Text(
+                                    when {
+                                        model.area == "Device" -> model.trusted.firstOrNull { it.id == model.openedDevice }?.name.orEmpty()
+                                        info -> L.t(if (model.area == "Blocked devices") "Blocked" else model.area)
+                                        else -> L.t(tab.label)
+                                    },
+                                    style = if (info) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            },
+                            navigationIcon = {
+                                if (info) {
+                                    IconButton(onClick = { model.select("Confirm devices") }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = L.t("Back"))
+                                    }
                                 }
-                            }
-                        },
-                        actions = {
-                            // What computers sent collects behind the bell on every tab; a dot says something is new.
-                            IconButton(onClick = { inboxOpen = true }) {
-                                if (model.hub.unread() > 0) {
-                                    BadgedBox(badge = { Badge() }) {
+                            },
+                            actions = {
+                                // What computers sent collects behind the bell on every tab; a dot says something is new.
+                                IconButton(onClick = { inboxOpen = true }) {
+                                    if (model.hub.unread() > 0) {
+                                        BadgedBox(badge = { Badge() }) {
+                                            Icon(Icons.Outlined.Notifications, contentDescription = L.t("Notifications"))
+                                        }
+                                    } else {
                                         Icon(Icons.Outlined.Notifications, contentDescription = L.t("Notifications"))
                                     }
-                                } else {
-                                    Icon(Icons.Outlined.Notifications, contentDescription = L.t("Notifications"))
                                 }
+                                IconButton(onClick = { model.settingsOpen = true }) {
+                                    Icon(Icons.Outlined.Settings, contentDescription = L.t("Settings"))
+                                }
+                            },
+                            scrollBehavior = scroll,
+                        )
+                    },
+                    bottomBar = {
+                        NavigationBar {
+                            Tab.entries.forEach { item ->
+                                NavigationBarItem(
+                                    selected = tab == item,
+                                    onClick = { if (tab != item || info) model.select(item.area) },
+                                    // The count of devices that wait sits on Devices › Add device, not on the tab.
+                                    icon = { Icon(item.icon, contentDescription = null) },
+                                    label = { Text(L.t(item.label), maxLines = 1) },
+                                )
                             }
-                            IconButton(onClick = { model.settingsOpen = true }) {
-                                Icon(Icons.Outlined.Settings, contentDescription = L.t("Settings"))
-                            }
-                        },
-                        scrollBehavior = scroll,
-                    )
-                },
-                bottomBar = {
-                    NavigationBar {
-                        Tab.entries.forEach { item ->
-                            NavigationBarItem(
-                                selected = tab == item,
-                                onClick = { if (tab != item || info) model.select(item.area) },
-                                // The count of devices that wait sits on Devices › Add device, not on the tab.
-                                icon = { Icon(item.icon, contentDescription = null) },
-                                label = { Text(L.t(item.label), maxLines = 1) },
-                            )
                         }
-                    }
-                },
-            ) { padding ->
-                Box(Modifier.padding(padding).fillMaxSize()) {
-                    AnimatedContent(
-                        targetState = if (tab == Tab.Share) "Share" else model.area,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "tab",
-                    ) { shown ->
-                        when (shown) {
-                            "Share" -> SharePage(model, onSend = { picker.launch(arrayOf("*/*")) }, onSendPhotos = {
-                                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            }, onAllRecent = { recentOpen = true })
-                            "Confirm devices" -> nexus.android.files.DevicesScreen(
-                                devices = model.nearby,
-                                trusted = model.trusted,
-                                status = model.status,
-                                // "Online" already says a device is there; only Locked, Idle, or In background add something.
-                                presence = { id -> model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label) },
-                                onAdd = { model.select("Add device") },
-                                onOpen = model::openDevice,
-                                onBlocked = { model.select("Blocked devices") },
-                                battery = { id -> model.deviceCard(id)?.details?.let { BatteryBadge(it) } },
-                                top = {
-                                    findPlayingItem(model.findPlaying, model::stopLocalFind)
-                                    thisPhoneItem(model.deviceName, model.localFacts)
-                                },
-                            )
-                            "Device" -> model.openedDevice?.let { id -> DeviceArea(model, id) }
-                            "Add device" -> nexus.android.files.AddDeviceScreen(
-                                devices = model.nearby,
-                                trusting = model.trusting,
-                                onTrust = model::trust,
-                                onBlock = model::block,
-                            )
-                            "Find device" -> FindPage(model.findPeers, model::playFind, model::stopRemoteFind)
-                            "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust)
-                            "Remote camera", "Remote audio" -> MediaPage(model, onPhoneSound = { consent.launch(PhoneSoundShare.consent(context)) })
-                            "Device control" -> RemoteScreen(
-                                computers = model.hub.remotePeers(),
-                                selection = model.hub.remoteSelection,
-                                onSelect = { model.hub.remoteSelection = it; model.hub.refreshRemote() },
-                                state = model.hub.remoteState(),
-                                error = model.hub.remoteError,
-                                command = { feature, action, value -> model.hub.command(feature, action, value) },
-                                refresh = model.hub::refreshRemote,
-                            )
-                            "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
-                            else -> Unit
+                    },
+                ) { padding ->
+                    Box(Modifier.padding(padding).fillMaxSize()) {
+                        AnimatedContent(
+                            targetState = if (tab == Tab.Share) "Share" else model.area,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "tab",
+                        ) { shown ->
+                            when (shown) {
+                                "Share" -> SharePage(model, onSend = { picker.launch(arrayOf("*/*")) }, onSendPhotos = {
+                                    photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                }, onAllRecent = { recentOpen = true })
+                                "Confirm devices" -> nexus.android.files.DevicesScreen(
+                                    devices = model.nearby,
+                                    trusted = model.trusted,
+                                    status = model.status,
+                                    // "Online" already says a device is there; only Locked, Idle, or In background add something.
+                                    presence = { id -> model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label) },
+                                    onAdd = { model.select("Add device") },
+                                    onOpen = model::openDevice,
+                                    onBlocked = { model.select("Blocked devices") },
+                                    battery = { id -> model.deviceCard(id)?.details?.let { BatteryBadge(it) } },
+                                    top = {
+                                        findPlayingItem(model.findPlaying, model::stopLocalFind)
+                                        thisPhoneItem(model.deviceName, model.localFacts)
+                                    },
+                                )
+                                "Device" -> model.openedDevice?.let { id -> DeviceArea(model, id) }
+                                "Add device" -> nexus.android.files.AddDeviceScreen(
+                                    devices = model.nearby,
+                                    trusting = model.trusting,
+                                    onTrust = model::trust,
+                                    onBlock = model::block,
+                                )
+                                "Find device" -> FindPage(model.findPeers, model::playFind, model::stopRemoteFind)
+                                "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust)
+                                "Remote camera", "Remote audio" -> MediaPage(model, onPhoneSound = { consent.launch(PhoneSoundShare.consent(context)) })
+                                "Device control" -> RemoteScreen(
+                                    computers = model.hub.remotePeers(),
+                                    selection = model.hub.remoteSelection,
+                                    onSelect = { model.hub.remoteSelection = it; model.hub.refreshRemote() },
+                                    state = model.hub.remoteState(),
+                                    error = model.hub.remoteError,
+                                    command = { feature, action, value -> model.hub.command(feature, action, value) },
+                                    refresh = model.hub::refreshRemote,
+                                )
+                                "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
+                                else -> Unit
+                            }
                         }
                     }
                 }
@@ -405,6 +412,8 @@ private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
                 onStop = hub::stopPhoneSound,
             )
         }
+        item { SectionTitle(L.t("Display")) }
+        item { DisplayCard(model.display) }
     }
 }
 

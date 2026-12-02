@@ -420,7 +420,8 @@ struct ContentView: View {
         }
         switch section {
         case .share: return myDevices
-        case .screen: return myDevices.filter { !isPhone($0.platform) }
+        // A phone can be a display of this Mac, so the Display page lists phones as well.
+        case .screen: return model.area == .virtualDisplay ? myDevices : myDevices.filter { !isPhone($0.platform) }
         case .phone: return myDevices.filter { isPhone($0.platform) }
         case .devices, .settings: return nil
         }
@@ -557,7 +558,9 @@ struct ContentView: View {
             case .remoteDesktop:
                 RemoteDesktopView(desktop: desktop, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) })
             case .virtualDisplay:
-                VirtualDisplayView(model: virtualDisplay, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) })
+                VirtualDisplayView(model: virtualDisplay, identity: { model.localIdentity() }, only: target.map { ($0.deviceId, $0.deviceName) }) { id in
+                    AnyView(DeviceTileIcon(platform: model.trusted.first { $0.deviceId == id }?.platform ?? .ios, size: 30, online: nil))
+                }
             case .clipboardSync:
                 ClipboardSyncView(
                     peers: model.devices.filter { $0.trust == .trusted && hub.permissions.allows(.clipboard, $0.deviceId) }.map { ClipboardPeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) },

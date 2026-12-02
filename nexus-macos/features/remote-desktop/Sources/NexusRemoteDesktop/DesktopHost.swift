@@ -64,6 +64,8 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastMouse: UInt32 = 0
     private var appliedInput = InputWindow()
     private var knownPeers: [DesktopPeer] = []
+    /// Trusted phones. A phone is only ever a display and asks from its own Nexus, so it is let in without asking.
+    private var trustedPhones: Set<UUID> = []
     private var localPublic: Data?
     private var sessionKey: Data?
     /// The core's key for one session with a trusted device and a context, or nil when it is not trusted.
@@ -88,6 +90,12 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     func setPeers(_ peers: [DesktopPeer]) {
         lock.lock()
         knownPeers = peers
+        lock.unlock()
+    }
+
+    func setPhones(_ ids: Set<UUID>) {
+        lock.lock()
+        trustedPhones = ids
         lock.unlock()
     }
 
@@ -883,7 +891,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             scheduleEncode(becauseNewFrame: false)
             return
         }
-        let known = allowed.known(challenge.device)
+        let known = allowed.known(challenge.device) || trustedPhones.contains(challenge.device)
         if destination != nil, !known {
             lock.unlock()
             socket.send(DesktopPacket(kind: .reject, session: challenge.session), to: address)

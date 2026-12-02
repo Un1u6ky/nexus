@@ -95,6 +95,8 @@ final class AppModel: ObservableObject {
     private let clipboardHistoryQueue = DispatchQueue(label: "nexus.clipboard.history")
     private var client: NexusClient?
     let features = FeatureHub()
+    /// The phone's screen as one more monitor of a computer.
+    let display = PhoneDisplay()
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     private var radio: BluetoothNearby?
@@ -289,6 +291,14 @@ final class AppModel: ObservableObject {
     }
 
     private func bindFeatures(_ client: NexusClient) {
+        display.key = { [weak client] id, context in try? client?.udpKey(id, context: context) }
+        display.presence = { [weak client] in client?.presenceID() }
+        display.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+        display.onShowingChanged = { [weak self] in
+            // The window shows the full-screen monitor from this model, so it has to hear the change.
+            self?.objectWillChange.send()
+            self?.updateSleep()
+        }
         features.devices = { [weak self] in self?.devices ?? [] }
         features.isActive = { [weak self] in self?.active ?? false }
         features.deliver = { [weak self, weak client] json, id in
@@ -360,6 +370,9 @@ final class AppModel: ObservableObject {
         features.presenceChanged(PhonePresence.state(phase: phase, protectedDataAvailable: !phoneLocked && UIApplication.shared.isProtectedDataAvailable))
         switch phase {
         case .background:
+            // iOS stops the network of an app off screen: the computer removes its monitor at once rather than
+            // after 10 seconds of silence.
+            display.disconnect()
             pendingBackground?.cancel()
             let goBackground = DispatchWorkItem { [weak self] in
                 guard let self else { return }
@@ -742,7 +755,7 @@ final class AppModel: ObservableObject {
     }
 
     private func updateSleep() {
-        UIApplication.shared.isIdleTimerDisabled = cameraCapture != nil || audioCapture != nil
+        UIApplication.shared.isIdleTimerDisabled = cameraCapture != nil || audioCapture != nil || display.showing != nil
     }
 
     private func publishReady() {
@@ -1136,6 +1149,9 @@ final class AppModel: ObservableObject {
             let next = retainDevices(found.map(nearbyDevice))
             if !Self.sameDevices(devices, next) {
                 devices = next
+                display.setComputers(next.filter { device in
+                    device.trust == .trusted && device.online && [.macos, .windows, .linux].contains(device.platform)
+                }.map { (id: $0.deviceId, name: $0.deviceName, host: $0.lanService?.host ?? "") })
             }
             for device in found {
                 peerNames[device.id] = device.name

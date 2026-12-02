@@ -445,6 +445,7 @@ ActionRow listRow(const QString& title, Glyph glyph, const QColor& tint, QWidget
     if (tint.isValid()) {
         // A line glyph in the text colour, as the sidebar's icons: the window's own style, not coloured tiles.
         auto* icon = new QLabel(row.frame);
+        row.icon = icon;
         icon->setFixedSize(22, 22);
         const auto paint = [icon, glyph] { icon->setPixmap(glyphIcon(glyph, icon->palette().color(QPalette::WindowText), 22).pixmap(22, 22)); };
         paint();

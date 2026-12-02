@@ -98,6 +98,7 @@ dependencies {
     implementation(project(":calendar"))
     implementation(project(":media-streaming"))
     implementation(project(":quiet-mode"))
+    implementation(project(":virtual-display"))
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.13.0")

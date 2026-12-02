@@ -473,4 +473,111 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertEqual(TransferRecord(id: UUID(), file: "a", from: "Desk", to: "iPhone", date: Date(), incoming: true).peer, "Desk")
         XCTAssertEqual(TransferRecord(id: UUID(), file: "a", from: "iPhone", to: "Desk", date: Date(), incoming: false).peer, "Desk")
     }
+
+    // MARK: Virtual display
+
+    func testDisplaySizeIsTheScreenInLandscape() {
+        // An iPhone 16 Pro reports its screen in portrait; the monitor is asked for in landscape.
+        XCTAssertTrue(DisplayPlan.size(width: 1206, height: 2622) == (2616, 1200))
+        XCTAssertTrue(DisplayPlan.size(width: 2622, height: 1206) == (2616, 1200))
+        // Sizes become multiples of 8, and a screen larger than 4K is scaled down to fit.
+        XCTAssertTrue(DisplayPlan.size(width: 1081, height: 2401) == (2400, 1080))
+        XCTAssertTrue(DisplayPlan.size(width: 4320, height: 7680) == (3840, 2160))
+        XCTAssertTrue(DisplayPlan.size(width: 0, height: 0) == (1920, 1080))
+    }
+
+    func testDisplayTargetsAreIPv4Addresses() {
+        let id = UUID()
+        let targets = DisplayPlan.targets([(id: id, host: "192.168.2.36, fe80::1, 100.64.0.2"), (id: UUID(), host: "")])
+        XCTAssertEqual(targets.map(\.host), ["192.168.2.36", "100.64.0.2"])
+        XCTAssertTrue(targets.allSatisfy { $0.id == id })
+        XCTAssertFalse(DisplayPlan.isIPv4("192.168.2.256"))
+        XCTAssertFalse(DisplayPlan.isIPv4("192.168.02.1"))
+    }
+
+    func testScrollNeverLooksLikeWheelNotches() {
+        XCTAssertEqual(DisplayPlan.scrollDelta(120), 119)
+        XCTAssertEqual(DisplayPlan.scrollDelta(-240), -239)
+        XCTAssertEqual(DisplayPlan.scrollDelta(37), 37)
+        XCTAssertEqual(DisplayPlan.scrollDelta(100_000), 32_000)
+    }
+
+    func testTapClicksWhereTheFingerLanded() {
+        var mouse = TouchMouse()
+        XCTAssertEqual(mouse.touches(1, x: 100, y: 50, at: 0), [.move(x: 100, y: 50)])
+        XCTAssertEqual(mouse.touches(1, x: 104, y: 53, at: 0.05), [])
+        XCTAssertEqual(mouse.ended(x: 104, y: 53), [.button(0, down: true, x: 100, y: 50), .button(0, down: false, x: 100, y: 50)])
+    }
+
+    func testDragHoldsTheLeftButton() {
+        var mouse = TouchMouse()
+        _ = mouse.touches(1, x: 10, y: 10, at: 0)
+        XCTAssertEqual(mouse.touches(1, x: 40, y: 10, at: 0.1), [.button(0, down: true, x: 10, y: 10), .move(x: 40, y: 10)])
+        XCTAssertEqual(mouse.touches(1, x: 80, y: 20, at: 0.2), [.move(x: 80, y: 20)])
+        // A drag is not a hold: the right click never comes.
+        XCTAssertEqual(mouse.tick(at: 2), [])
+        XCTAssertEqual(mouse.ended(x: 90, y: 20), [.move(x: 90, y: 20), .button(0, down: false, x: 90, y: 20)])
+    }
+
+    func testHoldIsARightClick() {
+        var mouse = TouchMouse()
+        _ = mouse.touches(1, x: 30, y: 30, at: 1)
+        XCTAssertEqual(mouse.tick(at: 1.3), [])
+        XCTAssertEqual(mouse.tick(at: 1.5), [.button(1, down: true, x: 30, y: 30), .button(1, down: false, x: 30, y: 30)])
+        // Lifting the finger afterwards adds no left click.
+        XCTAssertEqual(mouse.ended(x: 30, y: 30), [])
+    }
+
+    func testTwoFingersScrollWithTheContent() {
+        var mouse = TouchMouse()
+        mouse.scale = 3
+        _ = mouse.touches(1, x: 50, y: 50, at: 0)
+        XCTAssertEqual(mouse.touches(2, x: 50, y: 50, at: 0.02), [])
+        // The fingers go down 10 points: the content follows them down, 30 pixels on a 3x screen.
+        XCTAssertEqual(mouse.touches(2, x: 50, y: 60, at: 0.05), [.scroll(30)])
+        XCTAssertEqual(mouse.touches(2, x: 50, y: 55, at: 0.08), [.scroll(-15)])
+        // One finger left of the two does not start a drag.
+        XCTAssertEqual(mouse.touches(1, x: 90, y: 90, at: 0.1), [])
+        XCTAssertEqual(mouse.ended(x: 90, y: 90), [])
+    }
+
+    func testThreeFingersShowTheBarOnce() {
+        var mouse = TouchMouse()
+        _ = mouse.touches(1, x: 10, y: 10, at: 0)
+        _ = mouse.touches(1, x: 60, y: 10, at: 0.1)
+        // A drag in progress lets go first.
+        XCTAssertEqual(mouse.touches(3, x: 60, y: 10, at: 0.2), [.button(0, down: false, x: 60, y: 10), .menu])
+        XCTAssertEqual(mouse.touches(3, x: 70, y: 10, at: 0.3), [])
+        XCTAssertEqual(mouse.ended(x: 70, y: 10), [])
+    }
+
+    func testDisplayFramesSurviveTwoLostFragments() {
+        let payload = Data((0..<20_000).map { UInt8($0 % 251) })
+        let packets = DesktopPacket.protectedVideoPackets(session: 7, frameID: 3, timestamp: 9, width: 2622, height: 1206, keyframe: true, payload: payload)
+        var assembler = FrameAssembler()
+        var frame: AssembledFrame?
+        // The first and the third data fragment of the first group are lost; both parity packets arrive.
+        for (index, packet) in packets.enumerated() where index != 0 && index != 2 {
+            if let done = assembler.ingest(packet) { frame = done }
+        }
+        XCTAssertEqual(frame?.payload, payload)
+        XCTAssertEqual(frame?.isKeyframe, true)
+        XCTAssertEqual(frame?.width, 2622)
+    }
+
+    func testDisplaySessionSealsWithTheHeaderAsExtraData() throws {
+        let key = Data(repeating: 7, count: 32)
+        let packet = DesktopPacket(kind: .mouseMove, session: 5, frameID: 1, width: 10, height: 20)
+        let sealed = DesktopGuard.protect(packet, key: key)
+        XCTAssertNotEqual(sealed.payload, packet.payload)
+        let opened = try XCTUnwrap(DesktopGuard.reveal(DesktopPacket.decode(sealed.encode())!, key: key))
+        XCTAssertEqual(opened.width, 10)
+        // Another session number in the header does not open.
+        var moved = sealed
+        moved.session = 6
+        XCTAssertNil(DesktopGuard.reveal(moved, key: key))
+        // A hello stays open: the host reads the rotating id before any key exists.
+        let hello = DesktopPacket(kind: .hello, flags: DesktopPacket.virtualDisplayFlag, width: 2622, height: 1206, payload: DesktopHandshake.hello(id: UUID(), nonce: DesktopHandshake.nonce()))
+        XCTAssertEqual(DesktopGuard.protect(hello, key: key).payload, hello.payload)
+    }
 }

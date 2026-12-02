@@ -100,9 +100,29 @@ public sealed partial class MainWindow
         var chosen = Chosen("screen");
         var peer = displayPeers.FirstOrDefault(item => item.Id == selectedDisplay);
         DisplayPeerName.Text = chosen?.DeviceName ?? L.T("No device");
+        var iconKey = chosen is null ? "" : $"{chosen.Platform}";
+        if (DisplayPeerIcon.Tag as string != iconKey)
+        {
+            DisplayPeerIcon.Tag = iconKey;
+            DisplayPeerIcon.Children.Clear();
+            DisplayPeerIcon.Children.Add(chosen is null
+                ? new FontIcon { Glyph = "\uE8A7", FontSize = 24 }
+                : Tile(chosen.Platform, 40, null, false));
+        }
         if (chosen is null)
         {
             DisplayPeerHost.Text = L.T("Add a device on the Devices page. It shows up here.");
+        }
+        else if (IsPhone(chosen.Platform))
+        {
+            // A phone asks from its own Nexus once Add Display is pressed here; this PC never calls it.
+            DisplayPeerHost.Text = display.Desktop.DisplayViewer == chosen.DeviceId
+                ? L.T("This PC's display now")
+                : !chosen.Online
+                    ? L.T("Offline")
+                    : display.Desktop.Sharing
+                        ? L.T("Press Use as Display in Nexus on the phone.")
+                        : L.T("Press Add Display, then Use as Display in Nexus on the phone.");
         }
         else if (peer is null)
         {
@@ -114,6 +134,7 @@ public sealed partial class MainWindow
         }
 
         UseDisplayButton.IsEnabled = peer is not null && !string.IsNullOrWhiteSpace(peer.Host) && peer.Port > 0;
+        UseDisplayButton.Visibility = chosen is not null && IsPhone(chosen.Platform) ? Visibility.Collapsed : Visibility.Visible;
         var host = display.Desktop;
         DisplayStatus.Text = L.T(host.Status);
         var driverReady = display.DriverInstalled && !display.DriverOutdated;

@@ -264,4 +264,5 @@ RU_WINDOWS = {
     "iOS": "iOS",
     "Android": "Android",
     "CABLE Output": "CABLE Output",
+    "This PC's display now": "Сейчас монитор этого ПК",
 }

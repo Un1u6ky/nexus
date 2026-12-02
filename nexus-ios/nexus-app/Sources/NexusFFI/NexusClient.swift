@@ -381,6 +381,20 @@ public final class NexusClient: @unchecked Sendable {
         return Data(output)
     }
 
+    /// A 32-byte key for one screen session with a trusted computer: the core's HKDF of the pair key with
+    /// `context` as the salt. A blocked, removed, or unknown device gets none.
+    public func udpKey(_ id: UUID, context: Data) throws -> Data {
+        guard let core, !context.isEmpty else { throw NexusError.io(String(localized: "Nexus could not read this iPhone.")) }
+        var device = NexusUuid(bytes: id.uuid)
+        var output = [UInt8](repeating: 0, count: 32)
+        try context.withUnsafeBytes { raw in
+            try output.withUnsafeMutableBufferPointer { buffer in
+                try check(nexus_udp_key(core, &device, raw.bindMemory(to: UInt8.self).baseAddress, context.count, buffer.baseAddress))
+            }
+        }
+        return Data(output)
+    }
+
     static func bytes(hex: String) -> Data {
         var data = Data(capacity: hex.count / 2)
         var index = hex.startIndex

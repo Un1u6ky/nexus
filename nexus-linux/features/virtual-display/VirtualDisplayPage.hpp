@@ -33,13 +33,16 @@ public:
     Glyph glyph() const override { return Glyph::Screens; }
     QString section() const override { return "screen"; }
     QString tab() const override { return "display"; }
-    Pick pick() const override { return Pick::Computers; }
+    // Phones too: a phone can be this computer's display, asked for from its own Nexus.
+    Pick pick() const override { return Pick::Any; }
     void select(const QString& id) override { selected_ = id; }
     QWidget* detail() override { return page_; }
     void shown() override;
     void render() override;
 
 private:
+    // The chosen device's tile on the row, as on Devices: a circle in its platform's colour with a white mark.
+    void showPlatform(const QString& platform);
     struct Offer {
         QString id;
         QString host;
@@ -70,6 +73,7 @@ private:
     QString savedSession_;
     QString waylandError_;
     QLabel* peerName_ = nullptr;
+    QLabel* peerIcon_ = nullptr;
     QLabel* error_ = nullptr;
     QString selected_;
     QString rateFile_;

@@ -280,12 +280,13 @@ public sealed partial class MainWindow
         }
     }
 
-    /// The confirmed devices a section works with: every one for Share, the computers for Screen, the phones for Phone.
+    /// The confirmed devices a section works with: every one for Share, the computers for Screen (and the phones on
+    /// Display, since a phone can be this PC's display), the phones for Phone.
     private IReadOnlyList<NearbyDevice> Candidates(string name) => model.Devices
         .Where(device => device.Trust == TrustState.Trusted && device.DeviceId != model.LocalId)
         .Where(device => name switch
         {
-            "screen" => !IsPhone(device.Platform),
+            "screen" => !IsPhone(device.Platform) || mode == "display",
             "phone" => IsPhone(device.Platform),
             _ => true,
         })
