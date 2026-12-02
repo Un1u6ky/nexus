@@ -105,7 +105,9 @@ struct NexusBridgeTests {
         }
 
         let big = aDir.appendingPathComponent("big.bin")
-        try Data(repeating: 9, count: 256 * 1024).write(to: big)
+        // Large enough that the cancel lands mid-transfer: a quarter megabyte crossed the loopback whole on a
+        // fast CI runner before the cancel was read, and the core rightly reported success.
+        try Data(repeating: 9, count: 16 * 1024 * 1024).write(to: big)
         sender.onEvent = { event in
             if case .transferProgress = event {
                 sender.cancelTransfer()
