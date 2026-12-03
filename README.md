@@ -29,6 +29,10 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
   <img src="assets/screenshots/macos-phone.png" alt="Nexus на Mac: камера и звук телефона" width="49%">
 </p>
 <p>
+  <img src="assets/screenshots/windows-devices.png" alt="Nexus на Windows: устройства" width="49%">
+  <img src="assets/screenshots/linux-devices.png" alt="Nexus на Linux: устройства" width="49%">
+</p>
+<p>
   <img src="assets/screenshots/ios-devices.png" alt="Nexus на iPhone: устройства" width="32%">
   <img src="assets/screenshots/ios-share.png" alt="Nexus на iPhone: передача файлов" width="32%">
   <img src="assets/screenshots/ios-media.png" alt="Nexus на iPhone: микрофон для компьютера" width="32%">
@@ -156,6 +160,10 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 <p>
   <img src="assets/screenshots/macos-share.png" alt="Nexus on a Mac: file transfer" width="49%">
   <img src="assets/screenshots/macos-phone.png" alt="Nexus on a Mac: the phone's camera and sound" width="49%">
+</p>
+<p>
+  <img src="assets/screenshots/windows-devices.png" alt="Nexus on Windows: devices" width="49%">
+  <img src="assets/screenshots/linux-devices.png" alt="Nexus on Linux: devices" width="49%">
 </p>
 <p>
   <img src="assets/screenshots/ios-devices.png" alt="Nexus on an iPhone: devices" width="32%">
