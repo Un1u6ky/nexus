@@ -266,6 +266,20 @@ int nexus_pointer_decode(
     int *out_down,
     int *out_scroll);
 
+/* Update from Settings › About. Nothing here touches the network: the app downloads latest.json and
+   latest.json.sig from these two URLs only after the person presses Check for updates.
+   kind: "macos-dmg", "windows-setup", "windows-portable", "linux-appimage", "linux-deb", "linux-rpm",
+   "linux-pacman", "android-apk", "ios-ipa". current_version: dotted numbers, such as "1.0".
+   out_json: {"available","version","date","notes","release_url","manual","file":{"name","size","sha256","url"}|null},
+   freed with nexus_string_free. A failure's message is one English sentence the app translates as a key. */
+const char *nexus_update_manifest_url(void);
+const char *nexus_update_signature_url(void);
+NexusResult nexus_update_check(const uint8_t *manifest, size_t manifest_len, const uint8_t *signature, size_t signature_len,
+                               const char *current_version, const char *kind, char **out_json);
+/* Checks the signature again, then the size and SHA-256 of the file at path against the release file name. */
+NexusResult nexus_update_verify_file(const uint8_t *manifest, size_t manifest_len, const uint8_t *signature, size_t signature_len,
+                                     const char *name, const char *path);
+
 #ifdef __cplusplus
 }
 #endif

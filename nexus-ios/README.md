@@ -29,6 +29,7 @@
 - **Лог.** Settings › Log, в самом низу настроек: подключения, подтверждения, передачи, решения о входящих файлах и ошибки; Copy log копирует его для письма.
 - **Обратная связь.** Settings › Feedback (отдельная страница в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 - **Поддержать Nexus.** Settings › About (отдельная страница рядом с Feedback): кнопки Boosty и Tribute открывают страницы донатов в браузере. Сборка для App Store прячет страницу флагом `NEXUS_STORE_BUILD`: App Store принимает чаевые только через In-App Purchase.
+- **Проверка обновлений.** Settings, отдельная карточка под About, с номером версии: «Проверить обновления» показывает «Вышла версия X» и ссылку на страницу выпуска; Nexus выходит в интернет (на `github.com`) только по этой кнопке. Поставить `.ipa` изнутри приложения iOS не даёт: новую версию ставьте так же, как эту.
 
 ### Что нужно
 
@@ -122,6 +123,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **Log.** Settings › Log, at the very bottom of Settings: connections, pairings, transfers, answers to incoming files, and errors; Copy log copies it for an email.
 - **Feedback.** Settings › Feedback (its own page in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About (its own page next to Feedback): Boosty and Tribute open the donation pages in the browser. An App Store build hides the page with the `NEXUS_STORE_BUILD` flag: the App Store takes tips only through In-App Purchase.
+- **Check for updates.** Settings, its own card under About, with the version: Check for updates shows "Version X is out." and a link to the release page; Nexus goes to the internet (to `github.com`) only from this button. iOS does not let an app install an `.ipa`: install a new version the way you installed this one.
 
 ### Requirements
 

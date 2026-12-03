@@ -12,3 +12,6 @@
 -keep class nexus.android.core.NexusException {
     <init>(int, java.lang.String);
 }
+-keep class nexus.android.core.NexusUpdateCore {
+    native <methods>;
+}

@@ -1,14 +1,17 @@
 import AppKit
+import NexusAppUpdate
 import NexusCore
 import NexusDeviceControl
 import NexusFileTransfer
 import NexusRemoteAudio
 import NexusRemoteCamera
+import NexusRemoteDesktop
 import SwiftUI
 
 /// The Settings page of the main window: the last row of the sidebar, also Nexus → Settings… (⌘,).
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    let desktop: DesktopController
     @State private var choosingFolder = false
     @State private var showingLog = false
 
@@ -80,7 +83,9 @@ struct SettingsView: View {
 
             FeedbackSection()
 
-            AboutSection(version: Self.version)
+            AboutSection()
+
+            UpdateSection(version: Self.version) { [model, desktop] in model.updateWouldInterrupt || desktop.sharing }
 
             Section("Log") {
                 HStack {
@@ -229,11 +234,11 @@ private struct LanguageSection: View {
     }
 }
 
-/// Settings › About: the version and the two donation pages, opened in the browser. Nothing goes over the network from Nexus itself.
+/// Settings › About: the two donation pages, opened in the browser. The version and updates are UpdateSection, the
+/// card right under it.
 private struct AboutSection: View {
     static let boostyURL = URL(string: "https://boosty.to/un1u6ky/donate")!
     static let tributeURL = URL(string: "https://web.tribute.tg/d/UwQ")!
-    let version: String
     @State private var failed: URL?
 
     var body: some View {
@@ -253,14 +258,9 @@ private struct AboutSection: View {
         } header: {
             Text("About")
         } footer: {
-            VStack(spacing: 12) {
-                Text("Nexus is free. If it helps you, you can support its development.")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Version \(version)")
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            }
+            Text("Nexus is free. If it helps you, you can support its development.")
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

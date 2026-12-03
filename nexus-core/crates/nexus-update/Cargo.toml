@@ -1,0 +1,19 @@
+[package]
+name = "nexus-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Writes and signs latest.json. Only the `nexus` command turns it on; the apps never hold the key.
+sign = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+ring = "0.17"

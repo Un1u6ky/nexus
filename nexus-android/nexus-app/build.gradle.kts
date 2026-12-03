@@ -28,6 +28,8 @@ android {
         versionName = nexusVersionName
         // A Google Play build sets this to false: Play takes tips only through Play Billing.
         buildConfigField("boolean", "SHOW_DONATE", "true")
+        // Update from Settings › About. A store build (Google Play, F-Droid) sets this to false: the store updates.
+        buildConfigField("boolean", "SELF_UPDATE", "true")
     }
 
     signingConfigs {
@@ -78,6 +80,7 @@ kotlin {
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation(project(":core"))
+    implementation(project(":app-update"))
     implementation(project(":file-transfer"))
     implementation(project(":clipboard-sync"))
     implementation(project(":remote-camera"))

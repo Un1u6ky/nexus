@@ -29,6 +29,11 @@ public partial class App : Microsoft.UI.Xaml.Application
             return;
         }
 
+        if (command.AfterUpdate is { } previous)
+        {
+            Nexus.AppUpdate.AppUpdater.WaitForPrevious(previous);
+        }
+
         instance = new Mutex(true, @"Local\Nexus.App", out var first);
         if (!first)
         {
@@ -45,6 +50,11 @@ public partial class App : Microsoft.UI.Xaml.Application
 
             Environment.Exit(0);
             return;
+        }
+
+        if (Environment.ProcessPath is { } exe)
+        {
+            Nexus.AppUpdate.AppUpdater.RemoveLeftovers(exe);
         }
 
         window = new MainWindow();
@@ -174,6 +184,8 @@ sealed class LaunchCommand
 {
     public bool RegisterOnly { get; private init; }
     public bool Tray { get; private init; }
+    /// Started by the portable Nexus it replaces: that process id, to wait for.
+    public int? AfterUpdate { get; private init; }
     public IReadOnlyList<string> Files { get; private init; } = [];
 
     public static LaunchCommand Read()
@@ -182,11 +194,16 @@ sealed class LaunchCommand
         var files = new List<string>();
         var register = false;
         var tray = false;
+        int? afterUpdate = null;
         for (var index = 1; index < args.Length; index++)
         {
             if (args[index] == "--register-menu")
             {
                 register = true;
+            }
+            else if (args[index] == "--after-update" && index + 1 < args.Length)
+            {
+                afterUpdate = int.TryParse(args[++index], out var id) ? id : null;
             }
             else if (args[index] == "--tray")
             {
@@ -217,6 +234,6 @@ sealed class LaunchCommand
             }
         }
 
-        return new LaunchCommand { RegisterOnly = register, Tray = tray, Files = files };
+        return new LaunchCommand { RegisterOnly = register, Tray = tray, Files = files, AfterUpdate = afterUpdate };
     }
 }

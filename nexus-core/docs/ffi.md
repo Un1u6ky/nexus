@@ -125,6 +125,16 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 На принимающей стороне заметки приходят в тот же callback, что и у камеры: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`) и `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` — причина). На компьютере приходит только `STREAM_STOPPED`, когда поток закончился.
 
+### Обновление
+
+Функции `nexus_update_*` не ходят в сеть и не требуют `core`: скачивает приложение, а ядро проверяет.
+
+- `nexus_update_manifest_url()` и `nexus_update_signature_url()` — статические строки (освобождать не нужно): `https://github.com/Un1u6ky/nexus/releases/latest/download/latest.json` и тот же адрес с `.sig`.
+- `nexus_update_check(manifest, manifest_len, signature, signature_len, current_version, kind, &out_json)` проверяет подпись `latest.json` ключом выпусков (подпись — base64 или 64 сырых байта), версию и выбирает файл вида `kind`: `macos-dmg`, `windows-setup`, `windows-portable`, `linux-appimage`, `linux-deb`, `linux-rpm`, `linux-pacman`, `android-apk`, `ios-ipa`. `current_version` — числа через точку. `out_json` (освобождается `nexus_string_free`): `{"available", "version", "date", "notes", "release_url", "manual", "file": {"name", "size", "sha256", "url"} | null}`. `available` — версия в списке новее; `manual` — новее, но файла этого вида нет или текущая версия ниже `min_version`, тогда `file` пуст и ставить надо вручную со страницы `release_url`.
+- `nexus_update_verify_file(manifest, manifest_len, signature, signature_len, name, path)` ещё раз проверяет подпись, затем размер и SHA-256 файла `path` против файла `name` из списка.
+
+Отказ приходит как `NEXUS_PROTOCOL` (подпись, список, несовпадение файла) или `NEXUS_IO` (файл не прочитался) с одним английским предложением в `message`, без префикса: приложения переводят его как ключ («The update list is not signed by the Nexus release key.», «The update list could not be read.», «The downloaded file does not match the signed update list.», «The downloaded file could not be read.»).
+
 ## English
 
 `include/nexus.h` and the `nexus-ffi` crate are the core's boundary. `nexus-macos` and `nexus-ios` call it from Swift, `nexus-windows` from C#, `nexus-android` from Kotlin through JNI. The ABI itself is checked by the `nexus-ffi` Rust tests and by the `tests/ffi-harness` program. On the Mac and Linux `cc` builds it and links the static library; on Windows Visual Studio's `cl.exe` links it with `nexus_ffi.dll` through its import library, as the C# app uses it.
@@ -247,3 +257,13 @@ The roles are not tied to the OS: whoever called `nexus_stream_open` sends, and 
 `nexus_set_key_store(name, seal, open, context)` on Android and Linux gives the core the app's store for the device key. It is called before `nexus_core_create`. `seal` gets the key and returns a sealed blob, `open` gets the blob and returns the key; both hand their bytes over through `put(sink, bytes, len)` before they return, and return 0 on success. The core writes `name` into `privateKeyStore` and the blob into `privateKeySealed`. If `seal` fails, the key stays in the file. The calls may come from any thread. Windows, the Mac, and the iPhone keep the key in their own store and ignore this call. Android registers `android-keystore` in `JNI_OnLoad`, Linux registers `secret-service` in `Core`.
 
 On the receiving side the notices come into the same callback as for the camera: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`), and `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` is the reason). On the computer only `STREAM_STOPPED` comes, when the stream has ended.
+
+### Update
+
+The `nexus_update_*` functions do not touch the network and take no `core`: the app downloads, the core checks.
+
+- `nexus_update_manifest_url()` and `nexus_update_signature_url()` are static strings (never freed): `https://github.com/Un1u6ky/nexus/releases/latest/download/latest.json` and the same address with `.sig`.
+- `nexus_update_check(manifest, manifest_len, signature, signature_len, current_version, kind, &out_json)` checks the signature of `latest.json` with the release key (the signature is base64 or 64 raw bytes), the version, and picks the file of kind `kind`: `macos-dmg`, `windows-setup`, `windows-portable`, `linux-appimage`, `linux-deb`, `linux-rpm`, `linux-pacman`, `android-apk`, `ios-ipa`. `current_version` is dotted numbers. `out_json` (freed with `nexus_string_free`): `{"available", "version", "date", "notes", "release_url", "manual", "file": {"name", "size", "sha256", "url"} | null}`. `available` means the list's version is newer; `manual` means newer, but there is no file of this kind or the running version is below `min_version`, so `file` is null and the person installs by hand from `release_url`.
+- `nexus_update_verify_file(manifest, manifest_len, signature, signature_len, name, path)` checks the signature again, then the size and SHA-256 of the file at `path` against the file `name` in the list.
+
+A refusal comes as `NEXUS_PROTOCOL` (signature, list, file mismatch) or `NEXUS_IO` (the file could not be read) with one English sentence in `message` and no prefix: the apps translate it as a key ("The update list is not signed by the Nexus release key.", "The update list could not be read.", "The downloaded file does not match the signed update list.", "The downloaded file could not be read.").

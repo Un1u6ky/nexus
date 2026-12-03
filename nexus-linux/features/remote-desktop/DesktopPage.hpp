@@ -22,6 +22,8 @@ class DesktopPage : public Page {
     Q_OBJECT
 
 public:
+    // This computer's screen is shown on another device now. Update asks before it stops that.
+    bool sharing() const;
     DesktopPage(Session* session, Mdns* mdns, QWidget* parent);
 
     QString title() const override { return "Remote desktop"; }

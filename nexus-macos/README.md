@@ -30,6 +30,7 @@
 - **Присутствие.** Mac сообщает, активен ли он, простаивает или заблокирован; у подтверждённых устройств видно их состояние.
 - **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 - **Поддержать Nexus.** Settings › About: кнопки Boosty и Tribute открывают страницы донатов в браузере.
+- **Обновление.** Settings › About › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». «Обновить» скачивает `.dmg`, проверяет подпись списка ключом выпусков и SHA-256 файла, проверяет, что новый `Nexus.app` подписан тем же сертификатом «Nexus Release» (иначе пропали бы разрешения Универсального доступа и Записи экрана), после выхода Nexus переносит старое приложение в Корзину и открывает новое. Если Nexus стоит из `.pkg` в `/Applications` от root, один раз спрашивается пароль администратора. Сборка без сертификата «Nexus Release» сама не обновляется.
 
 ### Что нужно
 
@@ -90,6 +91,7 @@ swift run nexus-file-tests
 swift run nexus-pointer-tests
 swift run nexus-rd-tests
 swift run nexus-vd-tests        # виртуальный монитор
+swift run nexus-update-tests    # обновление: подмена приложения во временной папке
 swift run nexus-handoff-tests   # и так же notifications, calls, messages, device-control,
                                 # media-control, presence, photos, contacts, calendar, streaming
 ```
@@ -143,6 +145,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Presence.** The Mac says whether it is active, idle, or locked; confirmed devices show theirs.
 - **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
+- **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. Update downloads the `.dmg`, checks the list's signature with the release key and the file's SHA-256, checks that the new `Nexus.app` is signed with the same "Nexus Release" certificate (otherwise the Accessibility and Screen Recording permissions would be lost), and after Nexus quits moves the old app to the Trash and opens the new one. When Nexus was installed from the `.pkg` into `/Applications` as root, the administrator password is asked once. A build without the "Nexus Release" certificate does not update itself.
 
 ### Requirements
 
@@ -203,6 +206,7 @@ swift run nexus-file-tests
 swift run nexus-pointer-tests
 swift run nexus-rd-tests
 swift run nexus-vd-tests        # virtual display
+swift run nexus-update-tests    # update: the app swap in a temporary folder
 swift run nexus-handoff-tests   # and likewise notifications, calls, messages, device-control,
                                 # media-control, presence, photos, contacts, calendar, streaming
 ```

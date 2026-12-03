@@ -111,7 +111,9 @@
 "Cancel" = "Отменить";
 "Cancelled" = "Отменено";
 "Charging" = "Заряжается";
+"Check for updates" = "Проверить обновления";
 "Check that %@ shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place." = "Проверьте, что %@ показывает тот же код, и разрешите сопряжение там. Если коды разные, отклоните его там: вместо этого устройства отвечает другое.";
+"Checking for updates…" = "Проверяем обновления…";
 "Choose Downloads" = "Выбрать «Загрузки»";
 "Choose a computer on the Media tab in Nexus first." = "Сначала выберите компьютер на вкладке «Медиа» в Nexus.";
 "Choose a device" = "Выбрать устройство";
@@ -168,6 +170,7 @@
 "Copy text or a photo first, then paste." = "Сначала скопируйте текст или фото, потом вставьте.";
 "Copy text or a photo with Command+C. Paste on %@ with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на %@ обычной вставкой. Недавнее остаётся здесь.";
 "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на доверенном компьютере обычной вставкой. Недавнее остаётся здесь.";
+"Could not reach GitHub. Check the internet connection and try again." = "Не удалось связаться с GitHub. Проверьте подключение к интернету и попробуйте снова.";
 "Couldn't open the page. The link is %@" = "Не удалось открыть страницу. Ссылка: %@";
 "Decline" = "Отклонить";
 "Delete" = "Удалить";
@@ -184,6 +187,7 @@
 "Display off" = "Погасить экран";
 "Done" = "Готово";
 "Download" = "Скачать";
+"Downloading Nexus %@…" = "Скачиваем Nexus %@…";
 "Driver" = "Драйвер";
 "Drivers and plug-ins" = "Драйверы и плагины";
 "Drop files here or press ⌘V" = "Перетащите файлы сюда или нажмите ⌘V";
@@ -220,6 +224,7 @@
 "Install" = "Установить";
 "Install Nexus Microphone" = "Установить Nexus Microphone";
 "Installed" = "Установлен";
+"Installing the update. Nexus will start again." = "Ставим обновление. Nexus запустится снова.";
 "It disappears from every page and cannot connect again until you unblock it." = "Оно пропадёт со всех страниц и не сможет подключиться, пока вы его не разблокируете.";
 "It disappears from every tab and cannot connect again until you unblock it." = "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.";
 "Keep the Nexus folder" = "Оставить папку Nexus";
@@ -281,9 +286,12 @@
 "Nexus could not read the selected files." = "Nexus не смог прочитать выбранные файлы.";
 "Nexus could not read this Mac." = "Nexus не смог прочитать данные этого Mac.";
 "Nexus could not read this iPhone." = "Nexus не смог прочитать данные этого iPhone.";
+"Nexus could not replace itself. Permission was not given." = "Nexus не смог заменить себя: разрешение не дано.";
 "Nexus could not start" = "Nexus не запустился";
 "Nexus could not start." = "Nexus не запустился.";
 "Nexus could not start: %@" = "Nexus не запустился: %@";
+"Nexus goes to the internet only when you press Check for updates or Update." = "Nexus выходит в интернет, только когда вы нажимаете «Проверить обновления» или «Обновить».";
+"Nexus goes to the internet only when you press Check for updates. Install a new version the way you installed this one." = "Nexus выходит в интернет, только когда вы нажимаете «Проверить обновления». Новую версию ставьте так же, как эту.";
 "Nexus hit an internal error." = "Во время работы Nexus произошла внутренняя ошибка.";
 "Nexus is free. If it helps you, you can support its development." = "Nexus бесплатен. Если он вам помогает, можно поддержать его разработку.";
 "Nexus is not running." = "Nexus не запущен.";
@@ -291,6 +299,7 @@
 "Nexus needs Accessibility to lock this Mac." = "Чтобы блокировать этот Mac, Nexus нужен Универсальный доступ.";
 "Nexus needs Accessibility to press the media keys." = "Чтобы нажимать медиаклавиши, Nexus нужен Универсальный доступ.";
 "Nexus opens in the menu bar when you sign in to this Mac." = "Nexus открывается в строке меню, когда вы входите в этот Mac.";
+"Nexus restarts to update. Transfers, screen sharing, and the phone camera and microphone stop." = "Для обновления Nexus перезапустится. Передачи, демонстрация экрана, камера и микрофон телефона остановятся.";
 "Nexus wants to install Nexus Microphone, so other apps can use the phone microphone." = "Nexus хочет установить Nexus Microphone, чтобы другие программы могли брать микрофон телефона.";
 "No battery" = "Без батареи";
 "No blocked devices" = "Заблокированных устройств нет";
@@ -369,6 +378,7 @@
 "Open links right away" = "Открывать ссылки сразу";
 "Open on Computer" = "Открыть на компьютере";
 "Open on Device" = "Открыть на устройстве";
+"Open the release page" = "Открыть страницу выпуска";
 "Opens a link on a trusted computer, or puts text on its clipboard." = "Открывает ссылку на доверенном компьютере или кладёт текст в его буфер.";
 "Opens iOS Settings, where Nexus has its own language." = "Откроет Настройки iOS, где у Nexus свой язык.";
 "Operating system" = "Система";
@@ -545,6 +555,9 @@
 "The device could not be trusted." = "Устройству не удалось доверять.";
 "The device has to be online to play a sound." = "Чтобы проиграть звук, устройство должно быть в сети.";
 "The device this section works with" = "Устройство, с которым работает этот раздел";
+"The downloaded disk image could not be opened." = "Не удалось открыть скачанный образ диска.";
+"The downloaded file could not be read." = "Не удалось прочитать скачанный файл.";
+"The downloaded file does not match the signed update list." = "Скачанный файл не совпадает с подписанным списком обновлений.";
 "The file changed while it was being sent." = "Файл изменился во время отправки.";
 "The file could not be sent." = "Файл не отправлен.";
 "The files could not be sent." = "Файлы не отправлены.";
@@ -554,6 +567,8 @@
 "The microphone could not start." = "Микрофон не запустился.";
 "The microphone took too long to start." = "Микрофон слишком долго запускался.";
 "The name could not be saved." = "Имя не сохранилось.";
+"The new Nexus is not signed with the same certificate as this one. It was not installed." = "Новый Nexus подписан не тем сертификатом, что этот. Он не установлен.";
+"The newest Nexus release has no update list yet." = "В последнем выпуске Nexus пока нет списка обновлений.";
 "The other computer declined the screen." = "Другой компьютер отказался.";
 "The other computer stopped sharing." = "Другой компьютер перестал показывать экран.";
 "The other device did not answer in time." = "Другое устройство не ответило вовремя.";
@@ -584,6 +599,8 @@
 "The stream could not start." = "Поток не запустился.";
 "The transfer could not be completed." = "Передачу не удалось закончить.";
 "The transfer failed." = "Передача не удалась.";
+"The update list could not be read." = "Не удалось прочитать список обновлений.";
+"The update list is not signed by the Nexus release key." = "Список обновлений не подписан ключом выпусков Nexus.";
 "The virtual display was added but cannot be captured. Allow Nexus in Screen Recording settings." = "Виртуальный монитор добавлен, но его нельзя снять. Разрешите Nexus в настройках «Запись экрана».";
 "The volume comes back when the stream stops." = "Громкость вернётся, когда поток остановится.";
 "There is nothing to open." = "Нечего открывать.";
@@ -607,6 +624,7 @@
 "This computer is not ready for a file yet." = "Этот компьютер пока не готов принять файл.";
 "This copy of Nexus has a newer Nexus Microphone." = "В этой версии Nexus есть более новый Nexus Microphone.";
 "This copy of Nexus has no Nexus Microphone driver." = "В этой версии Nexus нет драйвера Nexus Microphone.";
+"This copy of Nexus is not signed with the Nexus Release certificate, so it cannot update itself. Install the new version by hand." = "Эта копия Nexus не подписана сертификатом Nexus Release, поэтому не может обновиться сама. Установите новую версию вручную.";
 "This device cannot do that." = "Это устройство так не умеет.";
 "This device does not share its details." = "Это устройство не делится сведениями.";
 "This device is blocked." = "Это устройство заблокировано.";
@@ -636,11 +654,15 @@
 "Untitled" = "Без названия";
 "Update" = "Обновить";
 "Update Nexus Microphone" = "Обновить Nexus Microphone";
+"Update now?" = "Обновить сейчас?";
 "Updated" = "Обновлено";
 "Updated %@" = "Обновлено %@";
 "Use as Display" = "Сделать монитором";
 "Verbose" = "Подробно";
 "Version %@" = "Версия %@";
+"Version %@ is available." = "Доступна версия %@.";
+"Version %@ is out." = "Вышла версия %@.";
+"Version %@ is out. Install it by hand from %@" = "Вышла версия %@. Установите её вручную со страницы %@";
 "View" = "Смотреть";
 "View another computer" = "Смотреть другой компьютер";
 "Virtual display" = "Виртуальный монитор";
@@ -668,6 +690,7 @@
 "Write an email" = "Написать письмо";
 "Write an email opens your mail app." = "«Написать письмо» открывает почтовое приложение.";
 "Write on Phone" = "Написать на телефоне";
+"You have the latest version." = "У вас последняя версия.";
 "Your confirmed devices show up here. Add one below." = "Здесь появляются подтверждённые устройства. Добавьте устройство ниже.";
 "a file" = "файл";
 "connection closed: the other device stopped reading" = "Соединение закрыто: другое устройство перестало принимать данные.";

@@ -830,3 +830,62 @@ JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeUdpKey(JN
     }
     return jbytes(env, key, sizeof(key));
 }
+
+/* Update from Settings › About. NexusUpdateCore holds the natives; the app downloads the files itself. */
+JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusUpdateCore_nativeManifestUrl(JNIEnv *env, jclass cls) {
+    (void)cls;
+    return jstr(env, nexus_update_manifest_url());
+}
+
+JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusUpdateCore_nativeSignatureUrl(JNIEnv *env, jclass cls) {
+    (void)cls;
+    return jstr(env, nexus_update_signature_url());
+}
+
+static const char *utf_or_null(JNIEnv *env, jstring text) {
+    return text ? (*env)->GetStringUTFChars(env, text, NULL) : NULL;
+}
+
+JNIEXPORT jstring JNICALL Java_nexus_android_core_NexusUpdateCore_nativeCheck(JNIEnv *env, jclass cls, jbyteArray manifest, jbyteArray signature, jstring current, jstring kind) {
+    (void)cls;
+    if (!manifest || !signature || !current || !kind) {
+        return NULL;
+    }
+    jsize manifest_len = (*env)->GetArrayLength(env, manifest);
+    jsize signature_len = (*env)->GetArrayLength(env, signature);
+    jbyte *m = (*env)->GetByteArrayElements(env, manifest, NULL);
+    jbyte *s = (*env)->GetByteArrayElements(env, signature, NULL);
+    const char *c = utf_or_null(env, current);
+    const char *k = utf_or_null(env, kind);
+    char *json = NULL;
+    NexusResult result = nexus_update_check((const uint8_t *)m, (size_t)manifest_len, (const uint8_t *)s, (size_t)signature_len, c, k, &json);
+    (*env)->ReleaseStringUTFChars(env, kind, k);
+    (*env)->ReleaseStringUTFChars(env, current, c);
+    (*env)->ReleaseByteArrayElements(env, signature, s, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, manifest, m, JNI_ABORT);
+    if (failed(env, result)) {
+        return NULL;
+    }
+    jstring out = jstr(env, json);
+    nexus_string_free(json);
+    return out;
+}
+
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusUpdateCore_nativeVerifyFile(JNIEnv *env, jclass cls, jbyteArray manifest, jbyteArray signature, jstring name, jstring path) {
+    (void)cls;
+    if (!manifest || !signature || !name || !path) {
+        return;
+    }
+    jsize manifest_len = (*env)->GetArrayLength(env, manifest);
+    jsize signature_len = (*env)->GetArrayLength(env, signature);
+    jbyte *m = (*env)->GetByteArrayElements(env, manifest, NULL);
+    jbyte *s = (*env)->GetByteArrayElements(env, signature, NULL);
+    const char *n = utf_or_null(env, name);
+    const char *p = utf_or_null(env, path);
+    NexusResult result = nexus_update_verify_file((const uint8_t *)m, (size_t)manifest_len, (const uint8_t *)s, (size_t)signature_len, n, p);
+    (*env)->ReleaseStringUTFChars(env, path, p);
+    (*env)->ReleaseStringUTFChars(env, name, n);
+    (*env)->ReleaseByteArrayElements(env, signature, s, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, manifest, m, JNI_ABORT);
+    failed(env, result);
+}

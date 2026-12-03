@@ -45,6 +45,7 @@ nexus/
 │   │   ├── nexus-transport/  TCP + TLS
 │   │   ├── nexus-discovery/  mDNS _nexus._tcp
 │   │   ├── nexus-transfer/   File bytes
+│   │   ├── nexus-update/     Signed latest.json for Update in Settings › About
 │   │   └── nexus-ffi/        C ABI. staticlib + cdylib
 │   ├── include/nexus.h
 │   └── docs/

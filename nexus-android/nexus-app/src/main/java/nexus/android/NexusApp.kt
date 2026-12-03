@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import nexus.android.audio.AudioScreen
 import nexus.android.camera.CameraScreen
 import nexus.android.clipboard.ClipboardScreen
+import nexus.android.appupdate.UpdateSection
 import nexus.android.core.FeatureName
 import nexus.android.core.L
 import nexus.android.core.TRUST_BLOCKED
@@ -676,17 +677,25 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                     else -> NavRow(L.t("About"), Icons.Filled.Favorite) { page = "About" }
                 }
             }
-            Group(1) { NavRow(L.t("Log"), Icons.AutoMirrored.Filled.ListAlt) { page = "Log" } }
             val version = remember {
                 runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
             }
-            Text(
-                L.f("Version %@", version),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
+            // Check for updates: its own card under About, with the version in it.
+            if (BuildConfig.SELF_UPDATE) {
+                Box(Modifier.padding(top = 8.dp))
+                UpdateSection(version) { model.updateWouldInterrupt() }
+                Box(Modifier.padding(top = 8.dp))
+            }
+            Group(1) { NavRow(L.t("Log"), Icons.AutoMirrored.Filled.ListAlt) { page = "Log" } }
+            if (!BuildConfig.SELF_UPDATE) {
+                Text(
+                    L.f("Version %@", version),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -714,7 +723,10 @@ private fun LogSettings(logs: List<LogLine>) {
 private const val BOOSTY_URL = "https://boosty.to/un1u6ky/donate"
 private const val TRIBUTE_URL = "https://web.tribute.tg/d/UwQ"
 
-/** Settings › About: the two donation pages in the browser. When nothing opens, the link is shown to copy by hand. */
+/**
+ * Settings › About: the two donation pages in the browser. When nothing opens, the link is shown to copy by hand.
+ * Check for updates is its own card in the Settings list, under About.
+ */
 @Composable
 private fun AboutSettings() {
     val context = LocalContext.current

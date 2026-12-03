@@ -775,14 +775,24 @@
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Row}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Version" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="AppVersionText" Grid.Column="1" IsTextSelectionEnabled="True" VerticalAlignment="Center" Style="{StaticResource RowCaption}" FontSize="14" />
-                                </Grid>
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="AppVersionText" IsTextSelectionEnabled="True" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="Nexus goes to the internet only when you press Check for updates or Update." TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                        </StackPanel>
+                                        <Button x:Name="CheckUpdatesButton" Grid.Column="1" Content="Check for updates" Click="CheckForUpdates" VerticalAlignment="Center" />
+                                        <Button x:Name="InstallUpdateButton" Grid.Column="2" Content="Update" Click="InstallUpdate" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <ProgressBar x:Name="UpdateProgress" Maximum="1" Visibility="Collapsed" />
+                                    <TextBlock x:Name="UpdateStatus" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                    <TextBlock x:Name="UpdateNotes" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                </StackPanel>
                             </Border>
                             <TextBlock Text="Log" Style="{StaticResource GroupTitle}" />
                             <Border Style="{StaticResource Row}">

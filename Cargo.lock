@@ -622,6 +622,8 @@ version = "1.0.0"
 dependencies = [
  "clap",
  "nexus-core",
+ "nexus-update",
+ "serde_json",
  "uuid",
 ]
 
@@ -666,6 +668,8 @@ version = "1.0.0"
 dependencies = [
  "cc",
  "nexus-core",
+ "nexus-update",
+ "serde_json",
  "uuid",
 ]
 
@@ -709,6 +713,19 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "zeroize",
+]
+
+[[package]]
+name = "nexus-update"
+version = "1.0.0"
+dependencies = [
+ "base64",
+ "hex",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

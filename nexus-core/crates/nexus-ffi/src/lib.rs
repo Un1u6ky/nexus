@@ -27,6 +27,7 @@ use std::thread::JoinHandle;
 use nexus_core::{MediaNotice, NexusError, NexusEvent, NexusNode, NodeConfig, SightSource};
 
 mod pointer;
+mod update;
 use uuid::Uuid;
 
 pub const NEXUS_OK: i32 = 0;

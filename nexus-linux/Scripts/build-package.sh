@@ -48,12 +48,14 @@ version="$(sed -n 's/^project(Nexus VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
 (cd .. && cargo build -p nexus-ffi --release)
 BUILD="$LINUX/build-package"
 cmake -S . -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DNEXUS_APP_DIR="$BUILD/app" >/dev/null
-cmake --build "$BUILD" --target Nexus --parallel
+cmake --build "$BUILD" --target Nexus nexus-install-update --parallel
 
 STAGE="$BUILD/stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 strip -o "$STAGE/nexus" "$BUILD/app/Nexus"
+# Settings › About › Update runs it through pkexec; it checks the signed list itself.
+strip -o "$STAGE/install-update" "$BUILD/nexus-install-update"
 
 # The libraries the binary links, written the way this distribution's own packages name them.
 case "$format" in

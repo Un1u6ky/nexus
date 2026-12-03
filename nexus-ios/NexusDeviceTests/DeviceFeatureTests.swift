@@ -580,4 +580,53 @@ final class FeatureMessageTests: XCTestCase {
         let hello = DesktopPacket(kind: .hello, flags: DesktopPacket.virtualDisplayFlag, width: 2622, height: 1206, payload: DesktopHandshake.hello(id: UUID(), nonce: DesktopHandshake.nonce()))
         XCTAssertEqual(DesktopGuard.protect(hello, key: key).payload, hello.payload)
     }
+
+    func testUpdateCheckAsksOnlyWhenPressedAndReadsTheNotice() async throws {
+        var asked: [URL] = []
+        let manifest = URL(string: "https://github.com/Un1u6ky/nexus/releases/latest/download/latest.json")!
+        let signature = URL(string: "https://github.com/Un1u6ky/nexus/releases/latest/download/latest.json.sig")!
+        let check = UpdateCheck(
+            fetch: { url in asked.append(url); return Data("x".utf8) },
+            verify: { _, _, current, kind in
+                XCTAssertEqual(current, "1.0")
+                XCTAssertEqual(kind, "ios-ipa")
+                return Data(#"{"available":true,"version":"1.1","date":"","notes":"Fixes.","release_url":"https://github.com/Un1u6ky/nexus/releases/tag/v1.1","manual":true,"file":null}"#.utf8)
+            },
+            manifestURL: manifest,
+            signatureURL: signature)
+        XCTAssertTrue(asked.isEmpty, "nothing is downloaded before Check for updates")
+        let notice = try await check.check(current: "1.0")
+        XCTAssertEqual(asked, [manifest, signature])
+        XCTAssertTrue(notice.available)
+        XCTAssertEqual(notice.version, "1.1")
+        XCTAssertEqual(notice.releaseURL.absoluteString, "https://github.com/Un1u6ky/nexus/releases/tag/v1.1")
+    }
+
+    func testUpdateCheckPassesTheCoreRefusalOn() async {
+        let check = UpdateCheck(
+            fetch: { _ in Data() },
+            verify: { _, _, _, _ in throw UpdateCheckError(message: "The update list is not signed by the Nexus release key.") },
+            manifestURL: URL(string: "https://github.com/a")!,
+            signatureURL: URL(string: "https://github.com/b")!)
+        do {
+            _ = try await check.check(current: "1.0")
+            XCTFail("an unsigned list is refused")
+        } catch {
+            XCTAssertEqual(error as? UpdateCheckError, UpdateCheckError(message: "The update list is not signed by the Nexus release key."))
+        }
+    }
+
+    func testAReleaseWithoutTheListIsNotANetworkError() async {
+        let check = UpdateCheck(
+            fetch: { _ in throw UpdateCheckError(message: UpdateCheck.noList) },
+            verify: { _, _, _, _ in Data() },
+            manifestURL: URL(string: "https://github.com/a")!,
+            signatureURL: URL(string: "https://github.com/b")!)
+        do {
+            _ = try await check.check(current: "1.0")
+            XCTFail("a release without latest.json offers nothing")
+        } catch {
+            XCTAssertEqual(error as? UpdateCheckError, UpdateCheckError(message: "The newest Nexus release has no update list yet."))
+        }
+    }
 }

@@ -12,6 +12,8 @@ path = "src/lib.rs"
 [dependencies]
 nexus-core.workspace = true
 uuid.workspace = true
+nexus-update.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 cc = "1"

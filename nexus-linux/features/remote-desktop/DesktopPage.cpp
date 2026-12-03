@@ -192,4 +192,8 @@ void DesktopPage::render() {
     viewButton_->setVisible(sharing);
 }
 
+bool DesktopPage::sharing() const {
+    return host_ != nullptr && host_->sharing();
+}
+
 }

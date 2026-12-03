@@ -35,6 +35,8 @@
 		BB0000000000000000000128 /* CameraStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000228 /* CameraStatus.swift */; };
 		BB0000000000000000000129 /* AudioStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000229 /* AudioStatus.swift */; };
 		BB0000000000000000000199 /* SavedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000299 /* SavedFiles.swift */; };
+		C30000000000000000000002 /* UpdateCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000001 /* UpdateCheck.swift */; };
+		C30000000000000000000003 /* UpdateCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000001 /* UpdateCheck.swift */; };
 		BB0000000000000000000503 /* DeviceFeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000502 /* DeviceFeatureTests.swift */; };
 		BB0000000000000000000504 /* Battery.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000222 /* Battery.swift */; };
 		BB0000000000000000000505 /* DeviceContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000223 /* DeviceContext.swift */; };
@@ -143,6 +145,7 @@
 		BB0000000000000000000218 /* CameraCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCapture.swift; sourceTree = "<group>"; };
 		BB0000000000000000000219 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
 		BB0000000000000000000221 /* TransferChime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferChime.swift; sourceTree = "<group>"; };
+		C30000000000000000000001 /* UpdateCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCheck.swift; sourceTree = "<group>"; };
 		BB0000000000000000000222 /* Battery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Battery.swift; sourceTree = "<group>"; };
 		BB0000000000000000000223 /* DeviceContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceContext.swift; sourceTree = "<group>"; };
 		BB0000000000000000000224 /* SecureApproval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureApproval.swift; sourceTree = "<group>"; };
@@ -251,6 +254,7 @@
 				BB0000000000000000000333 /* NexusRemoteCamera */,
 				BB0000000000000000000334 /* NexusRemoteAudio */,
 				BB0000000000000000000335 /* NexusBattery */,
+				C30000000000000000000004 /* NexusAppUpdate */,
 				BB0000000000000000000336 /* NexusDeviceContext */,
 				BB0000000000000000000337 /* NexusSecureApproval */,
 				BB0000000000000000000338 /* NexusFindDevice */,
@@ -420,6 +424,15 @@
 			);
 			name = NexusRemoteAudio;
 			path = "features/remote-audio/Sources/NexusRemoteAudio";
+			sourceTree = "<group>";
+		};
+		C30000000000000000000004 /* NexusAppUpdate */ = {
+			isa = PBXGroup;
+			children = (
+				C30000000000000000000001 /* UpdateCheck.swift */,
+			);
+			name = NexusAppUpdate;
+			path = "features/app-update/Sources/NexusAppUpdate";
 			sourceTree = "<group>";
 		};
 		BB0000000000000000000335 /* NexusBattery */ = {
@@ -759,6 +772,7 @@
 				BB0000000000000000000118 /* CameraCapture.swift in Sources */,
 				BB0000000000000000000119 /* AudioCapture.swift in Sources */,
 				BB0000000000000000000105 /* NexusClient.swift in Sources */,
+				C30000000000000000000002 /* UpdateCheck.swift in Sources */,
 				BB0000000000000000000106 /* Models.swift in Sources */,
 				BB0000000000000000000107 /* Prompts.swift in Sources */,
 				BB0000000000000000000108 /* ProtocolConstants.swift in Sources */,
@@ -800,6 +814,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB0000000000000000000503 /* DeviceFeatureTests.swift in Sources */,
+				C30000000000000000000003 /* UpdateCheck.swift in Sources */,
 				C10000000000000000000002 /* LaunchSplash.swift in Sources */,
 				BB0000000000000000000504 /* Battery.swift in Sources */,
 				BB0000000000000000000505 /* DeviceContext.swift in Sources */,

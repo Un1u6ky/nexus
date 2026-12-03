@@ -27,4 +27,17 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/nexus/install-extra</annotate>
   </action>
+  <!-- Settings › About › Update: the new .deb, .rpm, or Arch package of Nexus, checked again as root. -->
+  <action id="local.nexus.update">
+    <description>Update Nexus</description>
+    <description xml:lang="ru">Обновление Nexus</description>
+    <message>Nexus installs its new version, signed by the Nexus release key.</message>
+    <message xml:lang="ru">Nexus ставит свою новую версию, подписанную ключом выпусков Nexus.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/nexus/install-update</annotate>
+  </action>
 </policyconfig>

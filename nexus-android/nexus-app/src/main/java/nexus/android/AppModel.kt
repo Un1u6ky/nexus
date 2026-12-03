@@ -401,6 +401,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun transferring(): Boolean = transfers.values.any { it.state == "Transferring" } || incoming != null
 
+    /** Update restarts Nexus: a transfer, the camera, the microphone, or the computer's sound would stop. */
+    fun updateWouldInterrupt(): Boolean = transferring() || cameraOn || microphoneOn || hub.soundPlaying
+
     private fun refreshForeground() {
         val context = getApplication<Application>()
         if (PhoneShutdown.inProcess) {

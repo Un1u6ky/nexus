@@ -282,4 +282,8 @@ RU_LINUX = {
     "Install adds the polkit rule and asks for the administrator password. Until then a new device is allowed in the dialog alone.": "«Установить» ставит правило polkit и спрашивает пароль администратора. До тех пор новое устройство разрешается одной кнопкой в окне.",
     "The polkit rule was not installed. Until then a new device is allowed in the dialog alone.": "Правило polkit не установлено. До тех пор новое устройство разрешается одной кнопкой в окне.",
     "This computer's display now": "Сейчас монитор этого компьютера",
+    # Settings › About › Update.
+    "Nexus cannot write next to its AppImage. Move it to a folder you can write to.": "Nexus не может записать файл рядом со своим AppImage. Перенесите его в папку, куда можно писать.",
+    "The update could not be installed.": "Не удалось установить обновление.",
+    "The password was not given. Install the update yourself:": "Пароль не введён. Установите обновление сами:",
 }

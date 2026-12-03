@@ -33,6 +33,7 @@ Nexus — общее ядро экосистемы устройств. Rust-яд
 | `nexus-transport` | Trait `Transport`. Реализован TCP + TLS 1.3. Bluetooth и P2P возвращают `Unsupported` |
 | `nexus-discovery` | Trait `DiscoveryProvider`, слияние по `DeviceId`, mDNS `_nexus._tcp`, UDP-пробы присутствия. В объявлениях вместо `DeviceId` сменяемый идентификатор (раз в 15 минут и при смене адресов); `nexus-core` узнаёт в нём доверенное устройство по ключу присутствия. Ядро само раз в секунду отвечает на пробы и шлёт свои, даже если приложение не спрашивает список: иначе телефон в фоне через несколько секунд выглядел бы офлайн. Отвечает оно только частным и mesh-адресам и не чаще 4 раз в секунду на адрес; пиров Tailscale спрашивает раз в 45 с и при смене адресов. BLE — тот же trait без реализации |
 | `nexus-transfer` | Поток файла: хеш, прогресс, санитизация имени, частичный файл |
+| `nexus-update` | Обновление: подпись `latest.json` ключом выпусков Ed25519, версия, выбор файла, SHA-256 скачанного. Без HTTP: скачивает платформа |
 | `nexus-ffi` | Стабильный C ABI. Там же формула общего курсора, без пикселей и ввода |
 | `nexus-cli` | Команды `nexus` для проверки ядра без GUI |
 
@@ -107,6 +108,7 @@ The boundaries are drawn by modules, not by a dozen empty crates.
 | `nexus-transport` | The `Transport` trait. TCP + TLS 1.3 is implemented. Bluetooth and P2P return `Unsupported` |
 | `nexus-discovery` | The `DiscoveryProvider` trait, merging by `DeviceId`, mDNS `_nexus._tcp`, UDP presence probes. Announcements carry a rotating identifier in place of the `DeviceId` (every 15 minutes and when the addresses change); `nexus-core` recognizes a trusted device in it by its presence key. The core itself answers probes and sends its own once a second, even if the app does not ask for the list: otherwise a phone in the background would look offline after a few seconds. It answers only private and mesh addresses, at most 4 times a second per address, and asks for the Tailscale peers every 45 s and when the addresses change. BLE is the same trait without an implementation |
 | `nexus-transfer` | The file stream: hash, progress, name sanitizing, the partial file |
+| `nexus-update` | Update: the `latest.json` signature with the Ed25519 release key, the version, the file to pick, the SHA-256 of the download. No HTTP: the platform downloads |
 | `nexus-ffi` | The stable C ABI. It also holds the shared-pointer formula, without pixels or input |
 | `nexus-cli` | The `nexus` commands that check the core without a GUI |
 

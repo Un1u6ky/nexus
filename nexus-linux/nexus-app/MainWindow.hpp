@@ -102,8 +102,12 @@ private:
     // Puts up the question for the offer at the front of the line, if none is up.
     void showOffer();
     void showLog();
+    // A transfer, the shared screen, or the phone camera or microphone runs: Update asks first.
+    bool updateWouldInterrupt() const;
 
     Session* session_ = nullptr;
+    class PhoneMedia* media_ = nullptr;
+    class DesktopPage* desktopPage_ = nullptr;
     QPointer<QDialog> codeDialog_;
     QString codeDevice_;
     OfferLine offers_;

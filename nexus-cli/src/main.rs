@@ -61,6 +61,32 @@ enum Command {
     Call {
         feature: String,
     },
+    /// Make a new release signing key. Keep the file offline; put the printed public key into nexus-update.
+    ReleaseKeygen {
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Write latest.json and latest.json.sig for the release files in a folder.
+    ReleaseSign {
+        dir: PathBuf,
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        version: String,
+        #[arg(long, default_value = "")]
+        date: String,
+        /// A plain-text file with the release notes.
+        #[arg(long)]
+        notes: Option<PathBuf>,
+        #[arg(long)]
+        min_version: Option<String>,
+    },
+    /// Check latest.json and its signature with the keys built into this build, and print the offer.
+    ReleaseVerify {
+        dir: PathBuf,
+        #[arg(long, default_value = "0")]
+        current: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -80,6 +106,9 @@ fn run() -> Result<(), nexus_core::NexusError> {
         config.save_dir = save;
     }
     match cli.command {
+        command @ (Command::ReleaseKeygen { .. } | Command::ReleaseSign { .. } | Command::ReleaseVerify { .. }) => {
+            release(command).map_err(nexus_core::NexusError::InvalidArgument)
+        }
         Command::Devices => {
             let node = NexusNode::open(config)?;
             let id = node.identity();
@@ -199,4 +228,68 @@ fn split_host(device: &str) -> Result<(String, u16), nexus_core::NexusError> {
         .parse()
         .map_err(|_| nexus_core::NexusError::InvalidArgument("bad port".into()))?;
     Ok((host.to_string(), port))
+}
+
+fn release(command: Command) -> Result<(), String> {
+    use nexus_update::sign;
+    match command {
+        Command::ReleaseKeygen { out } => {
+            if out.exists() {
+                return Err(format!("{} already exists; a new key would orphan every installed Nexus", out.display()));
+            }
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let (pkcs8, public) = sign::keygen()?;
+            write_private(&out, &pkcs8)?;
+            println!("{public}");
+            Ok(())
+        }
+        Command::ReleaseSign { dir, key, version, date, notes, min_version } => {
+            let pkcs8 = std::fs::read(&key).map_err(|e| format!("{}: {e}", key.display()))?;
+            let public = sign::public_key(&pkcs8)?;
+            if !nexus_update::RELEASE_KEYS.contains(&public.as_str()) {
+                return Err("this key is not in RELEASE_KEYS of this build; installed apps would refuse the list".into());
+            }
+            let notes = match notes {
+                Some(path) => std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+                None => String::new(),
+            };
+            let manifest = sign::manifest_for(&dir, &version, &date, notes.trim(), min_version.as_deref())?;
+            let mut json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+            json.push(b'\n');
+            let sig = sign::sign(&pkcs8, &json)?;
+            std::fs::write(dir.join("latest.json"), &json).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("latest.json.sig"), format!("{sig}\n")).map_err(|e| e.to_string())?;
+            for file in &manifest.files {
+                println!("{}\t{}\t{}", file.kind, file.size, file.name);
+            }
+            Ok(())
+        }
+        Command::ReleaseVerify { dir, current } => {
+            let json = std::fs::read(dir.join("latest.json")).map_err(|e| e.to_string())?;
+            let sig = std::fs::read(dir.join("latest.json.sig")).map_err(|e| e.to_string())?;
+            let manifest = nexus_update::verify_manifest(&json, &sig).map_err(|e| e.to_string())?;
+            for file in &manifest.files {
+                nexus_update::verify_file(&json, &sig, &file.name, &dir.join(&file.name)).map_err(|e| format!("{}: {e}", file.name))?;
+            }
+            let offer = nexus_update::check(&json, &sig, &current, "macos-dmg").map_err(|e| e.to_string())?;
+            println!("{}", serde_json::to_string_pretty(&offer).map_err(|e| e.to_string())?);
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[cfg(unix)]
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(|e| e.to_string())?;
+    file.write_all(bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
 }

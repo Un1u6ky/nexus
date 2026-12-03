@@ -111,6 +111,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.Localization", "src\N
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.Localization.Tests", "tests\Nexus.Localization.Tests\Nexus.Localization.Tests.csproj", "{5D33A31D-0425-470B-9EEB-426BB871F433}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.AppUpdate", "src\Nexus.AppUpdate\Nexus.AppUpdate.csproj", "{D646D4D7-F3FD-4F69-9582-FDA428345B4D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.AppUpdate.Tests", "tests\Nexus.AppUpdate.Tests\Nexus.AppUpdate.Tests.csproj", "{995EF039-8450-4648-957B-961C28DFD266}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -120,6 +124,14 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D646D4D7-F3FD-4F69-9582-FDA428345B4D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D646D4D7-F3FD-4F69-9582-FDA428345B4D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D646D4D7-F3FD-4F69-9582-FDA428345B4D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D646D4D7-F3FD-4F69-9582-FDA428345B4D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{995EF039-8450-4648-957B-961C28DFD266}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{995EF039-8450-4648-957B-961C28DFD266}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{995EF039-8450-4648-957B-961C28DFD266}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{995EF039-8450-4648-957B-961C28DFD266}.Release|Any CPU.Build.0 = Release|Any CPU
 		{7C1E0A11-5B24-4C0E-9A61-2F0B8E4D1A10}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{7C1E0A11-5B24-4C0E-9A61-2F0B8E4D1A10}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7C1E0A11-5B24-4C0E-9A61-2F0B8E4D1A10}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -330,6 +342,8 @@ Global
 		{5D33A31D-0425-470B-9EEB-426BB871F433}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{D646D4D7-F3FD-4F69-9582-FDA428345B4D} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}
+		{995EF039-8450-4648-957B-961C28DFD266} = {66F0BAEC-9D00-4268-8587-6BD5E1BEE450}
 		{DCECE942-C3F1-49F1-9848-1C3A32069CE7} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}
 		{7C1E0A11-5B24-4C0E-9A61-2F0B8E4D1A10} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}
 		{AD0CDCBF-3FB7-4667-92B2-499DEDB0DB78} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}

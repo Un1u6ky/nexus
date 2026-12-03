@@ -41,6 +41,11 @@ contents:
     dst: /usr/lib/nexus/install-extra
     file_info:
       mode: 0755
+  # Settings › About › Update runs it through pkexec. It checks the signature of the update list itself.
+  - src: "@STAGE@/install-update"
+    dst: /usr/lib/nexus/install-update
+    file_info:
+      mode: 0755
   # Pairing approval asks for the session password, like Windows Hello or Touch ID.
   - src: packaging/local.nexus.pair.policy
     dst: /usr/share/polkit-1/actions/local.nexus.pair.policy

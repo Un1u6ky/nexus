@@ -69,6 +69,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | да |
 | Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | да | да | да | да | да |
 | Поддержать Nexus: Boosty и Tribute в Settings › About | да | да | да | да | да |
+| Обновление по кнопке в Settings (About или карточка под ним), с проверкой подписи | да | да | только сообщает о новой версии | да | да |
 
 «Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. «Только монитор» значит, что телефон показывает новый монитор компьютера в альбомной ориентации, до выреза камеры, и касания работают как мышь, а своего монитора не отдаёт. Новые строки внизу таблицы сделаны для Mac, Windows, iPhone, Android и Linux; протокол у них общий. Приложения Mac, Windows, iPhone, Android и Linux есть и на русском: язык выбирается в настройках. Android отдаёт свои уведомления на компьютер через доступ к уведомлениям, а свой звук — только из приложений, которые это разрешают. iOS не даёт ни одному приложению звонить и отправлять SMS без касания, читать SMS, iMessage и чужие уведомления, поэтому этих частей нет. Исключение — Windows и Linux: они берут все уведомления iPhone прямо у системы по Bluetooth через ANCS, открытый протокол Apple для аксессуаров, как Phone Link; Nexus на iPhone для этого не нужен. Звук iPhone уходит только через системную трансляцию, без защищённого звука вроде Apple Music. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux камера и микрофон телефона видны другим программам как Nexus Camera и Nexus Microphone без драйверов от Nexus: камера через модуль v4l2loopback, микрофон через PipeWire. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
@@ -97,6 +98,8 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 С одного Mac собираются три приложения: macOS, iPhone и Android. На Windows собираются приложение Windows и тот же Android APK. APK и на Mac, и на Windows собирается одной командой Gradle без Android Studio: хватает JDK 17, Android SDK с NDK, Rust и Gradle. Приложение Windows собирается только на Windows: портативный `Nexus-<версия>-Portable.exe` (`nexus-windows/Scripts/package-portable.ps1`) или установщик `Nexus-<версия>-Setup.exe` (`nexus-windows/Scripts/build-installer.ps1`, Inno Setup). Для iPhone в релизе лежит неподписанный `.ipa`: его ставят своей Apple ID через AltStore или Sideloadly, см. [nexus-ios/README.md](nexus-ios/README.md). Для Mac рядом с бандлом можно собрать установщик `.pkg` (`nexus-macos/Scripts/build-pkg.sh`) или портативный образ `.dmg` (`nexus-macos/Scripts/build-dmg.sh`), см. [nexus-macos/README.md](nexus-macos/README.md). Для Linux установщик собирает `nexus-linux/Scripts/build-package.sh` через nfpm: `.deb` на Ubuntu и Debian, `.rpm` на Fedora, пакет Arch на Arch и Manjaro (каждый на своей системе), а `Scripts/build-appimage.sh` — портативный AppImage без установки, см. [nexus-linux/README.md](nexus-linux/README.md).
 
 Рядом со сборками в каждом [релизе](https://github.com/Un1u6ky/nexus/releases) лежат `SHA256SUMS` (проверка: `shasum -a 256 -c SHA256SUMS --ignore-missing` на Mac, `sha256sum -c SHA256SUMS --ignore-missing` на Linux) и `THIRD-PARTY-LICENSES-<система>.txt` — список чужого кода в сборке этой системы и его лицензии. Списки пишет `python3 assets/licenses/third_party.py <папка> --appimage <распакованный AppImage>`: крейты Rust он берёт из `Cargo.lock`, остальное — из `assets/licenses/extra`.
+
+Начиная с версии после 1.0 в релизе лежат ещё `latest.json` и `latest.json.sig`: список файлов с их SHA-256, подписанный ключом выпусков Ed25519, который хранится офлайн у мейнтейнера. По нему работает «Проверить обновления» в Settings › About: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить», проверяет подпись, версию и хеш файла и только тогда ставит. Подробно — в [features.md](nexus-core/docs/features.md) и [security.md](nexus-core/docs/security.md).
 
 ### Ядро и CLI
 
@@ -132,6 +135,12 @@ cd fuzz && cargo +nightly fuzz run frame -- -max_total_time=60
 ```bash
 ./target/release/nexus --data-dir /tmp/nexus-sender --name "Nexus Send" \
   send 127.0.0.1:PORT ~/some-file
+```
+
+Подписать релиз для обновления из Настроек (ключ — `~/.nexus-release/update-signing.key`, вне репозитория):
+
+```bash
+Scripts/sign-release.sh "<папка с файлами релиза>" 1.1 notes.txt
 ```
 
 ### Как создан Nexus
@@ -202,6 +211,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | yes |
 | Feedback: a mail to nexus_app_feedback@proton.me from Settings | yes | yes | yes | yes | yes |
 | Support Nexus: Boosty and Tribute in Settings › About | yes | yes | yes | yes | yes |
+| Update from a button in Settings (About, or the card under it), with a signature check | yes | yes | only tells about a new version | yes | yes |
 
 "Sends" means the phone captures the camera or microphone and sends it to a computer. "Display only" means the phone shows a computer's new monitor in landscape, up to the camera cut-out, with touches working as a mouse, and offers no monitor of its own. The new rows at the bottom are built for Mac, Windows, iPhone, Android, and Linux; they share one protocol. The Mac, Windows, iPhone, Android, and Linux apps also come in Russian: the language is picked in their settings. Android sends its notifications to a computer through notification access, and its own sound only from apps that allow it. iOS lets no app place a call or send an SMS without a tap, or read SMS, iMessage, or other apps' notifications, so those parts do not exist. Windows and Linux are the exception: they take all of an iPhone's notifications straight from the system over Bluetooth through ANCS, Apple's open protocol for accessories, as Phone Link does; Nexus on the iPhone is not needed for that. The iPhone's sound leaves only through the system broadcast, without protected sound such as Apple Music. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. On Linux the phone camera and microphone show in other apps as the Nexus Camera and the Nexus Microphone with no driver of Nexus's own: the camera through the v4l2loopback module, the microphone through PipeWire. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
@@ -230,6 +240,8 @@ The ready-made Mac and Windows builds are not signed by Apple or Microsoft. On t
 One Mac builds three apps: macOS, iPhone, and Android. Windows builds the Windows app and the same Android APK. On both a Mac and Windows the APK is one Gradle command without Android Studio: JDK 17, the Android SDK with the NDK, Rust, and Gradle are enough. The Windows app builds only on Windows: the portable `Nexus-<version>-Portable.exe` (`nexus-windows/Scripts/package-portable.ps1`) or the installer `Nexus-<version>-Setup.exe` (`nexus-windows/Scripts/build-installer.ps1`, Inno Setup). For the iPhone a release carries an unsigned `.ipa`, installed with your own Apple ID through AltStore or Sideloadly; see [nexus-ios/README.md](nexus-ios/README.md). For the Mac an installer `.pkg` (`nexus-macos/Scripts/build-pkg.sh`) or a portable `.dmg` (`nexus-macos/Scripts/build-dmg.sh`) can be built next to the bundle; see [nexus-macos/README.md](nexus-macos/README.md). For Linux `nexus-linux/Scripts/build-package.sh` builds the installer with nfpm: a `.deb` on Ubuntu and Debian, an `.rpm` on Fedora, an Arch package on Arch and Manjaro (each on its own system), and `Scripts/build-appimage.sh` builds a portable AppImage that needs no install; see [nexus-linux/README.md](nexus-linux/README.md).
 
 Next to the builds, each [release](https://github.com/Un1u6ky/nexus/releases) carries `SHA256SUMS` (check with `shasum -a 256 -c SHA256SUMS --ignore-missing` on a Mac, `sha256sum -c SHA256SUMS --ignore-missing` on Linux) and `THIRD-PARTY-LICENSES-<system>.txt`: the code of others in that system's build, with its licenses. `python3 assets/licenses/third_party.py <folder> --appimage <extracted AppImage>` writes them: the Rust crates from `Cargo.lock`, the rest from `assets/licenses/extra`.
+
+From the version after 1.0 on, a release also carries `latest.json` and `latest.json.sig`: the list of files with their SHA-256, signed with the Ed25519 release key that the maintainer keeps offline. Check for updates in Settings › About works from it: Nexus goes to the internet (to `github.com`) only from that button and from Update, checks the signature, the version, and the file hash, and only then installs. More in [features.md](nexus-core/docs/features.md) and [security.md](nexus-core/docs/security.md).
 
 ### Core and CLI
 
@@ -265,6 +277,12 @@ Send a file to `host:port`:
 ```bash
 ./target/release/nexus --data-dir /tmp/nexus-sender --name "Nexus Send" \
   send 127.0.0.1:PORT ~/some-file
+```
+
+Sign a release for Update in Settings (the key is `~/.nexus-release/update-signing.key`, outside the repository):
+
+```bash
+Scripts/sign-release.sh "<folder with the release files>" 1.1 notes.txt
 ```
 
 ### How Nexus is made

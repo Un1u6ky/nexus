@@ -106,6 +106,9 @@ nexus_feature(nexus_notifications features/notifications
 nexus_feature(nexus_presence features/presence
     SOURCES features/presence/PresenceRule.cpp
     TESTS features/presence/Tests/main.cpp)
+nexus_feature(nexus_app_update features/app-update
+    SOURCES features/app-update/UpdatePlan.cpp
+    TESTS features/app-update/Tests/main.cpp)
 nexus_feature(nexus_quiet_mode features/quiet-mode
     SOURCES features/quiet-mode/QuietRules.cpp
     TESTS features/quiet-mode/Tests/main.cpp)
@@ -146,6 +149,13 @@ if(EXISTS "${NEXUS_FFI}")
     target_include_directories(nexus_shared_pointer_tests PRIVATE "${CMAKE_SOURCE_DIR}/../nexus-core/include")
     target_link_libraries(nexus_shared_pointer_tests PRIVATE nexus_pointer_wire "${NEXUS_FFI}" pthread dl m gcc_s)
     add_test(NAME features/shared-pointer COMMAND nexus_shared_pointer_tests)
+
+    # /usr/lib/nexus/install-update: the root helper of Update for the .deb, .rpm, and Arch package. It checks
+    # the signed list itself with the core, so it links the core but not Qt.
+    add_executable(nexus-install-update features/app-update/InstallUpdate.cpp)
+    target_compile_definitions(nexus-install-update PRIVATE NEXUS_VERSION="${PROJECT_VERSION}")
+    target_include_directories(nexus-install-update PRIVATE "${CMAKE_SOURCE_DIR}/../nexus-core/include")
+    target_link_libraries(nexus-install-update PRIVATE nexus_app_update "${NEXUS_FFI}" pthread dl m gcc_s)
 endif()
 
 if(NEXUS_FEATURES_ONLY)
@@ -235,6 +245,7 @@ add_executable(Nexus
     features/notifications/CodeClipboard.cpp
     features/quiet-mode/QuietPage.cpp
     features/presence/PresenceCenter.cpp
+    features/app-update/AppUpdater.cpp
 )
 target_compile_definitions(Nexus PRIVATE NEXUS_VERSION="${PROJECT_VERSION}")
 target_include_directories(Nexus PRIVATE
@@ -263,6 +274,7 @@ target_link_libraries(Nexus PRIVATE
     nexus_messages
     nexus_notifications
     nexus_quiet_mode
+    nexus_app_update
     nexus_presence
     nexus_device_context
     nexus_clipboard_sync

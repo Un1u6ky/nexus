@@ -265,4 +265,7 @@ RU_WINDOWS = {
     "Android": "Android",
     "CABLE Output": "CABLE Output",
     "This PC's display now": "Сейчас монитор этого ПК",
+    # Settings › About › Update.
+    "Nexus cannot write next to its own file. Move it to a folder you can write to, or install it with Setup.": "Nexus не может записать файл рядом с собой. Перенесите его в папку, куда можно писать, или установите через установщик.",
+    "The update could not be started.": "Не удалось запустить обновление.",
 }

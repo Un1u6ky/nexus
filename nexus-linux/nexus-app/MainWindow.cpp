@@ -30,6 +30,7 @@
 #include "HandoffPage.hpp"
 #include "Mdns.hpp"
 #include "NotificationsPage.hpp"
+#include "AppUpdater.hpp"
 #include "PhoneMedia.hpp"
 #include "PhotosPage.hpp"
 #include "PointerPage.hpp"
@@ -51,10 +52,11 @@
 #include <QHBoxLayout>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMessageBox>
+#include <QProgressBar>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
@@ -179,6 +181,7 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
 
     auto* mdns = new Mdns(this);
     auto* media = new PhoneMedia(session_, this);
+    media_ = media;
     auto* find = new FindPage(session_, this);
     auto* contacts = new ContactsPage(session_, this);
     auto* remote = new RemotePage(session_, this);
@@ -198,7 +201,7 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         new FilePage(session_, this),
         new ClipboardPage(session_, this),
         new HandoffPage(session_, this),
-        new DesktopPage(session_, mdns, this),
+        desktopPage_ = new DesktopPage(session_, mdns, this),
         new VirtualDisplayPage(session_, mdns, this),
         pointerPage_ = new PointerPage(session_, mdns, this),
         notifications_,
@@ -1052,9 +1055,13 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
     static const QString tributeUrl = QStringLiteral("https://web.tribute.tg/d/UwQ");
     QFrame* about = nullptr;
     auto* aboutColumn = cardColumn(about);
-    aboutColumn->addWidget(noteLabel("Nexus is free. If it helps you, you can support its development.", about));
+    // Each card as on Windows: the title with its note under it on the left, the buttons on the right.
     auto* donateRow = new QHBoxLayout;
-    donateRow->addWidget(label("Support Nexus", about), 1);
+    auto* donateText = new QVBoxLayout;
+    donateText->setSpacing(2);
+    donateText->addWidget(label("Support Nexus", about));
+    donateText->addWidget(noteLabel("Nexus is free. If it helps you, you can support its development.", about));
+    donateRow->addLayout(donateText, 1);
     auto* boosty = accentButton("", about);
     boosty->setText(QStringLiteral("Boosty"));
     auto* tribute = button("", about);
@@ -1067,6 +1074,108 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
     donateNote->hide();
     aboutColumn->addWidget(donateNote);
     column->addWidget(about);
+
+    // Settings › About › Check for updates and Update. Nexus goes to the internet only from these two buttons.
+    QFrame* updates = nullptr;
+    auto* updateColumn = cardColumn(updates);
+    auto* updateRow = new QHBoxLayout;
+    auto* versionLabel = label("", updates);
+    versionLabel->setText(L::f("Version %@", QApplication::applicationVersion()));
+    versionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* updateText = new QVBoxLayout;
+    updateText->setSpacing(2);
+    updateText->addWidget(versionLabel);
+    auto* updateNote = noteLabel("Nexus goes to the internet only when you press Check for updates or Update.", updates);
+    updateNote->setWordWrap(true);
+    updateText->addWidget(updateNote);
+    updateRow->addLayout(updateText, 1);
+    auto* checkUpdates = button("Check for updates", updates);
+    auto* installUpdate = accentButton("Update", updates);
+    installUpdate->hide();
+    updateRow->addWidget(checkUpdates);
+    updateRow->addWidget(installUpdate);
+    updateColumn->addLayout(updateRow);
+    auto* updateProgress = new QProgressBar(updates);
+    updateProgress->setRange(0, 1000);
+    updateProgress->setTextVisible(false);
+    updateProgress->hide();
+    updateColumn->addWidget(updateProgress);
+    auto* updateStatus = noteLabel("", updates);
+    updateStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    updateStatus->setWordWrap(true);
+    updateStatus->hide();
+    updateColumn->addWidget(updateStatus);
+    auto* updateNotes = noteLabel("", updates);
+    updateNotes->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    updateNotes->setWordWrap(true);
+    updateNotes->hide();
+    updateColumn->addWidget(updateNotes);
+    column->addWidget(updates);
+    auto* updater = new AppUpdater(QApplication::applicationVersion(), this);
+    auto offer = std::make_shared<UpdateOffer>();
+    auto showStatus = [updateStatus](const QString& text) {
+        updateStatus->setText(text);
+        updateStatus->setVisible(!text.isEmpty());
+    };
+    connect(checkUpdates, &QPushButton::clicked, this, [=] {
+        checkUpdates->setEnabled(false);
+        installUpdate->hide();
+        updateNotes->hide();
+        showStatus(L::t("Checking for updates…"));
+        updater->check([=](const UpdateOffer& found, const QString& error) {
+            checkUpdates->setEnabled(true);
+            if (!error.isEmpty()) {
+                showStatus(L::t(error));
+                return;
+            }
+            *offer = found;
+            if (!found.available) {
+                showStatus(L::t("You have the latest version."));
+            } else if (found.manual || updater->kind().isEmpty()) {
+                showStatus(L::f("Version %@ is out. Install it by hand from %@", found.version, found.releaseUrl));
+            } else {
+                showStatus(L::f("Version %@ is available.", found.version));
+                installUpdate->show();
+            }
+            if (found.available && !found.notes.isEmpty()) {
+                updateNotes->setText(found.notes);
+                updateNotes->show();
+            }
+        });
+    });
+    connect(installUpdate, &QPushButton::clicked, this, [=] {
+        if (updateWouldInterrupt()) {
+            QMessageBox ask(QMessageBox::Question, L::t("Update now?"),
+                L::t("Nexus restarts to update. Transfers, screen sharing, and the phone camera and microphone stop."),
+                QMessageBox::NoButton, this);
+            auto* yes = ask.addButton(L::t("Update"), QMessageBox::AcceptRole);
+            ask.addButton(L::t("Cancel"), QMessageBox::RejectRole);
+            ask.exec();
+            if (ask.clickedButton() != yes) {
+                return;
+            }
+        }
+        checkUpdates->setEnabled(false);
+        installUpdate->setEnabled(false);
+        updateProgress->setValue(0);
+        updateProgress->show();
+        showStatus(L::f("Downloading Nexus %@…", offer->version));
+        updater->install(*offer,
+            [updateProgress](double value) { updateProgress->setValue(static_cast<int>(value * 1000)); },
+            [=](const QString& error, const QString& command) {
+                if (error.isEmpty()) {
+                    showStatus(L::t("Installing the update. Nexus will start again."));
+                    quitting_ = true;
+                    QApplication::quit();
+                    return;
+                }
+                updateProgress->hide();
+                checkUpdates->setEnabled(true);
+                installUpdate->setEnabled(true);
+                showStatus(command.isEmpty() ? L::t(error) : L::t(error) + "\n" + command);
+            });
+    });
+
     auto openDonate = [donateNote](const QString& url) {
         if (QDesktopServices::openUrl(QUrl(url))) {
             donateNote->hide();
@@ -1085,11 +1194,17 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
     connect(showLog, &QPushButton::clicked, this, &MainWindow::showLog);
 
     column->addStretch();
-    auto* version = noteLabel("", nullptr);
-    version->setText(L::f("Version %@", QApplication::applicationVersion()));
-    version->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    column->addWidget(version, 0, Qt::AlignHCenter);
     return scroll;
+}
+
+bool MainWindow::updateWouldInterrupt() const {
+    for (const auto& transfer : session_->transfers()) {
+        if (!transfer.finished) {
+            return true;
+        }
+    }
+    return (media_ != nullptr && (media_->cameraConnection != "Not connected" || media_->audioConnection != "Not connected"))
+        || (desktopPage_ != nullptr && desktopPage_->sharing());
 }
 
 void MainWindow::showLog() {

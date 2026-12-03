@@ -13,3 +13,5 @@ path = "src/main.rs"
 nexus-core.workspace = true
 clap.workspace = true
 uuid.workspace = true
+nexus-update = { workspace = true, features = ["sign"] }
+serde_json.workspace = true

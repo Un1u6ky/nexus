@@ -765,21 +765,21 @@ private struct SettingsView: View {
                     }
                     #endif
                 }
+                #if NEXUS_STORE_BUILD
                 Section {
-                    NavigationLink {
-                        LogView(lines: model.logs)
-                    } label: {
-                        Label {
-                            Text("Log")
-                        } icon: {
-                            TileIcon(symbol: "list.bullet.rectangle.fill", color: .gray)
-                        }
-                    }
+                    LogLink(lines: model.logs)
                 } footer: {
                     Text("Version \(Self.version)")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 24)
                 }
+                #else
+                // Check for updates: its own card under About, with the version in it.
+                UpdateCheckSection()
+                Section {
+                    LogLink(lines: model.logs)
+                }
+                #endif
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -908,6 +908,87 @@ private struct AboutView: View {
 
     private func open(_ url: URL) {
         openURL(url) { accepted in failed = accepted ? nil : url }
+    }
+}
+
+/// Settings, the card under About: the version and Check for updates. It only tells that a version is out and links
+/// the release page: iOS does not let an app install an .ipa. An App Store build sets NEXUS_STORE_BUILD and hides it.
+private struct UpdateCheckSection: View {
+    @State private var checking = false
+    @State private var notice: UpdateNotice?
+    @State private var updateError: String?
+
+    var body: some View {
+        Section {
+            Button("Check for updates") { checkForUpdates() }
+                .disabled(checking)
+            if checking {
+                Text("Checking for updates…")
+                    .foregroundStyle(.secondary)
+            } else if let updateError {
+                Text(LocalizedStringKey(updateError))
+                    .foregroundStyle(.secondary)
+            } else if let notice {
+                if notice.available {
+                    Text("Version \(notice.version) is out.")
+                    Link(destination: notice.releaseURL) { Text("Open the release page") }
+                    if !notice.notes.isEmpty {
+                        Text(verbatim: notice.notes)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("You have the latest version.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Version \(SettingsView.version)")
+        } footer: {
+            Text("Nexus goes to the internet only when you press Check for updates. Install a new version the way you installed this one.")
+        }
+    }
+
+    private func checkForUpdates() {
+        checking = true
+        updateError = nil
+        notice = nil
+        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let check = UpdateCheck(
+            fetch: UpdateCheck.download(UpdateCheck.session()),
+            verify: { manifest, signature, current, kind in
+                do {
+                    return try NexusUpdateCore.check(manifest: manifest, signature: signature, current: current, kind: kind)
+                } catch let failure as NexusUpdateCore.Failure {
+                    throw UpdateCheckError(message: failure.message)
+                }
+            },
+            manifestURL: NexusUpdateCore.manifestURL,
+            signatureURL: NexusUpdateCore.signatureURL)
+        Task {
+            do {
+                notice = try await check.check(current: current)
+            } catch {
+                updateError = (error as? UpdateCheckError)?.message ?? UpdateCheck.badList
+            }
+            checking = false
+        }
+    }
+}
+
+private struct LogLink: View {
+    let lines: [String]
+
+    var body: some View {
+        NavigationLink {
+            LogView(lines: lines)
+        } label: {
+            Label {
+                Text("Log")
+            } icon: {
+                TileIcon(symbol: "list.bullet.rectangle.fill", color: .gray)
+            }
+        }
     }
 }
 

@@ -172,4 +172,7 @@ RU_ANDROID = {
     "Allow %@ to pair with this phone.": "Разрешить %@ подключиться к этому телефону.",
 
     # The phone as a second display of a computer (Media tab)
+    # Settings › About › Update.
+    "Android did not install the update.": "Android не установил обновление.",
+    "Allow Nexus to install apps, then press Update again.": "Разрешите Nexus устанавливать приложения и снова нажмите «Обновить».",
 }

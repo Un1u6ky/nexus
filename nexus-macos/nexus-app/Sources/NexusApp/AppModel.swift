@@ -41,6 +41,13 @@ final class AppModel: ObservableObject {
     @Published var devices: [NearbyDevice] = []
     @Published var selectedID: UUID?
     @Published var transfers: [UUID: TransferSnapshot] = [:]
+    /// Update quits Nexus: a transfer or the phone camera or microphone would stop. The shared screen is
+    /// DesktopController's and is asked by the Settings page.
+    var updateWouldInterrupt: Bool {
+        transfers.values.contains { !$0.phase.isTerminal }
+            || cameraConnection != String(localized: "Not connected")
+            || audioConnection != String(localized: "Not connected")
+    }
     @Published var pairingPrompt: PairingPrompt? {
         didSet {
             // The sheet closed, by Allow, Reject, or a swipe: the next waiting request comes up.

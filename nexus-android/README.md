@@ -34,6 +34,7 @@
 - **Русский язык.** Следует языку системы; в настройках можно выбрать System, English или Русский.
 - **Обратная связь.** Settings › Feedback (в настройках): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 - **Поддержать Nexus.** Settings › About: кнопки Boosty и Tribute открывают страницы донатов в браузере. Сборка для Google Play прячет раздел через `SHOW_DONATE = false` в `nexus-app/build.gradle.kts`: Play принимает чаевые только через Play Billing.
+- **Обновление.** Settings, отдельная карточка под About, с номером версии и кнопкой «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». «Обновить» скачивает APK, проверяет подпись списка и SHA-256 и отдаёт его Android через `PackageInstaller`. В первый раз Android попросит разрешить установку приложений из Nexus. APK должен быть подписан тем же ключом (`nexus-release.jks`), иначе Android его не поставит. Фоновых проверок нет. Сборка для магазина выключает обновление флагом `SELF_UPDATE = false`.
 
 ### Что нужно
 
@@ -162,6 +163,7 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 - **Russian.** Follows the system language; Settings can pick System, English, or Русский.
 - **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser. A Google Play build hides the section with `SHOW_DONATE = false` in `nexus-app/build.gradle.kts`: Play takes tips only through Play Billing.
+- **Update.** Settings, its own card under About, with the version and Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. Update downloads the APK, checks the list's signature and the SHA-256, and hands it to Android through `PackageInstaller`. The first time, Android asks to allow installing apps from Nexus. The APK must be signed with the same key (`nexus-release.jks`), or Android refuses it. There are no background checks. A store build turns the update off with `SELF_UPDATE = false`.
 
 ### Requirements
 

@@ -33,6 +33,7 @@
 - **Русский язык.** Язык следует системе; в настройках можно выбрать «Как в системе», English или Русский.
 - **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 - **Поддержать Nexus.** Settings › About: кнопки Boosty и Tribute открывают страницы донатов в браузере.
+- **Обновление.** Settings › About › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». AppImage скачивает новый файл рядом с собой, проверяет подпись списка и SHA-256, встаёт на место старого и перезапускается, root не нужен. Пакет `.deb`, `.rpm` или Arch ставится через `pkexec /usr/lib/nexus/install-update` с паролем администратора: помощник сам, от root, ещё раз проверяет подпись, версию и SHA-256 и зовёт `apt-get`, `dnf` или `pacman`. Если пароль не дали, показывается команда для терминала. Сборка из исходников только сообщает о новой версии.
 
 ### Что нужно
 
@@ -199,6 +200,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a sidebar of five secti
 - **Russian.** The language follows the system; Settings picks System, English, or Русский.
 - **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
+- **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. The AppImage downloads the new file next to itself, checks the list's signature and the SHA-256, takes the old one's place, and restarts, with no root. A `.deb`, `.rpm`, or Arch package goes through `pkexec /usr/lib/nexus/install-update` with the administrator password: the helper, as root and on its own, checks the signature, the version, and the SHA-256 again and runs `apt-get`, `dnf`, or `pacman`. When the password is not given, a command for the terminal is shown. A build from source only tells about a new version.
 
 ### Requirements
 

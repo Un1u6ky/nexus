@@ -30,6 +30,7 @@
 - **Русский язык.** Настройки › Язык: System, English или Русский, после перезапуска Nexus.
 - **Обратная связь.** Настройки › Обратная связь: адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». Версия приложения — в Настройки › О программе. Лог — последней группой Настроек: «Показать лог» открывает его отдельным окном с переключателем «Подробно».
 - **Поддержать Nexus.** Настройки › О программе: кнопки Boosty и Tribute открывают страницы донатов в браузере.
+- **Обновление.** Настройки › О программе › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». Установленная версия скачивает `Nexus-<v>-Setup.exe`, проверяет подпись списка и SHA-256 и запускает установщик тихо: он закрывает Nexus и возвращает его в трей, права администратора не нужны. Portable-версия скачивает новый exe рядом с собой, меняется с ним местами и перезапускается; старый файл (`.old`) удаляется при следующем запуске. Папка portable-версии должна быть доступна на запись.
 
 ### Что нужно
 
@@ -154,6 +155,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Russian.** Settings › Language: System, English, or Русский, after Nexus restarts.
 - **Feedback.** Settings › Feedback: the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is in Settings › About. The log is the last group of Settings: Show Log opens it in a window of its own with the Verbose switch.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
+- **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. An installed copy downloads `Nexus-<v>-Setup.exe`, checks the list's signature and the SHA-256, and runs the installer silently: it closes Nexus and brings it back into the tray, with no administrator rights. The portable exe downloads the new exe next to itself, swaps places with it, and restarts; the old file (`.old`) is deleted at the next start. The portable exe's folder must be writable.
 
 ### Requirements
 

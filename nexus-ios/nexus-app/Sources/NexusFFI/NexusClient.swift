@@ -836,3 +836,36 @@ private func trust(_ code: Int32) -> NexusTrust {
     default: return .unknown
     }
 }
+
+/// Update from Settings › About through the Rust core: the signed latest.json and the version. The iPhone only
+/// shows that a new version is out; see UpdateCheck.
+enum NexusUpdateCore {
+    /// The core's sentence. This file is in the broadcast extension too, which has no UpdateCheck.
+    struct Failure: Error {
+        let message: String
+    }
+
+    static var manifestURL: URL { URL(string: String(cString: nexus_update_manifest_url()))! }
+    static var signatureURL: URL { URL(string: String(cString: nexus_update_signature_url()))! }
+
+    static func check(manifest: Data, signature: Data, current: String, kind: String) throws -> Data {
+        var json: UnsafeMutablePointer<CChar>?
+        let result = manifest.withUnsafeBytes { m in
+            signature.withUnsafeBytes { s in
+                nexus_update_check(
+                    m.bindMemory(to: UInt8.self).baseAddress, m.count,
+                    s.bindMemory(to: UInt8.self).baseAddress, s.count,
+                    current, kind, &json)
+            }
+        }
+        let text = result.message.map { String(cString: $0) } ?? ""
+        if let message = result.message {
+            nexus_string_free(message)
+        }
+        guard result.status == NEXUS_OK, let json else {
+            throw Failure(message: text.isEmpty ? "The update list could not be read." : text)
+        }
+        defer { nexus_string_free(json) }
+        return Data(String(cString: json).utf8)
+    }
+}

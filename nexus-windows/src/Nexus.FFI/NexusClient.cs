@@ -689,6 +689,11 @@ static class NexusNative
         NativeLibrary.SetDllImportResolver(typeof(NexusNative).Assembly, Resolve);
     }
 
+    /// Runs the static constructor, so the resolver is set before another class of this assembly calls the core.
+    public static void EnsureResolver()
+    {
+    }
+
     static IntPtr Resolve(string library, System.Reflection.Assembly assembly, DllImportSearchPath? path)
     {
         if (library != Lib)
