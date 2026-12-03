@@ -17,7 +17,7 @@ struct MenuEntry {
 };
 
 // The one device menu of a section, at the right of its title, as a GtkMenuButton with a popover:
-// the chosen device's platform mark and name, and the section's devices in the menu below it.
+// the chosen device's platform mark and name, and the section's devices online in the menu below it.
 class DeviceMenu : public QToolButton {
     Q_OBJECT
 

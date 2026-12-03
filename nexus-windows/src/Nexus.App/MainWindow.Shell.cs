@@ -295,37 +295,52 @@ public sealed partial class MainWindow
 
     private static bool IsPhone(DevicePlatform platform) => platform is DevicePlatform.Ios or DevicePlatform.Android;
 
-    /// The device of a section: the one picked in its menu, or, when none was picked or it is gone, the first one online.
+    /// The devices a section's menu offers: its confirmed devices that are online right now, and on the Files tab
+    /// also the unconfirmed ones nearby that can take files. A device that goes offline leaves the menu.
+    private IReadOnlyList<NearbyDevice> Choices(string name)
+    {
+        var list = Candidates(name).Where(device => device.Online).ToList();
+        if (name == "share" && mode == "files")
+        {
+            list.AddRange(model.Devices
+                .Where(device => device.Trust == TrustState.Unknown && device.CanSendFiles && device.DeviceId != model.LocalId)
+                .OrderBy(device => device.DeviceName, StringComparer.CurrentCultureIgnoreCase));
+        }
+
+        return list;
+    }
+
+    /// The device of a section: the one picked in its menu, or, when none was picked or it went offline, the first
+    /// one online. The pick is kept, so it comes back when the device is online again.
     private NearbyDevice? Chosen(string name)
     {
-        var list = Candidates(name);
+        var list = Choices(name);
         if (shell.Devices.TryGetValue(name, out var saved) && list.FirstOrDefault(device => device.DeviceId == saved) is { } kept)
         {
             return kept;
         }
 
-        return list.FirstOrDefault(device => device.Online) ?? list.FirstOrDefault();
+        return list.FirstOrDefault();
     }
 
     private void SyncDeviceMenu()
     {
-        var shown = SectionTabsOf.ContainsKey(section) && mode is not ("clipboard" or "notifications");
-        DeviceMenu.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
-        if (!shown)
+        // With nobody online the menu goes away, as on the Mac.
+        var list = SectionTabsOf.ContainsKey(section) && mode is not ("clipboard" or "notifications") ? Choices(section) : Array.Empty<NearbyDevice>();
+        DeviceMenu.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (list.Count == 0)
         {
             return;
         }
 
-        var list = Candidates(section);
         var chosen = Chosen(section);
         DeviceMenuGlyph.Glyph = chosen is null ? "" : PlatformLook.Glyph(chosen.Platform);
         if (chosen is not null)
         {
             DeviceMenuGlyph.Foreground = GlyphBrush(chosen.Platform);
         }
-        DeviceMenuText.Text = chosen?.DeviceName ?? L.T("No device");
-        DeviceMenu.IsEnabled = list.Count > 0;
-        var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}{device.Online}")) + chosen?.DeviceId;
+        DeviceMenuText.Text = chosen?.DeviceName ?? "";
+        var key = section + "|" + string.Join("|", list.Select(device => $"{device.DeviceId}{device.DeviceName}")) + chosen?.DeviceId;
         if (key == menuShown)
         {
             return;
@@ -338,7 +353,7 @@ public sealed partial class MainWindow
             var id = device.DeviceId;
             var item = new ToggleMenuFlyoutItem
             {
-                Text = device.Online ? device.DeviceName : L.F("{0} · Offline", device.DeviceName),
+                Text = device.DeviceName,
                 Icon = new FontIcon { Glyph = PlatformLook.Glyph(device.Platform), Foreground = GlyphBrush(device.Platform) },
                 IsChecked = id == chosen?.DeviceId,
             };

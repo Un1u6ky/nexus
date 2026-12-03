@@ -496,7 +496,8 @@ public sealed partial class MainWindow : Window
     private void RenderFiles()
     {
         var device = Chosen("share");
-        if (device is not null && model.Selected?.DeviceId != device.DeviceId)
+        // Nothing online: the page drops the device that went away instead of keeping it selected.
+        if (model.Selected?.DeviceId != device?.DeviceId)
         {
             model.Select(device);
         }
@@ -914,7 +915,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (mode != "files" || model.Selected is not { CanSendFiles: true, Trust: TrustState.Trusted })
+        if (mode != "files" || model.Selected is not { CanSendFiles: true })
         {
             return;
         }
@@ -932,7 +933,7 @@ public sealed partial class MainWindow : Window
     /// The Paste button next to the drop zone: sends what Ctrl+C copied in Explorer.
     private async void PasteClicked(object sender, RoutedEventArgs e)
     {
-        if (model.Selected is not { CanSendFiles: true, Trust: TrustState.Trusted })
+        if (model.Selected is not { CanSendFiles: true })
         {
             return;
         }

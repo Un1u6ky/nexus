@@ -88,7 +88,8 @@ private:
     // Draws the title, the section's device menu, the tabs, and the page again.
     void renderFrame(bool entered = true);
     void renderSidebar();
-    std::vector<MenuEntry> menuEntries(Pick pick) const;
+    // files: the Files tab, which also lists unconfirmed devices nearby that can take files.
+    std::vector<MenuEntry> menuEntries(Pick pick, bool files) const;
     void pickDevice(const QString& id);
     void loadSections();
     void saveSections() const;

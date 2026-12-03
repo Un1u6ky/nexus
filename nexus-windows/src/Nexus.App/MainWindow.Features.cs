@@ -1022,7 +1022,7 @@ public sealed partial class MainWindow
         readonly TextBlock updatedText = Small();
         readonly ProgressRing loading = new() { Width = 16, Height = 16, IsActive = false };
         readonly Button refresh = new() { Content = "Refresh" };
-        readonly StackPanel days = new() { Spacing = 8, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Stretch };
+        readonly StackPanel days = new() { Spacing = 8 };
         readonly TextBlock empty = Note("Open Nexus on a trusted iPhone or Android phone, turn on Calendar in its Settings, then press Refresh.");
         readonly TextBlock status = new() { TextWrapping = TextWrapping.WrapWholeWords, HorizontalAlignment = HorizontalAlignment.Center };
         string shown = "-";

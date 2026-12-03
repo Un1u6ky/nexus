@@ -2,6 +2,7 @@
 #include "SystemClipboard.hpp"
 
 #include "DesktopEntry.hpp"
+#include "DeviceList.hpp"
 #include "ExtraPackages.hpp"
 #include "L.hpp"
 #include "Page.hpp"
@@ -507,22 +508,37 @@ void MainWindow::fillTabs(TabBar& tabs, const std::vector<SectionTab>& list, con
     }
 }
 
-std::vector<MenuEntry> MainWindow::menuEntries(Pick pick) const {
+std::vector<MenuEntry> MainWindow::menuEntries(Pick pick, bool files) const {
     std::vector<MenuEntry> entries;
     if (pick == Pick::None) {
         return entries;
     }
-    for (const auto& device : session_->devices()) {
-        if (device.trust != 1) {
+    // Only the confirmed devices online right now: one that goes offline leaves the menu, as on the Mac.
+    const auto& devices = session_->devices();
+    for (const auto& device : devices) {
+        if (device.trust != 1 || !device.online) {
             continue;
         }
         const bool phone = isPhone(device.platform);
         if ((pick == Pick::Phones && !phone) || (pick == Pick::Computers && phone)) {
             continue;
         }
-        entries.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), device.online});
+        entries.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), true});
     }
-    std::sort(entries.begin(), entries.end(), [](const MenuEntry& a, const MenuEntry& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+    const auto byName = [](const MenuEntry& a, const MenuEntry& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; };
+    std::sort(entries.begin(), entries.end(), byName);
+    if (files) {
+        // Files also takes unconfirmed devices nearby that can take files, after the confirmed ones.
+        std::vector<MenuEntry> nearby;
+        const std::string local = session_->localId().toStdString();
+        for (const auto& device : devices) {
+            if (device.trust == 0 && device.id != local && sendTarget(devices, device.id)) {
+                nearby.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), true});
+            }
+        }
+        std::sort(nearby.begin(), nearby.end(), byName);
+        entries.insert(entries.end(), nearby.begin(), nearby.end());
+    }
     return entries;
 }
 
@@ -554,14 +570,15 @@ void MainWindow::renderFrame(bool entered) {
             pick = page->pick();
         }
     }
-    const auto entries = menuEntries(pick);
+    const auto entries = menuEntries(pick, section_ == "share" && tab == "files");
     std::vector<MenuDevice> listed;
     for (const auto& entry : entries) {
         listed.push_back({entry.id.toStdString(), entry.online});
     }
     const auto saved = memory_.devices.find(section_.toStdString());
     const QString chosen = QString::fromStdString(chooseDevice(listed, saved == memory_.devices.end() ? std::string() : saved->second));
-    menu_->setVisible(pick != Pick::None);
+    // With nobody online the menu goes away.
+    menu_->setVisible(pick != Pick::None && !entries.empty());
     menu_->setEntries(entries, chosen);
     details_->setCurrentWidget(hostOf(section_, tab, data));
     for (Page* page : pages) {

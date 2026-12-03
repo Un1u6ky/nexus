@@ -248,8 +248,9 @@ void FilePage::sendPaths(const QStringList& paths) {
 void FilePage::render() {
     const QString selected = session_->selectedId();
     const Device* peer = selected.isEmpty() ? nullptr : session_->device(selected);
-    if (peer == nullptr || peer->trust != 1) {
-        emptyTitle_->setText(L::t("No confirmed devices"));
+    // The menu offers confirmed devices online and unconfirmed ones nearby; a blocked one never gets here.
+    if (peer == nullptr || peer->trust == 2) {
+        emptyTitle_->setText(L::t("No devices nearby"));
         emptyHint_->setText(L::t("Add a device on the Devices page. It shows up here when it is nearby."));
         states_->setCurrentIndex(0);
         return;

@@ -37,8 +37,7 @@ void DeviceMenu::setEntries(const std::vector<MenuEntry>& entries, const QString
     menu_->clear();
     const QColor text = palette().color(QPalette::WindowText);
     for (const auto& entry : entries_) {
-        const QString name = entry.online ? entry.name : entry.name + "  · " + L::t("not online");
-        QAction* action = menu_->addAction(platformIcon(entry.platform, markColor(entry.platform, text), 20), name);
+        QAction* action = menu_->addAction(platformIcon(entry.platform, markColor(entry.platform, text), 20), entry.name);
         action->setCheckable(true);
         action->setChecked(entry.id == chosen_);
         const QString id = entry.id;
@@ -65,7 +64,7 @@ void DeviceMenu::dress() {
     }
     setEnabled(true);
     setIcon(platformIcon(found->platform, markColor(found->platform, text), 20));
-    setText((found->online ? found->name : found->name + "  · " + L::t("not online")) + "  ▾");
+    setText(found->name + "  ▾");
 }
 
 void DeviceMenu::changeEvent(QEvent* event) {
