@@ -91,8 +91,9 @@ public struct FileTransferScreen: View {
         .onDisappear { watchPaste(false) }
     }
 
+    /// The devices online now that can take files: confirmed ones, and unconfirmed ones nearby with an address.
     private var sendable: [NearbyDevice] {
-        devices.filter { $0.trust == .trusted }
+        devices.filter { $0.online && ($0.trust == .trusted || $0.canSendFiles) }
     }
 
     @ViewBuilder
@@ -102,7 +103,7 @@ public struct FileTransferScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if sendable.isEmpty {
             ContentUnavailableView {
-                Label("No confirmed devices", systemImage: "antenna.radiowaves.left.and.right")
+                Label("No devices nearby", systemImage: "antenna.radiowaves.left.and.right")
                     .waitingEffect()
             } description: {
                 Text("Add a device on the Devices page. It shows up here when it is nearby.")

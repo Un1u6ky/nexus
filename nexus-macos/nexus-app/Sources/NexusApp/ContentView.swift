@@ -170,7 +170,21 @@ struct ContentView: View {
     /// separate AppKit views that move a frame apart, so the sidebar looked squashed. Here the highlight
     /// and the text are one view. The content keeps its width and is pinned to the column's trailing
     /// edge, so it slides in and out with that edge.
+    /// Settings sits pinned at the bottom of the sidebar, outside the scrolling list, as on Windows and Linux.
     private var sidebar: some View {
+        VStack(spacing: 0) {
+            sidebarList
+            sectionRow(.settings)
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
+        }
+        .frame(width: Self.sidebarWidth)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+        .clipped()
+    }
+
+    private var sidebarList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(AppSection.allCases.filter { $0 != .settings }, id: \.self) { value in
@@ -237,8 +251,6 @@ struct ContentView: View {
                         }
                     }
                 }
-                Spacer(minLength: 12)
-                sectionRow(.settings)
             }
             .padding(.horizontal, 10)
             .padding(.top, Self.toolbarHeight + 6)
@@ -248,9 +260,7 @@ struct ContentView: View {
         // Left to itself the scroll view put the rows a whole toolbar lower than a sidebar list does.
         // It runs to the top of the window instead, and the rows start just under the toolbar.
         .ignoresSafeArea(.container, edges: .top)
-        .frame(width: Self.sidebarWidth)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
-        .clipped()
+        .frame(maxHeight: .infinity)
     }
 
     private func sidebarHeader(_ title: LocalizedStringKey) -> some View {
@@ -342,9 +352,9 @@ struct ContentView: View {
                         get: { target?.deviceId },
                         set: { if let id = $0 { model.sectionTargets[section.rawValue] = id } }
                     )) {
-                        ForEach(choices) { record in
-                            Text(isOnline(record.deviceId) ? record.deviceName : String(localized: "\(record.deviceName) · Offline"))
-                                .tag(Optional(record.deviceId))
+                        ForEach(choices) { device in
+                            Text(device.deviceName)
+                                .tag(Optional(device.deviceId))
                         }
                     }
                     .pickerStyle(.inline)
@@ -408,32 +418,41 @@ struct ContentView: View {
 
     private func isPhone(_ platform: DevicePlatform) -> Bool { platform == .ios || platform == .android }
 
-    private func isOnline(_ id: UUID) -> Bool { model.devices.contains { $0.deviceId == id && $0.online } }
+    /// The devices online right now: confirmed ones in the order of My devices, then, on the Files page,
+    /// the unconfirmed ones nearby that can take files.
+    private var onlineChoices: [NearbyDevice] {
+        let live = model.devices.filter { $0.online && $0.trust == .trusted }
+        var choices = myDevices.compactMap { record in live.first { $0.deviceId == record.deviceId } }
+        if model.area == .fileTransfer {
+            choices += model.devices.filter { $0.trust == .unknown && $0.canSendFiles }
+        }
+        return choices
+    }
 
     /// The devices the toolbar menu offers for the open page, or nil when the page works with no single device
-    /// (Clipboard syncs with all of them, Notifications come from every phone).
-    private var targetChoices: [TrustedDeviceRecord]? {
+    /// (Clipboard syncs with all of them, Notifications come from every phone). Only devices online are offered.
+    private var targetChoices: [NearbyDevice]? {
         guard model.plannedFeature == nil else { return nil }
         switch model.area {
         case .clipboardSync, .notifications, .settings, .devices: return nil
         default: break
         }
         switch section {
-        case .share: return myDevices
+        case .share: return onlineChoices
         // A phone can be a display of this Mac, so the Display page lists phones as well.
-        case .screen: return model.area == .virtualDisplay ? myDevices : myDevices.filter { !isPhone($0.platform) }
-        case .phone: return myDevices.filter { isPhone($0.platform) }
+        case .screen: return model.area == .virtualDisplay ? onlineChoices : onlineChoices.filter { !isPhone($0.platform) }
+        case .phone: return onlineChoices.filter { isPhone($0.platform) }
         case .devices, .settings: return nil
         }
     }
 
-    /// The device picked for this section, or the first one online when none was picked or it is gone.
-    private var target: TrustedDeviceRecord? {
+    /// The device picked for this section, or the first one online when none was picked or it went away.
+    private var target: NearbyDevice? {
         guard let choices = targetChoices, !choices.isEmpty else { return nil }
-        if let id = model.sectionTargets[section.rawValue], let record = choices.first(where: { $0.deviceId == id }) {
-            return record
+        if let id = model.sectionTargets[section.rawValue], let device = choices.first(where: { $0.deviceId == id }) {
+            return device
         }
-        return choices.first { isOnline($0.deviceId) } ?? choices.first
+        return choices.first
     }
 
     /// Only the picked device, for a page that would otherwise list them all.
@@ -444,7 +463,11 @@ struct ContentView: View {
 
     /// Hands the picked device to the open page's own model, so starting, sending, or loading goes to it.
     private func applyTarget() {
-        guard let id = target?.deviceId else { return }
+        guard let id = target?.deviceId else {
+            // Nothing online: the Files page drops the device that went away instead of showing it offline.
+            if model.area == .fileTransfer { model.selectedID = nil }
+            return
+        }
         switch model.area {
         case .fileTransfer: model.selectedID = id
         case .sharedPointer: if model.pointerTarget != id { model.selectPointer(id) }
@@ -518,7 +541,7 @@ struct ContentView: View {
                 CameraSoundPage(
                     model: model,
                     streaming: hub.streaming,
-                    phone: target,
+                    phone: target.flatMap { device in model.trusted.first { $0.deviceId == device.deviceId } },
                     phoneTakesSound: !only(hub.peers(FeatureName.mediaStreaming, phonesOnly: true)).isEmpty
                 )
             case .photos:
