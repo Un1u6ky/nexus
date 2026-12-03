@@ -852,10 +852,15 @@ sealed class BluetoothNearby : IDisposable
             _ = NoteIfLinked(address, type, name, data);
         }
 
+        // Only an iPhone has the link. An Android phone was asked every 20 seconds and never answered: this PC
+        // stayed quiet for up to 10 seconds each time, and the phone took a minute to read it over Bluetooth.
         List<(ulong Address, BluetoothAddressType Type)> phones;
         lock (readKnown)
         {
-            phones = readKnown.Select(entry => (entry.Key, entry.Value.Type)).ToList();
+            phones = readKnown
+                .Where(entry => PlatformCode(entry.Value.Data) == IosPlatform)
+                .Select(entry => (entry.Key, entry.Value.Type))
+                .ToList();
         }
 
         foreach (var (address, type) in phones)
@@ -989,6 +994,14 @@ sealed class BluetoothNearby : IDisposable
             if (phone is not null)
             {
                 DropLinked(address, phone);
+            }
+            else
+            {
+                // A phone that never answered is asked again only after NoLinkFor, as one without the link.
+                lock (linkedPhones)
+                {
+                    noLink[address] = DateTimeOffset.UtcNow;
+                }
             }
         }
         finally
@@ -1496,6 +1509,13 @@ sealed class BluetoothNearby : IDisposable
     readonly record struct Radio(ulong Address, BluetoothAddressType Type);
 
     static IBuffer Bytes(byte[] value) => CryptographicBuffer.CreateFromByteArray(value);
+
+    const byte IosPlatform = 4;
+
+    /// The platform code in a Nexus info record, in the current layout and in the legacy one, as TryNote reads it.
+    static byte PlatformCode(byte[] data) =>
+        data.Length >= 2 && data[0] == 2 && data[1] is >= 1 and <= 5 ? data[1]
+        : data.Length > 0 ? data[0] : (byte)0;
 
     static string PlatformName(byte code) => code switch
     {
