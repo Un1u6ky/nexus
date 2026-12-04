@@ -76,7 +76,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 nexus-ios/Scripts/build-ipa.sh
 ```
 
-Файл появится в `nexus-ios/build/Nexus-<версия>.ipa`. На GitHub его собирает workflow «iPhone .ipa» при теге `v*` и кладёт в релиз.
+Файл появится в `nexus-ios/build/Nexus-<версия>.ipa`. На GitHub его собирает workflow «iPhone .ipa», только если запустить его вручную (Actions › iPhone .ipa › Run workflow): файл остаётся артефактом запуска. Релиз этот workflow не запускает, `.ipa` в релиз кладут вместе с остальными файлами.
 
 ### Тесты
 
@@ -170,7 +170,7 @@ To build such an .ipa yourself (Xcode and Rust needed):
 nexus-ios/Scripts/build-ipa.sh
 ```
 
-It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" workflow builds it for a `v*` tag and attaches it to the release.
+It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" workflow builds it only when run by hand (Actions › iPhone .ipa › Run workflow): the file stays an artifact of that run. A release does not start this workflow; the `.ipa` goes into the release with the other files.
 
 ### Tests
 
