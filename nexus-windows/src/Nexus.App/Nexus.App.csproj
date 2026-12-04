@@ -12,6 +12,9 @@
     <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
     <WindowsAppSdkBootstrapInitialize>true</WindowsAppSdkBootstrapInitialize>
     <ApplicationIcon>Assets\Nexus.ico</ApplicationIcon>
+    <!-- WinUI looks for <exe name>.pri, then resources.pri. The portable file is Nexus-<version>-Portable.exe,
+         so a Nexus.App.pri would not be found and the window would fail to load its XAML. -->
+    <ProjectPriFileName>resources.pri</ProjectPriFileName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <OutputPath>..\..\app\</OutputPath>
