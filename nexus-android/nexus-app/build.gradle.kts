@@ -5,7 +5,7 @@ plugins {
 
 // Every release raises versionName. versionCode follows from it, so Android always sees a newer number:
 // 1.2.3 is 10203. Minor and patch stay below 100.
-val nexusVersionName = "1.0"
+val nexusVersionName = "1.1"
 fun versionCodeOf(name: String): Int {
     val parts = name.split('.').map { it.toInt() } + listOf(0, 0, 0)
     require(parts[1] < 100 && parts[2] < 100) { "versionName $name: minor and patch must stay below 100" }
