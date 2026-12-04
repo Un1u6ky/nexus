@@ -15,4 +15,8 @@ bool keyringLocked(const char* dataDir);
 // Blocks until the person answers it, so call it off the window thread. True when the collection is open.
 bool unlockKeyring();
 
+// Settings › Uninstall Nexus: removes the device key of the identity in dataDir from the Secret Service, or every
+// Nexus device key when dataDir has no identity. True when it is gone.
+bool forgetKeys(const char* dataDir);
+
 }

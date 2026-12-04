@@ -203,6 +203,44 @@ impl IdentityStore {
         Self::save(&path, &identity)
     }
 
+    /// Forgets this device for Settings › Uninstall Nexus: the device key in the keychain (Mac, iPhone),
+    /// identity.json, and the trust list (trust.json, a set-aside trust-unreadable-*.json, and their .tmp).
+    /// A DPAPI key lives inside identity.json and goes with it. A key the app's own store sealed (the Linux
+    /// Secret Service, the Android Keystore) is the app's to remove. No node may be open on `data_dir`.
+    /// A folder without these files is not an error. Other files in `data_dir` stay.
+    pub fn forget(data_dir: &Path) -> Result<(), NexusError> {
+        let path = data_dir.join("identity.json");
+        if let Ok(text) = fs::read_to_string(&path) {
+            if let Ok(file) = serde_json::from_str::<IdentityFile>(&text) {
+                if file.private_key_store.as_deref() == Some("keychain") {
+                    secret::forget_keychain(&file.device_id.to_string())?;
+                }
+            }
+        }
+        let mut names = vec![
+            "identity.json".to_string(),
+            "identity.json.tmp".to_string(),
+            "trust.json".to_string(),
+            "trust.json.tmp".to_string(),
+        ];
+        if let Ok(entries) = fs::read_dir(data_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("trust-unreadable-") && name.ends_with(".json") {
+                    names.push(name);
+                }
+            }
+        }
+        for name in names {
+            match fs::remove_file(data_dir.join(&name)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(NexusError::Io(format!("{name} could not be removed: {error}"))),
+            }
+        }
+        Ok(())
+    }
+
     fn save(path: &Path, identity: &Identity) -> Result<(), NexusError> {
         let (private_key_pkcs8, private_key_protected, private_key_store, private_key_sealed) =
             match secret::seal(&identity.device_id.to_string(), &identity.key_pkcs8)? {
@@ -403,6 +441,29 @@ mod tests {
         assert!(!dir.join("identity.json.tmp").exists());
         assert!(dir.join("identity.json").is_file());
         secret::discard(&first.device_id.to_string());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn forgetting_removes_the_key_and_the_trust_list_and_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(format!("nexus-id-{}", Uuid::new_v4()));
+        let first = IdentityStore::load_or_create(&dir, "Desk").unwrap();
+        fs::write(dir.join("trust.json"), "{}").unwrap();
+        fs::write(dir.join("trust-unreadable-1.json"), "{").unwrap();
+        fs::write(dir.join("device-details.json"), "{}").unwrap();
+        IdentityStore::forget(&dir).unwrap();
+        assert!(!dir.join("identity.json").exists());
+        assert!(!dir.join("trust.json").exists());
+        assert!(!dir.join("trust-unreadable-1.json").exists());
+        assert!(dir.join("device-details.json").is_file());
+        #[cfg(target_os = "macos")]
+        assert!(secret::open_keychain(&first.device_id.to_string()).is_err());
+        let next = IdentityStore::load_or_create(&dir, "Desk").unwrap();
+        assert_ne!(first.device_id, next.device_id);
+        // Twice is fine: nothing is left to remove.
+        IdentityStore::forget(&dir).unwrap();
+        IdentityStore::forget(&dir.join("missing")).unwrap();
+        secret::discard(&next.device_id.to_string());
         let _ = fs::remove_dir_all(dir);
     }
 

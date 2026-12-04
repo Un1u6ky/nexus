@@ -124,6 +124,8 @@ Nexus сам кладёт ярлык в меню и включает автоз�
 
 В настройках можно включить «Запускать вместе с Linux»: Nexus будет запускаться при входе сразу в трей, без окна. Там же «Блокировка при уходе»: телефон и включатель. Там же выбирается язык и включается «Поделиться через Nexus» в файловом менеджере.
 
+Удаление: Settings › Uninstall Nexus, последний раздел. Окно перечисляет, что есть на этом компьютере: пакет удаляется через `pkexec` и менеджер пакетов вместе с настройками Nexus Camera и правилом polkit (пароль спрашивается один раз), а без пароля — автозапуск, ярлык, «Поделиться через Nexus», `~/.local/share/nexus`, `~/.cache/Nexus` и AppImage. Пакеты, которые поставила кнопка «Установить» (v4l2loopback, расширение Files), остаются. Nexus, запущенный не из пакета (сборка или AppImage), не трогает правило polkit установленного пакета. Галочка «Удалить также ключ устройства и список доверенных устройств» включена по умолчанию и убирает ключ и из Secret Service. Если пароль не дали, окно показывает команду, которую можно выполнить в терминале.
+
 ### Тесты
 
 ```bash
@@ -290,6 +292,8 @@ Nexus puts its launcher in the menu and turns on autostart by itself, pointing a
 The executable is `app/Nexus`. When it starts, Nexus puts a launcher entry (`~/.local/share/applications/nexus.desktop`) and its icons under the home folder, so it shows in the GNOME app list. The icons are in `assets/linux`. A second start does not open a second window; it hands its files or link to the first.
 
 Settings has "Start with Linux": Nexus then starts in the tray when you sign in, with no window. Lock when away is there too: the phone and the switch. The language and Share with Nexus in the file manager are set there too.
+
+To uninstall: Settings › Uninstall Nexus, the last section. The window lists what this computer has: the package goes through `pkexec` and the package manager together with Nexus Camera's settings and the polkit rule (the password is asked once), and without a password autostart, the launcher, Share with Nexus, `~/.local/share/nexus`, `~/.cache/Nexus`, and the AppImage go. The packages the Install buttons added (v4l2loopback, the Files extension) stay. A Nexus not started from the package (a build or the AppImage) leaves an installed package's polkit rule alone. The box "Also remove the device key and the list of trusted devices" is on by default and clears the key from the Secret Service too. When the password is refused, the window shows the command to run in a terminal.
 
 ### Tests
 

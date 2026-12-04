@@ -594,7 +594,7 @@ struct ContentView: View {
                     appear: model.syncClipboardWatch
                 )
             case .settings:
-                SettingsView(model: model, desktop: desktop)
+                SettingsView(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
             case .sharedPointer:
                 SharedPointerView(
                     peers: only(model.pointerComputers.map { PointerComputer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform) }),

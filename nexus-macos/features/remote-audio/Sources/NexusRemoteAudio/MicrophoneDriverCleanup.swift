@@ -1,8 +1,9 @@
 import Foundation
+import NexusUninstall
 
 /// Removes Nexus Microphone after the app bundle is gone. macOS does not notify an app when it is deleted.
 public enum MicrophoneDriverCleanup {
-    private static let label = "local.nexus.macos.remove-microphone"
+    private static let label = Uninstall.microphoneCleanupLabel
 
     public static func install() {
         let fileManager = FileManager.default
@@ -47,6 +48,7 @@ public enum MicrophoneDriverCleanup {
         }
     }
 
+    /// Built from Uninstall's list, the same one Settings › Uninstall Nexus removes.
     public static let removalScript = """
     #!/bin/bash
     set -u
@@ -58,19 +60,19 @@ public enum MicrophoneDriverCleanup {
     if [ -d "$app" ]; then
         exit 0
     fi
-    rm -rf "$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
-    system_driver="/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
+    rm -rf \(Uninstall.userMicrophone.shell)
+    system_driver=\(Uninstall.quote(Uninstall.systemMicrophone.path))
     if [ -d "$system_driver" ]; then
-        command='rm -rf /Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver; killall coreaudiod || true'
+        command="rm -rf '$system_driver'; killall coreaudiod || true"
     else
         command='killall coreaudiod || true'
     fi
     if ! osascript -e "do shell script \\"$command\\" with administrator privileges"; then
         exit 0
     fi
-    launchctl bootout "gui/$(id -u)/local.nexus.macos.remove-microphone" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/local.nexus.macos.remove-microphone.plist"
-    rm -f "$HOME/Library/Application Support/Nexus/remove-microphone.sh"
-    rmdir "$HOME/Library/Application Support/Nexus" >/dev/null 2>&1 || true
+    launchctl bootout "gui/$(id -u)/\(Uninstall.microphoneCleanupLabel)" >/dev/null 2>&1 || true
+    rm -f \(Uninstall.microphoneCleanupAgent.shell)
+    rm -f \(Uninstall.microphoneCleanupScript.shell)
+    rmdir \(Uninstall.data.shell) >/dev/null 2>&1 || true
     """
 }

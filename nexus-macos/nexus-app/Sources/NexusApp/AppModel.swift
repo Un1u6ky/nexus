@@ -616,6 +616,18 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Settings › Uninstall Nexus: stops the camera, the microphone, a ring, and closes the core, so the device
+    /// key and the data folder can go. Returns the data folder. Nexus quits or starts again afterwards.
+    func stopForUninstall() -> URL {
+        stopRemoteCamera()
+        stopRemoteAudio()
+        stopLocalFind()
+        SystemMicrophone.release()
+        client?.shutdown()
+        client = nil
+        return dataDirectory
+    }
+
     func stopRemoteAudio() {
         mediaAttempt += 1
         audioWanted = false

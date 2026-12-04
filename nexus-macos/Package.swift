@@ -54,6 +54,7 @@ let package = Package(
         .executable(name: "nexus-calendar-tests", targets: ["nexus-calendar-tests"]),
         .executable(name: "nexus-streaming-tests", targets: ["nexus-streaming-tests"]),
         .executable(name: "nexus-update-tests", targets: ["nexus-update-tests"]),
+        .executable(name: "nexus-uninstall-tests", targets: ["nexus-uninstall-tests"]),
     ],
     targets: [
         .systemLibrary(name: "CNexus", path: "nexus-app/Sources/CNexus"),
@@ -104,8 +105,14 @@ let package = Package(
             ]
         ),
         .target(
+            name: "NexusUninstall",
+            path: "features/uninstall/Sources/NexusUninstall",
+            swiftSettings: settings,
+            linkerSettings: [.linkedFramework("ServiceManagement")]
+        ),
+        .target(
             name: "NexusRemoteAudio",
-            dependencies: ["NexusCore"],
+            dependencies: ["NexusCore", "NexusUninstall"],
             path: "features/remote-audio/Sources/NexusRemoteAudio",
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("AVFoundation")]
@@ -202,7 +209,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate"],
+            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [
@@ -271,6 +278,12 @@ let package = Package(
             path: "features/app-update/Tests/AppUpdateTests",
             swiftSettings: settings,
             linkerSettings: linkNexus
+        ),
+        .executableTarget(
+            name: "nexus-uninstall-tests",
+            dependencies: ["NexusUninstall", "NexusRemoteAudio"],
+            path: "features/uninstall/Tests/UninstallTests",
+            swiftSettings: settings
         ),
         .executableTarget(
             name: "nexus-battery-tests",

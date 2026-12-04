@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <regex>
 #include <string>
 
 #include <libsecret/secret.h>
@@ -122,6 +123,27 @@ bool unlockKeyring() {
     g_object_unref(collection);
     g_object_unref(service);
     return open;
+}
+
+bool forgetKeys(const char* dataDir) {
+    std::ifstream file(std::string(dataDir) + "/identity.json");
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::smatch match;
+    static const std::regex deviceId("\"deviceId\"\\s*:\\s*\"([^\"]+)\"");
+    GError* error = nullptr;
+    if (std::regex_search(text, match, deviceId)) {
+        // The key is stored under the device id; another Nexus of this account keeps its own.
+        const std::string account = match[1].str();
+        secret_password_clear_sync(schema(), nullptr, &error, "account", account.c_str(), nullptr);
+    } else {
+        // No identity left to say which: every item of the Nexus schema.
+        secret_password_clear_sync(schema(), nullptr, &error, nullptr);
+    }
+    if (error != nullptr) {
+        g_error_free(error);
+        return false;
+    }
+    return true;
 }
 
 void installKeyStore() {

@@ -79,6 +79,10 @@ Filename: "{app}\Nexus.App.exe"; Description: "{cm:LaunchNexus}"; Flags: nowait 
 [UninstallRun]
 ; Only the Nexus from this folder: a portable Nexus.App.exe elsewhere keeps running.
 Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Get-Process Nexus.App -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -and $_.Path.StartsWith('{app}\', [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force; Start-Sleep -Seconds 1"""; StatusMsg: "{cm:StoppingNexus}"; Flags: runhidden waituntilterminated; RunOnceId: "StopNexus"
+; The same list as Settings › Uninstall Nexus (Nexus.Uninstall): autostart, notifications, the Explorer menu, Nexus
+; Camera's registration, and the Nexus Display driver after one administrator prompt when it is installed. The data
+; folder and the device key stay, so a reinstall keeps its pairings; the button in Settings removes them too.
+Filename: "{app}\Nexus.App.exe"; Parameters: "--uninstall-cleanup"; Flags: waituntilterminated; RunOnceId: "Cleanup"
 ; The Explorer menu package Nexus registered from its files. A portable Nexus registers it again when it starts.
 Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Get-AppxPackage -Name Nexus.ContextMenu | Remove-AppxPackage -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveMenu"
 
@@ -108,8 +112,9 @@ begin
   Result := NexusWasRunning and WizardSilent;
 end;
 
-// What Nexus wrote under HKCU for this copy: autostart, the notification app id and its click handler,
-// and the classic Explorer menu used when the menu package could not be registered.
+// What Nexus wrote under HKCU for this copy, in case Nexus.App.exe --uninstall-cleanup above could not run:
+// autostart, the notification app id and its click handler, and the classic Explorer menu used when the menu
+// package could not be registered. The keys are those of Nexus.Uninstall's list (UninstallPlan.cs; its test checks them).
 // Settings and the device key in %LOCALAPPDATA%\Nexus stay, as with the portable exe.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var

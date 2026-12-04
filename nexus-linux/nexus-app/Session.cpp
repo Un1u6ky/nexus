@@ -141,6 +141,10 @@ bool Session::sendFilesTo(const QString& id, const QStringList& paths) {
 }
 
 Session::~Session() {
+    close();
+}
+
+void Session::close() {
     open_.store(false);
     if (core_ && core_->raw() != nullptr) {
         nexus_set_media_callback(core_->raw(), nullptr, nullptr);

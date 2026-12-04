@@ -233,6 +233,10 @@ void nexus_set_keychain_group(const char *group);
 typedef void (*NexusKeyBytes)(void *sink, const uint8_t *bytes, size_t len);
 typedef int (*NexusKeyStoreCall)(void *context, const char *account, const uint8_t *bytes, size_t len, void *sink, NexusKeyBytes put);
 void nexus_set_key_store(const char *name, NexusKeyStoreCall seal, NexusKeyStoreCall open, void *context);
+/* Settings › Uninstall Nexus: forgets this device. Removes the device key (keychain on Mac and iPhone; DPAPI on Windows,
+   inside identity.json), identity.json, and the trust list (trust.json, trust-unreadable-*.json) in data_dir; other
+   files stay. Destroy every core opened on data_dir first. A key sealed by nexus_set_key_store is the app's to remove. */
+NexusResult nexus_forget_identity(const char *data_dir);
 /* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
 NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
 /* Plays this computer's sound on a phone: PCM Int16 interleaved, 44100 or 48000 Hz, 1 or 2 channels. */

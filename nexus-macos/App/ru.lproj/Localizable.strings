@@ -74,6 +74,7 @@
 "Allow this only if you recognize the computer. It will see the main screen and control the pointer." = "Разрешайте, только если узнаёте компьютер. Он увидит основной экран и будет управлять курсором.";
 "Allow this only if you recognize the computer. It will show the new display and control the pointer." = "Разрешайте, только если узнаёте компьютер. Он покажет новый монитор и будет управлять курсором.";
 "Allow…" = "Разрешить…";
+"Also remove the device key and the list of trusted devices" = "Удалить также ключ устройства и список доверенных устройств";
 "An iPhone is the remote. It is not controlled from a computer." = "iPhone — пульт, компьютер им не управляет.";
 "Android did not start the sound." = "Android не запустил звук.";
 "Android lets Nexus use the camera in the background only after Nexus was open on screen. Open Nexus on this phone and try again." = "Android даёт Nexus камеру в фоне, только если Nexus перед этим был открыт на экране. Откройте Nexus на телефоне и попробуйте снова.";
@@ -278,6 +279,8 @@
 "Nexus Microphone could not be installed." = "Не удалось установить Nexus Microphone.";
 "Nexus Microphone is not installed." = "Nexus Microphone не установлен.";
 "Nexus Microphone is not installed. Other apps cannot pick the phone until it is." = "Nexus Microphone не установлен. Пока его нет, другие программы не могут выбрать телефон.";
+"Nexus Microphone, the phone microphone for other apps" = "Nexus Microphone — микрофон телефона для других приложений";
+"Nexus asks for the password again a minute after it is gone, to remove Nexus Microphone." = "Через минуту после удаления Nexus снова спросит пароль, чтобы убрать Nexus Microphone.";
 "Nexus can see this computer over Bluetooth, but it has not shared an address yet." = "Nexus видит этот компьютер по Bluetooth, но адреса он ещё не прислал.";
 "Nexus could not complete that." = "Nexus не смог это сделать.";
 "Nexus could not open its data." = "Nexus не смог открыть свои данные.";
@@ -301,6 +304,9 @@
 "Nexus opens in the menu bar when you sign in to this Mac." = "Nexus открывается в строке меню, когда вы входите в этот Mac.";
 "Nexus restarts to update. Transfers, screen sharing, and the phone camera and microphone stop." = "Для обновления Nexus перезапустится. Передачи, демонстрация экрана, камера и микрофон телефона остановятся.";
 "Nexus wants to install Nexus Microphone, so other apps can use the phone microphone." = "Nexus хочет установить Nexus Microphone, чтобы другие программы могли брать микрофон телефона.";
+"Nexus wants to remove Nexus Microphone and its other parts from this Mac." = "Nexus хочет удалить с этого Mac Nexus Microphone и другие свои части.";
+"Nexus.app (moved to the Trash)" = "Nexus.app (в Корзину)";
+"Nexus.app is in the Trash." = "Nexus.app в Корзине.";
 "No battery" = "Без батареи";
 "No blocked devices" = "Заблокированных устройств нет";
 "No confirmed devices" = "Нет подтверждённых устройств";
@@ -386,6 +392,7 @@
 "Other computer" = "Другой компьютер";
 "Other computer stands" = "Другой компьютер стоит";
 "Other devices see this Mac under this name." = "Другие устройства видят этот Mac под этим именем.";
+"Other devices will have to be paired with this Mac again." = "После этого другие устройства придётся связать с этим Mac заново.";
 "Page" = "Страница";
 "Pair" = "Сопряжение";
 "Pairing code %@" = "Код сопряжения %@";
@@ -420,6 +427,7 @@
 "Playing the sound of %@." = "Играет звук %@.";
 "Plays a sound on this device so you can find it." = "Устройство проиграет звук, чтобы его было легко найти.";
 "Pointer" = "Курсор";
+"Preferences and caches" = "Настройки macOS и кэши";
 "Press Add Display in Nexus on a Mac, Windows, or Linux computer, and it shows up here." = "Нажмите «Добавить монитор» в Nexus на Mac, Windows или Linux, и компьютер появится здесь.";
 "Press Add Display, then Use as Display in Nexus on the phone." = "Нажмите «Добавить монитор», затем «Сделать монитором» в Nexus на телефоне.";
 "Press Use as Display in Nexus on the phone." = "Нажмите «Сделать монитором» в Nexus на телефоне.";
@@ -449,6 +457,7 @@
 "Remove forgets the confirmation: the device can ask again. Block keeps it off every tab until you unblock it." = "«Удалить» забывает подтверждение: устройство сможет попросить снова. «Заблокировать» убирает его со всех вкладок, пока вы его не разблокируете.";
 "Remove forgets the device: it can be added again. Block also keeps it from coming back." = "«Убрать» забывает устройство: его можно добавить снова. «Заблокировать» ещё и не даёт ему вернуться.";
 "Remove or block" = "Убрать или заблокировать";
+"Removes Nexus Microphone, the OBS plug-in, launch at login, the data, and the app from this Mac." = "Удаляет с этого Mac Nexus Microphone, плагин OBS, автозапуск, данные и само приложение.";
 "Reply" = "Ответить";
 "Reply sent." = "Ответ отправлен.";
 "Resolution" = "Разрешение";
@@ -480,6 +489,7 @@
 "Set a device passcode before pairing a new device." = "Задайте код-пароль устройства, прежде чем подключать новое.";
 "Settings" = "Настройки";
 "Settings (⌘,)" = "Настройки (⌘,)";
+"Settings, clipboard history, and device details" = "Настройки, история буфера и сведения об устройствах";
 "Settings…" = "Настройки…";
 "Share" = "Обмен";
 "Share Screen" = "Показать экран";
@@ -504,6 +514,7 @@
 "Sound" = "Звук";
 "Sound from %@" = "Звук с %@";
 "Sound from a computer" = "Звук с компьютера";
+"Sound in all apps stops for a second while Nexus Microphone is removed." = "Пока удаляется Nexus Microphone, звук во всех приложениях прервётся на секунду.";
 "Sound on phone" = "Звук на телефоне";
 "Sound on the phone" = "Звук на телефоне";
 "Start" = "Запустить";
@@ -536,6 +547,7 @@
 "That photo is too large to sync." = "Это фото слишком большое для синхронизации.";
 "That request was not valid." = "Неверный запрос.";
 "That text is too long to sync." = "Этот текст слишком длинный для синхронизации.";
+"The OBS plug-in" = "Плагин OBS";
 "The OBS plug-in could not be installed." = "Не удалось установить плагин OBS.";
 "The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone." = "Вкладка «Пульт» на доверенном iPhone или телефоне на Android блокирует этот Mac, усыпляет его или экран, меняет громкость и ставит на паузу или переключает треки в любом играющем приложении. Телефон — пульт, сам телефон ничем не управляется.";
 "The app no longer takes a reply to this notification." = "Приложение больше не принимает ответ на это уведомление.";
@@ -554,6 +566,8 @@
 "The connection to the other device dropped." = "Соединение с другим устройством оборвалось.";
 "The device could not be trusted." = "Устройству не удалось доверять.";
 "The device has to be online to play a sound." = "Чтобы проиграть звук, устройство должно быть в сети.";
+"The device key and the list of trusted devices" = "Ключ устройства и список доверенных устройств";
+"The device key could not be removed." = "Не удалось удалить ключ устройства.";
 "The device this section works with" = "Устройство, с которым работает этот раздел";
 "The downloaded disk image could not be opened." = "Не удалось открыть скачанный образ диска.";
 "The downloaded file could not be read." = "Не удалось прочитать скачанный файл.";
@@ -562,6 +576,7 @@
 "The file could not be sent." = "Файл не отправлен.";
 "The files could not be sent." = "Файлы не отправлены.";
 "The hardware encoder could not start." = "Аппаратный кодировщик не запустился.";
+"The installer receipt" = "Запись установщика";
 "The message opens on the phone. Tap Send there." = "Сообщение откроется на телефоне — нажмите там «Отправить».";
 "The microphone could not start in the background." = "Микрофон не запустился в фоне.";
 "The microphone could not start." = "Микрофон не запустился.";
@@ -597,6 +612,7 @@
 "The pointer is on %@." = "Курсор на %@.";
 "The remote desktop closed." = "Удалённый стол закрыт.";
 "The stream could not start." = "Поток не запустился.";
+"The task that removes Nexus Microphone after Nexus is deleted" = "Задача, которая удаляет Nexus Microphone после удаления Nexus";
 "The transfer could not be completed." = "Передачу не удалось закончить.";
 "The transfer failed." = "Передача не удалась.";
 "The update list could not be read." = "Не удалось прочитать список обновлений.";
@@ -604,8 +620,10 @@
 "The virtual display was added but cannot be captured. Allow Nexus in Screen Recording settings." = "Виртуальный монитор добавлен, но его нельзя снять. Разрешите Nexus в настройках «Запись экрана».";
 "The volume comes back when the stream stops." = "Громкость вернётся, когда поток остановится.";
 "There is nothing to open." = "Нечего открывать.";
+"These are removed from this Mac:" = "С этого Mac будет удалено:";
 "These speakers cannot be muted." = "Эти колонки нельзя заглушить.";
 "These speakers have no volume of their own." = "У этих колонок нет своей громкости.";
+"These stay on this Mac:" = "На этом Mac осталось:";
 "These work again when %@ is back on the network." = "Это снова заработает, когда %@ появится в сети.";
 "They go to %@ right away." = "Они сразу уйдут на %@.";
 "This Mac" = "Этот Mac";
@@ -648,6 +666,9 @@
 "Two minutes later the clipboard goes back." = "Через две минуты буфер вернётся к прежнему.";
 "Unblock" = "Разблокировать";
 "Unconfirmed" = "Неподтверждённые";
+"Uninstall" = "Удалить";
+"Uninstall Nexus" = "Удалить Nexus";
+"Uninstall Nexus…" = "Удалить Nexus…";
 "Unknown command." = "Неизвестная команда.";
 "Unknown media key." = "Неизвестная медиаклавиша.";
 "Unmute" = "Включить звук";
@@ -700,8 +721,10 @@
 "iOS sends the sound of the apps on screen through its own screen broadcast, so a red indicator shows while it runs. Mute this iPhone turns its volume to zero and brings it back when the broadcast stops and Nexus is on screen. You can also start it from Control Center: touch and hold Screen Recording, choose Nexus. iOS keeps Apple Music, Netflix, and other protected sound out of it, and Nexus does not use the picture." = "iOS передаёт звук приложений на экране через свою трансляцию экрана, поэтому, пока она идёт, горит красный индикатор. «Глушить этот iPhone» убирает громкость в ноль и возвращает её, когда трансляция остановлена и Nexus на экране. Трансляцию можно запустить и из Пункта управления: удерживайте «Запись экрана» и выберите Nexus. Apple Music, Netflix и другой защищённый звук iOS не отдаёт, а картинку Nexus не использует.";
 "iPhone sound on a computer" = "Звук iPhone на компьютере";
 "macOS asks for an administrator password once. Sound on this Mac stops for a moment while the driver loads." = "macOS один раз спросит пароль администратора. Пока драйвер загружается, звук на этом Mac на мгновение пропадёт.";
+"macOS asks for the administrator password once." = "macOS один раз спросит пароль администратора.";
 "macOS did not allow sound capture. Allow Nexus in System Settings › Privacy & Security › Screen & System Audio Recording." = "macOS не разрешил снимать звук. Разрешите Nexus в Системных настройках › Конфиденциальность и безопасность › Запись экрана и системного звука.";
 "macOS did not allow the install." = "macOS не разрешила установку.";
+"macOS did not allow the part that needs an administrator." = "macOS не разрешила то, для чего нужен администратор.";
 "macOS did not put this Mac to sleep." = "macOS не перевела этот Mac в режим сна.";
 "macOS did not shut this Mac down." = "macOS не выключила этот Mac.";
 "macOS did not start the sound." = "macOS не запустил звук.";

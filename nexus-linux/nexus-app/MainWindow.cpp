@@ -1,4 +1,6 @@
 #include "MainWindow.hpp"
+
+#include "UninstallDialog.hpp"
 #include "SystemClipboard.hpp"
 
 #include "DesktopEntry.hpp"
@@ -1192,6 +1194,18 @@ QWidget* MainWindow::buildSettings(QWidget* remote) {
     auto* showLog = button("Show log");
     column->addWidget(settingRow("Connection log", "Connections, transfers, and errors since Nexus started.", showLog));
     connect(showLog, &QPushButton::clicked, this, &MainWindow::showLog);
+
+    // Uninstall Nexus, the very last: what Nexus put on this computer, and Nexus itself.
+    column->addWidget(sectionTitle("Uninstall Nexus"));
+    auto* uninstallButton = button("Uninstall Nexus…");
+    uninstallButton->setStyleSheet("QPushButton { color: #c42b1c; }");
+    column->addWidget(settingRow("Uninstall Nexus", "Removes the package, Nexus Camera's settings, start at sign-in, the launcher, the data, and the AppImage from this computer.", uninstallButton));
+    connect(uninstallButton, &QPushButton::clicked, this, [this] {
+        showUninstall(this, session_, [this] {
+            quitting_ = true;
+            QApplication::quit();
+        });
+    });
 
     column->addStretch();
     return scroll;

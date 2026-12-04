@@ -286,6 +286,17 @@ public final class NexusClient: @unchecked Sendable {
         releaseMessage(&result)
     }
 
+    /// Settings › Uninstall Nexus: removes the device key from the keychain, identity.json, and the trust list.
+    /// Shut down every client on `dataDirectory` first. Returns the core's English sentence on failure.
+    public static func forgetIdentity(dataDirectory: URL) -> String? {
+        let result = nexus_forget_identity(dataDirectory.path)
+        let text = result.message.map { String(cString: $0) } ?? ""
+        if let message = result.message {
+            nexus_string_free(message)
+        }
+        return result.status == NEXUS_OK ? nil : (text.isEmpty ? "The device key could not be removed." : text)
+    }
+
     public func shutdown() {
         guard let core else { return }
         self.core = nil

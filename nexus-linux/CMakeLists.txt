@@ -109,6 +109,12 @@ nexus_feature(nexus_presence features/presence
 nexus_feature(nexus_app_update features/app-update
     SOURCES features/app-update/UpdatePlan.cpp
     TESTS features/app-update/Tests/main.cpp)
+nexus_feature(nexus_uninstall features/uninstall
+    SOURCES features/uninstall/UninstallPlan.cpp
+    TESTS features/uninstall/Tests/main.cpp)
+if(TARGET nexus_uninstall_tests)
+    target_compile_definitions(nexus_uninstall_tests PRIVATE NEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endif()
 nexus_feature(nexus_quiet_mode features/quiet-mode
     SOURCES features/quiet-mode/QuietRules.cpp
     TESTS features/quiet-mode/Tests/main.cpp)
@@ -246,6 +252,7 @@ add_executable(Nexus
     features/quiet-mode/QuietPage.cpp
     features/presence/PresenceCenter.cpp
     features/app-update/AppUpdater.cpp
+    features/uninstall/UninstallDialog.cpp
 )
 target_compile_definitions(Nexus PRIVATE NEXUS_VERSION="${PROJECT_VERSION}")
 target_include_directories(Nexus PRIVATE
@@ -275,6 +282,7 @@ target_link_libraries(Nexus PRIVATE
     nexus_notifications
     nexus_quiet_mode
     nexus_app_update
+    nexus_uninstall
     nexus_presence
     nexus_device_context
     nexus_clipboard_sync

@@ -144,6 +144,8 @@ public sealed partial class MainWindow : Window
             hub.Dispose();
             SystemMicrophone.Close();
             model.Dispose();
+            // Settings › Uninstall Nexus: the key and the data go once the core is closed.
+            afterClose?.Invoke();
         };
         model.Changed += Render;
         model.Media += phone.Apply;

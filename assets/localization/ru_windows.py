@@ -268,4 +268,17 @@ RU_WINDOWS = {
     # Settings › About › Update.
     "Nexus cannot write next to its own file. Move it to a folder you can write to, or install it with Setup.": "Nexus не может записать файл рядом с собой. Перенесите его в папку, куда можно писать, или установите через установщик.",
     "The update could not be started.": "Не удалось запустить обновление.",
+    # Settings › Uninstall Nexus.
+    "Removes the display driver, Nexus Camera, start with Windows, the Explorer menu, the data, and the app from this PC.": "Удаляет с этого ПК драйвер монитора, Nexus Camera, автозапуск, меню Проводника, данные и само приложение.",
+    "These are removed from this PC:": "С этого ПК будет удалено:",
+    "Other devices will have to be paired with this PC again.": "После этого другие устройства придётся связать с этим ПК заново.",
+    "Windows asks for an administrator once.": "Windows один раз спросит права администратора.",
+    "These stay on this PC:": "На этом ПК осталось:",
+    "Remove them in Windows Settings, or install Nexus again and press Uninstall Nexus.": "Удалите это в параметрах Windows или установите Nexus снова и нажмите «Удалить Nexus».",
+    "Windows did not allow everything": "Windows разрешила не всё",
+    "Nexus display driver, its certificate, and its packages": "Драйвер монитора Nexus, его сертификат и пакеты",
+    "Nexus Camera registration": "Регистрация Nexus Camera",
+    "Notification registration": "Регистрация уведомлений",
+    "Send with Nexus in File Explorer": "«Отправить через Nexus» в Проводнике",
+    "The Nexus app": "Приложение Nexus",
 }

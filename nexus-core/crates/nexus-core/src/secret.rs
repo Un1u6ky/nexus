@@ -135,6 +135,19 @@ pub fn discard(account: &str) {
     }
 }
 
+/// Removes a device key from the keychain for good, for Settings › Uninstall Nexus. A key that is not there is fine.
+pub fn forget_keychain(account: &str) -> Result<(), NexusError> {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        return delete_keychain(account);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        let _ = account;
+        Ok(())
+    }
+}
+
 /// The core's own tests keep device keys in memory, not in the developer's keychain. A test that checks the
 /// keychain itself turns the real one on for its thread.
 #[cfg(all(test, target_os = "macos"))]

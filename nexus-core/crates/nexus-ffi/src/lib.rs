@@ -1228,6 +1228,22 @@ pub unsafe extern "C" fn nexus_set_key_store(
     })
 }
 
+/// Forgets this device for Settings › Uninstall Nexus: the device key (keychain on Mac and iPhone; DPAPI on
+/// Windows, inside identity.json), identity.json, and the trust list in `data_dir`. Destroy every core opened
+/// on `data_dir` first. A key sealed by the app's own store (`nexus_set_key_store`) is the app's to remove.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_forget_identity(data_dir: *const c_char) -> NexusResult {
+    guard(|| match c_str(data_dir) {
+        Ok(dir) if !dir.is_empty() => from_result(nexus_core::IdentityStore::forget(std::path::Path::new(dir))),
+        Ok(_) => fail(NexusError::InvalidArgument("empty data directory".into())),
+        Err(err) => fail(err),
+    })
+}
+
 /// Sends one feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature.
 /// Returns at once: the core reuses or opens the session in the background.
 ///

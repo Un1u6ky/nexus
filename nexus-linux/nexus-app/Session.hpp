@@ -46,6 +46,9 @@ class Session : public QObject {
 public:
     explicit Session(QObject* parent = nullptr);
     ~Session() override;
+    // Settings › Uninstall Nexus: stops the camera, the microphone, and the sound, and closes the core, so the
+    // device key can be forgotten. The session does nothing afterwards.
+    void close();
 
     // Without the network the core only reads its confirmed devices: a snapshot run, not a second Nexus on the LAN.
     void start(bool network = true);

@@ -29,6 +29,16 @@ public partial class App : Microsoft.UI.Xaml.Application
             return;
         }
 
+        if (command.UninstallCleanup)
+        {
+            // The installer's uninstall: the same list as Settings › Uninstall Nexus, without the data and the key.
+            Nexus.Uninstall.Uninstaller.CleanupForInstaller(
+                Nexus.VirtualDisplay.DisplayDriver.IsInstalled(),
+                Path.Combine(Nexus.VirtualDisplay.DisplayDriver.PackageFolder, "NexusDisplaySetup.exe"));
+            Environment.Exit(0);
+            return;
+        }
+
         if (command.AfterUpdate is { } previous)
         {
             Nexus.AppUpdate.AppUpdater.WaitForPrevious(previous);
@@ -183,6 +193,8 @@ public partial class App : Microsoft.UI.Xaml.Application
 sealed class LaunchCommand
 {
     public bool RegisterOnly { get; private init; }
+    /// Run by the installer's uninstall: remove what Nexus registered, then quit without a window.
+    public bool UninstallCleanup { get; private init; }
     public bool Tray { get; private init; }
     /// Started by the portable Nexus it replaces: that process id, to wait for.
     public int? AfterUpdate { get; private init; }
@@ -193,6 +205,7 @@ sealed class LaunchCommand
         var args = Environment.GetCommandLineArgs();
         var files = new List<string>();
         var register = false;
+        var cleanup = false;
         var tray = false;
         int? afterUpdate = null;
         for (var index = 1; index < args.Length; index++)
@@ -204,6 +217,10 @@ sealed class LaunchCommand
             else if (args[index] == "--after-update" && index + 1 < args.Length)
             {
                 afterUpdate = int.TryParse(args[++index], out var id) ? id : null;
+            }
+            else if (args[index] == "--uninstall-cleanup")
+            {
+                cleanup = true;
             }
             else if (args[index] == "--tray")
             {
@@ -234,6 +251,6 @@ sealed class LaunchCommand
             }
         }
 
-        return new LaunchCommand { RegisterOnly = register, Tray = tray, Files = files, AfterUpdate = afterUpdate };
+        return new LaunchCommand { RegisterOnly = register, UninstallCleanup = cleanup, Tray = tray, Files = files, AfterUpdate = afterUpdate };
     }
 }

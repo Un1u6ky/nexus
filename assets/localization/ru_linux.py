@@ -286,4 +286,17 @@ RU_LINUX = {
     "Nexus cannot write next to its AppImage. Move it to a folder you can write to.": "Nexus не может записать файл рядом со своим AppImage. Перенесите его в папку, куда можно писать.",
     "The update could not be installed.": "Не удалось установить обновление.",
     "The password was not given. Install the update yourself:": "Пароль не введён. Установите обновление сами:",
+    # Settings › Uninstall Nexus.
+    "Removes the package, Nexus Camera's settings, start at sign-in, the launcher, the data, and the AppImage from this computer.": "Удаляет с этого компьютера пакет, настройки Nexus Camera, автозапуск, ярлык, данные и AppImage.",
+    "These are removed from this computer:": "С этого компьютера будет удалено:",
+    "Other devices will have to be paired with this computer again.": "После этого другие устройства придётся связать с этим компьютером заново.",
+    "The administrator password is asked once.": "Пароль администратора спросят один раз.",
+    "These stay on this computer:": "На этом компьютере осталось:",
+    "The password was not entered. To finish, run in a terminal:": "Пароль не введён. Чтобы закончить, выполните в терминале:",
+    "The Nexus package, with Nexus Camera's settings and the pairing password rule": "Пакет Nexus вместе с настройками Nexus Camera и правилом пароля для связывания",
+    "Nexus Camera's settings and the pairing password rule": "Настройки Nexus Camera и правило пароля для связывания",
+    "Start at sign-in": "Автозапуск при входе",
+    "The launcher entry and its icons": "Ярлык в меню приложений и его значки",
+    "Cached files": "Кэш",
+    "The Nexus AppImage": "AppImage Nexus",
 }

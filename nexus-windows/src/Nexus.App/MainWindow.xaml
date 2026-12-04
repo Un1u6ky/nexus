@@ -808,6 +808,20 @@
                                     <Button Grid.Column="1" Content="Show Log" Click="ShowLog" VerticalAlignment="Center" />
                                 </Grid>
                             </Border>
+                            <TextBlock Text="Uninstall Nexus" Style="{StaticResource GroupTitle}" />
+                            <Border Style="{StaticResource Row}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Uninstall Nexus" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="Removes the display driver, Nexus Camera, start with Windows, the Explorer menu, the data, and the app from this PC." TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                    <Button x:Name="UninstallButton" Grid.Column="1" Content="Uninstall Nexus…" Click="UninstallNexus" VerticalAlignment="Center" Foreground="White" Background="#C42B1C" />
+                                </Grid>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>

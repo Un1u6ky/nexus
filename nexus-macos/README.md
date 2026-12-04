@@ -78,9 +78,9 @@ open ./App/Nexus.app
 
 Сборка из исходников (`./Scripts/package-app.sh`) этого не требует: она не скачана из интернета.
 
-Установщик `.pkg` собирает из готового бандла `./Scripts/build-pkg.sh` (сначала `./Scripts/package-app.sh`): он кладёт `build/Nexus-<версия>.pkg`, который ставит Nexus в `/Applications`. Сам пакет не подписан (для этого нужен сертификат Developer ID Installer), поэтому на другом Mac его первый раз открывают так же, через «Всё равно открыть». Драйвер Nexus Microphone пакет в систему не ставит: он лежит в приложении и ставится со страницы «Микрофон телефона». Удалить: `sudo rm -rf /Applications/Nexus.app && sudo pkgutil --forget local.nexus.macos.pkg`.
+Установщик `.pkg` собирает из готового бандла `./Scripts/build-pkg.sh` (сначала `./Scripts/package-app.sh`): он кладёт `build/Nexus-<версия>.pkg`, который ставит Nexus в `/Applications`. Сам пакет не подписан (для этого нужен сертификат Developer ID Installer), поэтому на другом Mac его первый раз открывают так же, через «Всё равно открыть». Драйвер Nexus Microphone пакет в систему не ставит: он лежит в приложении и ставится со страницы «Микрофон телефона». Удалить: Settings › Uninstall Nexus (см. ниже).
 
-Портативная версия — это сам `Nexus.app`: он запускается из любой папки, хоть с флешки, и ничего не ставит. Раздавать его удобно образом диска: `./Scripts/build-dmg.sh` (тоже после `./Scripts/package-app.sh`) кладёт `build/Nexus-<версия>.dmg` с `Nexus.app` и ссылкой на «Программы», куда его перетаскивают. Образ тоже не подписан и не заверен Apple, поэтому первый запуск — через «Всё равно открыть» или `xattr -dr com.apple.quarantine` на скопированный `Nexus.app`. Запущенный прямо из «Загрузок» или из образа без этого, Nexus работает из временной копии (App Translocation), и автозапуск с пунктом в Finder могут не держаться, поэтому лучше сначала положить его на постоянное место. Драйвер Nexus Microphone и плагин OBS ставятся со своих страниц, как обычно. Удалить: перетащить `Nexus.app` в Корзину.
+Портативная версия — это сам `Nexus.app`: он запускается из любой папки, хоть с флешки, и ничего не ставит. Раздавать его удобно образом диска: `./Scripts/build-dmg.sh` (тоже после `./Scripts/package-app.sh`) кладёт `build/Nexus-<версия>.dmg` с `Nexus.app` и ссылкой на «Программы», куда его перетаскивают. Образ тоже не подписан и не заверен Apple, поэтому первый запуск — через «Всё равно открыть» или `xattr -dr com.apple.quarantine` на скопированный `Nexus.app`. Запущенный прямо из «Загрузок» или из образа без этого, Nexus работает из временной копии (App Translocation), и автозапуск с пунктом в Finder могут не держаться, поэтому лучше сначала положить его на постоянное место. Драйвер Nexus Microphone и плагин OBS ставятся со своих страниц, как обычно. Удалить: Settings › Uninstall Nexus или перетащить `Nexus.app` в Корзину.
 
 Для разработки окно можно запустить без бандла: `swift run Nexus`. `./Scripts/package-app.sh` собирает плагин OBS в бандл (`Contents/Resources/nexus-camera.plugin`) и, если OBS уже есть, сразу ставит его. Если OBS поставили позже, плагин ставит Settings › Drivers and plug-ins › Install или `./Scripts/install-obs-plugin.sh`.
 
@@ -90,6 +90,8 @@ open ./App/Nexus.app
 2. В Nexus откройте Phone › Camera and sound, выберите телефон в панели инструментов и нажмите Start у камеры.
 3. В OBS: «Настройки → Видео», базовое разрешение `1920×1080`, частота `60`.
 4. В сцене: «Источники → + → Nexus Camera». Пока телефон не передаёт картинку, источник чёрный.
+
+Удаление: Settings › Uninstall Nexus, последний раздел. Окно перечисляет, что есть на этом Mac, и один раз спрашивает пароль администратора: Nexus Microphone (звук во всех приложениях прервётся на секунду), запись установщика `.pkg`, автозапуск, плагин OBS, данные в `~/Library/Application Support/Nexus`, настройки и разрешения macOS. Галочка «Удалить также ключ устройства и список доверенных устройств» включена по умолчанию: после этого Mac придётся связать с остальными заново. Затем `Nexus.app` уходит в Корзину и Nexus закрывается. Если просто перетащить `Nexus.app` в Корзину, Nexus Microphone удалит фоновая задача: через минуту она спросит пароль.
 
 ### Тесты
 
@@ -102,6 +104,7 @@ swift run nexus-pointer-tests
 swift run nexus-rd-tests
 swift run nexus-vd-tests        # виртуальный монитор
 swift run nexus-update-tests    # обновление: подмена приложения во временной папке
+swift run nexus-uninstall-tests # удаление: весь список во временной домашней папке
 swift run nexus-handoff-tests   # и так же notifications, calls, messages, device-control,
                                 # media-control, presence, photos, contacts, calendar, streaming
 ```
@@ -203,9 +206,9 @@ A build from GitHub is not notarized by Apple, so macOS will not open it at firs
 
 A build from source (`./Scripts/package-app.sh`) needs neither: it was not downloaded from the internet.
 
-`./Scripts/build-pkg.sh` wraps the built bundle into an installer (run `./Scripts/package-app.sh` first): it writes `build/Nexus-<version>.pkg`, which installs Nexus into `/Applications`. The package itself is not signed (that needs a Developer ID Installer certificate), so on another Mac it is opened the first time the same way, with Open Anyway. The package does not install the Nexus Microphone driver into the system: it sits inside the app and the Phone microphone page installs it. To remove: `sudo rm -rf /Applications/Nexus.app && sudo pkgutil --forget local.nexus.macos.pkg`.
+`./Scripts/build-pkg.sh` wraps the built bundle into an installer (run `./Scripts/package-app.sh` first): it writes `build/Nexus-<version>.pkg`, which installs Nexus into `/Applications`. The package itself is not signed (that needs a Developer ID Installer certificate), so on another Mac it is opened the first time the same way, with Open Anyway. The package does not install the Nexus Microphone driver into the system: it sits inside the app and the Phone microphone page installs it. To remove: Settings › Uninstall Nexus (see below).
 
-The portable form is `Nexus.app` itself: it runs from any folder, even a USB stick, and installs nothing. A disk image is the easy way to hand it out: `./Scripts/build-dmg.sh` (also after `./Scripts/package-app.sh`) writes `build/Nexus-<version>.dmg` with `Nexus.app` and a link to Applications to drag it onto. The image is not signed or notarized either, so it is opened the first time with Open Anyway or `xattr -dr com.apple.quarantine` on the copied `Nexus.app`. Started straight from Downloads or from the image without that, Nexus runs from a temporary copy (App Translocation), and launch at login and the Finder entry may not stick, so put it where it will stay first. The Nexus Microphone driver and the OBS plug-in are installed from their pages, as usual. To remove: drag `Nexus.app` to the Trash.
+The portable form is `Nexus.app` itself: it runs from any folder, even a USB stick, and installs nothing. A disk image is the easy way to hand it out: `./Scripts/build-dmg.sh` (also after `./Scripts/package-app.sh`) writes `build/Nexus-<version>.dmg` with `Nexus.app` and a link to Applications to drag it onto. The image is not signed or notarized either, so it is opened the first time with Open Anyway or `xattr -dr com.apple.quarantine` on the copied `Nexus.app`. Started straight from Downloads or from the image without that, Nexus runs from a temporary copy (App Translocation), and launch at login and the Finder entry may not stick, so put it where it will stay first. The Nexus Microphone driver and the OBS plug-in are installed from their pages, as usual. To remove: Settings › Uninstall Nexus, or drag `Nexus.app` to the Trash.
 
 During development the window can run without a bundle: `swift run Nexus`. `./Scripts/package-app.sh` builds the OBS plug-in into the bundle (`Contents/Resources/nexus-camera.plugin`) and installs it at once when OBS is there. When OBS came later, Settings › Drivers and plug-ins › Install or `./Scripts/install-obs-plugin.sh` installs it.
 
@@ -215,6 +218,8 @@ The camera in OBS:
 2. In Nexus open Phone › Camera and sound, pick the phone in the toolbar, and press Start on the camera row.
 3. In OBS: Settings → Video, base resolution `1920×1080`, frame rate `60`.
 4. In the scene: Sources → + → Nexus Camera. The source stays black until the phone is sending video.
+
+To uninstall: Settings › Uninstall Nexus, the last section. The window lists what this Mac has and asks for the administrator password once: Nexus Microphone (sound in every app stops for a second), the `.pkg` receipt, launch at login, the OBS plug-in, the data in `~/Library/Application Support/Nexus`, and the macOS preferences and permissions. The box "Also remove the device key and the list of trusted devices" is on by default: the Mac then has to be paired with the others again. Then `Nexus.app` goes to the Trash and Nexus quits. If you only drag `Nexus.app` to the Trash, a background task removes Nexus Microphone: it asks for the password a minute later.
 
 ### Tests
 
@@ -227,6 +232,7 @@ swift run nexus-pointer-tests
 swift run nexus-rd-tests
 swift run nexus-vd-tests        # virtual display
 swift run nexus-update-tests    # update: the app swap in a temporary folder
+swift run nexus-uninstall-tests # uninstall: the whole list in a temporary home folder
 swift run nexus-handoff-tests   # and likewise notifications, calls, messages, device-control,
                                 # media-control, presence, photos, contacts, calendar, streaming
 ```

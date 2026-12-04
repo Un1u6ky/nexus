@@ -2,16 +2,20 @@ import AppKit
 import NexusAppUpdate
 import NexusCore
 import NexusDeviceControl
+import NexusFFI
 import NexusFileTransfer
 import NexusRemoteAudio
 import NexusRemoteCamera
 import NexusRemoteDesktop
+import NexusUninstall
+import NexusVirtualDisplay
 import SwiftUI
 
 /// The Settings page of the main window: the last row of the sidebar, also Nexus → Settings… (⌘,).
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     let desktop: DesktopController
+    let virtualDisplay: VirtualDisplayController
     @State private var choosingFolder = false
     @State private var showingLog = false
 
@@ -95,6 +99,8 @@ struct SettingsView: View {
                     Button("Show Log") { showingLog = true }
                 }
             }
+
+            UninstallSection(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
         }
         .formStyle(.grouped)
         .frame(maxWidth: 640)
@@ -418,5 +424,154 @@ private struct DriversSection: View {
             obsError = String(localized: "The OBS plug-in could not be installed.")
         }
         obs = ObsPlugin.currentStatus()
+    }
+}
+
+/// Settings › Uninstall Nexus, the last section: removes what Nexus put on this Mac and moves Nexus.app to the Trash.
+private struct UninstallSection: View {
+    @ObservedObject var model: AppModel
+    let desktop: DesktopController
+    let virtualDisplay: VirtualDisplayController
+    @State private var confirming = false
+
+    var body: some View {
+        Section {
+            HStack {
+                Text("Removes Nexus Microphone, the OBS plug-in, launch at login, the data, and the app from this Mac.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Uninstall Nexus…", role: .destructive) { confirming = true }
+                    .tint(.red)
+            }
+        } header: {
+            Text("Uninstall Nexus")
+        }
+        .sheet(isPresented: $confirming) {
+            UninstallSheet(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
+        }
+    }
+}
+
+private struct UninstallSheet: View {
+    @ObservedObject var model: AppModel
+    let desktop: DesktopController
+    let virtualDisplay: VirtualDisplayController
+    @Environment(\.dismiss) private var dismiss
+    @State private var forgetIdentity = true
+    @State private var running = false
+    @State private var outcome: Uninstall.Outcome?
+    @State private var probe = Uninstall.Probe.current()
+
+    private var items: [Uninstall.Item] { Uninstall.present(probe, forgetIdentity: forgetIdentity) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Uninstall Nexus")
+                .font(.title2.bold())
+            if let outcome {
+                result(outcome)
+            } else {
+                confirmation
+            }
+        }
+        .padding(24)
+        .frame(width: 480)
+        .interactiveDismissDisabled(running)
+    }
+
+    @ViewBuilder
+    private var confirmation: some View {
+        Text("These are removed from this Mac:")
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(items, id: \.kind) { item in
+                Label(String(localized: String.LocalizationValue(item.title)), systemImage: "minus.circle")
+            }
+        }
+        Toggle(isOn: $forgetIdentity) {
+            Text("Also remove the device key and the list of trusted devices")
+            Text("Other devices will have to be paired with this Mac again.")
+        }
+        .disabled(running)
+        if items.contains(where: { $0.kind == .microphone }) {
+            Text("Sound in all apps stops for a second while Nexus Microphone is removed.")
+                .foregroundStyle(.orange)
+        }
+        if items.contains(where: \.needsAdministrator) || !FileManager.default.isWritableFile(atPath: probe.app.path) {
+            Text("macOS asks for the administrator password once.")
+                .foregroundStyle(.secondary)
+        }
+        HStack {
+            if running {
+                ProgressView().controlSize(.small)
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(running)
+            Button("Uninstall", role: .destructive, action: start)
+                .keyboardShortcut(.defaultAction)
+                .tint(.red)
+                .disabled(running)
+        }
+    }
+
+    @ViewBuilder
+    private func result(_ outcome: Uninstall.Outcome) -> some View {
+        if outcome.administratorRefused {
+            Text("macOS did not allow the part that needs an administrator.")
+        }
+        if !outcome.left.isEmpty {
+            Text("These stay on this Mac:")
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(outcome.left, id: \.kind) { item in
+                    Label(String(localized: String.LocalizationValue(item.title)), systemImage: "exclamationmark.circle")
+                }
+            }
+        }
+        if outcome.left.contains(where: { $0.kind == .microphoneCleanup }) {
+            Text("Nexus asks for the password again a minute after it is gone, to remove Nexus Microphone.")
+                .foregroundStyle(.secondary)
+        }
+        if outcome.identityError != nil {
+            Text("The device key could not be removed.")
+                .foregroundStyle(.red)
+        }
+        if outcome.appRemoved {
+            Text("Nexus.app is in the Trash.")
+        }
+        HStack {
+            Spacer()
+            Button("Quit Nexus", action: quit)
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    /// AppKit does not quit while a sheet is attached to a window, so the sheet goes first.
+    private func quit() {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
+    }
+
+    private func start() {
+        running = true
+        desktop.stopSharing()
+        virtualDisplay.stop()
+        let data = model.stopForUninstall()
+        let options = Uninstall.Options(
+            forgetIdentity: forgetIdentity,
+            administratorPrompt: String(localized: "Nexus wants to remove Nexus Microphone and its other parts from this Mac.")
+        )
+        let probe = probe
+        Task {
+            let done = await Task.detached(priority: .userInitiated) {
+                Uninstall.perform(options, probe: probe) { NexusClient.forgetIdentity(dataDirectory: data) }
+            }.value
+            running = false
+            if done.appRemoved, done.left.isEmpty, done.identityError == nil {
+                quit()
+            } else {
+                outcome = done
+            }
+        }
     }
 }
