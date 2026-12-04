@@ -495,6 +495,7 @@ struct ContentView: View {
                         presence: presenceLabels[id],
                         hub: hub,
                         back: { model.deviceDetail = nil },
+                        ringing: model.findsOut.contains(id),
                         play: { model.playFind(id) },
                         stopSound: { model.stopRemoteFind(id) },
                         sendFiles: { model.sendFiles(to: id) },

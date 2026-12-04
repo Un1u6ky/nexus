@@ -41,6 +41,10 @@ public sealed partial class MainWindow
     private StackPanel? addSearch;
     private bool scanArmed;
     private string devicePageShown = "";
+    /// The Find tile of the open device page. Ringing and stopping change only this tile, so the
+    /// page is not rebuilt and its permission switches do not flash.
+    private Button? findTile;
+    private TextBlock? findTileName;
     private DeviceFacts? localFacts;
     private DateTimeOffset localFactsRead;
     /// Devices this PC rings now with Find. Each comes back by itself after 20 seconds.
@@ -628,9 +632,10 @@ public sealed partial class MainWindow
         }
 
         var detail = model.DetailOf(id);
-        var key = $"{id}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{ringing.ContainsKey(id)}{wideDevices}{FindReady(device)}";
+        var key = $"{id}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}";
         if (key == devicePageShown)
         {
+            UpdateFindTile(device);
             return;
         }
 
@@ -656,10 +661,10 @@ public sealed partial class MainWindow
         DevicePagePanel.Children.Add(header);
 
         // Four tiles of the same size; they wait while the device is offline.
-        var playing = ringing.ContainsKey(id);
+        // Find is filled in by UpdateFindTile below, and again in place when it rings or stops.
         var tiles = new List<(string Glyph, string Name, Action Act, bool Ready)>
         {
-            ("", playing ? "Stop Sound" : "Find", () => ToggleFind(id), FindReady(device)),
+            ("", "Find", () => ToggleFind(id), FindReady(device)),
             ("", "Files", () => GoWith("files", id), device.Online),
         };
         if (phoneDevice)
@@ -690,7 +695,8 @@ public sealed partial class MainWindow
             var (glyph, name, act, ready) = tiles[index];
             var content = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
             content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 22, Foreground = ThemeBrush.Get("AccentTextFillColorPrimaryBrush") });
-            content.Children.Add(new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            var label = new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            content.Children.Add(label);
             var button = new Button
             {
                 Content = content,
@@ -703,6 +709,12 @@ public sealed partial class MainWindow
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
             button.Click += (_, _) => act();
+            if (index == 0)
+            {
+                findTile = button;
+                findTileName = label;
+            }
+
             Grid.SetRow(button, index / columns);
             Grid.SetColumn(button, index % columns);
             grid.Children.Add(button);
@@ -745,6 +757,30 @@ public sealed partial class MainWindow
         hint.TextAlignment = TextAlignment.Right;
         DevicePagePanel.Children.Add(hint);
         UiText.Translate(DevicePagePanel);
+        UpdateFindTile(device);
+    }
+
+    /// Find or Stop Sound, and whether the device can be rung now, without touching the rest of the page.
+    private void UpdateFindTile(NearbyDevice device)
+    {
+        if (findTile is null || findTileName is null)
+        {
+            return;
+        }
+
+        var name = ringing.ContainsKey(device.DeviceId) ? "Stop Sound" : "Find";
+        var text = L.T(name);
+        if (findTileName.Text != text)
+        {
+            findTileName.Text = text;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(findTile, name);
+        }
+
+        var ready = FindReady(device);
+        if (findTile.IsEnabled != ready)
+        {
+            findTile.IsEnabled = ready;
+        }
     }
 
     private bool FindReady(NearbyDevice device) => device.Online || model.FindPeers.Any(peer => peer.Id == device.DeviceId);
@@ -780,15 +816,23 @@ public sealed partial class MainWindow
             timer.Tick += (_, _) =>
             {
                 ringing.Remove(id);
-                devicePageShown = "";
                 Render();
             };
             ringing[id] = timer;
             timer.Start();
         }
 
-        devicePageShown = "";
         Render();
+    }
+
+    /// The device stopped the sound on its side: Stop Sound goes back to Find.
+    private void FindAnswered(Guid id)
+    {
+        if (ringing.Remove(id, out var running))
+        {
+            running.Stop();
+            Render();
+        }
     }
 
     private void RemoveDevice(Guid id)

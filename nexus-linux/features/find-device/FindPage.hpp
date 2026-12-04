@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <vector>
 
 class QLabel;
@@ -33,6 +34,9 @@ public:
     void render() override;
 
     void stopHere();
+    // Stop on this computer: ends the sound and sends the stop back to the device that rang, so its Find
+    // button goes back.
+    void stopFromHere();
     // Plays or stops the sound on one device, as the Find tile on its page does. The answer is why it
     // could not be sent, or empty.
     QString ring(const QString& id, bool play);
@@ -46,10 +50,13 @@ public:
 
 signals:
     void playingChanged(bool playing);
+    // A device this computer rang stopped its sound over there.
+    void answered(const QString& deviceId);
 
 private:
     void startRadio();
     void send(bool play);
+    QString sendPacket(const QString& target, bool play);
     void received(const std::vector<std::uint8_t>& packet);
     void playHere();
     std::vector<std::uint8_t> presence() const;
@@ -63,6 +70,10 @@ private:
     BluetoothNearby* radio_ = nullptr;
     bool radioStarted_ = false;
     bool watch_ = false;
+    // Devices this computer rang, and when (ms since epoch). A stop back from one of them is its answer.
+    std::map<QString, qint64> findsOut_;
+    // The device that started the sound playing here now.
+    QString ringer_;
 };
 
 }

@@ -135,6 +135,12 @@ class NexusClient {
 
     fun openFind(packet: ByteArray): Boolean = nativeOpenFind(handle, packet)
 
+    /** Opens a Find packet and gives the trusted device that sealed it as well; null when it does not open. */
+    fun openFindFrom(packet: ByteArray): Pair<Boolean, UUID>? {
+        val opened = nativeOpenFindFrom(handle, packet) ?: return null
+        return Pair(opened[0].toInt() == 1, uuidOf(opened.copyOfRange(1, 17)))
+    }
+
     /** Sends a sealed Find device packet over the LAN session. Bluetooth sends the same packet on its own. */
     fun sendFind(id: UUID, packet: ByteArray) = nativeSendFind(handle, uuidBytes(id), packet)
 
@@ -300,6 +306,7 @@ class NexusClient {
     private external fun nativeStopMedia(handle: Long, reason: String)
     private external fun nativeSealFind(handle: Long, play: Int): ByteArray
     private external fun nativeOpenFind(handle: Long, packet: ByteArray): Boolean
+    private external fun nativeOpenFindFrom(handle: Long, packet: ByteArray): ByteArray?
     private external fun nativeSendFind(handle: Long, id: ByteArray, packet: ByteArray)
     private external fun nativeSendFeature(handle: Long, id: ByteArray, json: String)
     private external fun nativeStreamOpen(handle: Long, host: String, port: Int, rate: Int, channels: Int)

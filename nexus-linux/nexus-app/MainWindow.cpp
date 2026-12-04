@@ -284,7 +284,7 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
         }
     });
     connect(pointerPage_, &PointerPage::placeChosen, presence_, &PresenceCenter::announce);
-    connect(this, &MainWindow::stopFindRequested, find, &FindPage::stopHere);
+    connect(this, &MainWindow::stopFindRequested, find, &FindPage::stopFromHere);
     connect(contacts, &ContactsPage::callRequested, this, [this](const QString& number, const QString& name) {
         showPath("phone/calls");
         calls_->dial(number, name);

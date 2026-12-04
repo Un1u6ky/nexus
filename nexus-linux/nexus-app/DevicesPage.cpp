@@ -528,6 +528,16 @@ DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage*
         deviceKey_ = "\x01";
         renderDevice();
     });
+    // The device stopped the sound on its side: Stop Sound goes back to Find.
+    connect(find_, &FindPage::answered, this, [this](const QString& id) {
+        if (ringing_ != id) {
+            return;
+        }
+        ringing_.clear();
+        ringReset_->stop();
+        deviceKey_ = "\x01";
+        renderDevice();
+    });
     connect(presence_, &PresenceCenter::changed, this, &DevicesPage::render);
     connect(details_, &DevicePage::detailsChanged, this, &DevicesPage::render);
     connect(quiet_, &QuietPage::changed, this, &DevicesPage::render);

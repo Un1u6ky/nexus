@@ -71,18 +71,17 @@ struct FindDeviceScreen<Mark: View>: View {
     }
 }
 
-/// Find on a device's own page: one button that rings the device, then stops it. The other device stops by
-/// itself after a while, so the button goes back to Play sound after 20 seconds too.
+/// Find on a device's own page: one button that rings the device, then stops it. The app keeps `ringing`: it goes
+/// back to Play sound after 20 seconds, when the other device stops by itself, or when its sound is stopped there.
 struct FindSoundButton: View {
     var online: Bool
+    var ringing: Bool
     var play: () -> Void
     var stop: () -> Void
-    @State private var ringing = false
 
     var body: some View {
         Button {
             if ringing { stop() } else { play() }
-            ringing.toggle()
         } label: {
             Label {
                 Text(ringing ? LocalizedStringKey("Stop sound") : LocalizedStringKey("Play sound"))
@@ -96,11 +95,6 @@ struct FindSoundButton: View {
         .tint(ringing ? .red : .orange)
         .controlSize(.large)
         .disabled(!online && !ringing)
-        .task(id: ringing) {
-            guard ringing else { return }
-            try? await Task.sleep(for: .seconds(20))
-            ringing = false
-        }
     }
 }
 

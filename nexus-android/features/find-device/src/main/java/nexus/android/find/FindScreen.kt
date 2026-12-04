@@ -22,11 +22,6 @@ import nexus.android.ui.Note
 import nexus.android.ui.Empty
 import nexus.android.ui.Page
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,7 +30,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.delay
 
 data class FindPeer(val id: UUID, val name: String)
 
@@ -84,22 +78,14 @@ fun FindPage(peers: List<FindPeer>, onPlay: (UUID) -> Unit, onStopRemote: (UUID)
 }
 
 /**
- * Find on a device's own page: one wide button that rings the device, then stops it. The other device stops by
- * itself after a while, so the button goes back to Play sound after 20 seconds too.
+ * Find on a device's own page: one wide button that rings the device, then stops it. The app keeps [ringing]: it goes
+ * back to Play sound after 20 seconds, when the other device stops by itself, or when its sound is stopped there.
  */
 @Composable
-fun FindSoundButton(online: Boolean, onPlay: () -> Unit, onStop: () -> Unit) {
-    var ringing by remember { mutableStateOf(false) }
-    LaunchedEffect(ringing) {
-        if (ringing) {
-            delay(20_000)
-            ringing = false
-        }
-    }
+fun FindSoundButton(online: Boolean, ringing: Boolean, onPlay: () -> Unit, onStop: () -> Unit) {
     Button(
         onClick = {
             if (ringing) onStop() else onPlay()
-            ringing = !ringing
         },
         enabled = online || ringing,
         modifier = Modifier.fillMaxWidth().height(52.dp),

@@ -225,6 +225,7 @@ struct RootView: View {
             refresh: model.refresh,
             presenceLabels: presenceLabels,
             findPlaying: model.findPlaying,
+            findsOut: model.findsOut,
             stopFind: model.stopLocalFind,
             canShare: { id in model.deviceRows.first { $0.id == id }?.shares ?? false },
             play: model.playFind,
@@ -378,6 +379,7 @@ private struct DevicesPage: View {
     var refresh: () -> Void
     var presenceLabels: [UUID: String] = [:]
     var findPlaying = false
+    var findsOut: Set<UUID> = []
     var stopFind: () -> Void = {}
     var canShare: (UUID) -> Bool = { _ in false }
     var play: (UUID) -> Void = { _ in }
@@ -496,6 +498,7 @@ private struct DevicesPage: View {
             shares: canShare(id),
             details: details[id],
             mark: { PlatformMark(record.platform) },
+            ringing: findsOut.contains(id),
             play: { play(id) },
             stopSound: { stopSound(id) },
             remove: { removeTrusted(id) },

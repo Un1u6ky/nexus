@@ -191,6 +191,8 @@ struct DeviceDetailScreen: View {
     var presence: String?
     @ObservedObject var hub: FeatureHub
     var back: () -> Void
+    /// This Mac is ringing the device now. The model clears it after 20 seconds or when the device answers.
+    var ringing: Bool
     var play: () -> Void
     var stopSound: () -> Void
     var sendFiles: () -> Void
@@ -199,7 +201,6 @@ struct DeviceDetailScreen: View {
     var block: () -> Void
 
     @State private var confirmingBlock = false
-    @State private var ringing = false
 
     private var online: Bool { device?.online ?? false }
     private var phone: Bool { record.platform == .ios || record.platform == .android }
@@ -229,7 +230,6 @@ struct DeviceDetailScreen: View {
                 HStack(spacing: 10) {
                     ActionTile(title: ringing ? String(localized: "Stop") : String(localized: "Find"), symbol: ringing ? "stop.fill" : "speaker.wave.2.fill", enabled: online) {
                         if ringing { stopSound() } else { play() }
-                        ringing.toggle()
                     }
                     ActionTile(title: String(localized: "Files"), symbol: "square.and.arrow.up", enabled: device?.canSendFiles ?? false, action: sendFiles)
                     if phone {
@@ -287,12 +287,6 @@ struct DeviceDetailScreen: View {
             Button("Block", role: .destructive, action: block)
         } message: {
             Text("It disappears from every page and cannot connect again until you unblock it.")
-        }
-        .task(id: ringing) {
-            // The other device stops by itself; the tile goes back after a while too.
-            guard ringing else { return }
-            try? await Task.sleep(for: .seconds(20))
-            ringing = false
         }
     }
 

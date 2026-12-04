@@ -377,6 +377,13 @@ public sealed class NexusClient : IDisposable
         return play != 0;
     }
 
+    /// Opens a Find packet and gives the trusted device that sealed it as well.
+    public (bool Play, Guid Sender) OpenFindFrom(byte[] packet)
+    {
+        Check(NexusNative.FindOpenFrom(Handle, packet, (nuint)packet.Length, out var play, out var sender));
+        return (play != 0, NexusNative.ReadUuid(sender));
+    }
+
     public void SendClipboard(string text, Guid peer)
     {
         var id = NexusNative.WriteUuid(peer);
@@ -906,6 +913,9 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_open")]
     public static extern Result FindOpen(IntPtr core, byte[] packet, nuint length, out int play);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_find_open_from")]
+    public static extern Result FindOpenFrom(IntPtr core, byte[] packet, nuint length, out int play, out Uuid sender);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_send_feature")]
     public static extern Result SendFeature(IntPtr core, ref Uuid peer, [MarshalAs(UnmanagedType.LPUTF8Str)] string json);

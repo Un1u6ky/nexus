@@ -1112,6 +1112,36 @@ pub unsafe extern "C" fn nexus_find_open(core: *mut NexusCore, packet: *const u8
     })
 }
 
+/// Like `nexus_find_open`, and also writes the trusted device that sealed the packet into `out_sender`.
+/// The device that stops a ring sends its stop back to that device, so the Find button there resets.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_find_open_from(
+    core: *mut NexusCore,
+    packet: *const u8,
+    len: usize,
+    out_play: *mut i32,
+    out_sender: *mut NexusUuid,
+) -> NexusResult {
+    guard(|| {
+        if core.is_null() || packet.is_null() || out_play.is_null() || out_sender.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let bytes = std::slice::from_raw_parts(packet, len);
+        match (*core).node.open_find_from(bytes) {
+            Ok((play, sender)) => {
+                *out_play = i32::from(play);
+                *out_sender = uuid_of(sender);
+                ok()
+            }
+            Err(err) => fail(err),
+        }
+    })
+}
+
 /// Sends a sealed Find device packet over the LAN session to peer. Bluetooth stays the app's own path.
 ///
 /// # Safety

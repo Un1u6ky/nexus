@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import nexus.android.files.LogBook
 import nexus.android.files.LogLine
@@ -703,13 +704,40 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun stopMicrophone() = stopMicrophoneSide()
 
+    /**
+     * Devices this phone rang in the last 20 seconds; their Find button shows Stop. A stop that comes back from one
+     * of them means its sound was stopped over there, so the button goes back to Play sound.
+     */
+    var findsOut by mutableStateOf(emptySet<UUID>())
+        private set
+    private val findsOutStarted = HashMap<UUID, Long>()
+
+    /** The device that started the sound playing on this phone now. Stop here sends the stop back to it. */
+    private var findRinger: UUID? = null
+
     fun playFind(id: UUID) {
         if (id == selfId) return
         val packet = runCatching { client?.sealFind(true) }.getOrNull() ?: return
+        val started = SystemClock.elapsedRealtime()
+        findsOut = findsOut + id
+        findsOutStarted[id] = started
         ringEverywhere(id, packet)
+        // The other device stops by itself after 20 seconds; the button goes back then too.
+        main.postDelayed({
+            if (findsOutStarted[id] == started) {
+                findsOutStarted.remove(id)
+                findsOut = findsOut - id
+            }
+        }, 20_000)
     }
 
     fun stopRemoteFind(id: UUID) {
+        findsOutStarted.remove(id)
+        findsOut = findsOut - id
+        sendFindStop(id)
+    }
+
+    private fun sendFindStop(id: UUID) {
         if (id == selfId) return
         val packet = runCatching { client?.sealFind(false) }.getOrNull() ?: return
         ringEverywhere(id, packet)
@@ -722,7 +750,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         io.execute { runCatching { core.sendFind(id, packet) } }
     }
 
+    /** Stop on this phone: ends the sound and tells the device that rang, so its button goes back to Find. */
     fun stopLocalFind() {
+        endFindHere()
+        findRinger?.let {
+            findRinger = null
+            sendFindStop(it)
+        }
+    }
+
+    private fun endFindHere() {
         pendingFind = false
         tone.stop()
         findPlaying = false
@@ -1094,8 +1131,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun receiveFind(packet: ByteArray) {
-        val play = runCatching { client?.openFind(packet) }.getOrNull() ?: return
-        if (play) beginFind() else stopLocalFind()
+        val (play, sender) = runCatching { client?.openFindFrom(packet) }.getOrNull() ?: return
+        main.post {
+            // A stop from a device this phone is ringing: its sound was stopped over there.
+            if (!play && sender in findsOut) {
+                findsOutStarted.remove(sender)
+                findsOut = findsOut - sender
+                return@post
+            }
+            if (play) {
+                findRinger = sender
+                beginFind()
+            } else {
+                findRinger = null
+                endFindHere()
+            }
+        }
     }
 
     private fun beginFind() {

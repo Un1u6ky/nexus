@@ -985,6 +985,12 @@ impl NexusNode {
     }
 
     pub fn open_find(&self, bytes: &[u8]) -> Result<bool, NexusError> {
+        self.open_find_from(bytes).map(|(play, _)| play)
+    }
+
+    /// Opens a Find packet and also gives the device that sealed it. The id is checked against the trusted
+    /// key, so a device that answers a ring knows whom to send its stop back to.
+    pub fn open_find_from(&self, bytes: &[u8]) -> Result<(bool, Uuid), NexusError> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| NexusError::Io(e.to_string()))?
@@ -1005,7 +1011,7 @@ impl NexusNode {
             return Err(NexusError::Protocol("find command already handled".into()));
         }
         seen.push((digest, std::time::Instant::now()));
-        Ok(packet.play)
+        Ok((packet.play, packet.sender))
     }
 
     /// Sends a sealed Find device packet over the LAN session, connecting first if there is none.
@@ -1972,8 +1978,8 @@ mod tests {
         let play = sender.seal_find(true).unwrap();
         assert!(receiver.open_find(&play).unwrap());
         assert!(receiver.open_find(&play).is_err());
-        // Stop is a different packet and still counts.
-        assert!(!receiver.open_find(&sender.seal_find(false).unwrap()).unwrap());
+        // Stop is a different packet and still counts, and it says who sent it.
+        assert_eq!(receiver.open_find_from(&sender.seal_find(false).unwrap()).unwrap(), (false, id.device_id));
         let _ = std::fs::remove_dir_all(&sender.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&receiver.inner.config.data_dir);
     }

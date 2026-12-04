@@ -245,6 +245,8 @@ struct DeviceDetailPage<Mark: View>: View {
     var shares: Bool
     var details: DeviceDetails?
     @ViewBuilder var mark: () -> Mark
+    /// This iPhone is ringing the device now.
+    var ringing: Bool
     var play: () -> Void
     var stopSound: () -> Void
     var remove: () -> Void
@@ -294,7 +296,7 @@ struct DeviceDetailPage<Mark: View>: View {
             }
 
             Section {
-                FindSoundButton(online: online, play: play, stop: stopSound)
+                FindSoundButton(online: online, ringing: ringing, play: play, stop: stopSound)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             } header: {

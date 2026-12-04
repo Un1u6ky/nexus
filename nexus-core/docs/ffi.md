@@ -95,7 +95,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 ### Звук поиска по сети
 
-`nexus_find_send(core, peer, packet, len)` отправляет пакет из `nexus_find_seal` по сессии NXS1 и при необходимости сначала подключается по LAN. Устройство без возможности `find-device` даёт `NEXUS_UNSUPPORTED`. На принимающей стороне событие `NEXUS_EVENT_FIND` (`18`): `device_id` — отправитель, `message` — пакет в hex. Приложение превращает его в байты и проверяет `nexus_find_open`, как пакет из Bluetooth. `nexus_find_open` отклоняет повтор того же пакета в течение минуты.
+`nexus_find_send(core, peer, packet, len)` отправляет пакет из `nexus_find_seal` по сессии NXS1 и при необходимости сначала подключается по LAN. Устройство без возможности `find-device` даёт `NEXUS_UNSUPPORTED`. На принимающей стороне событие `NEXUS_EVENT_FIND` (`18`): `device_id` — отправитель, `message` — пакет в hex. Приложение превращает его в байты и проверяет `nexus_find_open`, как пакет из Bluetooth. `nexus_find_open` отклоняет повтор того же пакета в течение минуты. `nexus_find_open_from(core, packet, len, out_play, out_sender)` делает то же и пишет в `out_sender` доверенное устройство, запечатавшее пакет: остановив звук у себя, приложение шлёт ему `stop`, чтобы кнопка «Найти» там вернулась.
 
 ### Перетаскивание общим курсором
 
@@ -230,7 +230,7 @@ The formula is checked with `cargo test -p nexus-ffi pointer::`.
 
 ### Find sound over the network
 
-`nexus_find_send(core, peer, packet, len)` sends a packet from `nexus_find_seal` over the NXS1 session and connects over the LAN first if needed. A device without the `find-device` capability gives `NEXUS_UNSUPPORTED`. On the receiving side there is the `NEXUS_EVENT_FIND` event (`18`): `device_id` is the sender, `message` is the packet in hex. The app turns it into bytes and checks it with `nexus_find_open`, like a packet from Bluetooth. `nexus_find_open` rejects a repeat of the same packet for a minute.
+`nexus_find_send(core, peer, packet, len)` sends a packet from `nexus_find_seal` over the NXS1 session and connects over the LAN first if needed. A device without the `find-device` capability gives `NEXUS_UNSUPPORTED`. On the receiving side there is the `NEXUS_EVENT_FIND` event (`18`): `device_id` is the sender, `message` is the packet in hex. The app turns it into bytes and checks it with `nexus_find_open`, like a packet from Bluetooth. `nexus_find_open` rejects a repeat of the same packet for a minute. `nexus_find_open_from(core, packet, len, out_play, out_sender)` does the same and writes the trusted device that sealed the packet into `out_sender`: when the app stops the sound on its side, it sends that device a `stop`, so the Find button there goes back.
 
 ### Shared-pointer drag
 

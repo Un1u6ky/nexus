@@ -758,6 +758,27 @@ JNIEXPORT jboolean JNICALL Java_nexus_android_core_NexusClient_nativeOpenFind(JN
     return play ? JNI_TRUE : JNI_FALSE;
 }
 
+/* 17 bytes: play (1 or 0), then the trusted device that sealed the packet. NULL when the packet does not open. */
+JNIEXPORT jbyteArray JNICALL Java_nexus_android_core_NexusClient_nativeOpenFindFrom(JNIEnv *env, jobject thiz, jlong handle, jbyteArray packet) {
+    (void)thiz;
+    jsize len = packet ? (*env)->GetArrayLength(env, packet) : 0;
+    jbyte *raw = len ? (*env)->GetByteArrayElements(env, packet, NULL) : NULL;
+    int play = 0;
+    NexusUuid sender;
+    memset(&sender, 0, sizeof sender);
+    NexusResult result = nexus_find_open_from(core_of(handle), (const uint8_t *)raw, (size_t)len, &play, &sender);
+    if (raw) {
+        (*env)->ReleaseByteArrayElements(env, packet, raw, JNI_ABORT);
+    }
+    if (failed(env, result)) {
+        return NULL;
+    }
+    uint8_t out[17];
+    out[0] = play ? 1 : 0;
+    memcpy(out + 1, sender.bytes, 16);
+    return jbytes(env, out, sizeof out);
+}
+
 JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeSendFeature(JNIEnv *env, jobject thiz, jlong handle, jbyteArray id, jstring json) {
     (void)thiz;
     NexusUuid device;

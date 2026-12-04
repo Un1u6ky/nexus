@@ -223,6 +223,8 @@ int nexus_pointer_encode(
 #define NEXUS_FIND_PACKET 155
 NexusResult nexus_find_seal(NexusCore *core, int play, uint8_t *out_packet, size_t out_len);
 NexusResult nexus_find_open(NexusCore *core, const uint8_t *packet, size_t len, int *out_play);
+/* nexus_find_open, and the trusted device that sealed the packet. A device that stops a ring sends its stop back there. */
+NexusResult nexus_find_open_from(NexusCore *core, const uint8_t *packet, size_t len, int *out_play, NexusUuid *out_sender);
 /* Sends a sealed Find device packet over the LAN session to peer, connecting first if needed. */
 NexusResult nexus_find_send(NexusCore *core, const NexusUuid *peer, const uint8_t *packet, size_t len);
 /* iPhone: keychain access group for the device key (the app group shared with the broadcast extension). Call before nexus_core_create. */

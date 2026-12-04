@@ -8,6 +8,7 @@
 #include "L.hpp"
 #include "ui/Ui.hpp"
 
+#include <QDateTime>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QHostAddress>
@@ -83,18 +84,41 @@ void FindPage::stopHere() {
     }
 }
 
+void FindPage::stopFromHere() {
+    stopHere();
+    if (!ringer_.isEmpty()) {
+        const QString ringer = ringer_;
+        ringer_.clear();
+        sendPacket(ringer, false);
+    }
+}
+
 void FindPage::received(const std::vector<std::uint8_t>& packet) {
     Core* core = session_->core();
     if (core == nullptr || packet.size() < kFindPacket) {
         return;
     }
     int play = 0;
-    if (!core->check(nexus_find_open(core->raw(), packet.data(), kFindPacket, &play))) {
+    NexusUuid from{};
+    if (!core->check(nexus_find_open_from(core->raw(), packet.data(), kFindPacket, &play, &from))) {
         return;
     }
+    const QString sender = QString::fromStdString(formatUuid(from.bytes));
+    // A stop from a device this computer is ringing: its sound was stopped over there.
+    const auto out = findsOut_.find(sender);
+    if (play == 0 && out != findsOut_.end()) {
+        const bool fresh = QDateTime::currentMSecsSinceEpoch() - out->second < 30000;
+        findsOut_.erase(out);
+        if (fresh) {
+            emit answered(sender);
+            return;
+        }
+    }
     if (play != 0) {
+        ringer_ = sender;
         playHere();
     } else {
+        ringer_.clear();
         stopHere();
     }
 }
@@ -106,6 +130,15 @@ void FindPage::send(bool play) {
 }
 
 QString FindPage::ring(const QString& target, bool play) {
+    if (play) {
+        findsOut_[target] = QDateTime::currentMSecsSinceEpoch();
+    } else {
+        findsOut_.erase(target);
+    }
+    return sendPacket(target, play);
+}
+
+QString FindPage::sendPacket(const QString& target, bool play) {
     Core* core = session_->core();
     if (core == nullptr || target.isEmpty()) {
         return L::t("Nexus is not running yet.");

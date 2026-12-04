@@ -187,6 +187,7 @@ public sealed partial class MainWindow : Window
         BuildLevelBlocks();
         UiText.Attach(Root);
         FindTone.Changed += () => DispatcherQueue.TryEnqueue(ShowFindPlaying);
+        model.FindAnswered += FindAnswered;
         pointer.NeighborsChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerNeighbors(items));
         pointer.AnnouncedChanged += items => DispatcherQueue.TryEnqueue(() => RememberPointerAnnounced(items));
         pointer.AwayChanged += away => DispatcherQueue.TryEnqueue(() =>
@@ -1171,7 +1172,7 @@ public sealed partial class MainWindow : Window
     /// Stops the sound another device started on this PC.
     private void StopFindHere(object sender, RoutedEventArgs e)
     {
-        FindTone.Stop();
+        model.StopFindHere();
     }
 
     private void ShowFindPlaying()

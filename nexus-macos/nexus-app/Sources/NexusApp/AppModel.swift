@@ -195,6 +195,12 @@ final class AppModel: ObservableObject {
     private var selfId = UUID()
     private let findAlarm = FindAlarm()
     @Published var findPlaying = false
+    /// Devices this Mac rang in the last 20 seconds. Their Find button shows Stop. A stop that comes back from
+    /// one of them means its sound was stopped over there, so the button goes back to Find.
+    @Published private(set) var findsOut: Set<UUID> = []
+    private var findsOutStarted: [UUID: Date] = [:]
+    /// The device that started the sound playing on this Mac now. Stop here sends the stop back to it.
+    private var findRinger: UUID?
     @Published var deviceDetails: [UUID: DeviceDetails] = [:]
     private var rememberedDevices: [UUID: (device: NearbyDevice, seen: Date)] = [:]
     private var statusAsked: [UUID: Date] = [:]
@@ -428,10 +434,26 @@ final class AppModel: ObservableObject {
 
     func playFind(_ id: UUID) {
         guard id != selfId, let packet = try? client?.sealFind(play: true) else { return }
+        let started = Date()
+        findsOut.insert(id)
+        findsOutStarted[id] = started
         ringEverywhere(id, packet)
+        // The other device stops by itself after 20 seconds; the button goes back then too.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, self.findsOutStarted[id] == started else { return }
+            self.findsOut.remove(id)
+            self.findsOutStarted[id] = nil
+        }
     }
 
     func stopRemoteFind(_ id: UUID) {
+        findsOut.remove(id)
+        findsOutStarted[id] = nil
+        sendFindStop(id)
+    }
+
+    private func sendFindStop(_ id: UUID) {
         guard id != selfId, let packet = try? client?.sealFind(play: false) else { return }
         ringEverywhere(id, packet)
     }
@@ -449,14 +471,27 @@ final class AppModel: ObservableObject {
     func stopLocalFind() {
         findAlarm.stop()
         findPlaying = false
+        if let ringer = findRinger {
+            findRinger = nil
+            sendFindStop(ringer)
+        }
     }
 
     private func receiveFind(_ packet: Data) {
-        guard let play = try? client?.openFind(packet) else { return }
+        guard let opened = try? client?.openFindFrom(packet) else { return }
+        let (play, sender) = opened
+        // A stop from a device this Mac is ringing: its sound was stopped over there.
+        if !play, findsOut.contains(sender) {
+            findsOut.remove(sender)
+            findsOutStarted[sender] = nil
+            return
+        }
         if play {
+            findRinger = sender
             findAlarm.play()
             findPlaying = true
         } else {
+            findRinger = nil
             findAlarm.stop()
             findPlaying = false
         }

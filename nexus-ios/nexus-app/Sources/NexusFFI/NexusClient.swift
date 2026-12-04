@@ -416,6 +416,18 @@ public final class NexusClient: @unchecked Sendable {
         return play != 0
     }
 
+    /// Opens a Find packet and gives the trusted device that sealed it as well.
+    public func openFindFrom(_ packet: Data) throws -> (play: Bool, sender: UUID) {
+        guard let core else { throw NexusError.io(String(localized: "Nexus could not read this iPhone.")) }
+        var play: Int32 = 0
+        var sender = NexusUuid()
+        let result = packet.withUnsafeBytes { raw in
+            nexus_find_open_from(core, raw.bindMemory(to: UInt8.self).baseAddress, packet.count, &play, &sender)
+        }
+        try check(result)
+        return (play != 0, UUID(uuid: sender.bytes))
+    }
+
     public func identity() throws -> (id: UUID, name: String, fingerprint: String) {
         var text: UnsafeMutablePointer<CChar>?
         try check(nexus_identity_text(core, &text))

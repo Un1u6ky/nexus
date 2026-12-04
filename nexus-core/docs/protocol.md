@@ -220,6 +220,8 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 Отправитель ставит срок на 30 секунд вперёд. Пакет принимается, если срок не раньше чем на 20 секунд в прошлом и не дальше чем на 90 секунд в будущем.
 
+Ответ на звонок — обычный пакет `stop` в обратную сторону, нового формата нет. Устройство запоминает, кто включил у него звук (`nexus_find_open_from` даёт проверенный id отправителя), и когда звук останавливают на нём самом, шлёт этому устройству `stop` теми же двумя путями. Устройство, которое само звонит этому отправителю (в последние 20–30 секунд), принимает такой `stop` как ответ: кнопка «Выключить звук» возвращается в «Найти», а собственный звук, если он играет, не останавливается. Остановка по пакету с другого устройства ответа не шлёт, поэтому пакеты не ходят по кругу. Старое приложение просто останавливает свой звук, которого нет.
+
 ### Совместимость версий
 
 Устройства обновляются не одновременно: у одного человека может стоять одна версия Nexus на Mac и другая на телефоне. Ниже — как ядро ведёт себя сейчас и как менять протокол, чтобы старые и новые приложения продолжали работать вместе.
@@ -460,6 +462,8 @@ The command goes two ways at once. Over Bluetooth it is written to the character
 | signature | 91, 64 bytes |
 
 The sender sets the expiry 30 seconds ahead. The packet is accepted if the expiry is no more than 20 seconds in the past and no more than 90 seconds in the future.
+
+An answer to a ring is an ordinary `stop` packet going the other way; there is no new format. A device remembers who started its sound (`nexus_find_open_from` gives the checked sender id), and when the sound is stopped on the device itself it sends that device a `stop` the same two ways. A device that is ringing that sender itself (within the last 20 to 30 seconds) takes such a `stop` as the answer: its Stop Sound button goes back to Find, and its own sound, if one plays, does not stop. A stop that came in a packet from another device sends no answer, so packets do not go around in a loop. An old app just stops a sound it is not playing.
 
 ### Version compatibility
 

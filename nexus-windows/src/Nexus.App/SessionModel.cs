@@ -1287,9 +1287,37 @@ public sealed class SessionModel : IDisposable
         return cards;
     }
 
-    public void PlayFind(Guid id) => SendFind(id, true);
+    /// Raised on the window thread when a device this PC rang stopped its sound there, so its Find tile resets.
+    public event Action<Guid>? FindAnswered;
 
-    public void StopFind(Guid id) => SendFind(id, false);
+    /// Devices this PC rang, and when. A stop that comes back from one of them within the ring is its answer.
+    readonly Dictionary<Guid, DateTime> findsOut = new();
+
+    /// The device that started the sound playing on this PC now. Stopping it here sends the stop back to it.
+    Guid? findRinger;
+
+    public void PlayFind(Guid id)
+    {
+        findsOut[id] = DateTime.UtcNow;
+        SendFind(id, true);
+    }
+
+    public void StopFind(Guid id)
+    {
+        findsOut.Remove(id);
+        SendFind(id, false);
+    }
+
+    /// Stop on this PC: ends the sound and tells the device that rang, so its button goes back to Find.
+    public void StopFindHere()
+    {
+        FindTone.Stop();
+        if (findRinger is Guid ringer)
+        {
+            findRinger = null;
+            SendFind(ringer, false);
+        }
+    }
 
     void SendFind(Guid id, bool play)
     {
@@ -1329,9 +1357,15 @@ public sealed class SessionModel : IDisposable
     void ReceiveFind(byte[] packet)
     {
         bool play;
+        Guid sender;
         try
         {
-            play = client?.OpenFind(packet) == true;
+            if (client is null)
+            {
+                return;
+            }
+
+            (play, sender) = client.OpenFindFrom(packet);
         }
         catch (NexusException)
         {
@@ -1340,12 +1374,21 @@ public sealed class SessionModel : IDisposable
 
         dispatcher.TryEnqueue(() =>
         {
+            // A stop from a device this PC is ringing: its sound was stopped over there.
+            if (!play && findsOut.Remove(sender, out var rang) && DateTime.UtcNow - rang < TimeSpan.FromSeconds(30))
+            {
+                FindAnswered?.Invoke(sender);
+                return;
+            }
+
             if (play)
             {
+                findRinger = sender;
                 FindTone.Play();
             }
             else
             {
+                findRinger = null;
                 FindTone.Stop();
             }
         });

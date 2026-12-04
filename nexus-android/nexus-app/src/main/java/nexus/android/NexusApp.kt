@@ -307,7 +307,7 @@ private fun DeviceArea(model: AppModel, id: java.util.UUID) {
         platform = platform,
         status = status,
         card = card,
-        find = { FindSoundButton(online = live?.online == true, onPlay = { model.playFind(id) }, onStop = { model.stopRemoteFind(id) }) },
+        find = { FindSoundButton(online = live?.online == true, ringing = id in model.findsOut, onPlay = { model.playFind(id) }, onStop = { model.stopRemoteFind(id) }) },
         onRemove = {
             model.removeTrust(id)
             model.select("Confirm devices")
