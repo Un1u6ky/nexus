@@ -130,7 +130,7 @@ Out of scope unless a request says otherwise: more than one display at a time fo
 
 ## Working on the code
 
-Change only what the request needs. Leave the Mac and Windows windows in place. Do not rename production namespaces or rename `features/file-transfer`. Do not add CPU architectures.
+Change only what the request needs. Leave the Mac and Windows windows in place. Do not rename production namespaces or rename `features/file-transfer`. Do not add CPU architectures. The Mac has two: Apple silicon (arm64), and a separate Intel build (x86_64) made with `NEXUS_ARCH=x86_64`, released as `Nexus-<version>-Intel.dmg` and `.pkg`; it is not a universal binary.
 
 Match the surrounding file. UI strings are English. Do not add a second file protocol.
 

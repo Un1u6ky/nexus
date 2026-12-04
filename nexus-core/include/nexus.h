@@ -268,7 +268,7 @@ int nexus_pointer_decode(
 
 /* Update from Settings › About. Nothing here touches the network: the app downloads latest.json and
    latest.json.sig from these two URLs only after the person presses Check for updates.
-   kind: "macos-dmg", "windows-setup", "windows-portable", "linux-appimage", "linux-deb", "linux-rpm",
+   kind: "macos-dmg", "macos-dmg-intel", "windows-setup", "windows-portable", "linux-appimage", "linux-deb", "linux-rpm",
    "linux-pacman", "android-apk", "ios-ipa". current_version: dotted numbers, such as "1.0".
    out_json: {"available","version","date","notes","release_url","manual","file":{"name","size","sha256","url"}|null},
    freed with nexus_string_free. A failure's message is one English sentence the app translates as a key. */

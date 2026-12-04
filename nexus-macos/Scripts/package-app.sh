@@ -5,13 +5,26 @@ cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
 ICONS="$ROOT/assets/macos"
 
+# NEXUS_ARCH=x86_64 builds the separate Intel Mac app into App/Intel/Nexus.app. That build only fills the bundle:
+# it leaves the running Nexus, this Mac's Nexus Microphone, and OBS alone.
+ARCH="${NEXUS_ARCH:-arm64}"
+case "$ARCH" in
+    arm64) OUT="App" ;;
+    x86_64)
+        OUT="App/Intel"
+        cargo build --manifest-path "$ROOT/Cargo.toml" -p nexus-ffi --release --target x86_64-apple-darwin
+        ;;
+    *) echo "NEXUS_ARCH is arm64 or x86_64." >&2; exit 1 ;;
+esac
+export NEXUS_ARCH="$ARCH"
+
 # Only the app: the test programs use @testable and build in debug (swift run).
-swift build -c release --product Nexus
-BIN_DIR="$(swift build -c release --show-bin-path)"
-APP="App/Nexus.app"
+swift build -c release --arch "$ARCH" --product Nexus
+BIN_DIR="$(swift build -c release --arch "$ARCH" --show-bin-path)"
+APP="$OUT/Nexus.app"
 # A running Nexus keeps the old binary open; replacing the bundle under it leaves the old window running.
 # It quits first, and the new bundle is opened by hand afterwards.
-if pgrep -x Nexus >/dev/null 2>&1; then
+if [ "$ARCH" = "arm64" ] && pgrep -x Nexus >/dev/null 2>&1; then
     osascript -e 'tell application id "local.nexus.macos" to quit' >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
         pgrep -x Nexus >/dev/null 2>&1 || break
@@ -22,7 +35,7 @@ if pgrep -x Nexus >/dev/null 2>&1; then
 fi
 # The app installs an agent that removes Nexus Microphone once the bundle is gone. Deleting the bundle
 # below would start it in the middle of this install, so it stays off until the new app starts it again.
-launchctl bootout "gui/$(id -u)/local.nexus.macos.remove-microphone" >/dev/null 2>&1 || true
+[ "$ARCH" = "arm64" ] && { launchctl bootout "gui/$(id -u)/local.nexus.macos.remove-microphone" >/dev/null 2>&1 || true; }
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Nexus" "$APP/Contents/MacOS/Nexus"
@@ -54,7 +67,7 @@ if [ -z "$SIGN" ]; then
 fi
 echo "Signing with: $SIGN"
 swiftc -parse-as-library -module-name NexusFinderSync -O -swift-version 5 \
-    -sdk "$SDK" -target arm64-apple-macosx14.0 \
+    -sdk "$SDK" -target "$ARCH-apple-macosx14.0" \
     -framework AppKit -framework FinderSync \
     -Xlinker -bundle \
     -o "$SYNC/MacOS/NexusFinderSync" \
@@ -65,7 +78,7 @@ codesign --force --sign "$SIGN" --entitlements App/FinderSync.entitlements "$APP
 CAM="$APP/Contents/Library/SystemExtensions/NexusCamera.appex/Contents"
 mkdir -p "$CAM/MacOS"
 swiftc -parse-as-library -module-name NexusCamera -O -swift-version 5 \
-    -sdk "$SDK" -target arm64-apple-macosx14.0 \
+    -sdk "$SDK" -target "$ARCH-apple-macosx14.0" \
     -framework Foundation -framework CoreMedia -framework CoreMediaIO -framework CoreVideo \
     -Xlinker -e -Xlinker _NSExtensionMain \
     -o "$CAM/MacOS/NexusCamera" \
@@ -82,7 +95,7 @@ MIC_HASH="$( { cat "$MIC_SOURCE/NexusMicrophone.c" "$MIC_SOURCE/Info.plist"; pri
 MIC_BUNDLED="$APP/Contents/Resources/NexusMicrophone.driver"
 MIC="$MIC_BUNDLED/Contents"
 mkdir -p "$MIC/MacOS" "$MIC/Resources"
-clang -bundle -O2 -framework CoreAudio -framework CoreFoundation \
+clang -bundle -O2 -arch "$ARCH" -framework CoreAudio -framework CoreFoundation \
     -o "$MIC/MacOS/NexusMicrophone" \
     "$MIC_SOURCE/NexusMicrophone.c"
 cp "$MIC_SOURCE/Info.plist" "$MIC/Info.plist"
@@ -104,7 +117,9 @@ else
     MIC_INSTALLED="$MIC_HOME"
 fi
 MIC_CURRENT="$(cat "$MIC_INSTALLED/Contents/Resources/source-hash" 2>/dev/null || true)"
-if [ "${NEXUS_MIC_INSTALL:-1}" = "0" ]; then
+if [ "$ARCH" != "arm64" ]; then
+    echo "Intel build: left Nexus Microphone on this Mac as it is."
+elif [ "${NEXUS_MIC_INSTALL:-1}" = "0" ]; then
     echo "NEXUS_MIC_INSTALL=0: left Nexus Microphone in $MIC_INSTALLED as it is. The Remote audio page installs the one in the app."
 elif [ "${NEXUS_MIC_REINSTALL:-0}" != "1" ] && [ "$MIC_CURRENT" = "$MIC_HASH" ] && [ -x "$MIC_INSTALLED/Contents/MacOS/NexusMicrophone" ]; then
     echo "Nexus Microphone is up to date in $MIC_INSTALLED. Left it in place."
@@ -152,20 +167,21 @@ if [ -d "/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver.off" ]; then
     echo "An old copy sits at /Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver.off. Remove it with: sudo rm -rf /Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver.off"
 fi
 
-DAL="App/NexusCamera.plugin/Contents"
+DAL="$OUT/NexusCamera.plugin/Contents"
 mkdir -p "$DAL/MacOS"
-clang -bundle -O2 -Wno-deprecated-declarations -framework CoreMedia -framework CoreMediaIO -framework CoreVideo -framework CoreFoundation \
+clang -bundle -O2 -arch "$ARCH" -Wno-deprecated-declarations -framework CoreMedia -framework CoreMediaIO -framework CoreVideo -framework CoreFoundation \
     -o "$DAL/MacOS/NexusCamera" \
     features/remote-camera/camera-plugin/NexusCameraPlugin.c
 cp features/remote-camera/camera-plugin/Info.plist "$DAL/Info.plist"
-codesign --force --sign "$SIGN" "App/NexusCamera.plugin"
+codesign --force --sign "$SIGN" "$OUT/NexusCamera.plugin"
 
 # The OBS source rides in the bundle; Settings › OBS plug-in copies it into OBS on any Mac.
 NEXUS_SIGN="$SIGN" ./Scripts/install-obs-plugin.sh --bundle "$APP/Contents/Resources" \
     || echo "The OBS plug-in was not built into the bundle: Settings will say so."
 codesign --force --sign "$SIGN" --entitlements App/Nexus.entitlements "$APP"
+echo "Built $APP ($ARCH)"
+[ "$ARCH" = "arm64" ] || exit 0
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R "$APP" || true
-echo "Built $APP"
 OBS_PLUGIN="${HOME}/Library/Application Support/obs-studio/plugins/nexus-camera.plugin"
 if [ -d "/Applications/OBS.app" ] && [ -d "$APP/Contents/Resources/nexus-camera.plugin" ]; then
     mkdir -p "$(dirname "$OBS_PLUGIN")"

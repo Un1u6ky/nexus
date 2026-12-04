@@ -48,7 +48,12 @@ public struct UpdateError: Error, Equatable, Sendable {
 /// Trash, puts the new one in its place, and opens it. An app that only an administrator can replace (installed
 /// from the .pkg) asks for the password once.
 public final class AppUpdater: @unchecked Sendable {
+    /// The Intel build updates from Nexus-<version>-Intel.dmg, the Apple silicon one from Nexus-<version>.dmg.
+    #if arch(x86_64)
+    public static let kind = "macos-dmg-intel"
+    #else
     public static let kind = "macos-dmg"
+    #endif
 
     private let appURL: URL
     private let currentVersion: String

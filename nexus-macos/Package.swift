@@ -2,10 +2,12 @@
 import Foundation
 import PackageDescription
 
+// The Intel build (NEXUS_ARCH=x86_64 ./Scripts/package-app.sh) links the core from target/x86_64-apple-darwin/release.
 let nexusLibrary = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
     .deletingLastPathComponent()
-    .appendingPathComponent("target/release")
+    .appendingPathComponent(ProcessInfo.processInfo.environment["NEXUS_ARCH"] == "x86_64"
+        ? "target/x86_64-apple-darwin/release" : "target/release")
     .path
 
 // The static archive by its path: with `-lnexus_ffi` the linker takes libnexus_ffi.dylib from the same

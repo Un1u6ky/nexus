@@ -47,7 +47,7 @@ pub enum UpdateError {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReleaseFile {
     pub name: String,
-    /// `macos-dmg`, `windows-setup`, `windows-portable`, `linux-appimage`, `linux-deb`, `linux-rpm`,
+    /// `macos-dmg`, `macos-dmg-intel`, `windows-setup`, `windows-portable`, `linux-appimage`, `linux-deb`, `linux-rpm`,
     /// `linux-pacman`, `android-apk`, `ios-ipa`.
     pub kind: String,
     pub size: u64,
@@ -251,6 +251,10 @@ pub fn verify_file(json: &[u8], sig: &[u8], name: &str, path: &Path) -> Result<(
 pub fn kind_of(name: &str) -> Option<&'static str> {
     let kind = if name.ends_with(".pkg.tar.zst") {
         "linux-pacman"
+    } else if name.ends_with("-Intel.dmg") {
+        "macos-dmg-intel"
+    } else if name.ends_with("-Intel.pkg") {
+        "macos-pkg-intel"
     } else if name.ends_with(".dmg") {
         "macos-dmg"
     } else if name.ends_with(".pkg") {
@@ -480,9 +484,21 @@ mod tests {
     }
 
     #[test]
+    fn apple_silicon_and_intel_macs_get_their_own_image() {
+        let key = key();
+        let m = manifest("1.1", vec![file("Nexus-1.1-Intel.dmg", b"intel"), file("Nexus-1.1.dmg", b"arm")]);
+        let (json, sig) = signed(&key, &m);
+        assert_eq!(check_with(&key, &json, &sig, "1.0", "macos-dmg").unwrap().file.unwrap().name, "Nexus-1.1.dmg");
+        assert_eq!(check_with(&key, &json, &sig, "1.0", "macos-dmg-intel").unwrap().file.unwrap().name, "Nexus-1.1-Intel.dmg");
+    }
+
+    #[test]
     fn kinds_follow_release_names() {
         assert_eq!(kind_of("Nexus-1.0.pkg.tar.zst"), Some("linux-pacman"));
         assert_eq!(kind_of("Nexus-1.0.pkg"), Some("macos-pkg"));
+        assert_eq!(kind_of("Nexus-1.1.dmg"), Some("macos-dmg"));
+        assert_eq!(kind_of("Nexus-1.1-Intel.dmg"), Some("macos-dmg-intel"));
+        assert_eq!(kind_of("Nexus-1.1-Intel.pkg"), Some("macos-pkg-intel"));
         assert_eq!(kind_of("Nexus-1.0-Setup.exe"), Some("windows-setup"));
         assert_eq!(kind_of("Nexus-1.0-Portable.exe"), Some("windows-portable"));
         assert_eq!(kind_of("Nexus-1.0-x86_64.AppImage"), Some("linux-appimage"));
