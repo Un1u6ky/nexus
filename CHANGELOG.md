@@ -6,6 +6,16 @@
 
 Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
 
+### 1.1 — 4 декабря 2026
+
+- **Обновление из настроек** на Mac, Windows, Linux и Android: «Проверить обновления» и «Обновить» в Settings › About. Nexus выходит в интернет (на `github.com`) только по этим кнопкам, проверяет подпись списка `latest.json` ключом выпусков и SHA-256 скачанного файла. На iPhone Nexus только сообщает о новой версии и даёт ссылку на релиз. Версия 1.0 этого не умеет, поэтому с 1.0 на 1.1 обновляются вручную.
+- **Телефон как второй монитор**: iPhone или Android показывает новый монитор Mac, Windows или Linux. На компьютере — «Добавить монитор», на телефоне — Медиа › Второй монитор. Касания работают как мышь.
+- **Mac на Intel**: отдельная сборка `Nexus-1.1-Intel.dmg` и `Nexus-1.1-Intel.pkg`. Каждый `.pkg` теперь ставится только на Mac своего типа.
+- **Портативная версия для Windows** (`Nexus-1.1.0-Portable.exe`) больше не закрывается сразу после запуска. В 1.0 она открывалась, только если файл переименовать в `Nexus.App.exe`.
+- **Android и Windows** находят друг друга по Bluetooth за несколько секунд, а не примерно за минуту.
+- **Меню устройств** на Mac, Windows и Linux показывает только устройства в сети; на вкладке «Файлы» видны и неподтверждённые устройства рядом, которые могут принять файл. На Mac «Настройки» закреплены внизу бокового списка; календарь на Windows умещается на странице.
+- **Передача файлов**: отмена на стороне получателя в самом конце передачи больше не обрывает соединение, и следующая отправка проходит.
+
 ### 1.0 — 1 декабря 2026
 
 Первая публичная версия. Приложения для macOS, Windows, iPhone, Android и Linux на общем ядре на Rust.
@@ -32,6 +42,16 @@
 ## English
 
 This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
+
+### 1.1 — December 4, 2026
+
+- **Update from Settings** on the Mac, Windows, Linux, and Android: Check for updates and Update in Settings › About. Nexus goes to the internet (to `github.com`) only from these buttons, checks the signature of the `latest.json` list with the release key and the SHA-256 of the downloaded file. On the iPhone Nexus only says that a new version is out and links the release. Version 1.0 cannot do this, so going from 1.0 to 1.1 is by hand.
+- **A phone as a second monitor**: an iPhone or an Android phone shows a new monitor of a Mac, Windows, or Linux computer. Add Display on the computer, Media › Second display on the phone. Touches work as a mouse.
+- **Intel Macs**: a separate build, `Nexus-1.1-Intel.dmg` and `Nexus-1.1-Intel.pkg`. Each `.pkg` now installs only on its own kind of Mac.
+- **The portable Windows app** (`Nexus-1.1.0-Portable.exe`) no longer closes right after it starts. In 1.0 it opened only when renamed to `Nexus.App.exe`.
+- **Android and Windows** find each other over Bluetooth in a few seconds instead of about a minute.
+- **The device menus** on the Mac, Windows, and Linux list only devices that are online; the Files tab also lists unconfirmed devices nearby that can take a file. On the Mac, Settings is pinned to the bottom of the sidebar; the Windows calendar fits the page.
+- **File transfer**: a cancel on the receiving side at the very end of a transfer no longer drops the connection, so the next send goes through.
 
 ### 1.0 — December 1, 2026
 
