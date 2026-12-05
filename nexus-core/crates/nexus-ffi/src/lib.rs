@@ -1294,6 +1294,25 @@ pub unsafe extern "C" fn nexus_send_feature(core: *mut NexusCore, peer: *const N
     })
 }
 
+/// Writes one remote-input event on an open session. Call from a non-runtime worker thread.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_write_input(core: *mut NexusCore, peer: *const NexusUuid, json: *const c_char) -> NexusResult {
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let json = match c_str(json) {
+            Ok(json) => json.to_string(),
+            Err(err) => return fail(err),
+        };
+        from_result((*core).node.write_input(uuid_from(&*peer), &json))
+    })
+}
+
 /// Plays this computer's sound on a phone at host:port. PCM Int16, interleaved, 44100 or 48000 Hz, 1 or 2 channels.
 ///
 /// # Safety

@@ -241,6 +241,8 @@ void nexus_set_key_store(const char *name, NexusKeyStoreCall seal, NexusKeyStore
 NexusResult nexus_forget_identity(const char *data_dir);
 /* One feature message (UTF-8 JSON, see protocol.md) to a trusted peer that announced the feature. Returns at once. */
 NexusResult nexus_send_feature(NexusCore *core, const NexusUuid *peer, const char *json);
+/* Waits for the open session to write a remote-input event. Call off the UI thread. */
+NexusResult nexus_write_input(NexusCore *core, const NexusUuid *peer, const char *json);
 /* Plays this computer's sound on a phone: PCM Int16 interleaved, 44100 or 48000 Hz, 1 or 2 channels. */
 NexusResult nexus_stream_open(NexusCore *core, const char *host, uint16_t port, uint32_t sample_rate, uint16_t channels);
 NexusResult nexus_stream_send(NexusCore *core, uint64_t timestamp_us, const uint8_t *bytes, size_t len);

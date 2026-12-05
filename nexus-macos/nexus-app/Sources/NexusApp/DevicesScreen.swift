@@ -251,7 +251,7 @@ struct DeviceDetailScreen: View {
                             permissionRow(.clipboard, String(localized: "Shared clipboard"), nil)
                             if phone {
                                 Divider().padding(.leading, 14)
-                                permissionRow(.remote, String(localized: "Remote: control this Mac"), String(localized: "Lock, sleep, volume, tracks"))
+                                permissionRow(.remote, String(localized: "Remote: control this Mac"), String(localized: "Lock, sleep, volume, tracks, iPhone mouse and keyboard"))
                             }
                             if !phone {
                                 Divider().padding(.leading, 14)

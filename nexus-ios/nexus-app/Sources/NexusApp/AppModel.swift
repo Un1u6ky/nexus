@@ -343,6 +343,12 @@ final class AppModel: ObservableObject {
                 self?.record("[FEATURE] \((error as? NexusError)?.userMessage ?? "send failed")")
             }
         }
+        features.writeInput = { [weak client] json, id in
+            await Task.detached {
+                guard let client else { return false }
+                do { try client.writeInput(json, to: id); return true } catch { return false }
+            }.value
+        }
         features.sendFile = { [weak client] url, id in
             Task.detached {
                 guard let client else { return }
@@ -789,8 +795,10 @@ final class AppModel: ObservableObject {
         updateSleep()
     }
 
+    var trackpadOpen = false { didSet { updateSleep() } }
+
     private func updateSleep() {
-        UIApplication.shared.isIdleTimerDisabled = cameraCapture != nil || audioCapture != nil || display.showing != nil
+        UIApplication.shared.isIdleTimerDisabled = trackpadOpen || cameraCapture != nil || audioCapture != nil || display.showing != nil
     }
 
     private func publishReady() {
@@ -1409,6 +1417,10 @@ final class AppModel: ObservableObject {
             refresh()
             features.greet(id)
         case .deviceLost(let id):
+            if features.trackpadPeer == id {
+                features.trackpadReady = false
+                features.trackpadError = String(localized: "Connection lost.")
+            }
             record("[DISCOVERY] \(peerNames[id] ?? "A device") left")
             refresh()
         case .pairingCompleted(let id):

@@ -67,6 +67,7 @@
 "Allow" = "Разрешить";
 "Allow %@ to pair with this Mac." = "Разрешить сопряжение %@ с этим Mac.";
 "Allow %@ to pair with this iPhone." = "Разрешить сопряжение %@ с этим iPhone.";
+"Allow Nexus in Accessibility on your Mac to use the trackpad." = "Чтобы пользоваться сенсорной панелью, разрешите Nexus управлять Mac в разделе «Универсальный доступ».";
 "Allow Nexus in Accessibility settings so the pointer can leave this screen." = "Разрешите Nexus в настройках Универсального доступа, чтобы курсор мог уходить с этого экрана.";
 "Allow Nexus in System Settings, General, Login Items." = "Разрешите Nexus в Системных настройках › Основные › Объекты входа.";
 "Allow this computer only if you recognize it. Trust is tied to its key, not its name. Allow asks for Touch ID or your password." = "Разрешайте, только если узнаёте этот компьютер. Доверие привязано к его ключу, а не к имени. «Разрешить» спросит Touch ID или пароль.";
@@ -122,6 +123,7 @@
 "Choose folder…" = "Выбрать папку…";
 "Choose…" = "Выбрать…";
 "Clear" = "Очистить";
+"Click vibration" = "Вибрация при нажатии";
 "Clipboard" = "Буфер";
 "Clipboard sync" = "Общий буфер";
 "Clipboard sync is off. Copies stay on this Mac." = "Общий буфер выключен. Скопированное остаётся на этом Mac.";
@@ -153,6 +155,7 @@
 "Connected." = "Подключено.";
 "Connecting" = "Подключение";
 "Connection" = "Соединение";
+"Connection lost." = "Связь потеряна.";
 "Connection messages will show up here." = "Здесь появятся сообщения о соединении.";
 "Connections, pairings, transfers, and errors show up here." = "Здесь появятся подключения, подтверждения, передачи и ошибки.";
 "Contacts" = "Контакты";
@@ -173,6 +176,7 @@
 "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на доверенном компьютере обычной вставкой. Недавнее остаётся здесь.";
 "Could not reach GitHub. Check the internet connection and try again." = "Не удалось связаться с GitHub. Проверьте подключение к интернету и попробуйте снова.";
 "Couldn't open the page. The link is %@" = "Не удалось открыть страницу. Ссылка: %@";
+"Cursor speed" = "Скорость курсора";
 "Decline" = "Отклонить";
 "Delete" = "Удалить";
 "Details show up when the device is online." = "Сведения появятся, когда устройство будет в сети.";
@@ -229,9 +233,11 @@
 "It disappears from every page and cannot connect again until you unblock it." = "Оно пропадёт со всех страниц и не сможет подключиться, пока вы его не разблокируете.";
 "It disappears from every tab and cannot connect again until you unblock it." = "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.";
 "Keep the Nexus folder" = "Оставить папку Nexus";
+"Keyboard" = "Клавиатура";
 "Language" = "Язык";
 "Language changes after Nexus restarts." = "Язык сменится после перезапуска Nexus.";
 "Launch at login" = "Запускать при входе";
+"Left mouse button" = "Левая кнопка мыши";
 "Let trusted phones control this Mac" = "Разрешить доверенным телефонам управлять этим Mac";
 "Level" = "Уровень";
 "Link or text" = "Ссылка или текст";
@@ -241,6 +247,7 @@
 "Lock this Mac when my phone goes away" = "Блокировать этот Mac, когда телефон уходит";
 "Lock when away" = "Блокировка при уходе";
 "Lock, sleep, volume, tracks" = "Блокировка, сон, громкость, треки";
+"Lock, sleep, volume, tracks, iPhone mouse and keyboard" = "Блокировка, сон, громкость, треки, мышь и клавиатура с iPhone";
 "Locked" = "Заблокирован";
 "Log" = "Лог";
 "Log copied" = "Лог скопирован";
@@ -260,6 +267,7 @@
 "Microphone access was denied." = "Доступ к микрофону запрещён.";
 "Microphone level" = "Уровень микрофона";
 "Microphone permission is missing." = "Нет разрешения на микрофон.";
+"Middle mouse button" = "Средняя кнопка мыши";
 "Model" = "Модель";
 "Model, system, and battery of this Mac and of paired devices nearby." = "Модель, система и батарея этого Mac и подключённых устройств рядом.";
 "Model, system, and battery of this iPhone and of paired devices nearby, and a sound to find one." = "Модель, система и батарея этого iPhone и подключённых устройств рядом, а ещё звук, чтобы найти устройство.";
@@ -272,6 +280,7 @@
 "My devices" = "Мои устройства";
 "Name" = "Имя";
 "Name, number, or email" = "Имя, номер или почта";
+"Natural scrolling" = "Естественная прокрутка";
 "Nearby" = "Рядом";
 "Nearby devices" = "Устройства рядом";
 "Nearby via Bluetooth" = "Рядом по Bluetooth";
@@ -462,6 +471,8 @@
 "Reply sent." = "Ответ отправлен.";
 "Resolution" = "Разрешение";
 "Restart Nexus" = "Перезапустить Nexus";
+"Retry" = "Повторить";
+"Right mouse button" = "Правая кнопка мыши";
 "Russian" = "Русский";
 "Save folder" = "Папка для файлов";
 "Save name" = "Сохранить имя";
@@ -530,6 +541,7 @@
 "Stopped." = "Остановлено.";
 "Stopped: iOS pauses the camera while Nexus is off screen." = "Остановлено: iOS отключает камеру, пока Nexus не на экране.";
 "Support Nexus" = "Поддержать Nexus";
+"Swap mouse buttons" = "Поменять кнопки мыши местами";
 "Swipe left on a device to remove or block it." = "Смахните устройство влево, чтобы убрать или заблокировать его.";
 "Swipe left on a device to remove or block it. Touch and hold it for its history: what it sent to this iPhone." = "Смахните устройство влево, чтобы убрать или заблокировать его. Нажмите и удерживайте, чтобы открыть историю — то, что оно прислало на этот iPhone.";
 "Sync clipboard" = "Синхронизировать буфер";
@@ -549,6 +561,7 @@
 "That text is too long to sync." = "Этот текст слишком длинный для синхронизации.";
 "The OBS plug-in" = "Плагин OBS";
 "The OBS plug-in could not be installed." = "Не удалось установить плагин OBS.";
+"The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. A trusted iPhone can also control the mouse and type on this Mac." = "На вкладке «Пульт» доверенного iPhone или телефона на Android можно заблокировать Mac, перевести его или дисплей в режим сна, изменить громкость и управлять воспроизведением. Доверенный iPhone также может управлять мышью и вводить текст на этом Mac.";
 "The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone." = "Вкладка «Пульт» на доверенном iPhone или телефоне на Android блокирует этот Mac, усыпляет его или экран, меняет громкость и ставит на паузу или переключает треки в любом играющем приложении. Телефон — пульт, сам телефон ничем не управляется.";
 "The app no longer takes a reply to this notification." = "Приложение больше не принимает ответ на это уведомление.";
 "The calendar is not shared on the phone. Turn on Calendar in Nexus on the phone, under Settings › Share from this phone." = "Телефон не делится календарём. Включите «Календарь» в Nexus на телефоне: Настройки › Доступ с этого телефона.";
@@ -661,6 +674,8 @@
 "Three fingers show Disconnect." = "Тремя пальцами — «Отключить».";
 "Title" = "Заголовок";
 "To" = "Кому";
+"Trackpad" = "Сенсорная панель";
+"Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus." = "Сенсорная панель недоступна. Разблокируйте Mac и разрешите управление с этого iPhone в настройках пульта Nexus.";
 "Transfers" = "Передачи";
 "Trusted" = "Доверенное";
 "Two minutes later the clipboard goes back." = "Через две минуты буфер вернётся к прежнему.";
@@ -705,6 +720,8 @@
 "What this Mac plays goes to the phone, so the phone and its headphones work as a speaker on the same network. Nexus's own sounds stay here. It needs Screen & System Audio Recording, as Remote desktop does. The phone keeps playing in the background and shows play and pause on its lock screen." = "Звук этого Mac уходит на телефон, и телефон с наушниками работают как колонка в той же сети. Звуки самого Nexus остаются здесь. Нужно разрешение «Запись экрана и системного звука», как для удалённого стола. Телефон играет и в фоне и показывает паузу на экране блокировки.";
 "When this is off, a link from another device goes to the clipboard instead." = "Если выключено, ссылка с другого устройства попадёт в буфер.";
 "Where should received files go?" = "Куда сохранять полученные файлы?";
+"With buttons" = "С кнопками";
+"Without buttons" = "Без кнопок";
 "Write" = "Написать";
 "Write a message" = "Написать сообщение";
 "Write a message on the phone" = "Написать сообщение на телефоне";

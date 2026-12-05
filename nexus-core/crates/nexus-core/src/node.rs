@@ -890,6 +890,11 @@ impl NexusNode {
                 return Err(NexusError::Unsupported);
             }
         }
+        // A state request may open a session. Input belongs to that session only:
+        // replaying an uncertain click or key after reconnect would apply it twice.
+        if feature == "remote-input" && envelope.kind != "state-request" {
+            return self.queue_input(peer, json).map(drop);
+        }
         let located = record.or_else(|| self.discover().ok().and_then(|list| list.into_iter().find(|item| item.device_id == peer)));
         let Some(info) = located else {
             return Err(NexusError::InvalidArgument("peer is not connected".into()));
@@ -901,16 +906,32 @@ impl NexusNode {
         hosts.extend(info.endpoints.iter().filter(|host| **host != info.host).cloned());
         let inner = Arc::clone(&self.inner);
         let json = json.as_bytes().to_vec();
+        // An open session takes the message here, before this call returns, so messages keep the order they
+        // were sent in: a click from a phone used as a mouse does not overtake the move before it.
+        let live = self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned().filter(|tx| !tx.is_closed());
+        let mut first = None;
+        if let Some(tx) = live {
+            let (ack_tx, ack_rx) = oneshot::channel();
+            if tx.send(Command::SendFeature { json: json.clone(), ack: ack_tx }).is_ok() {
+                first = Some(ack_rx);
+            }
+        }
         self.runtime.spawn(async move {
             for attempt in 0..2 {
-                let Some(tx) = feature_link(&inner, peer, &hosts, info.port).await else {
-                    return;
+                let ack_rx = match (attempt, first.take()) {
+                    (0, Some(ack_rx)) => ack_rx,
+                    _ => {
+                        let Some(tx) = feature_link(&inner, peer, &hosts, info.port).await else {
+                            return;
+                        };
+                        let (ack_tx, ack_rx) = oneshot::channel();
+                        if tx.send(Command::SendFeature { json: json.clone(), ack: ack_tx }).is_err() {
+                            inner.links.lock().unwrap_or_else(PoisonError::into_inner).remove(&peer);
+                            continue;
+                        }
+                        ack_rx
+                    }
                 };
-                let (ack_tx, ack_rx) = oneshot::channel();
-                if tx.send(Command::SendFeature { json: json.clone(), ack: ack_tx }).is_err() {
-                    inner.links.lock().unwrap_or_else(PoisonError::into_inner).remove(&peer);
-                    continue;
-                }
                 match ack_rx.await {
                     Ok(Ok(())) => return,
                     Ok(Err(NexusError::Io(_))) | Err(_) if attempt == 0 => continue,
@@ -919,6 +940,25 @@ impl NexusNode {
             }
         });
         Ok(())
+    }
+
+    fn queue_input(&self, peer: Uuid, json: &str) -> Result<oneshot::Receiver<Result<(), NexusError>>, NexusError> {
+        let tx = self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned();
+        let disconnected = || NexusError::InvalidArgument("peer is not connected".into());
+        let tx = tx.ok_or_else(disconnected)?;
+        let (ack, result) = oneshot::channel();
+        tx.send(Command::SendFeature { json: json.as_bytes().to_vec(), ack }).map_err(|_| disconnected())?;
+        Ok(result)
+    }
+
+    /// Called off the UI thread. The next movement can be coalesced until this write completes.
+    pub fn write_input(&self, peer: Uuid, json: &str) -> Result<(), NexusError> {
+        let envelope = nexus_protocol::check_feature(json.as_bytes()).map_err(|_| NexusError::InvalidArgument("invalid input".into()))?;
+        if envelope.feature != "remote-input" || envelope.kind == "state-request" {
+            return Err(NexusError::Unsupported);
+        }
+        let result = self.queue_input(peer, json)?;
+        result.blocking_recv().map_err(|_| NexusError::Io("connection closed".into()))?
     }
 
     pub fn reply_device_status(&self, peer: Uuid, model: &str, system: &str, battery_percent: Option<u8>, battery_state: &str) -> Result<(), NexusError> {
@@ -3297,15 +3337,50 @@ mod tests {
     }
 
     #[test]
+    fn remote_input_arrives_in_order_on_the_existing_session() {
+        let caps = vec![Capability::FileTransfer, Capability::RemoteInput];
+        let host = temp_node("input-host", true);
+        host.set_capabilities(caps.clone());
+        let port = host.start().unwrap();
+        let phone = temp_node("input-phone", true);
+        phone.set_capabilities(caps);
+        let id = phone.connect("127.0.0.1", port).unwrap();
+        let events = [
+            r#"{"feature":"remote-input","kind":"button","button":"middle","down":true}"#,
+            r#"{"feature":"remote-input","kind":"move","dx":3,"dy":-1}"#,
+            r#"{"feature":"remote-input","kind":"release"}"#,
+        ];
+        phone.send_feature(id, events[0]).unwrap();
+        phone.write_input(id, events[1]).unwrap();
+        phone.write_input(id, events[2]).unwrap();
+        assert!(phone.write_input(id, r#"{"feature":"device-control","kind":"command","action":"lock"}"#).is_err());
+        let mut received = Vec::new();
+        host.wait_for(Duration::from_secs(5), |event| {
+            if let NexusEvent::FeatureReceived { json, .. } = event {
+                received.push(json.clone());
+            }
+            received.len() == events.len()
+        }).unwrap();
+        assert_eq!(received, events);
+        phone.inner.links.lock().unwrap().remove(&id);
+        assert!(phone.send_feature(id, events[0]).is_err());
+        assert!(phone.write_input(id, events[1]).is_err());
+        let _ = std::fs::remove_dir_all(&host.inner.config.data_dir);
+        let _ = std::fs::remove_dir_all(&phone.inner.config.data_dir);
+    }
+
+    #[test]
     fn a_peer_without_the_feature_gets_no_frame_and_the_session_lives() {
         let server = temp_node("feature-old-s", true);
         server.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard]);
         let port = server.start().unwrap();
         let client = temp_node("feature-old-c", true);
-        client.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard, Capability::Notifications]);
+        client.set_capabilities(vec![Capability::FileTransfer, Capability::Clipboard, Capability::Notifications, Capability::RemoteInput]);
         let id = client.connect("127.0.0.1", port).unwrap();
         let post = r#"{"feature":"notifications","kind":"post","id":"n","app":"Nexus","title":"Hi","body":"","time":1}"#;
         assert!(matches!(client.send_feature(id, post), Err(NexusError::Unsupported)));
+        let movement = r#"{"feature":"remote-input","kind":"move","dx":1,"dy":1}"#;
+        assert!(matches!(client.send_feature(id, movement), Err(NexusError::Unsupported)));
         client.send_clipboard(id, "still here").unwrap();
         server.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::ClipboardReceived { .. })).unwrap();
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);

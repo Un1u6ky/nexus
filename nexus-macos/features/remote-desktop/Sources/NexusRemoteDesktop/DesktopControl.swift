@@ -71,48 +71,61 @@ public enum DesktopControl {
     }
 
     static func move(to point: CGPoint) {
+        move(to: point, dragging: [0, 1, 2].first(where: buttonsDown.contains))
+    }
+
+    public static func move(to point: CGPoint, dragging: UInt8?, delta: CGPoint? = nil) {
         guard isTrusted else { return }
         let cgButton: CGMouseButton
         let type: CGEventType
-        if buttonsDown.contains(0) {
+        if dragging == 0 {
             cgButton = .left
             type = .leftMouseDragged
-        } else if buttonsDown.contains(1) {
+        } else if dragging == 1 {
             cgButton = .right
             type = .rightMouseDragged
+        } else if dragging == 2 {
+            cgButton = .center
+            type = .otherMouseDragged
         } else {
             cgButton = .left
             type = .mouseMoved
         }
         if let moved = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton) {
+            if let delta {
+                moved.setDoubleValueField(.mouseEventDeltaX, value: delta.x)
+                moved.setDoubleValueField(.mouseEventDeltaY, value: delta.y)
+            }
             moved.post(tap: .cghidEventTap)
         }
         placeCursor(at: point)
     }
 
     static func click(at point: CGPoint, button: UInt8, down: Bool) {
-        guard isTrusted else { return }
+        guard postButton(at: point, button: button, down: down) else { return }
+        if down { buttonsDown.insert(button) } else { buttonsDown.remove(button) }
+    }
+
+    @discardableResult
+    public static func postButton(at point: CGPoint, button: UInt8, down: Bool, count: Int64 = 1) -> Bool {
+        guard isTrusted else { return false }
         placeCursor(at: point)
-        if down {
-            buttonsDown.insert(button)
-        }
-        let cgButton: CGMouseButton = button == 1 ? .right : .left
+        let cgButton: CGMouseButton = button == 2 ? .center : button == 1 ? .right : .left
         let type: CGEventType
         switch (button, down) {
+        case (2, true): type = .otherMouseDown
+        case (2, false): type = .otherMouseUp
         case (1, true): type = .rightMouseDown
         case (1, false): type = .rightMouseUp
         case (_, true): type = .leftMouseDown
         default: type = .leftMouseUp
         }
         guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: cgButton) else {
-            if down { buttonsDown.remove(button) }
-            return
+            return false
         }
-        event.setIntegerValueField(.mouseEventClickState, value: 1)
+        event.setIntegerValueField(.mouseEventClickState, value: count)
         event.post(tap: .cghidEventTap)
-        if !down {
-            buttonsDown.remove(button)
-        }
+        return true
     }
 
     private static func placeCursor(at point: CGPoint) {
@@ -136,9 +149,9 @@ public enum DesktopControl {
         }
     }
 
-    static func scroll(delta: Int32) {
-        guard isTrusted, delta != 0 else { return }
-        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0) else { return }
+    public static func scroll(delta: Int32, horizontal: Int32 = 0) {
+        guard isTrusted, delta != 0 || horizontal != 0 else { return }
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: horizontal == 0 ? 1 : 2, wheel1: delta, wheel2: horizontal, wheel3: 0) else { return }
         event.post(tap: .cghidEventTap)
     }
 }

@@ -15,6 +15,8 @@ public enum FeatureName {
     public static let photos = "photos"
     public static let contacts = "contacts"
     public static let calendar = "calendar"
+    /// A phone as the trackpad and keyboard of a computer.
+    public static let remoteInput = "remote-input"
     /// The sound stream from a computer to a phone. Its own TLS connection, not a feature message.
     public static let mediaStreaming = "media-streaming"
 }
@@ -211,6 +213,127 @@ public struct ControlState: Codable, Equatable, Sendable {
     public init(volume: Double?, muted: Bool?, actions: [String]) {
         self.volume = volume.map { min(1, max(0, $0)) }
         self.muted = muted
+        self.actions = actions
+    }
+}
+
+// MARK: Remote input (a phone as the mouse and keyboard of a computer)
+
+/// One message from a phone used as a trackpad. `kind` says which fields matter:
+/// `move` and `scroll` carry `dx` and `dy`, `button` carries `button` and `down`, `click` carries `button`
+/// and `count`, `text` carries `text`, `key` carries `key`; `release` and `state-request` carry nothing.
+/// A move is in points the phone already accelerated. A scroll is in pixels: a positive `dy` goes on down
+/// the page and a positive `dx` goes on to the right, whatever way the person likes to scroll.
+public struct InputMessage: Codable, Equatable, Sendable {
+    public var feature = FeatureName.remoteInput
+    public var kind: String
+    public var dx: Double?
+    public var dy: Double?
+    public var button: String?
+    public var down: Bool?
+    public var count: Int?
+    public var text: String?
+    public var key: String?
+    public var direction: SpaceDirection?
+
+    public init(kind: String, dx: Double? = nil, dy: Double? = nil, button: String? = nil, down: Bool? = nil, count: Int? = nil, text: String? = nil, key: String? = nil) {
+        self.kind = kind
+        self.dx = dx
+        self.dy = dy
+        self.button = button
+        self.down = down
+        self.count = count
+        self.text = text
+        self.key = key
+    }
+
+    public static func move(_ dx: Double, _ dy: Double) -> InputMessage { InputMessage(kind: "move", dx: clampStep(dx), dy: clampStep(dy)) }
+    public static func scroll(_ dx: Double, _ dy: Double) -> InputMessage { InputMessage(kind: "scroll", dx: clampStep(dx), dy: clampStep(dy)) }
+    public static func button(_ button: InputButton, down: Bool) -> InputMessage { InputMessage(kind: "button", button: button.rawValue, down: down) }
+    public static func click(_ button: InputButton, count: Int = 1) -> InputMessage { InputMessage(kind: "click", button: button.rawValue, count: min(2, max(1, count))) }
+    public static func key(_ key: InputKey) -> InputMessage { InputMessage(kind: "key", key: key.rawValue) }
+    public static func space(_ direction: SpaceDirection) -> InputMessage {
+        var event = InputMessage(kind: "space")
+        event.direction = direction
+        return event
+    }
+    public static let release = InputMessage(kind: "release")
+    public static let stateRequest = InputMessage(kind: "state-request")
+
+    /// The largest step or scroll in one message. The core refuses anything bigger.
+    public static let maxStep = 4000.0
+    /// The most UTF-8 bytes of text in one message. The core refuses anything longer.
+    public static let maxText = 1024
+    public static let actions = ["move", "button", "click", "scroll", "text", "key"]
+
+    static func clampStep(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(maxStep, max(-maxStep, (value * 100).rounded() / 100))
+    }
+
+    /// Typed text as messages: a line break is Enter, control characters are dropped, and long text is cut
+    /// at character boundaries so each piece fits.
+    public static func typing(_ text: String) -> [InputMessage] {
+        var out: [InputMessage] = []
+        var piece = ""
+        func flush() {
+            if !piece.isEmpty { out.append(InputMessage(kind: "text", text: piece)) }
+            piece = ""
+        }
+        for character in text {
+            if character == "\n" || character == "\r\n" || character == "\r" {
+                flush()
+                out.append(.key(.enter))
+                continue
+            }
+            let size = String(character).utf8.count
+            if piece.utf8.count + size > maxText { flush() }
+            for scalar in character.unicodeScalars {
+                // Match Rust char::is_control. Format scalars such as emoji joiners are printable text.
+                if scalar.properties.generalCategory == .control { continue }
+                if piece.utf8.count + scalar.utf8.count > maxText { flush() }
+                piece.unicodeScalars.append(scalar)
+            }
+        }
+        flush()
+        return out
+    }
+}
+
+public enum SpaceDirection: String, Codable, Sendable {
+    case previous, next
+}
+
+public enum InputButton: String, Codable, Sendable, CaseIterable {
+    case left, right, middle
+
+    /// The other side for a left-handed mouse; the middle stays.
+    public func swapped(_ swap: Bool) -> InputButton {
+        guard swap else { return self }
+        switch self {
+        case .left: return .right
+        case .right: return .left
+        case .middle: return .middle
+        }
+    }
+}
+
+/// The only keys a phone presses: no shortcuts.
+public enum InputKey: String, Codable, Sendable {
+    case enter, backspace
+}
+
+/// Whether a computer takes input from this phone now, and which kinds.
+public struct InputState: Codable, Equatable, Sendable {
+    public var feature = FeatureName.remoteInput
+    public var kind = "state"
+    public var enabled: Bool
+    public var spaces: Bool?
+    public var actions: [String]
+
+    public init(enabled: Bool, actions: [String], spaces: Bool? = nil) {
+        self.spaces = spaces
+        self.enabled = enabled
         self.actions = actions
     }
 }

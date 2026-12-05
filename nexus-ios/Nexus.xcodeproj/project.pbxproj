@@ -60,6 +60,9 @@
 		BC0000000000000000000012 /* Messages.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000011 /* Messages.swift */; };
 		BC0000000000000000000013 /* Messages.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000011 /* Messages.swift */; };
 		BC0000000000000000000016 /* RemoteScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000015 /* RemoteScreen.swift */; };
+		ED0000000000000000000002 /* TrackpadScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED0000000000000000000001 /* TrackpadScreen.swift */; };
+		ED0000000000000000000004 /* TrackpadGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED0000000000000000000003 /* TrackpadGesture.swift */; };
+		ED0000000000000000000005 /* TrackpadGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED0000000000000000000003 /* TrackpadGesture.swift */; };
 		BC0000000000000000000017 /* RemoteScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000015 /* RemoteScreen.swift */; };
 		BC000000000000000000001A /* MediaControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000019 /* MediaControl.swift */; };
 		BC000000000000000000001B /* MediaControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000019 /* MediaControl.swift */; };
@@ -164,6 +167,8 @@
 		BC000000000000000000000D /* Calls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calls.swift; sourceTree = "<group>"; };
 		BC0000000000000000000011 /* Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Messages.swift; sourceTree = "<group>"; };
 		BC0000000000000000000015 /* RemoteScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteScreen.swift; sourceTree = "<group>"; };
+		ED0000000000000000000001 /* TrackpadScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "features/remote-input/TrackpadScreen.swift"; sourceTree = SOURCE_ROOT; };
+		ED0000000000000000000003 /* TrackpadGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "features/remote-input/TrackpadGesture.swift"; sourceTree = SOURCE_ROOT; };
 		BC0000000000000000000019 /* MediaControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaControl.swift; sourceTree = "<group>"; };
 		BC000000000000000000001D /* Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presence.swift; sourceTree = "<group>"; };
 		BC0000000000000000000021 /* PhotoSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoSharing.swift; sourceTree = "<group>"; };
@@ -519,6 +524,8 @@
 			isa = PBXGroup;
 			children = (
 				BC0000000000000000000015 /* RemoteScreen.swift */,
+				ED0000000000000000000001 /* TrackpadScreen.swift */,
+				ED0000000000000000000003 /* TrackpadGesture.swift */,
 			);
 			name = NexusDeviceControl;
 			path = "features/device-control/Sources/NexusDeviceControl";
@@ -794,6 +801,8 @@
 				BC000000000000000000000E /* Calls.swift in Sources */,
 				BC0000000000000000000012 /* Messages.swift in Sources */,
 				BC0000000000000000000016 /* RemoteScreen.swift in Sources */,
+				ED0000000000000000000002 /* TrackpadScreen.swift in Sources */,
+				ED0000000000000000000004 /* TrackpadGesture.swift in Sources */,
 				BC000000000000000000001A /* MediaControl.swift in Sources */,
 				BC000000000000000000001E /* Presence.swift in Sources */,
 				BC0000000000000000000022 /* PhotoSharing.swift in Sources */,
@@ -834,6 +843,7 @@
 				BC000000000000000000000F /* Calls.swift in Sources */,
 				BC0000000000000000000013 /* Messages.swift in Sources */,
 				BC0000000000000000000017 /* RemoteScreen.swift in Sources */,
+				ED0000000000000000000005 /* TrackpadGesture.swift in Sources */,
 				BC000000000000000000001B /* MediaControl.swift in Sources */,
 				BC000000000000000000001F /* Presence.swift in Sources */,
 				BC0000000000000000000023 /* PhotoSharing.swift in Sources */,

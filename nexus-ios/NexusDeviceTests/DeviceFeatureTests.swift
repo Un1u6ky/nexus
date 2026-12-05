@@ -2,6 +2,40 @@ import LocalAuthentication
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    func testTrackpadTapsAndThreeFingerSwipe() {
+        var g = TrackpadGesture()
+        let p = CGPoint(x: 100, y: 30)
+        for (fingers, button) in [(1, InputButton.left), (2, .right), (3, .middle)] {
+            for n in 1...fingers { XCTAssertTrue(g.contacts(n, at: p, time: 0).isEmpty) }
+            for n in (0..<fingers).reversed() {
+                XCTAssertEqual(g.contacts(n, at: p, time: 0.1), n == 0 ? [.click(button)] : [])
+            }
+        }
+        for n in 1...3 { _ = g.contacts(n, at: p, time: 1) }
+        XCTAssertEqual(g.motion(to: CGPoint(x: 55, y: 32), time: 1.6, speed: 1, direction: 1), [.space(.next)])
+        XCTAssertTrue(g.motion(to: CGPoint(x: 40, y: 31), time: 1.7, speed: 1, direction: 1).isEmpty)
+        for n in (0..<3).reversed() { XCTAssertTrue(g.contacts(n, at: p, time: 1.8).isEmpty) }
+    }
+
+    func testTrackpadSpacesSupportAndDirections() throws {
+        let olderMac = #"{"feature":"remote-input","kind":"state","enabled":true,"actions":["move","scroll"]}"#
+        XCTAssertNil(try XCTUnwrap(FeatureWire.decode(InputState.self, olderMac)).spaces)
+        for direction in [SpaceDirection.next, .previous] {
+            let json = try XCTUnwrap(FeatureWire.encode(InputMessage.space(direction)))
+            XCTAssertEqual(FeatureWire.envelope(json)?.kind, "space")
+            XCTAssertEqual(FeatureWire.decode(InputMessage.self, json)?.direction, direction)
+        }
+    }
+
+    func testTrackpadTypingPreservesUnicodeAndLimitsEachMessage() {
+        let text = "👩‍💻" + String(repeating: "\u{301}", count: 800)
+        let messages = InputMessage.typing(text + "\r\nПривет")
+        let chunks = messages.prefix { $0.kind == "text" }
+        XCTAssertEqual(chunks.compactMap(\.text).joined(), text)
+        XCTAssertTrue(chunks.allSatisfy { (1...1024).contains($0.text?.utf8.count ?? 0) })
+        XCTAssertEqual(Array(messages.dropFirst(chunks.count)), [.key(.enter), InputMessage(kind: "text", text: "Привет")])
+    }
+
     func testBatteryLine() {
         XCTAssertEqual(PhoneBattery.line(percent: 80, state: "charging"), "80%, charging")
         XCTAssertEqual(PhoneBattery.line(percent: nil, state: "charging"), "Charging")

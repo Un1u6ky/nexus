@@ -4,6 +4,8 @@
 
 ## Русский
 
+Сенсорная панель iPhone даёт полный ввод на разблокированном Mac. Mac проверяет доверие, возможность `remote-input`, разрешение пульта для телефона, общий переключатель пульта и Универсальный доступ. Отдельного запроса на каждый сеанс нет. При выходе с панели iPhone отпускает кнопки. Если телефон пропал, Mac отпускает их после двух секунд тишины.
+
 Этот документ честно описывает, от чего Nexus защищает, а от чего нет. Сообщить об уязвимости: [SECURITY.md](../../SECURITY.md). Подробности протокола: [protocol.md](protocol.md).
 
 ### Что мы защищаем
@@ -120,6 +122,8 @@ CI (`.github/workflows/ci.yml`) запускается на каждый push, p
 - **Неподписанные сборки.** Релизы Mac и Windows не подписаны Apple и Microsoft. Пользователь снимает предупреждение Gatekeeper или SmartScreen сам, поэтому подлинность файла, скачанного вручную, ничто не проверяет: качайте только со страницы релизов проекта. Обновление из Настроек проверяется ключом выпусков (см. выше).
 
 ## English
+
+The iPhone trackpad grants full input on the unlocked Mac. The host checks trust, the shared `remote-input` capability, per-device and global remote control permissions, and Accessibility. The existing remote permission authorizes each session. Leaving the trackpad releases its buttons. The Mac also releases held buttons after two seconds of silence.
 
 This document honestly describes what Nexus protects against and what it does not. To report a vulnerability: [SECURITY.md](../../SECURITY.md). Protocol details: [protocol.md](protocol.md).
 

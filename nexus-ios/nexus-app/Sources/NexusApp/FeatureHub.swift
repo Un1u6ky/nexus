@@ -45,9 +45,23 @@ final class FeatureHub: ObservableObject {
 
     static let capabilities = [
         FeatureName.handoff, FeatureName.notifications, FeatureName.calls, FeatureName.messages,
-        FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence,
+        FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence, FeatureName.remoteInput,
         FeatureName.photos, FeatureName.contacts, FeatureName.calendar, FeatureName.mediaStreaming,
     ]
+
+    @Published var trackpadSpaces = false
+    @Published var trackpadReady = false
+    @Published var trackpadError: String?
+    var trackpadPeer: UUID?
+    var writeInput: ((String, UUID) async -> Bool)?
+
+    func openTrackpad(_ id: UUID) {
+        trackpadReady = false
+        trackpadError = nil
+        trackpadSpaces = false
+        trackpadPeer = id
+        send(InputMessage.stateRequest, to: id)
+    }
 
     var deliver: ((String, UUID) -> Void)?
     var sendFile: ((URL, UUID) -> Void)?
@@ -270,6 +284,16 @@ final class FeatureHub: ObservableObject {
         case FeatureName.messages:
             guard let compose = FeatureWire.decode(MessageCompose.self, json) else { return }
             arrive(InboxItem(peerId: id, peerName: sender, kind: .message(compose)), openNow: true)
+        case FeatureName.remoteInput:
+            guard trackpadPeer == id else { return }
+            if let state = FeatureWire.decode(InputState.self, json) {
+                trackpadSpaces = state.spaces == true
+                trackpadReady = state.enabled
+                trackpadError = state.enabled ? nil : String(localized: "Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus.")
+            } else if let error = FeatureWire.decode(FeatureError.self, json) {
+                trackpadReady = false
+                trackpadError = error.reason
+            }
         case FeatureName.deviceControl, FeatureName.mediaControl:
             if kind == "state", let state = FeatureWire.decode(ControlState.self, json) {
                 remoteStates[id] = state

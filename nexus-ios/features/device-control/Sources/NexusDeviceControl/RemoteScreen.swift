@@ -8,6 +8,7 @@ struct RemoteScreen: View {
     var error: String?
     var command: (String, String, Double?) -> Void
     var refresh: () -> Void
+    var trackpad: (() -> Void)? = nil
     @State private var volume = 0.5
     @State private var editing = false
     @State private var askShutDown = false
@@ -31,6 +32,12 @@ struct RemoteScreen: View {
                 Section {
                     Picker("Computer", selection: Binding(get: { chosen?.id }, set: { selection = $0; refresh() })) {
                         ForEach(computers) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    if let trackpad {
+                        Button(action: trackpad) {
+                            Label("Trackpad", systemImage: "computermouse")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle.fill")

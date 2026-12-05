@@ -15,6 +15,8 @@ nexus/
 
 ## Русский
 
+На iPhone откройте «Пульт», выберите доверенный Mac и нажмите «Сенсорная панель». Один палец двигает указатель, два прокручивают. Панель открывается горизонтально. Под панелью инструментов можно включить три кнопки мыши, а под ними остаётся поверхность для движения и перетаскивания. Один короткий тап сразу даёт левый клик, тап двумя пальцами — правый. Горизонтальный свайп тремя пальцами переключает рабочие столы Mac: влево — на следующий, вправо — на предыдущий. Тап тремя пальцами нажимает среднюю кнопку. Для переключения включите стандартные сочетания Control + ←/→ в настройках клавиатуры Mac → Сочетания клавиш → Mission Control. Системная клавиатура iPhone вводит текст на Mac. Разрешение пульта для этого устройства даёт полный ввод мышью и клавиатурой на разблокированном Mac. Для первого запуска разрешите Nexus в настройках macOS → Конфиденциальность и безопасность → Универсальный доступ.
+
 ### Что это
 
 Nexus связывает свои устройства: Mac, ПК на Windows, iPhone, телефон на Android и Linux. Он передаёт файлы, синхронизирует буфер обмена, показывает экран одного компьютера на другом, ведёт один курсор на два компьютера и превращает телефон в камеру и микрофон для компьютера. Аккаунт, облако и сервер не нужны: устройства находят друг друга в локальной сети, запоминают друг друга по ключу и говорят напрямую.
@@ -157,6 +159,8 @@ Nexus бесплатен. Если он вам помогает, можно по
 Nexus распространяется по лицензии GNU General Public License версии 3 или, по вашему выбору, любой более поздней версии (GPL-3.0-or-later). Полный текст — в файле [LICENSE](LICENSE).
 
 ## English
+
+On iPhone, open Remote, select a trusted Mac and tap Trackpad. Move with one finger and scroll with two. The trackpad opens in landscape. The optional mouse buttons sit across the top, with the touch surface below for moving and dragging. A short one-finger tap immediately left-clicks. Tap with two fingers to right-click. Swipe left with three fingers for the next Mac desktop, or right for the previous one. A three-finger tap clicks the middle button. Enable the default Control + Left/Right Arrow shortcuts under Keyboard → Keyboard Shortcuts → Mission Control on the Mac. The iPhone keyboard types on the Mac. Remote control permission for this device grants full pointer and keyboard input on the unlocked Mac. On first use, allow Nexus in macOS System Settings → Privacy & Security → Accessibility.
 
 ### What it is
 

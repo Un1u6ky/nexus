@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import NexusActivityHandoff
 import NexusCalendar
 import NexusCalls
@@ -10,6 +11,7 @@ import NexusMediaStreaming
 import NexusMessages
 import NexusNotifications
 import NexusPhotoLibrary
+import NexusRemoteInput
 import NexusPresence
 
 /// Routes feature messages between the Rust core and the feature folders. The pages hold their own
@@ -20,6 +22,8 @@ final class FeatureHub: ObservableObject {
     let notifications = NotificationsModel()
     let calls = CallsModel()
     let messages = MessagesModel()
+    private var remoteSubscription: AnyCancellable?
+    let trackpad = PhoneTrackpad()
     let remote = RemoteControlModel()
     let photos = PhotoBrowserModel()
     let contacts = ContactsBrowserModel()
@@ -31,6 +35,7 @@ final class FeatureHub: ObservableObject {
     @Published var permissions = DevicePermissions(stored: UserDefaults.standard.dictionary(forKey: "Nexus.devicePermissions") as? [String: [String]] ?? [:]) {
         didSet {
             UserDefaults.standard.set(permissions.stored, forKey: "Nexus.devicePermissions")
+            trackpad.releaseDisabled { !permissions.allows(.remote, $0) }
             onPermissions?()
         }
     }
@@ -62,7 +67,7 @@ final class FeatureHub: ObservableObject {
     /// Every name this Mac speaks. Old cores know all of these except the four newest, which stay out of the signed HELLO.
     static let capabilities = [
         FeatureName.handoff, FeatureName.notifications, FeatureName.calls, FeatureName.messages,
-        FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence,
+        FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence, FeatureName.remoteInput,
         FeatureName.photos, FeatureName.contacts, FeatureName.calendar, FeatureName.mediaStreaming,
     ]
 
@@ -76,6 +81,9 @@ final class FeatureHub: ObservableObject {
         lockWhenAway = UserDefaults.standard.bool(forKey: "Nexus.lockWhenAway")
         awayPhone = UserDefaults.standard.string(forKey: "Nexus.awayPhone").flatMap(UUID.init(uuidString:))
         let send: (String, UUID) -> Void = { [weak self] json, id in self?.deliver?(json, id) }
+        remoteSubscription = remote.$allowed.sink { [weak self] allowed in
+            if !allowed { self?.trackpad.releaseDisabled { _ in true } }
+        }
         photos.send = send
         notifications.send = send
         contacts.send = send
@@ -237,6 +245,28 @@ final class FeatureHub: ObservableObject {
                     link += "&body=" + body
                 }
                 if let url = URL(string: link) { NSWorkspace.shared.open(url) }
+            }
+        case FeatureName.remoteInput:
+            guard let input = FeatureWire.decode(InputMessage.self, json),
+                  devices().contains(where: { $0.deviceId == id && $0.platform == .ios && $0.trust == .trusted }) else { return }
+            if input.kind == "release" { trackpad.release(id); return }
+            let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+            let unlocked = session?["CGSSessionScreenIsLocked"] as? Bool != true && session?[kCGSessionOnConsoleKey as String] as? Bool == true
+            guard permissions.allows(.remote, id), remote.allowed, unlocked, !presenceMonitor.isLocked else {
+                trackpad.release(id)
+                send(InputState(enabled: false, actions: []), to: id)
+                return
+            }
+            guard MacControl.hasAccessibility else {
+                trackpad.release(id)
+                MacControl.askAccessibility()
+                send(FeatureError(feature: feature, requestId: nil, reason: String(localized: "Allow Nexus in Accessibility on your Mac to use the trackpad.")), to: id)
+                return
+            }
+            if input.kind == "state-request" {
+                send(InputState(enabled: true, actions: InputMessage.actions, spaces: true), to: id)
+            } else {
+                trackpad.receive(input, from: id)
             }
         case FeatureName.deviceControl, FeatureName.mediaControl:
             control(json, kind: request?.kind, feature: feature, from: id, name: sender)

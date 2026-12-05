@@ -146,6 +146,8 @@ let package = Package(
             swiftSettings: settings,
             linkerSettings: [.linkedFramework("LocalAuthentication")]
         ),
+        .target(name: "NexusRemoteInput", dependencies: ["NexusCore", "NexusRemoteDesktop"], path: "features/remote-input/Sources/NexusRemoteInput", swiftSettings: settings),
+        .testTarget(name: "RemoteInputTests", dependencies: ["NexusRemoteInput"], path: "features/remote-input/Tests"),
         .target(name: "NexusDeviceControl", dependencies: ["NexusCore"], path: "features/device-control/Sources/NexusDeviceControl", swiftSettings: settings, linkerSettings: [.linkedFramework("CoreAudio"), .linkedFramework("AudioToolbox"), .linkedFramework("ApplicationServices"), .linkedFramework("AppKit")]),
         .target(name: "NexusPresence", dependencies: ["NexusCore"], path: "features/presence/Sources/NexusPresence", swiftSettings: settings, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("CoreGraphics")]),
         .target(
@@ -209,7 +211,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall"],
+            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall", "NexusRemoteInput"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [

@@ -1617,6 +1617,7 @@ final class AppModel: ObservableObject {
             refresh()
             features.greet(id)
         case .deviceLost(let id):
+            features.trackpad.release(id)
             record("[DISCOVERY] \(peerNames[id] ?? "A device") left")
             refresh()
         case .pairingCompleted(let id):
@@ -1638,6 +1639,7 @@ final class AppModel: ObservableObject {
                 pairings.drop(id)
             }
         case .trustChanged(let id, let state):
+            if state != "trusted" { features.trackpad.release(id) }
             record("[PAIRING] \(peerNames[id] ?? "Device") is \(state)")
             refresh()
         case .pairingRequested(let id, let name, let platform, let fingerprint, let code):

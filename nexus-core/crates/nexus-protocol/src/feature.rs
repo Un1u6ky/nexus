@@ -21,6 +21,7 @@ pub const FEATURE_NAMES: &[&str] = &[
     "contacts",
     "calendar",
     "quiet-mode",
+    "remote-input",
 ];
 
 const MAX_ID: usize = 128;
@@ -250,6 +251,65 @@ struct QuietState {
     since: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputMove {
+    dx: f32,
+    dy: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputButton {
+    button: String,
+    #[allow(dead_code)]
+    down: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputClick {
+    button: String,
+    count: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputText {
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputKey {
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputState {
+    #[allow(dead_code)]
+    spaces: Option<bool>,
+    #[allow(dead_code)]
+    enabled: bool,
+    #[serde(default)]
+    actions: Vec<String>,
+}
+
+/// The largest pointer step or scroll in one message, in phone points. The phone adds up what it saw in
+/// one sixtieth of a second, so a real swipe stays far below it.
+const MAX_INPUT_STEP: f32 = 4000.0;
+/// The most text one `text` message types: a pasted paragraph, not a document.
+const MAX_INPUT_TEXT: usize = 1024;
+const INPUT_BUTTONS: &[&str] = &["left", "right", "middle"];
+/// Only Enter and Backspace: no shortcuts, no Control-Alt-Delete.
+const INPUT_KEYS: &[&str] = &["enter", "backspace"];
+const INPUT_ACTIONS: &[&str] = &["move", "button", "click", "scroll", "text", "key"];
+
+fn step(value: f32) -> bool {
+    value.is_finite() && value.abs() <= MAX_INPUT_STEP
+}
+
 fn url_allowed(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     url.len() <= 8 * 1024
@@ -351,6 +411,37 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
             let _: QuietState = parse(bytes)?;
         }
         ("quiet-mode", "state-request") => {}
+        ("remote-input", "move" | "scroll") => {
+            let body: InputMove = parse(bytes)?;
+            ensure(step(body.dx) && step(body.dy))?;
+        }
+        ("remote-input", "button") => {
+            let body: InputButton = parse(bytes)?;
+            ensure(INPUT_BUTTONS.contains(&body.button.as_str()))?;
+        }
+        ("remote-input", "click") => {
+            let body: InputClick = parse(bytes)?;
+            ensure(INPUT_BUTTONS.contains(&body.button.as_str()) && (1..=2).contains(&body.count))?;
+        }
+        ("remote-input", "text") => {
+            let body: InputText = parse(bytes)?;
+            ensure(!body.text.is_empty() && short(&body.text, MAX_INPUT_TEXT) && !body.text.chars().any(char::is_control))?;
+        }
+        ("remote-input", "space") => {
+            #[derive(Deserialize)]
+            struct Space { direction: String }
+            let body: Space = parse(bytes)?;
+            ensure(matches!(body.direction.as_str(), "previous" | "next"))?;
+        }
+        ("remote-input", "key") => {
+            let body: InputKey = parse(bytes)?;
+            ensure(INPUT_KEYS.contains(&body.key.as_str()))?;
+        }
+        ("remote-input", "state") => {
+            let body: InputState = parse(bytes)?;
+            ensure(body.actions.len() <= INPUT_ACTIONS.len() && body.actions.iter().all(|a| INPUT_ACTIONS.contains(&a.as_str())))?;
+        }
+        ("remote-input", "state-request" | "release") => {}
         ("photos" | "contacts", "list") => check_list(bytes)?,
         ("photos", "items") => {
             let body: PageReply = parse(bytes)?;
@@ -439,6 +530,18 @@ mod tests {
             r#"{"feature":"contacts","kind":"error","requestId":"r","reason":"disabled"}"#,
             r#"{"feature":"quiet-mode","kind":"state","on":true,"since":5}"#,
             r#"{"feature":"quiet-mode","kind":"state-request"}"#,
+            r#"{"feature":"remote-input","kind":"move","dx":12.5,"dy":-3}"#,
+            r#"{"feature":"remote-input","kind":"button","button":"middle","down":true}"#,
+            r#"{"feature":"remote-input","kind":"click","button":"left","count":2}"#,
+            r#"{"feature":"remote-input","kind":"scroll","dx":0,"dy":-40}"#,
+            r#"{"feature":"remote-input","kind":"text","text":"Привет, world"}"#,
+            r#"{"feature":"remote-input","kind":"space","direction":"next"}"#,
+            r#"{"feature":"remote-input","kind":"space","direction":"previous"}"#,
+            r#"{"feature":"remote-input","kind":"key","key":"backspace"}"#,
+            r#"{"feature":"remote-input","kind":"state-request"}"#,
+            r#"{"feature":"remote-input","kind":"state","enabled":true,"actions":["move","text"]}"#,
+            r#"{"feature":"remote-input","kind":"release"}"#,
+            r#"{"feature":"remote-input","kind":"error","reason":"disabled"}"#,
         ];
         for sample in samples {
             assert_eq!(round(sample), ProtocolMessage::Feature(sample.as_bytes().to_vec()), "{sample}");
@@ -461,12 +564,32 @@ mod tests {
             r#"{"feature":"presence","kind":"state","state":"asleep","since":1}"#,
             r#"{"feature":"presence","kind":"state","state":"active","since":1,"pointerSide":"up","pointerStamp":1}"#,
             r#"{"feature":"quiet-mode","kind":"state","on":"yes","since":1}"#,
+            r#"{"feature":"remote-input","kind":"move","dx":99999,"dy":0}"#,
+            r#"{"feature":"remote-input","kind":"move","dx":1}"#,
+            r#"{"feature":"remote-input","kind":"button","button":"back","down":true}"#,
+            r#"{"feature":"remote-input","kind":"click","button":"left","count":3}"#,
+            r#"{"feature":"remote-input","kind":"text","text":""}"#,
+            r#"{"feature":"remote-input","kind":"text","text":"a\u0003b"}"#,
+            r#"{"feature":"remote-input","kind":"space","direction":"up"}"#,
+            r#"{"feature":"remote-input","kind":"space"}"#,
+            r#"{"feature":"remote-input","kind":"key","key":"delete"}"#,
+            r#"{"feature":"remote-input","kind":"key","key":"ctrl+alt+delete"}"#,
+            r#"{"feature":"remote-input","kind":"state","enabled":true,"actions":["shutdown"]}"#,
+            r#"{"feature":"remote-input","kind":"wiggle"}"#,
             r#"not json"#,
         ];
         for sample in bad {
             assert!(check_feature(sample.as_bytes()).is_err(), "{sample}");
             assert!(encode_message(&ProtocolMessage::Feature(sample.as_bytes().to_vec())).is_err(), "{sample}");
         }
+    }
+
+    #[test]
+    fn remote_input_text_has_a_limit() {
+        let long = format!(r#"{{"feature":"remote-input","kind":"text","text":"{}"}}"#, "a".repeat(MAX_INPUT_TEXT + 1));
+        assert!(check_feature(long.as_bytes()).is_err());
+        let fits = format!(r#"{{"feature":"remote-input","kind":"text","text":"{}"}}"#, "a".repeat(MAX_INPUT_TEXT));
+        assert!(check_feature(fits.as_bytes()).is_ok());
     }
 
     #[test]

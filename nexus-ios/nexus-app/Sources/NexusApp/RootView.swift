@@ -53,6 +53,7 @@ enum SharePage: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
+    @State private var trackpadPeer: FeaturePeer?
     @ObservedObject var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     /// The Share page on screen. It lives here, not in the app model, so a switch redraws only this tab.
@@ -277,14 +278,19 @@ struct RootView: View {
     private var remotePage: some View {
         let computers = model.features.computers(FeatureName.deviceControl)
         let selected = model.features.remoteSelection ?? computers.first?.id
+        let mac = model.features.computers(FeatureName.remoteInput).first { $0.id == selected && $0.platform == .macos }
         return RemoteScreen(
             computers: computers,
             selection: Binding(get: { model.features.remoteSelection }, set: { model.features.remoteSelection = $0 }),
             state: selected.flatMap { model.features.remoteStates[$0] },
             error: model.features.remoteError,
             command: { feature, action, value in model.features.command(feature, action, value) },
-            refresh: model.features.refreshRemote
+            refresh: model.features.refreshRemote,
+            trackpad: mac.map { peer in { trackpadPeer = peer } }
         )
+        .fullScreenCover(item: $trackpadPeer) { peer in
+            TrackpadScreen(hub: model.features, peer: peer.id) { model.trackpadOpen = $0 }
+        }
     }
 
     private var filesPage: some View {

@@ -646,6 +646,14 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
+    public func writeInput(_ json: String, to peer: UUID) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
+        var id = NexusUuid(bytes: peer.uuid)
+        try json.withCString { json in
+            try check(nexus_write_input(core, &id, json))
+        }
+    }
+
     /// Media streaming: play this device's sound on a phone. PCM Int16, interleaved.
     public func openStream(host: String, port: UInt16, sampleRate: UInt32, channels: UInt16) throws {
         guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }

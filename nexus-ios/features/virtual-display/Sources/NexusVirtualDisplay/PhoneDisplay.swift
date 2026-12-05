@@ -254,12 +254,12 @@ struct DisplayFullScreen: View {
     }
 }
 
-/// Lets the window turn only to landscape while a computer's monitor is on screen.
+/// Lets the window turn only to landscape while a virtual display or the phone trackpad is on screen.
 enum OrientationLock {
     static var mask: UIInterfaceOrientationMask = .allButUpsideDown
 
     @MainActor
-    static func set(_ next: UIInterfaceOrientationMask) {
+    static func set(_ next: UIInterfaceOrientationMask, preferred: UIInterfaceOrientationMask? = nil) {
         mask = next
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
@@ -269,7 +269,7 @@ enum OrientationLock {
                     controller = current.presentedViewController
                 }
             }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: next == .landscape ? .landscape : .portrait)) { _ in }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: preferred ?? (next == .landscape ? .landscape : .portrait))) { _ in }
         }
     }
 }
