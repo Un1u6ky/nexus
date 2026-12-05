@@ -4,8 +4,6 @@
 
 ## Русский
 
-Сенсорная панель iPhone даёт полный ввод на разблокированном Mac. Mac проверяет доверие, возможность `remote-input`, разрешение пульта для телефона, общий переключатель пульта и Универсальный доступ. Отдельного запроса на каждый сеанс нет. При выходе с панели iPhone отпускает кнопки. Если телефон пропал, Mac отпускает их после двух секунд тишины.
-
 Этот документ честно описывает, от чего Nexus защищает, а от чего нет. Сообщить об уязвимости: [SECURITY.md](../../SECURITY.md). Подробности протокола: [protocol.md](protocol.md).
 
 ### Что мы защищаем
@@ -40,6 +38,8 @@ Nexus соединяет устройства одного человека. Ч�
 - присылать уведомления, ссылки (они открываются в браузере, если включено «Открывать ссылки с доверенных устройств»), просьбы позвонить и написать сообщение — их всё равно подтверждает касание на телефоне;
 - включать звук поиска;
 - получать сведения об устройстве: модель, систему, заряд батареи.
+
+Сенсорная панель iPhone даёт полный ввод на разблокированном Mac. Mac проверяет доверие, возможность `remote-input`, разрешение пульта для телефона, общий переключатель пульта и Универсальный доступ. Отдельного запроса на каждый сеанс нет. При выходе с панели iPhone отпускает кнопки. Если телефон пропал, Mac отпускает их после двух секунд тишины.
 
 Поэтому доверять стоит только своим устройствам, а лишние удалять.
 
@@ -123,8 +123,6 @@ CI (`.github/workflows/ci.yml`) запускается на каждый push, p
 
 ## English
 
-The iPhone trackpad grants full input on the unlocked Mac. The host checks trust, the shared `remote-input` capability, per-device and global remote control permissions, and Accessibility. The existing remote permission authorizes each session. Leaving the trackpad releases its buttons. The Mac also releases held buttons after two seconds of silence.
-
 This document honestly describes what Nexus protects against and what it does not. To report a vulnerability: [SECURITY.md](../../SECURITY.md). Protocol details: [protocol.md](protocol.md).
 
 ### What we protect
@@ -159,6 +157,8 @@ Trust in Nexus is broad: by confirming a device, a person lets it into almost ev
 - send notifications, links (they open in the browser if "Open links from trusted devices" is on), and requests to call or write a message — those still need a tap on the phone;
 - start the find sound;
 - get device info: model, system, battery charge.
+
+The iPhone trackpad grants full input on the unlocked Mac. The host checks trust, the shared `remote-input` capability, per-device and global remote control permissions, and Accessibility. The existing remote permission authorizes each session. Leaving the trackpad releases its buttons. The Mac also releases held buttons after two seconds of silence.
 
 So trust only your own devices, and remove the ones you no longer need.
 

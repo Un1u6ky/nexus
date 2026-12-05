@@ -15,8 +15,6 @@ nexus/
 
 ## Русский
 
-На iPhone откройте «Пульт», выберите доверенный Mac и нажмите «Сенсорная панель». Один палец двигает указатель, два прокручивают. Панель открывается горизонтально. Под панелью инструментов можно включить три кнопки мыши, а под ними остаётся поверхность для движения и перетаскивания. Один короткий тап сразу даёт левый клик, тап двумя пальцами — правый. Горизонтальный свайп тремя пальцами переключает рабочие столы Mac: влево — на следующий, вправо — на предыдущий. Тап тремя пальцами нажимает среднюю кнопку. Для переключения включите стандартные сочетания Control + ←/→ в настройках клавиатуры Mac → Сочетания клавиш → Mission Control. Системная клавиатура iPhone вводит текст на Mac. Разрешение пульта для этого устройства даёт полный ввод мышью и клавиатурой на разблокированном Mac. Для первого запуска разрешите Nexus в настройках macOS → Конфиденциальность и безопасность → Универсальный доступ.
-
 ### Что это
 
 Nexus связывает свои устройства: Mac, ПК на Windows, iPhone, телефон на Android и Linux. Он передаёт файлы, синхронизирует буфер обмена, показывает экран одного компьютера на другом, ведёт один курсор на два компьютера и превращает телефон в камеру и микрофон для компьютера. Аккаунт, облако и сервер не нужны: устройства находят друг друга в локальной сети, запоминают друг друга по ключу и говорят напрямую.
@@ -62,6 +60,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Подтверждение сопряжения биометрией | да | да | да | да | паролем |
 | Ссылка или текст на другом устройстве (handoff) | да | да | да | да | да |
 | Телефон как пульт: медиаклавиши, громкость, блокировка, сон, выключение | управляется | управляется | пульт | пульт | управляется |
+| iPhone как сенсорная панель и клавиатура для Mac | принимает ввод | — | управляет | — | — |
 | Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт | смотрит |
 | Звонок и SMS через телефон (касание на телефоне) | просит | просит | показывает | показывает | просит |
 | Уведомления телефона на компьютере | принимает, на Android можно ответить | принимает, на Android можно ответить; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | отдаёт, принимает ответ | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
@@ -160,8 +159,6 @@ Nexus распространяется по лицензии GNU General Public 
 
 ## English
 
-On iPhone, open Remote, select a trusted Mac and tap Trackpad. Move with one finger and scroll with two. The trackpad opens in landscape. The optional mouse buttons sit across the top, with the touch surface below for moving and dragging. A short one-finger tap immediately left-clicks. Tap with two fingers to right-click. Swipe left with three fingers for the next Mac desktop, or right for the previous one. A three-finger tap clicks the middle button. Enable the default Control + Left/Right Arrow shortcuts under Keyboard → Keyboard Shortcuts → Mission Control on the Mac. The iPhone keyboard types on the Mac. Remote control permission for this device grants full pointer and keyboard input on the unlocked Mac. On first use, allow Nexus in macOS System Settings → Privacy & Security → Accessibility.
-
 ### What it is
 
 Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phone, and Linux. It sends files, syncs the clipboard, shows one computer's screen on another, drives two computers with one pointer, and turns a phone into a camera and microphone for a computer. No account, cloud, or server is needed: devices find each other on the local network, remember each other by key, and talk directly.
@@ -207,6 +204,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Biometric pairing confirmation | yes | yes | yes | yes | password |
 | A link or text on another device (handoff) | yes | yes | yes | yes | yes |
 | A phone as a remote: media keys, volume, lock, sleep, shut down | controlled | controlled | remote | remote | controlled |
+| iPhone as a trackpad and keyboard for Mac | receives input | — | controls | — | — |
 | The phone's photos, contacts, and calendar on a computer | views | views | shares | shares | views |
 | A call or SMS through the phone (a tap on the phone) | asks | asks | shows | shows | asks |
 | A phone's notifications on a computer | receives, can answer Android | receives, can answer Android; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | sends, takes an answer | receives; iPhone over Bluetooth (ANCS), Android through Nexus |
