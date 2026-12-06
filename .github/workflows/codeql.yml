@@ -27,7 +27,8 @@ jobs:
     #   - https://gh.io/supported-runners-and-hardware-resources
     #   - https://gh.io/using-larger-runners (GitHub.com only)
     # Consider using larger runners or machines with greater resources for possible analysis time improvements.
-    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || 'ubuntu-latest' }}
+    # Match the Android CI image, which supplies the SDK platform used by Gradle.
+    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || (matrix.language == 'java-kotlin' && 'ubuntu-24.04') || 'ubuntu-latest' }}
     permissions:
       # required for all workflows
       security-events: write
@@ -93,7 +94,6 @@ jobs:
       shell: bash
       run: |
         "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-          "platforms;android-37" "build-tools;37.0.0" \
           "ndk;28.2.13676358" "cmake;3.22.1"
 
     # Initializes the CodeQL tools for scanning.
