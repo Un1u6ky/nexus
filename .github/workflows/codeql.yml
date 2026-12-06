@@ -136,6 +136,17 @@ jobs:
       working-directory: nexus-macos
       run: swift build --arch arm64
 
+    - name: Compile the macOS Swift extensions for CodeQL
+      if: matrix.language == 'swift'
+      working-directory: nexus-macos
+      run: |
+        xcrun --sdk macosx swiftc -c -parse-as-library -swift-version 5 \
+          -target arm64-apple-macosx14.0 -module-name NexusFinderSync \
+          -o "$RUNNER_TEMP/NexusFinderSync.o" features/file-transfer/finder-sync/FinderSync.swift
+        xcrun --sdk macosx swiftc -c -parse-as-library -swift-version 5 \
+          -target arm64-apple-macosx14.0 -module-name NexusCamera \
+          -o "$RUNNER_TEMP/NexusCamera.o" features/remote-camera/camera-extension/CameraExtension.swift
+
     - name: Build iOS Swift for CodeQL
       if: matrix.language == 'swift'
       run: >-
