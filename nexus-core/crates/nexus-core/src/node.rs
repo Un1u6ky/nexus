@@ -3269,10 +3269,15 @@ mod tests {
         let client = temp_node("status-stranger-c", true);
         client.set_capabilities(vec![Capability::FileTransfer, Capability::DeviceContext]);
         let id = client.connect("127.0.0.1", port).unwrap();
-        server.remove_trust(client.identity().device_id).unwrap();
-        client.request_device_status(id).unwrap();
-        let err = server.wait_for(Duration::from_millis(400), |event| matches!(event, NexusEvent::DeviceStatusRequested { .. }));
-        assert!(matches!(err, Err(NexusError::Timeout)));
+        // Keep the link open to test a request processed after trust was removed but before disconnection.
+        server.inner.trust.lock().unwrap().remove(client.identity().device_id);
+        let tx = client.inner.links.lock().unwrap().get(&id).cloned().unwrap();
+        let (ack, sent) = oneshot::channel();
+        tx.send(Command::RequestDeviceStatus { ack }).unwrap();
+        client.runtime.block_on(sent).unwrap().unwrap();
+        // The pong confirms the server has processed the preceding status request on this link.
+        client.ping(id).unwrap();
+        assert!(!server.events().iter().any(|event| matches!(event, NexusEvent::DeviceStatusRequested { .. })));
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
