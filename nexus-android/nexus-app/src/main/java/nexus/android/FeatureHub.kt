@@ -697,7 +697,7 @@ class FeatureHub(
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val id = (System.currentTimeMillis() and 0x7fffffff).toInt()
-        val open = PendingIntent.getActivity(app, id, intent, flags)
+        val open = PendingIntent.getActivity(app, id, ArrivalActivity.intent(app, intent), flags)
         @Suppress("DEPRECATION")
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, ARRIVALS) else Notification.Builder(app)
         val notification = builder
