@@ -143,11 +143,13 @@ cargo build -p nexus-ffi --release
 cargo build -p nexus-cli --release
 ```
 
-The Mac app links `target/release/libnexus_ffi.a`. Package it from `nexus-macos` with `./Scripts/package-app.sh`. The bundle is `nexus-macos/App/Nexus.app`. Quit a running Nexus before opening the new bundle.
+The Mac app links `target/release/libnexus_ffi.a`. Package it from `nexus-macos` with `./Scripts/package-app.sh`. Always put the Apple silicon app in the existing `nexus-macos/App/Nexus.app`, including builds for testing a specific feature. Quit a running Nexus before opening the new bundle.
 
 This Mac checkout has no .NET SDK and no Windows toolchain. Change Windows sources here, then say that `nexus-windows/Nexus.sln` has to be rebuilt on Windows. Do not claim the Windows app was run here.
 
 iOS builds only in Xcode (`nexus-ios/Nexus.xcodeproj`) and links `libnexus_ffi.a`. Android builds in Android Studio (`nexus-android`) and links `libnexus_ffi.so`. The Linux app builds with CMake and links `target/release/libnexus_ffi.a`. The binary is `nexus-linux/app/Nexus`. It needs the packages from `nexus-linux/Scripts/install-deps.sh`. Do not claim the Linux window was run unless it was built on Linux.
+
+Always build the Android APK for delivery with R8. Run `:nexus-app:assembleRelease` from `nexus-android` after any debug builds so that `nexus-android/app/Nexus.apk` contains the optimized release.
 
 On Linux the screen and input go through Mutter's own D-Bus API (`org.gnome.Mutter.ScreenCast`, `org.gnome.Mutter.RemoteDesktop`), with xdg-desktop-portal as the fallback; the shared pointer captures input through the InputCapture portal and libei. HEVC goes through FFmpeg (NVENC, VA-API, then x265). The window is drawn on Wayland; the clipboard (read in the background) and the shared pointer's screen edges go through XWayland on a connection of their own (`nexus-app/XBridge.cpp`). Files dragged in from another computer with the pointer are saved to the download folder and shown in Files: GNOME accepts a drag started through Xwayland by a remote pointer but never reads the file.
 

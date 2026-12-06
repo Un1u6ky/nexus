@@ -159,6 +159,7 @@ class FeatureHub(
     }
 
     fun stop() {
+        closeTrackpad()
         watcher.stop()
         quiet.stop()
         player.stop()
@@ -177,7 +178,7 @@ class FeatureHub(
 
     fun handoffPeers(): List<HandoffPeer> = computers(FeatureName.HANDOFF).map { HandoffPeer(it.id, it.name) }
 
-    fun remotePeers(): List<RemotePeer> = computers(FeatureName.DEVICE_CONTROL).map { RemotePeer(it.id, it.name) }
+    fun remotePeers(): List<RemotePeer> = computers(FeatureName.DEVICE_CONTROL).map { RemotePeer(it.id, it.name, FeatureName.REMOTE_INPUT in it.capabilities && it.platform.equals("macos", true)) }
 
     fun soundPeers(): List<SoundPeer> =
         computers(FeatureName.MEDIA_STREAMING).filter { it.host.isNotEmpty() && it.port != 0 }.map { SoundPeer(it.id, it.name) }
@@ -238,6 +239,52 @@ class FeatureHub(
         val next = HandoffHistory.add(handoffHistory, record)
         handoffHistory = next
         io.execute { HandoffHistory.save(handoffFile, next) }
+    }
+
+    var trackpadPeer by mutableStateOf<UUID?>(null)
+        private set
+    var trackpadReady by mutableStateOf(false)
+        private set
+    var trackpadZoom by mutableStateOf(false)
+        private set
+    var trackpadSpaces by mutableStateOf(false)
+        private set
+    var trackpadError by mutableStateOf<String?>(null)
+        private set
+    private var input: nexus.android.input.TrackpadOutput? = null
+
+    fun openTrackpad(id: UUID) {
+        closeTrackpad()
+        val core = client ?: return
+        trackpadPeer = id
+        trackpadError = null
+        trackpadZoom = false
+        trackpadSpaces = false
+        val output = nexus.android.input.TrackpadOutput { core.writeInput(id, it) }
+        input = output
+        main.postDelayed({
+            if (input === output && !trackpadReady && trackpadError == null) {
+                trackpadError = "The other device did not answer in time."
+            }
+        }, 5000)
+        output.onFailure = {
+            if (input === output) {
+                trackpadReady = false
+                trackpadError = "Connection lost."
+            }
+        }
+        deliver(FeatureWire.body(FeatureName.REMOTE_INPUT, "state-request").toString(), id)
+    }
+
+    fun sendInput(event: org.json.JSONObject) {
+        if (trackpadReady) input?.send(event)
+    }
+
+    fun closeTrackpad() {
+        trackpadReady = false
+        input?.release()
+        input = null
+        trackpadPeer = null
     }
 
     // Remote
@@ -554,6 +601,18 @@ class FeatureHub(
             FeatureName.MESSAGES -> {
                 val compose = Messages.decode(json) ?: return
                 arrive(InboxItem(sender, InboxKind.Message(compose), peerId = from), L.f("Message from %@", sender), MessageIntent.summary(compose))
+            }
+            FeatureName.REMOTE_INPUT -> if (from == trackpadPeer && (kind == "state" || kind == "error")) {
+                val state = FeatureWire.parse(json) ?: return
+                trackpadReady = kind == "state" && state.optBoolean("enabled")
+                trackpadSpaces = trackpadReady && state.optBoolean("spaces")
+                trackpadZoom = trackpadReady && state.optBoolean("magnify")
+                trackpadError = when {
+                    trackpadReady -> null
+                    kind == "error" -> state.optString("reason")
+                    else -> "Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus."
+                }
+                if (!trackpadReady) input?.release()
             }
             FeatureName.DEVICE_CONTROL, FeatureName.MEDIA_CONTROL -> when (kind) {
                 "state" -> ControlState.decode(json)?.let { remoteStates = remoteStates + (from to it) }

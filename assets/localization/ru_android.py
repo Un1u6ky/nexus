@@ -175,4 +175,5 @@ RU_ANDROID = {
     # Settings › About › Update.
     "Android did not install the update.": "Android не установил обновление.",
     "Allow Nexus to install apps, then press Update again.": "Разрешите Nexus устанавливать приложения и снова нажмите «Обновить».",
+    "Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus.": "Сенсорная панель недоступна. Разблокируйте Mac и разрешите управление с этого телефона в настройках пульта Nexus.",
 }

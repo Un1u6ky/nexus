@@ -13,6 +13,7 @@ object FeatureName {
     const val NOTIFICATIONS = "notifications"
     const val CALLS = "calls"
     const val MESSAGES = "messages"
+    const val REMOTE_INPUT = "remote-input"
     const val DEVICE_CONTROL = "device-control"
     const val MEDIA_CONTROL = "media-control"
     const val PRESENCE = "presence"
@@ -24,7 +25,7 @@ object FeatureName {
     /** Do not disturb, kept the same on this phone and a Linux computer. */
     const val QUIET_MODE = "quiet-mode"
 
-    val all = listOf(HANDOFF, NOTIFICATIONS, CALLS, MESSAGES, DEVICE_CONTROL, MEDIA_CONTROL, PRESENCE, PHOTOS, CONTACTS, CALENDAR, MEDIA_STREAMING, QUIET_MODE)
+    val all = listOf(HANDOFF, NOTIFICATIONS, CALLS, MESSAGES, REMOTE_INPUT, DEVICE_CONTROL, MEDIA_CONTROL, PRESENCE, PHOTOS, CONTACTS, CALENDAR, MEDIA_STREAMING, QUIET_MODE)
 }
 
 data class FeatureEnvelope(val feature: String, val kind: String, val requestId: String?)

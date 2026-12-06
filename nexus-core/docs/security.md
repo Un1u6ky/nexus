@@ -39,7 +39,7 @@ Nexus соединяет устройства одного человека. Ч�
 - включать звук поиска;
 - получать сведения об устройстве: модель, систему, заряд батареи.
 
-Сенсорная панель iPhone даёт полный ввод на разблокированном Mac. Mac проверяет доверие, возможность `remote-input`, разрешение пульта для телефона, общий переключатель пульта и Универсальный доступ. Отдельного запроса на каждый сеанс нет. При выходе с панели iPhone отпускает кнопки. Если телефон пропал, Mac отпускает их после двух секунд тишины.
+Сенсорная панель iPhone или телефона на Android даёт полный ввод на разблокированном Mac. Mac проверяет доверие, возможность `remote-input`, разрешение пульта для телефона, общий переключатель пульта и Универсальный доступ. Отдельного запроса на каждый сеанс нет. При выходе с панели телефон отпускает кнопки. Если телефон пропал, Mac отпускает их после двух секунд тишины.
 
 Поэтому доверять стоит только своим устройствам, а лишние удалять.
 
@@ -158,7 +158,7 @@ Trust in Nexus is broad: by confirming a device, a person lets it into almost ev
 - start the find sound;
 - get device info: model, system, battery charge.
 
-The iPhone trackpad grants full input on the unlocked Mac. The host checks trust, the shared `remote-input` capability, per-device and global remote control permissions, and Accessibility. The existing remote permission authorizes each session. Leaving the trackpad releases its buttons. The Mac also releases held buttons after two seconds of silence.
+The iPhone or Android trackpad grants full input on the unlocked Mac. The host checks trust, the shared `remote-input` capability, per-device and global remote control permissions, and Accessibility. The existing remote permission authorizes each session. Leaving the trackpad releases its buttons. The Mac also releases held buttons after two seconds of silence.
 
 So trust only your own devices, and remove the ones you no longer need.
 

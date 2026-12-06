@@ -21,6 +21,7 @@
 - **Найти устройство.** Телефон пищит по команде с другого устройства в любой момент, пока включена работа в фоне, и сам вызывает звук на другом. Команда идёт по Bluetooth и по сети. Android глушит скан через 30 минут, а реклама, остановленная раньше, чем Android её запустил, остаётся в стеке Bluetooth мёртвой копией телефона. Nexus перезапускает скан каждые 10 минут, раз в полминуты проверяет рекламу, не останавливает её на полпути запуска и начинает рекламу только после того, как готов его GATT-сервер, поэтому телефон и компьютеры не теряют друг друга по Bluetooth. Мёртвые копии от старых версий убирает выключение и включение Bluetooth. Mac и Windows телефон перечитывает по Bluetooth раз в 20 секунд, а скан, который Android отклонил за слишком частые запуски, запускается снова. Скан слышит только устройства Nexus, и на экране тоже, поэтому другие устройства Bluetooth вокруг не будят приложение.
 - **Device.** Модель, система и батарея этого телефона и доверенных устройств рядом.
 - **Ссылки.** Share › Links: ссылка откроется в браузере компьютера, другой текст попадёт в его буфер. То же из любого приложения: «Поделиться» → Nexus. Ссылка с компьютера открывается на телефоне. Список Recent хранит последние 5 ссылок и текстов и остаётся после перезапуска.
+- **Сенсорная панель.** На вкладке «Пульт» выберите доверенный Mac и откройте «Сенсорная панель». На Mac нужны версия Nexus с поддержкой Android, включённый пульт для этого телефона и разрешение «Универсальный доступ». Один палец двигает курсор, удержание перетаскивает, два пальца прокручивают, а свайп тремя переключает рабочий стол. Касания одним, двумя и тремя пальцами нажимают левую, правую и среднюю кнопки. Кнопка «Клавиатура» открывает системную клавиатуру прямо на экране тачпада. Набранный текст, Enter и Backspace сразу отправляются на Mac. Щипок двумя пальцами на тачпаде плавно приближает или отдаляет содержимое около курсора в приложениях Mac с поддержкой щипка.
 - **Пульт.** Вкладка Remote: медиаклавиши, громкость, блокировка, выключение экрана, сон и выключение доверенного компьютера. Выключение спрашивает подтверждение и доступно, когда компьютер с новой версией Nexus сообщил, что умеет выключаться.
 - **Уведомления, звонки и сообщения с компьютера.** Номера и сообщения с компьютера собираются за колокольчиком рядом с шестерёнкой, он есть на каждой вкладке; точка на нём значит, что пришло новое. Ссылки туда не попадают: они открываются сразу (или ждут уведомлением) и остаются в Share › Links. Номер открывается в наборе номера, сообщение — в «Сообщениях» с текстом. Позвонить и отправить нужно самому. Пока Nexus не на экране, они ждут уведомлением.
 - **Уведомления телефона на компьютере.** Включаются в настройках, Share from this phone › Notifications, после доступа к уведомлениям в настройках Android. Компьютер показывает их и убирает, когда их смахнули на телефоне. Уведомления компьютера телефон не показывает. Входящий звонок тоже приходит на компьютер, пока телефон звонит. Если приложение даёт ответ текстом (мессенджеры), с Mac и Windows можно ответить на уведомление: телефон передаёт текст приложению, как его собственное поле ответа.
@@ -76,7 +77,7 @@ Gradle: распакуйте `gradle-9.9.2-bin.zip` в `~/.gradle/`. Сборк�
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
-~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleDebug
+~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleRelease
 ```
 
 **Windows.** PowerShell, из `nexus-android`. `JAVA_HOME` может указывать на JDK внутри Android Studio. Каталог `bin` Gradle и `%USERPROFILE%\.cargo\bin` должны быть в PATH:
@@ -84,7 +85,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-gradle :nexus-app:assembleDebug
+gradle :nexus-app:assembleRelease
 ```
 
 **Android Studio.** File → Open, выберите папку `nexus-android` (не весь репозиторий), дождитесь Gradle Sync. Если Studio предложит создать Gradle Wrapper, согласитесь.
@@ -150,6 +151,7 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 - **Find device.** The phone beeps on another device's command at any time while background work is on, and rings other devices. The command goes over Bluetooth and over the network. Android quiets a scan after 30 minutes, and an advertisement stopped before Android finished starting it stays in the Bluetooth stack as a dead copy of the phone. Nexus starts the scan again every 10 minutes, checks the advertisement every half minute, never stops it halfway through its start, and advertises only once its GATT server is ready, so the phone and the computers do not lose each other over Bluetooth. Turning Bluetooth off and on clears dead copies left by older versions. The phone reads a Mac or a Windows PC over Bluetooth every 20 seconds, and a scan Android turned down for starting too often is started again. The scan hears only Nexus devices, on screen too, so other Bluetooth devices around do not wake the app.
 - **Device.** Model, system, and battery of this phone and of trusted devices nearby.
 - **Links.** Share › Links: a link opens in the computer's browser, other text lands on its clipboard. The same from any app: Share → Nexus. A link from a computer opens on the phone. The Recent list keeps the last 5 links and texts and is still there after a restart.
+- **Trackpad.** In Remote, select a trusted Mac and open Trackpad. The Mac needs a version of Nexus that supports Android input, remote control enabled for this phone, and Accessibility permission. Move with one finger, hold to drag, scroll with two fingers, or swipe with three to switch desktops. Tap with one, two or three fingers for left, right or middle click. The Keyboard button opens the system keyboard on the trackpad screen. Typed text, Enter and Backspace go directly to the Mac. Pinching with two fingers on the trackpad smoothly magnifies content around the pointer in Mac apps that support trackpad pinch gestures.
 - **Remote.** The Remote tab: media keys, volume, lock, display off, sleep, and shut down of a trusted computer. Shut down asks first and turns on once a computer with a new Nexus says it can shut down.
 - **Notifications, and calls and messages from a computer.** Numbers and messages from a computer collect behind the bell next to the gear, on every tab; a dot on it means something new arrived. Links do not go there: they open at once (or wait as a notification) and stay under Share › Links. A number opens in the dialer, a message in Messages with its text. You place the call and send the message yourself. While Nexus is off screen they wait as a notification.
 - **Phone notifications on a computer.** Turned on in Settings, Share from this phone › Notifications, after notification access in Android settings. The computer shows them and removes them when they are swiped away on the phone. The phone does not show a computer's notifications. An incoming call also reaches the computer while the phone rings. When the app takes a typed answer (messengers), the Mac and Windows can answer the notification: the phone hands the text to the app as its own reply field does.
@@ -205,7 +207,7 @@ Gradle: unpack `gradle-9.9.2-bin.zip` into `~/.gradle/`. Build, from `nexus-andr
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
-~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleDebug
+~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleRelease
 ```
 
 **Windows.** PowerShell, from `nexus-android`. `JAVA_HOME` can point at the JDK inside Android Studio. Gradle's `bin` directory and `%USERPROFILE%\.cargo\bin` have to be on PATH:
@@ -213,7 +215,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-gradle :nexus-app:assembleDebug
+gradle :nexus-app:assembleRelease
 ```
 
 **Android Studio.** File → Open, choose the `nexus-android` folder (not the whole repository), and wait for Gradle Sync. If Studio offers to create the Gradle Wrapper, accept.

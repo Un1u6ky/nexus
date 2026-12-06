@@ -111,7 +111,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 ### Сообщения фич
 
-`nexus_write_input(core, peer, json)` ждёт записи сообщения `remote-input` в открытую TLS-сессию. iPhone вызывает его вне главного потока и за это время складывает сдвиги.
+`nexus_write_input(core, peer, json)` ждёт записи сообщения `remote-input` в открытую TLS-сессию. iPhone и Android вызывают его вне главного потока и за это время складывают сдвиги.
 
 `nexus_send_feature(core, peer, json)` отправляет одно сообщение фичи (UTF-8 JSON, схемы — в `protocol.md`) доверенному устройству и сразу возвращается: ядро берёт живую сессию или само подключается по LAN. Сообщение не по схеме даёт `NEXUS_INVALID_ARGUMENT`. Если эта сторона не объявила фичу, тоже `NEXUS_INVALID_ARGUMENT`. Если устройство её не объявило, `NEXUS_UNSUPPORTED`. На принимающей стороне приходит событие `NEXUS_EVENT_FEATURE` (`19`): `device_id` — отправитель, `name` — фича, `message` — JSON, уже проверенный по схеме. Раскладка `NexusEvent` не изменилась, поэтому старые обёртки видят `19` как неизвестное событие и пропускают его. Обёртка Windows (`nexus-windows/src/Nexus.FFI/NexusClient.cs`) превращает `19` в `NexusEvent.Feature`, а медиа `7`, `8` и `9` — в `NexusMedia.StreamOpened`, `StreamAudio` и `StreamStopped`; JNI на Android (`nexus-android/core/src/main/cpp/nexus_jni.c`, `NexusClient.kt`) превращает `19` в `NexusEvent.Feature`, а `7`, `8` и `9` — в `NexusMedia.StreamOpened`, `StreamAudio` и `StreamStopped`; блоки звука идут прямо в `onStreamAudio` на потоке ядра, мимо главного потока. Он же обёртывает `nexus_send_feature`, `nexus_stream_open`, `nexus_stream_send` и `nexus_stream_stop`: `sendFeature`, `streamOpen`, `streamSend`, `streamStop`.
 
@@ -248,7 +248,7 @@ The formula is checked with `cargo test -p nexus-ffi pointer::`.
 
 ### Feature messages
 
-`nexus_write_input(core, peer, json)` waits for a remote-input message to be written on the open TLS session. The iPhone calls it off the main thread and coalesces movement while waiting.
+`nexus_write_input(core, peer, json)` waits for a remote-input message to be written on the open TLS session. iPhone and Android call it off the main thread and coalesce movement while waiting.
 
 `nexus_send_feature(core, peer, json)` sends one feature message (UTF-8 JSON; the schemas are in `protocol.md`) to a trusted device and returns at once: the core takes a live session or connects over the LAN itself. A message that does not match the schema gives `NEXUS_INVALID_ARGUMENT`. If this side did not announce the feature, also `NEXUS_INVALID_ARGUMENT`. If the device did not announce it, `NEXUS_UNSUPPORTED`. On the receiving side there is the `NEXUS_EVENT_FEATURE` event (`19`): `device_id` is the sender, `name` is the feature, `message` is the JSON, already checked against the schema. The `NexusEvent` layout did not change, so old wrappers see `19` as an unknown event and skip it. The Windows wrapper (`nexus-windows/src/Nexus.FFI/NexusClient.cs`) turns `19` into `NexusEvent.Feature`, and media `7`, `8`, and `9` into `NexusMedia.StreamOpened`, `StreamAudio`, and `StreamStopped`; the Android JNI (`nexus-android/core/src/main/cpp/nexus_jni.c`, `NexusClient.kt`) turns `19` into `NexusEvent.Feature`, and `7`, `8`, and `9` into `NexusMedia.StreamOpened`, `StreamAudio`, and `StreamStopped`; sound blocks go straight to `onStreamAudio` on the core's thread, past the main thread. It also wraps `nexus_send_feature`, `nexus_stream_open`, `nexus_stream_send`, and `nexus_stream_stop`: `sendFeature`, `streamOpen`, `streamSend`, `streamStop`.
 

@@ -60,7 +60,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Подтверждение сопряжения биометрией | да | да | да | да | паролем |
 | Ссылка или текст на другом устройстве (handoff) | да | да | да | да | да |
 | Телефон как пульт: медиаклавиши, громкость, блокировка, сон, выключение | управляется | управляется | пульт | пульт | управляется |
-| iPhone как сенсорная панель и клавиатура для Mac | принимает ввод | — | управляет | — | — |
+| Телефон как сенсорная панель и клавиатура для Mac, включая масштабирование | принимает ввод | — | управляет | управляет | — |
 | Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт | смотрит |
 | Звонок и SMS через телефон (касание на телефоне) | просит | просит | показывает | показывает | просит |
 | Уведомления телефона на компьютере | принимает, на Android можно ответить | принимает, на Android можно ответить; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | отдаёт, принимает ответ | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
@@ -204,7 +204,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Biometric pairing confirmation | yes | yes | yes | yes | password |
 | A link or text on another device (handoff) | yes | yes | yes | yes | yes |
 | A phone as a remote: media keys, volume, lock, sleep, shut down | controlled | controlled | remote | remote | controlled |
-| iPhone as a trackpad and keyboard for Mac | receives input | — | controls | — | — |
+| Phone as a trackpad and keyboard for Mac, with pinch-to-zoom | receives input | — | controls | controls | — |
 | The phone's photos, contacts, and calendar on a computer | views | views | shares | shares | views |
 | A call or SMS through the phone (a tap on the phone) | asks | asks | shows | shows | asks |
 | A phone's notifications on a computer | receives, can answer Android | receives, can answer Android; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | sends, takes an answer | receives; iPhone over Bluetooth (ANCS), Android through Nexus |

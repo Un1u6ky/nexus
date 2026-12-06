@@ -289,6 +289,8 @@ struct InputKey {
 #[serde(rename_all = "camelCase")]
 struct InputState {
     #[allow(dead_code)]
+    magnify: Option<bool>,
+    #[allow(dead_code)]
     spaces: Option<bool>,
     #[allow(dead_code)]
     enabled: bool,
@@ -427,6 +429,23 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
             let body: InputText = parse(bytes)?;
             ensure(!body.text.is_empty() && short(&body.text, MAX_INPUT_TEXT) && !body.text.chars().any(char::is_control))?;
         }
+        ("remote-input", "magnify") => {
+            #[derive(Deserialize)]
+            struct Magnify {
+                scale: f32,
+            }
+            let body: Magnify = parse(bytes)?;
+            ensure((0.5..=2.0).contains(&body.scale))?;
+        }
+        ("remote-input", "magnify-end") => {}
+        ("remote-input", "zoom") => {
+            #[derive(Deserialize)]
+            struct Zoom {
+                #[allow(dead_code)]
+                increase: bool,
+            }
+            let _: Zoom = parse(bytes)?;
+        }
         ("remote-input", "space") => {
             #[derive(Deserialize)]
             struct Space { direction: String }
@@ -535,6 +554,10 @@ mod tests {
             r#"{"feature":"remote-input","kind":"click","button":"left","count":2}"#,
             r#"{"feature":"remote-input","kind":"scroll","dx":0,"dy":-40}"#,
             r#"{"feature":"remote-input","kind":"text","text":"Привет, world"}"#,
+            r#"{"feature":"remote-input","kind":"magnify","scale":1.25}"#,
+            r#"{"feature":"remote-input","kind":"magnify-end"}"#,
+            r#"{"feature":"remote-input","kind":"zoom","increase":true}"#,
+            r#"{"feature":"remote-input","kind":"state","enabled":true,"actions":["move"],"magnify":true}"#,
             r#"{"feature":"remote-input","kind":"space","direction":"next"}"#,
             r#"{"feature":"remote-input","kind":"space","direction":"previous"}"#,
             r#"{"feature":"remote-input","kind":"key","key":"backspace"}"#,
@@ -570,6 +593,11 @@ mod tests {
             r#"{"feature":"remote-input","kind":"click","button":"left","count":3}"#,
             r#"{"feature":"remote-input","kind":"text","text":""}"#,
             r#"{"feature":"remote-input","kind":"text","text":"a\u0003b"}"#,
+            r#"{"feature":"remote-input","kind":"magnify","scale":0.1}"#,
+            r#"{"feature":"remote-input","kind":"magnify","scale":3}"#,
+            r#"{"feature":"remote-input","kind":"magnify"}"#,
+            r#"{"feature":"remote-input","kind":"zoom","increase":"true"}"#,
+            r#"{"feature":"remote-input","kind":"zoom"}"#,
             r#"{"feature":"remote-input","kind":"space","direction":"up"}"#,
             r#"{"feature":"remote-input","kind":"space"}"#,
             r#"{"feature":"remote-input","kind":"key","key":"delete"}"#,

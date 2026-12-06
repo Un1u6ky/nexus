@@ -790,6 +790,17 @@ JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeSendFeature(JNI
     release_utf(env, json, text);
 }
 
+JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeWriteInput(JNIEnv *env, jobject thiz, jlong handle, jbyteArray id, jstring json) {
+    (void)thiz;
+    NexusUuid device;
+    if (!handle || !read_uuid(env, id, &device)) {
+        return;
+    }
+    const char *text = utf(env, json);
+    failed(env, nexus_write_input(core_of(handle), &device, text));
+    release_utf(env, json, text);
+}
+
 JNIEXPORT void JNICALL Java_nexus_android_core_NexusClient_nativeStreamOpen(
     JNIEnv *env,
     jobject thiz,

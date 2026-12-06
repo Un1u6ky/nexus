@@ -235,6 +235,7 @@ public struct InputMessage: Codable, Equatable, Sendable {
     public var text: String?
     public var key: String?
     public var direction: SpaceDirection?
+    public var scale: Double?
 
     public init(kind: String, dx: Double? = nil, dy: Double? = nil, button: String? = nil, down: Bool? = nil, count: Int? = nil, text: String? = nil, key: String? = nil) {
         self.kind = kind
@@ -257,6 +258,12 @@ public struct InputMessage: Codable, Equatable, Sendable {
         event.direction = direction
         return event
     }
+    public static func magnify(scale: Double) -> InputMessage {
+        var event = InputMessage(kind: "magnify")
+        event.scale = scale
+        return event
+    }
+    public static let magnifyEnd = InputMessage(kind: "magnify-end")
     public static let release = InputMessage(kind: "release")
     public static let stateRequest = InputMessage(kind: "state-request")
 
@@ -329,10 +336,12 @@ public struct InputState: Codable, Equatable, Sendable {
     public var kind = "state"
     public var enabled: Bool
     public var spaces: Bool?
+    public var magnify: Bool?
     public var actions: [String]
 
-    public init(enabled: Bool, actions: [String], spaces: Bool? = nil) {
+    public init(enabled: Bool, actions: [String], spaces: Bool? = nil, magnify: Bool? = nil) {
         self.spaces = spaces
+        self.magnify = magnify
         self.enabled = enabled
         self.actions = actions
     }

@@ -247,7 +247,7 @@
 "Lock this Mac when my phone goes away" = "Блокировать этот Mac, когда телефон уходит";
 "Lock when away" = "Блокировка при уходе";
 "Lock, sleep, volume, tracks" = "Блокировка, сон, громкость, треки";
-"Lock, sleep, volume, tracks, iPhone mouse and keyboard" = "Блокировка, сон, громкость, треки, мышь и клавиатура с iPhone";
+"Lock, sleep, volume, tracks, phone mouse and keyboard" = "Блокировка, сон, громкость, треки, мышь и клавиатура с телефона";
 "Locked" = "Заблокирован";
 "Log" = "Лог";
 "Log copied" = "Лог скопирован";
@@ -561,7 +561,7 @@
 "That text is too long to sync." = "Этот текст слишком длинный для синхронизации.";
 "The OBS plug-in" = "Плагин OBS";
 "The OBS plug-in could not be installed." = "Не удалось установить плагин OBS.";
-"The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. A trusted iPhone can also control the mouse and type on this Mac." = "На вкладке «Пульт» доверенного iPhone или телефона на Android можно заблокировать Mac, перевести его или дисплей в режим сна, изменить громкость и управлять воспроизведением. Доверенный iPhone также может управлять мышью и вводить текст на этом Mac.";
+"The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone can also control the mouse and type on this Mac." = "На вкладке «Пульт» доверенного iPhone или телефона на Android можно заблокировать Mac, перевести его или дисплей в режим сна, изменить громкость и управлять воспроизведением. Телефон также может управлять мышью и вводить текст на этом Mac.";
 "The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone is the remote; nothing controls the phone." = "Вкладка «Пульт» на доверенном iPhone или телефоне на Android блокирует этот Mac, усыпляет его или экран, меняет громкость и ставит на паузу или переключает треки в любом играющем приложении. Телефон — пульт, сам телефон ничем не управляется.";
 "The app no longer takes a reply to this notification." = "Приложение больше не принимает ответ на это уведомление.";
 "The calendar is not shared on the phone. Turn on Calendar in Nexus on the phone, under Settings › Share from this phone." = "Телефон не делится календарём. Включите «Календарь» в Nexus на телефоне: Настройки › Доступ с этого телефона.";

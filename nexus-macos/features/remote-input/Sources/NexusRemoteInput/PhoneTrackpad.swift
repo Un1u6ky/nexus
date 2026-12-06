@@ -6,16 +6,20 @@ import NexusRemoteDesktop
 
 @MainActor
 public final class PhoneTrackpad {
+    private var magnifying: (peer: UUID, point: CGPoint)?
     private var held = [UInt8: UUID]()
     private var timers = [UUID: Task<Void, Never>]()
     private var lastTap: (peer: UUID, point: CGPoint, time: TimeInterval)?
     public init() {}
 
     public func releaseDisabled(where disabled: (UUID) -> Bool) {
-        for owner in Set(held.values) where disabled(owner) { release(owner) }
+        var owners = Set(held.values)
+        if let magnifying { owners.insert(magnifying.peer) }
+        for owner in owners where disabled(owner) { release(owner) }
     }
 
     public func release(_ peer: UUID) {
+        finishMagnifying(peer)
         if lastTap?.peer == peer { lastTap = nil }
         timers.removeValue(forKey: peer)?.cancel()
         let position = CGEvent(source: nil)?.location ?? .zero
@@ -60,6 +64,16 @@ public final class PhoneTrackpad {
             }
         case "scroll":
             DesktopControl.scroll(delta: Int32(-(input.dy ?? 0).rounded()), horizontal: Int32(-(input.dx ?? 0).rounded()))
+        case "magnify":
+            guard let scale = input.scale else { return }
+            if let owner = magnifying?.peer, owner != peer { finishMagnifying(owner) }
+            if magnifying == nil {
+                magnifying = (peer, point)
+                TrackpadMagnification.post(.began, at: point)
+            }
+            if let magnifying { TrackpadMagnification.post(.changed, delta: scale - 1, at: magnifying.point) }
+        case "magnify-end":
+            finishMagnifying(peer)
         case "space":
             guard let direction = input.direction else { return }
             let arrow = CGKeyCode(direction == .next ? kVK_RightArrow : kVK_LeftArrow)
@@ -86,12 +100,18 @@ public final class PhoneTrackpad {
         default: return
         }
         timers.removeValue(forKey: peer)?.cancel()
-        if held.values.contains(peer) {
+        if held.values.contains(peer) || magnifying?.peer == peer {
             timers[peer] = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if !Task.isCancelled { self?.release(peer) }
             }
         }
+    }
+
+    private func finishMagnifying(_ peer: UUID) {
+        guard let magnifying, magnifying.peer == peer else { return }
+        TrackpadMagnification.post(.ended, at: magnifying.point)
+        self.magnifying = nil
     }
 
     nonisolated static func constrained(_ point: CGPoint, to frames: [CGRect]) -> CGPoint {

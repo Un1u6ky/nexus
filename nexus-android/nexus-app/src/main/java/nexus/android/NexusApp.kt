@@ -164,7 +164,16 @@ fun NexusApp(model: AppModel) {
         // The whole window draws again when the language changes in Settings.
         key(model.language) {
             // A computer's monitor fills the whole screen; the tabs come back when it ends.
-            if (model.display.showing != null) {
+            val peer = model.hub.trackpadPeer
+            if (peer != null) {
+                BackHandler { model.hub.closeTrackpad() }
+                androidx.compose.runtime.DisposableEffect(peer) { onDispose { model.hub.closeTrackpad() } }
+                androidx.compose.runtime.LaunchedEffect(model.hub.remotePeers()) {
+                    if (model.hub.remotePeers().none { it.id == peer && it.trackpad }) model.hub.closeTrackpad()
+                }
+                nexus.android.input.TrackpadScreen(model.hub.trackpadReady, model.hub.trackpadSpaces, model.hub.trackpadZoom,
+                    model.hub.trackpadError, model.hub::sendInput, { model.hub.openTrackpad(peer) }, model.hub::closeTrackpad)
+            } else if (model.display.showing != null) {
                 DisplayFullScreen(model.display)
             } else {
                 val scroll = key(model.area) { TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState()) }
@@ -268,6 +277,7 @@ fun NexusApp(model: AppModel) {
                                     error = model.hub.remoteError,
                                     command = { feature, action, value -> model.hub.command(feature, action, value) },
                                     refresh = model.hub::refreshRemote,
+                                    openTrackpad = model.hub::openTrackpad,
                                 )
                                 "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
                                 else -> Unit

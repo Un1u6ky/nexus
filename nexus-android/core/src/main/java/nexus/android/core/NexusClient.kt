@@ -22,7 +22,7 @@ class NexusClient {
         handle = nativeCreate(dataDir, deviceName, saveDir, 0, 0, 0)
     }
 
-    fun close() {
+    @Synchronized fun close() {
         val current = handle
         if (current == 0L) return
         handle = 0
@@ -146,6 +146,7 @@ class NexusClient {
 
     /** One feature message (JSON, see protocol.md) to a trusted device that announced the feature. Returns at once. */
     fun sendFeature(id: UUID, json: String) = nativeSendFeature(handle, uuidBytes(id), json)
+    @Synchronized fun writeInput(id: UUID, json: String) = nativeWriteInput(handle, uuidBytes(id), json)
 
     /** Sends this phone's sound to a computer: PCM Int16 interleaved, 44100 or 48000 Hz, 1 or 2 channels. */
     fun streamOpen(host: String, port: Int, sampleRate: Int, channels: Int) = nativeStreamOpen(handle, host, port, sampleRate, channels)
@@ -309,6 +310,7 @@ class NexusClient {
     private external fun nativeOpenFindFrom(handle: Long, packet: ByteArray): ByteArray?
     private external fun nativeSendFind(handle: Long, id: ByteArray, packet: ByteArray)
     private external fun nativeSendFeature(handle: Long, id: ByteArray, json: String)
+    private external fun nativeWriteInput(handle: Long, id: ByteArray, json: String)
     private external fun nativeStreamOpen(handle: Long, host: String, port: Int, rate: Int, channels: Int)
     private external fun nativeStreamSend(handle: Long, timestamp: Long, bytes: ByteArray)
     private external fun nativeStreamStop(handle: Long)

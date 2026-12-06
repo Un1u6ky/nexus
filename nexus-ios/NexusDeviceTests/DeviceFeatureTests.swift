@@ -17,6 +17,19 @@ final class DeviceFeatureTests: XCTestCase {
         for n in (0..<3).reversed() { XCTAssertTrue(g.contacts(n, at: p, time: 1.8).isEmpty) }
     }
 
+    func testTrackpadPinchZoomAndScrollAreSeparate() {
+        let center = CGPoint(x: 100, y: 100)
+        var gesture = TrackpadGesture()
+        gesture.zoomEnabled = true
+        _ = gesture.contacts(2, at: center, time: 0, span: 80)
+        XCTAssertEqual(gesture.motion(to: center, time: 0.1, speed: 1, direction: 1, span: 100), [.magnify(scale: 1.25)])
+        XCTAssertEqual(gesture.motion(to: center, time: 0.2, speed: 1, direction: 1, span: 80), [.magnify(scale: 0.8)])
+        XCTAssertEqual(gesture.inertia(at: 0.2), .zero)
+        XCTAssertEqual(gesture.contacts(0, at: .zero, time: 0.3), [.magnifyEnd])
+        _ = gesture.contacts(2, at: center, time: 1, span: 80)
+        XCTAssertEqual(gesture.motion(to: CGPoint(x: 100, y: 110), time: 1.1, speed: 1, direction: 1, span: 80), [.scroll(0, 10)])
+    }
+
     func testTrackpadSpacesSupportAndDirections() throws {
         let olderMac = #"{"feature":"remote-input","kind":"state","enabled":true,"actions":["move","scroll"]}"#
         XCTAssertNil(try XCTUnwrap(FeatureWire.decode(InputState.self, olderMac)).spaces)

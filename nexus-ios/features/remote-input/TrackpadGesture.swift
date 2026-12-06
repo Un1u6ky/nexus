@@ -10,14 +10,21 @@ struct TrackpadGesture {
     private var previousTime = 0.0
     private var began = 0.0
     private var moved = false
+    private var pinching = false
+    private var zoomSpan = 0.0
+    var zoomEnabled = false
     private var spaceSent = false
     private var dragging = false
     private var afterTap = false
     private var lastTap: (CGPoint, Double)?
     private(set) var scrollVelocity = CGPoint.zero
 
-    mutating func contacts(_ count: Int, at point: CGPoint, time: Double) -> [InputMessage] {
+    mutating func contacts(_ count: Int, at point: CGPoint, time: Double, span: Double = 0) -> [InputMessage] {
         var events: [InputMessage] = []
+        if pinching && count != 2 {
+            events.append(.magnifyEnd)
+            pinching = false
+        }
         if count == 0 {
             if dragging { events.append(.button(.left, down: false)) }
             else if !moved, time - began < 0.45, (1...3).contains(peak) {
@@ -35,6 +42,7 @@ struct TrackpadGesture {
             peak = 0
             dragging = false
             moved = false
+            pinching = false
             spaceSent = false
             scrollVelocity = .zero
         }
@@ -42,6 +50,7 @@ struct TrackpadGesture {
             events.append(.button(.left, down: false))
             dragging = false
         }
+        if count == 2 && fingers < 2 { zoomSpan = span }
         if count > peak {
             start = point
             peak = count
@@ -58,9 +67,25 @@ struct TrackpadGesture {
         return [.button(.left, down: true)]
     }
 
-    mutating func motion(to point: CGPoint, time: Double, speed: Double, direction: Double) -> [InputMessage] {
+    mutating func motion(to point: CGPoint, time: Double, speed: Double, direction: Double, span: Double = 0) -> [InputMessage] {
         guard fingers > 0, fingers == peak else { return [] }
         let x = point.x - start.x, y = point.y - start.y
+        if fingers == 2, zoomEnabled, span > 0, zoomSpan > 0 {
+            let change = span - zoomSpan
+            // Compare the movement of each finger to the motion of their midpoint.
+            if !moved && abs(change) >= 16 && abs(change) / 2 > hypot(x, y) {
+                pinching = true
+                moved = true
+            } else if !moved && abs(change) / 2 > hypot(x, y) {
+                return []
+            }
+            if pinching {
+                let scale = span / zoomSpan
+                guard abs(scale - 1) >= 0.01 else { return [] }
+                zoomSpan = span
+                return [.magnify(scale: min(2, max(0.5, scale)))]
+            }
+        }
         guard moved || dragging || hypot(x, y) >= 6 else { return [] }
         moved = true
         let dx = point.x - previous.x, dy = point.y - previous.y
@@ -86,12 +111,15 @@ struct TrackpadGesture {
     }
 
     func inertia(at time: Double) -> CGPoint {
-        peak == 2 && moved && time - previousTime < 0.12 ? scrollVelocity : .zero
+        peak == 2 && moved && !pinching && time - previousTime < 0.12 ? scrollVelocity : .zero
     }
 
     mutating func cancel() -> [InputMessage] {
-        let events: [InputMessage] = dragging ? [.button(.left, down: false)] : []
+        var events: [InputMessage] = dragging ? [.button(.left, down: false)] : []
+        if pinching { events.append(.magnifyEnd) }
+        let zoomEnabled = self.zoomEnabled
         self = TrackpadGesture()
+        self.zoomEnabled = zoomEnabled
         return events
     }
 }

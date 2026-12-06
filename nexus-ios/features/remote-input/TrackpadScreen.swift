@@ -87,7 +87,7 @@ struct TrackpadScreen: View {
                                 }
                             }.frame(height: 48)
                         }
-                        TouchSurface(speed: speed, natural: natural, event: emit)
+                        TouchSurface(speed: speed, natural: natural, zoom: hub.trackpadZoom, event: emit)
                             .accessibilityLabel(Text("Trackpad"))
                     } else {
                         VStack(spacing: 16) {
@@ -237,10 +237,12 @@ private struct TrackpadKeyboard: UIViewRepresentable {
 private struct TouchSurface: UIViewRepresentable {
     let speed: Double
     let natural: Bool
+    let zoom: Bool
     let event: (InputMessage) -> Void
     func makeUIView(context: Context) -> Pad { Pad() }
     func updateUIView(_ pad: Pad, context: Context) {
         pad.speed = speed; pad.direction = natural ? -1 : 1; pad.send = event
+        pad.gesture.zoomEnabled = zoom
     }
     static func dismantleUIView(_ ui: Pad, coordinator: ()) { ui.stopInertia() }
 
@@ -248,7 +250,7 @@ private struct TouchSurface: UIViewRepresentable {
         var speed = 1.0, direction = -1.0
         var send: ((InputMessage) -> Void)?
         private var contacts = Set<UITouch>()
-        private var gesture = TrackpadGesture()
+        fileprivate var gesture = TrackpadGesture()
         private var holdTask: Task<Void, Never>?
         var inertia: CADisplayLink?
         var velocity = CGPoint.zero
@@ -270,6 +272,12 @@ private struct TouchSurface: UIViewRepresentable {
             return CGPoint(x: sum.x / CGFloat(contacts.count), y: sum.y / CGFloat(contacts.count))
         }
 
+        private var span: Double {
+            let points = contacts.map { $0.location(in: self) }
+            guard points.count == 2 else { return 0 }
+            return hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+        }
+
         private func deliver(_ events: [InputMessage]) {
             for event in events { send?(event) }
         }
@@ -278,7 +286,7 @@ private struct TouchSurface: UIViewRepresentable {
             stopInertia()
             holdTask?.cancel()
             contacts.formUnion(touches)
-            deliver(gesture.contacts(contacts.count, at: centroid, time: ProcessInfo.processInfo.systemUptime))
+            deliver(gesture.contacts(contacts.count, at: centroid, time: ProcessInfo.processInfo.systemUptime, span: span))
             if contacts.count == 1 {
                 holdTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 400_000_000)
@@ -289,7 +297,7 @@ private struct TouchSurface: UIViewRepresentable {
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-            deliver(gesture.motion(to: centroid, time: ProcessInfo.processInfo.systemUptime, speed: speed, direction: direction))
+            deliver(gesture.motion(to: centroid, time: ProcessInfo.processInfo.systemUptime, speed: speed, direction: direction, span: span))
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {

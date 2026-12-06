@@ -248,7 +248,7 @@ final class FeatureHub: ObservableObject {
             }
         case FeatureName.remoteInput:
             guard let input = FeatureWire.decode(InputMessage.self, json),
-                  devices().contains(where: { $0.deviceId == id && $0.platform == .ios && $0.trust == .trusted }) else { return }
+                  devices().contains(where: { $0.deviceId == id && ($0.platform == .ios || $0.platform == .android) && $0.trust == .trusted }) else { return }
             if input.kind == "release" { trackpad.release(id); return }
             let session = CGSessionCopyCurrentDictionary() as? [String: Any]
             let unlocked = session?["CGSSessionScreenIsLocked"] as? Bool != true && session?[kCGSessionOnConsoleKey as String] as? Bool == true
@@ -264,7 +264,7 @@ final class FeatureHub: ObservableObject {
                 return
             }
             if input.kind == "state-request" {
-                send(InputState(enabled: true, actions: InputMessage.actions, spaces: true), to: id)
+                send(InputState(enabled: true, actions: InputMessage.actions, spaces: true, magnify: true), to: id)
             } else {
                 trackpad.receive(input, from: id)
             }

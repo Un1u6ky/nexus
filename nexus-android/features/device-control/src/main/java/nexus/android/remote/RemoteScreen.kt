@@ -59,7 +59,7 @@ import nexus.android.ui.Note
 import nexus.android.ui.Page
 import nexus.android.ui.SectionTitle
 
-data class RemotePeer(val id: UUID, val name: String)
+data class RemotePeer(val id: UUID, val name: String, val trackpad: Boolean = false)
 
 object RemoteText {
     /** "40 %" or "40 % · muted" under the volume slider. */
@@ -86,6 +86,7 @@ fun RemoteScreen(
     error: String?,
     command: (String, String, Double?) -> Unit,
     refresh: () -> Unit,
+    openTrackpad: (UUID) -> Unit,
 ) {
     val chosen = computers.firstOrNull { it.id == selection } ?: computers.firstOrNull()
     LaunchedEffect(chosen?.id) { if (chosen != null) refresh() }
@@ -133,6 +134,11 @@ fun RemoteScreen(
                         },
                     )
                 }
+            }
+        }
+        if (chosen?.trackpad == true) item {
+            FilledTonalButton(onClick = { openTrackpad(chosen.id) }, modifier = Modifier.fillMaxWidth()) {
+                Text(L.t("Trackpad"))
             }
         }
         item { Banner(error, error = true) }

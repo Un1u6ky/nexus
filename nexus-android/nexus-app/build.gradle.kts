@@ -94,6 +94,7 @@ dependencies {
     implementation(project(":calls"))
     implementation(project(":messages"))
     implementation(project(":device-control"))
+    implementation(project(":remote-input"))
     implementation(project(":media-control"))
     implementation(project(":presence"))
     implementation(project(":photo-library"))

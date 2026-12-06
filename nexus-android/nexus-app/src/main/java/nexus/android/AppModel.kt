@@ -317,6 +317,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setActive(value: Boolean) {
+        if (!value) hub.closeTrackpad()
         wantActive = value
         if (started) applyActive()
     }
