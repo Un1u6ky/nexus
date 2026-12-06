@@ -48,6 +48,7 @@ public sealed class SessionModel : IDisposable
     /// The devices trusted now, after the trust list changed (a pairing, Remove, Block, or another device
     /// forgetting this one). The screen host lets go of any viewer that is no longer among them.
     public event Action<IReadOnlyCollection<Guid>>? TrustedChanged;
+    public event Action<Guid>? PairingRemoved;
 
     string? dataDirectory;
     readonly HashSet<Guid> cancelRequested = new();
@@ -765,7 +766,14 @@ public sealed class SessionModel : IDisposable
                 break;
             case NexusEvent.TrustChanged trust:
                 Note($"[PAIRING] trust {trust.State}");
-                dispatcher.TryEnqueue(Refresh);
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (trust.State == "removed")
+                    {
+                        PairingRemoved?.Invoke(trust.Id);
+                    }
+                    Refresh();
+                });
                 break;
             case NexusEvent.PairingRequested pairing:
                 Note($"[PAIRING] {pairing.Name} wants to connect");

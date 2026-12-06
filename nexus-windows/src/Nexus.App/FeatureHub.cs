@@ -77,6 +77,7 @@ public sealed class FeatureHub : IDisposable
         Streaming.Post = action => dispatcher.TryEnqueue(() => action());
 
         session.FeatureArrived += (id, feature, json) => dispatcher.TryEnqueue(() => Receive(id, feature, json));
+        session.PairingRemoved += ForgetPermissions;
         session.DeviceAppeared += Greet;
         session.DeviceDeparted += trackpad.Release;
         session.TrustedChanged += trusted =>
@@ -185,6 +186,7 @@ public sealed class FeatureHub : IDisposable
 
     public void Dispose()
     {
+        session.PairingRemoved -= ForgetPermissions;
         awayTimer?.Stop();
         trackpadTimer?.Stop();
         trackpad.Dispose();

@@ -45,6 +45,8 @@ pub struct TrustRecord {
 #[serde(rename_all = "camelCase")]
 struct TrustFile {
     records: Vec<TrustRecord>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pending: HashMap<Uuid, PendingRevocation>,
     /// The generation of this device's own presence key. It goes up each time a device is removed or blocked.
     #[serde(default, skip_serializing_if = "is_zero")]
     presence_generation: u32,
@@ -62,9 +64,20 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingRevocation {
+    fingerprint: String,
+    presence_key: String,
+    request: Uuid,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct TrustStore {
     records: HashMap<Uuid, TrustRecord>,
+    pending: HashMap<Uuid, PendingRevocation>,
+    /// Invalidates handshakes that started before this pairing was removed.
+    revisions: HashMap<Uuid, u64>,
+    pairing_approvals: HashMap<Uuid, (String, std::time::Instant)>,
     /// Pairing nonces used lately, with when. A pairing ends within `PAIR_TIMEOUT`; a replay later than that
     /// is stopped by TLS anyway, so the set keeps `NONCE_KEEP` and at most `MAX_NONCES` of them.
     seen_nonces: HashMap<String, std::time::Instant>,
@@ -97,6 +110,9 @@ impl TrustStore {
         }
         Ok(Self {
             records,
+            pending: file.pending,
+            revisions: HashMap::new(),
+            pairing_approvals: HashMap::new(),
             seen_nonces: HashMap::new(),
             nonces_pruned: None,
             forgotten: HashMap::new(),
@@ -109,12 +125,21 @@ impl TrustStore {
             fs::create_dir_all(parent).map_err(|e| NexusError::Io(e.to_string()))?;
         }
         let file = TrustFile {
+            pending: self.pending.clone(),
             records: self.records.values().cloned().collect(),
             presence_generation: self.presence_generation,
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| NexusError::Io(e.to_string()))?;
         // Through a temporary file and a rename, readable only by this user: the presence keys are in it.
         crate::identity::write_private(path, text.as_bytes())
+    }
+
+    pub fn saved_change<T>(&mut self, path: &Path, change: impl FnOnce(&mut Self) -> T) -> Result<T, NexusError> {
+        let mut next = self.clone();
+        let result = change(&mut next);
+        next.save(path)?;
+        *self = next;
+        Ok(result)
     }
 
     /// A Bluetooth sight often has no fingerprint. The saved device id is still the same phone or Mac.
@@ -139,6 +164,20 @@ impl TrustStore {
             TrustState::Trusted => TrustDecision::Trusted,
             TrustState::Blocked => TrustDecision::Blocked,
         }
+    }
+
+    /// Reuse a local confirmation while parallel handshakes finish the same pairing.
+    pub fn approve_pairing(&mut self, device: Uuid, fingerprint: String, revision: u64) {
+        if self.revision(device) == revision && self.stored(device) != TrustDecision::Blocked {
+            let now = std::time::Instant::now();
+            self.pairing_approvals.retain(|_, (_, until)| *until > now);
+            self.pairing_approvals.insert(device, (fingerprint, now + nexus_transport::PAIR_TIMEOUT));
+        }
+    }
+
+    pub fn pairing_approved(&self, device: Uuid, fingerprint: &str, revision: u64) -> bool {
+        self.revision(device) == revision && (self.evaluate(device, fingerprint) == TrustDecision::Trusted
+            || self.pairing_approvals.get(&device).is_some_and(|(key, until)| key == fingerprint && *until > std::time::Instant::now()))
     }
 
     pub fn remember_nonce(&mut self, nonce: &str) -> Result<(), NexusError> {
@@ -173,6 +212,8 @@ impl TrustStore {
 
     /// Like `trust`, and keeps the device's public key when the connection proved it.
     pub fn trust_key(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str, public_key: Option<&[u8]>) {
+        self.pending.remove(&device_id);
+        self.pairing_approvals.remove(&device_id);
         let key = public_key.map(hex::encode).unwrap_or_default();
         let previous = self.records.get(&device_id);
         if previous.map(|r| r.public_key_fingerprint.as_str()) == Some(fingerprint.as_str()) {
@@ -234,7 +275,7 @@ impl TrustStore {
     /// An id from anyone else stays unknown.
     pub fn resolve_presence(&self, id: &[u8; nexus_protocol::PRESENCE_ID_LEN]) -> Option<Uuid> {
         let saved = self.records.values().map(|record| (record.device_id, &record.presence_key));
-        saved.chain(self.forgotten.iter().map(|(device, key)| (*device, key))).find_map(|(device, key)| {
+        saved.chain(self.pending.iter().map(|(id, entry)| (*id, &entry.presence_key))).chain(self.forgotten.iter().map(|(device, key)| (*device, key))).find_map(|(device, key)| {
             let key: [u8; nexus_protocol::PRESENCE_KEY_LEN] = hex::decode(key).ok()?.try_into().ok()?;
             nexus_protocol::presence_matches(&key, id).then_some(device)
         })
@@ -297,6 +338,7 @@ impl TrustStore {
     }
 
     pub fn block(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str) {
+        self.pairing_approvals.remove(&device_id);
         let kept = self.records.get(&device_id).map(|record| record.platform.clone()).unwrap_or_default();
         // A blocked device stays recognizable under its rotating id, so it is not offered again as a new one.
         let presence_key = self.records.get(&device_id).map(|record| record.presence_key.clone()).filter(|key| !key.is_empty())
@@ -328,8 +370,49 @@ impl TrustStore {
         self.presence_generation
     }
 
+    pub fn remove_locally(&mut self, device_id: Uuid) -> Option<Uuid> {
+        if let Some(record) = self.records.get(&device_id).filter(|r| r.state == TrustState::Trusted) {
+            self.pending.insert(device_id, PendingRevocation {
+                fingerprint: record.public_key_fingerprint.clone(),
+                presence_key: record.presence_key.clone(),
+                request: Uuid::new_v4(),
+            });
+        }
+        self.remove(device_id);
+        self.pending.get(&device_id).map(|p| p.request)
+    }
+
+    pub fn has_pending_revocations(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn revision(&self, device_id: Uuid) -> u64 {
+        self.revisions.get(&device_id).copied().unwrap_or_default()
+    }
+
+    pub fn has_pending(&self, device_id: Uuid) -> bool {
+        self.pending.contains_key(&device_id)
+    }
+
+    pub fn pending_for(&self, device_id: Uuid, fingerprint: &str) -> Option<Uuid> {
+        self.pending.get(&device_id).filter(|p| p.fingerprint == fingerprint).map(|p| p.request)
+    }
+
+    pub fn acknowledge(&mut self, device_id: Uuid, request: Uuid) -> bool {
+        if self.pending.get(&device_id).is_some_and(|p| p.request == request) {
+            self.pending.remove(&device_id);
+            return true;
+        }
+        false
+    }
+
     pub fn remove(&mut self, device_id: Uuid) {
-        if let Some(record) = self.records.remove(&device_id) {
+        let had_approval = self.pairing_approvals.remove(&device_id).is_some();
+        let record = self.records.remove(&device_id);
+        if had_approval || record.is_some() {
+            *self.revisions.entry(device_id).or_default() += 1;
+        }
+        if let Some(record) = record {
             if !record.presence_key.is_empty() {
                 self.forgotten.insert(device_id, record.presence_key);
             }

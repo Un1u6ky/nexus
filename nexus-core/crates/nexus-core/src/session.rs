@@ -31,6 +31,8 @@ use crate::trust::{TrustDecision, TrustStore};
 
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 
+pub type PairingWaits = Arc<Mutex<std::collections::HashMap<Uuid, (String, Vec<oneshot::Sender<bool>>, u64)>>>;
+
 pub struct Shared {
     pub identity: Arc<Identity>,
     pub trust: Arc<Mutex<TrustStore>>,
@@ -48,7 +50,7 @@ pub struct Shared {
     pub revoked: Arc<dyn Fn(Uuid) + Send + Sync>,
     /// Every connection from one device that waits for the person's answer. One answer settles them all.
     /// Who waits for a pairing answer, per device: the key fingerprint asked about and every waiting connection.
-    pub pairing_wait: Arc<Mutex<std::collections::HashMap<Uuid, (String, Vec<oneshot::Sender<bool>>)>>>,
+    pub pairing_wait: PairingWaits,
     /// This device's current presence key. It changes when a device is removed or blocked.
     pub presence_key: Arc<std::sync::RwLock<[u8; nexus_protocol::PRESENCE_KEY_LEN]>>,
     /// Devices whose pairing the person refused, with the key and when. Asked again only after `PAIR_REFUSED_FOR`.
@@ -214,10 +216,14 @@ pub enum Command {
     SendPresence {
         key: [u8; nexus_protocol::PRESENCE_KEY_LEN],
     },
+    Revoke(Uuid),
     Close,
 }
 
 struct VerifiedPeer {
+    revocation_sync: bool,
+    trust_revision: u64,
+    was_trusted: bool,
     info: PeerInfo,
     public_key: PublicKeyBytes,
     /// On an incoming connection: what the device announced before it, to put back if this one turns out to be
@@ -252,7 +258,7 @@ pub async fn client_session(
     let peer = match handshake(&mut link, tls_fp, &shared, true, expect, false).await {
         Ok(peer) => peer,
         Err(err) => {
-            (shared.emit)(NexusEvent::Error { message: err.to_string() });
+            report_handshake_error(&shared, &err);
             let _ = ready.send(Err(err));
             return;
         }
@@ -268,7 +274,7 @@ pub async fn server_session(mut link: TlsLink, tls_fp: [u8; 32], shared: Arc<Sha
     let peer = match handshake(&mut link, tls_fp, &shared, false, None, false).await {
         Ok(peer) => peer,
         Err(err) => {
-            (shared.emit)(NexusEvent::Error { message: err.to_string() });
+            report_handshake_error(&shared, &err);
             return;
         }
     };
@@ -796,6 +802,14 @@ fn clear_media(shared: &Shared, tx: &mpsc::UnboundedSender<MediaOut>) -> bool {
     }
 }
 
+fn report_handshake_error(shared: &Shared, err: &NexusError) {
+    match err {
+        NexusError::Cancelled | NexusError::Rejected => {}
+        NexusError::Io(message) if quiet_disconnect(message) => {}
+        _ => (shared.emit)(NexusEvent::Error { message: err.to_string() }),
+    }
+}
+
 fn quiet_disconnect(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower == "timeout"
@@ -860,7 +874,7 @@ impl Lane {
         let index = self.waiting.iter().position(|command| match command {
             Command::SendClipboardImage { .. } => self.image.is_none(),
             Command::SendFile { .. } => self.file.is_none(),
-            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::SendFind { .. } | Command::SendFeature { .. } | Command::SendPresence { .. } | Command::Close => true,
+            Command::SendClipboard { .. } | Command::Ping { .. } | Command::RequestDeviceStatus { .. } | Command::ReplyDeviceStatus { .. } | Command::SendFind { .. } | Command::SendFeature { .. } | Command::SendPresence { .. } | Command::Revoke(_) | Command::Close => true,
         })?;
         self.waiting.remove(index)
     }
@@ -894,7 +908,7 @@ fn fail_command(command: Command, err: NexusError) {
         Command::Ping { ack } | Command::RequestDeviceStatus { ack } | Command::ReplyDeviceStatus { ack, .. } | Command::SendFind { ack, .. } | Command::SendFeature { ack, .. } => {
             let _ = ack.send(Err(err));
         }
-        Command::SendPresence { .. } | Command::Close => {}
+        Command::SendPresence { .. } | Command::Revoke(_) | Command::Close => {}
     }
 }
 
@@ -1099,6 +1113,10 @@ async fn handle_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer
             broken
         }
         Command::SendPresence { key } => push_presence(link, shared, peer, &key).await.err().is_some_and(|err| link_closed(&err)),
+        Command::Revoke(request) => {
+            let _ = deliver_revocation(link, shared, peer, request).await;
+            true
+        }
         Command::Close => true,
     }
 }
@@ -1535,17 +1553,25 @@ fn check_expected(shared: &Shared, remote: &VerifiedPeer, expected: Uuid) -> Res
 async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>, files_only: bool) -> Result<VerifiedPeer, NexusError> {
     let peer = if client {
         send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
-        let remote = expect_hello(link, tls_fp).await?;
+        let remote = expect_hello(link, tls_fp, shared).await?;
         if let Some(expected) = expect {
             check_expected(shared, &remote, expected)?;
         }
+        if let Some(request) = pending_revocation(shared, &remote) {
+            deliver_revocation(link, shared, &remote, request).await?;
+            return Err(NexusError::Cancelled);
+        }
         send_msg(link, ProtocolMessage::Capabilities(capabilities(shared))).await?;
-        let remote_caps = expect_capabilities(link, remote.info.device_id).await?;
+        let remote_caps = expect_capabilities(link, shared, &remote).await?;
         finish_peer(shared, remote, remote_caps)
     } else {
-        let remote = expect_hello(link, tls_fp).await?;
+        let remote = expect_hello(link, tls_fp, shared).await?;
         send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
-        let remote_caps = expect_capabilities(link, remote.info.device_id).await?;
+        let remote_caps = expect_capabilities(link, shared, &remote).await?;
+        if let Some(request) = pending_revocation(shared, &remote) {
+            deliver_revocation(link, shared, &remote, request).await?;
+            return Err(NexusError::Cancelled);
+        }
         send_msg(link, ProtocolMessage::Capabilities(capabilities(shared))).await?;
         finish_peer(shared, remote, remote_caps)
     };
@@ -1641,7 +1667,6 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
         let outcome = client_pair_answer(link, shared, peer, &nonce, &code_nonce, &mut showed_code).await;
         // The code on this screen goes away when the other side answers, refuses, or the link fails.
         if showed_code && !matches!(outcome, Ok(true)) {
-            drop_waiters(shared, peer);
             (shared.emit)(NexusEvent::PairingRejected { device_id: peer.info.device_id });
         }
         return outcome.map(admitted);
@@ -1737,7 +1762,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
     .await?;
     if accepted {
         if body.commitment.is_empty() {
-            store_trust(shared, peer);
+            store_trust(shared, peer)?;
         } else {
             // A client that knows presence keys answers with its own once its own person allowed the pairing
             // too, so wait as long as a person may take. Trust is kept only after that answer: a client that
@@ -1748,7 +1773,7 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
             };
             match answer {
                 Ok(ProtocolMessage::PresenceKey(key)) => {
-                    store_trust(shared, peer);
+                    store_trust(shared, peer)?;
                     store_presence(shared, peer, &key.key);
                 }
                 _ => {
@@ -1765,12 +1790,18 @@ async fn decide_pair(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, c
 /// `None` when another key under the same device id is being asked about: that answer would trust this key too.
 fn join_wait(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) -> Option<bool> {
     let mut wait = shared.pairing_wait.lock().unwrap_or_else(PoisonError::into_inner);
-    let entry = wait.entry(peer.info.device_id).or_insert_with(|| (peer.info.fingerprint.clone(), Vec::new()));
+    if reuse_pairing_approval(shared, peer) {
+        let _ = tx.send(true);
+        return Some(false);
+    }
+    let entry = wait.entry(peer.info.device_id)
+        .or_insert_with(|| (peer.info.fingerprint.clone(), Vec::new(), peer.trust_revision));
     entry.1.retain(|waiter| !waiter.is_closed());
     if entry.1.is_empty() {
         entry.0 = peer.info.fingerprint.clone();
+        entry.2 = peer.trust_revision;
     }
-    if entry.0 == peer.info.fingerprint {
+    if entry.0 == peer.info.fingerprint && entry.2 == peer.trust_revision {
         entry.1.push(tx);
         Some(entry.1.len() == 1)
     } else {
@@ -1781,13 +1812,23 @@ fn join_wait(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) ->
 /// Joins a question about `peer` that another connection already put on screen. False when there is none.
 fn join_open_question(shared: &Shared, peer: &VerifiedPeer, tx: oneshot::Sender<bool>) -> Result<(), oneshot::Sender<bool>> {
     let mut wait = shared.pairing_wait.lock().unwrap_or_else(PoisonError::into_inner);
+    if reuse_pairing_approval(shared, peer) {
+        let _ = tx.send(true);
+        return Ok(());
+    }
     match wait.get_mut(&peer.info.device_id) {
-        Some(entry) if entry.0 == peer.info.fingerprint && entry.1.iter().any(|waiter| !waiter.is_closed()) => {
+        Some(entry) if entry.0 == peer.info.fingerprint && entry.2 == peer.trust_revision
+            && entry.1.iter().any(|waiter| !waiter.is_closed()) => {
             entry.1.push(tx);
             Ok(())
         }
         _ => Err(tx),
     }
+}
+
+fn reuse_pairing_approval(shared: &Shared, peer: &VerifiedPeer) -> bool {
+    shared.trust.lock().unwrap_or_else(PoisonError::into_inner)
+        .pairing_approved(peer.info.device_id, &peer.info.fingerprint, peer.trust_revision)
 }
 
 /// Waits for the other device's next frame. A refusal by this device's own person ends the wait at once;
@@ -1900,7 +1941,7 @@ async fn client_pair_answer(
     if !body.presence.is_empty() {
         send_msg(link, ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(&current_presence(shared)) })).await?;
     }
-    store_trust(shared, peer);
+    store_trust(shared, peer)?;
     if !body.presence.is_empty() {
         store_presence(shared, peer, &body.presence);
     }
@@ -1915,7 +1956,7 @@ async fn forget_one_sided(link: &mut TlsLink, shared: &Shared, body: &PairRespon
         let filler: [u8; nexus_protocol::PRESENCE_KEY_LEN] = random_bytes();
         let _ = send_msg(link, ProtocolMessage::PresenceKey(PresenceKeyBody { key: b64(&filler) })).await;
     }
-    let _ = send_msg(link, ProtocolMessage::TrustRevoke(nexus_protocol::TrustRevokeBody { device_id: shared.identity.device_id })).await;
+    let _ = send_msg(link, ProtocolMessage::TrustRevoke(nexus_protocol::TrustRevokeBody { device_id: shared.identity.device_id, request: None })).await;
 }
 
 /// The server half of the code exchange: its nonce goes out only after the client committed to its own.
@@ -1973,8 +2014,11 @@ fn store_presence(shared: &Shared, peer: &VerifiedPeer, key: &str) {
     }
 }
 
-fn store_trust(shared: &Shared, peer: &VerifiedPeer) {
+fn store_trust(shared: &Shared, peer: &VerifiedPeer) -> Result<(), NexusError> {
     let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+    if trust.revision(peer.info.device_id) != peer.trust_revision || trust.stored(peer.info.device_id) == TrustDecision::Blocked {
+        return Err(NexusError::Rejected);
+    }
     trust.trust_key(peer.info.device_id, peer.info.fingerprint.clone(), peer.info.name.clone(), &peer.info.platform, Some(&peer.public_key));
     let _ = trust.save(&shared.trust_path);
     drop(trust);
@@ -1982,6 +2026,7 @@ fn store_trust(shared: &Shared, peer: &VerifiedPeer) {
         device_id: peer.info.device_id,
         state: "trusted".into(),
     });
+    Ok(())
 }
 
 fn hello(shared: &Shared) -> Result<HelloBody, NexusError> {
@@ -2003,6 +2048,7 @@ fn hello(shared: &Shared) -> Result<HelloBody, NexusError> {
     .map_err(|e| NexusError::Protocol(e.to_string()))?;
     let signature = sign_p256(&identity.signing, &message);
     Ok(HelloBody {
+        revocation_sync: true,
         device_id: identity.device_id,
         device_name: display_name,
         platform: identity.platform.as_str().into(),
@@ -2023,7 +2069,7 @@ fn capabilities(shared: &Shared) -> CapabilitiesBody {
     }
 }
 
-async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPeer, NexusError> {
+async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared) -> Result<VerifiedPeer, NexusError> {
     let ProtocolMessage::Hello(body) = recv_handshake(link).await? else {
         return Err(NexusError::Protocol("expected hello".into()));
     };
@@ -2052,7 +2098,11 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
     .map_err(|e| NexusError::Protocol(e.to_string()))?;
     verify_p256(&public_key, &message, &signature).map_err(|e| NexusError::Protocol(e.to_string()))?;
     let fp = hex::encode(fingerprint(&public_key));
+    let trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(VerifiedPeer {
+        revocation_sync: body.revocation_sync,
+        trust_revision: trust.revision(body.device_id),
+        was_trusted: trust.evaluate(body.device_id, &fp) == TrustDecision::Trusted,
         info: PeerInfo {
             device_id: body.device_id,
             name: body.device_name,
@@ -2072,8 +2122,78 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32]) -> Result<VerifiedPe
     })
 }
 
-async fn expect_capabilities(link: &mut TlsLink, device_id: Uuid) -> Result<Vec<String>, NexusError> {
-    let ProtocolMessage::Capabilities(body) = recv_handshake(link).await? else {
+async fn receive_revocation(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, body: nexus_protocol::TrustRevokeBody, peer_trusted_after_pairing: bool) -> Result<(), NexusError> {
+    if body.device_id != peer.info.device_id {
+        return Err(NexusError::Rejected);
+    }
+    let removed = {
+        let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+        let trusted = trust.evaluate(peer.info.device_id, &peer.info.fingerprint) == TrustDecision::Trusted;
+        let current = trust.revision(peer.info.device_id) == peer.trust_revision;
+        let remove = trusted && current && (body.request.is_none() || peer.was_trusted || peer_trusted_after_pairing);
+        if remove {
+            trust.saved_change(&shared.trust_path, |store| store.remove(peer.info.device_id))?;
+        }
+        remove
+    };
+    if removed {
+        (shared.revoked)(peer.info.device_id);
+    }
+    if let Some(request) = body.request {
+        send_msg(link, ProtocolMessage::Pong(PingBody { nonce: request.to_string() })).await?;
+    }
+    Ok(())
+}
+
+fn pending_revocation(shared: &Shared, peer: &VerifiedPeer) -> Option<Uuid> {
+    if !peer.revocation_sync {
+        return None;
+    }
+    shared.trust.lock().unwrap_or_else(PoisonError::into_inner).pending_for(peer.info.device_id, &peer.info.fingerprint)
+}
+
+async fn deliver_revocation(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, request: Uuid) -> Result<(), NexusError> {
+    if !peer.revocation_sync {
+        return send_msg(link, ProtocolMessage::TrustRevoke(nexus_protocol::TrustRevokeBody {
+            device_id: shared.identity.device_id, request: None,
+        })).await;
+    }
+    if pending_revocation(shared, peer) != Some(request) {
+        return Err(NexusError::Cancelled);
+    }
+    let body = nexus_protocol::TrustRevokeBody { device_id: shared.identity.device_id, request: Some(request) };
+    send_msg(link, ProtocolMessage::TrustRevoke(body)).await?;
+    match recv_handshake(link).await? {
+        ProtocolMessage::Pong(body) if body.nonce == request.to_string() => {
+            let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+            if trust.pending_for(peer.info.device_id, &peer.info.fingerprint) == Some(request) {
+                trust.saved_change(&shared.trust_path, |store| store.acknowledge(peer.info.device_id, request))?;
+            }
+            Ok(())
+        }
+        _ => Err(NexusError::Rejected),
+    }
+}
+
+/// A delivery connection can only revoke the pairing pinned to the discovered device.
+pub async fn revoke_session(mut link: TlsLink, fp: [u8; 32], shared: &Shared, device: Uuid) -> Result<(), NexusError> {
+    send_msg(&mut link, ProtocolMessage::Hello(hello(shared)?)).await?;
+    let peer = expect_hello(&mut link, fp, shared).await?;
+    if peer.info.device_id != device {
+        return Err(NexusError::Rejected);
+    }
+    let request = pending_revocation(shared, &peer).ok_or(NexusError::Cancelled)?;
+    deliver_revocation(&mut link, shared, &peer, request).await
+}
+
+async fn expect_capabilities(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer) -> Result<Vec<String>, NexusError> {
+    let device_id = peer.info.device_id;
+    let message = recv_handshake(link).await?;
+    if let ProtocolMessage::TrustRevoke(body) = message {
+        receive_revocation(link, shared, peer, body, false).await?;
+        return Err(NexusError::Cancelled);
+    }
+    let ProtocolMessage::Capabilities(body) = message else {
         return Err(NexusError::Protocol("expected capabilities".into()));
     };
     if body.device_id != device_id {
@@ -2277,21 +2397,9 @@ async fn handle_server_message(
         // The other device forgot this one. Only a trusted device, with the key it paired with, may say so: another
         // key under its id would otherwise remove a trusted device, and a blocked one would lift its own block.
         // The session ends, as when the person removes the device here.
-        ProtocolMessage::TrustRevoke(_) => {
-            let removed = {
-                let mut trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
-                if trust.evaluate(peer.info.device_id, &peer.info.fingerprint) != TrustDecision::Trusted {
-                    false
-                } else {
-                    trust.remove(peer.info.device_id);
-                    let _ = trust.save(&shared.trust_path);
-                    true
-                }
-            };
-            if removed {
-                (shared.revoked)(peer.info.device_id);
-            }
-            Err(NexusError::Io("connection closed".into()))
+        ProtocolMessage::TrustRevoke(body) => {
+            receive_revocation(link, shared, peer, body, true).await?;
+            Err(NexusError::Cancelled)
         }
         // The server waits only a moment for a stream's or the camera's first message before it treats the
         // connection as a file session. Over a slow phone Wi-Fi link the message comes later and lands here;
@@ -2684,6 +2792,10 @@ async fn side_command(link: &mut TlsLink, shared: &Shared, peer: &VerifiedPeer, 
                 Ok(broken)
             }
             Command::SendPresence { key } => Ok(push_presence(link, shared, peer, &key).await.err().is_some_and(|err| link_closed(&err))),
+            Command::Revoke(request) => {
+                let _ = deliver_revocation(link, shared, peer, request).await;
+                Ok(true)
+            }
             Command::Close => Ok(true),
             other => {
                 shared.later.lock().unwrap_or_else(PoisonError::into_inner).entry(peer.info.device_id).or_default().push_back(other);

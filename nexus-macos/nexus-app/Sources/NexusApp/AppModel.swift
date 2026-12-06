@@ -1639,6 +1639,7 @@ final class AppModel: ObservableObject {
                 pairings.drop(id)
             }
         case .trustChanged(let id, let state):
+            if state == "removed" { features.permissions.forget(id) }
             if state != "trusted" { features.trackpad.release(id) }
             record("[PAIRING] \(peerNames[id] ?? "Device") is \(state)")
             refresh()

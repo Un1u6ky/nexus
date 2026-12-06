@@ -158,6 +158,8 @@ cmake --build build-san && ctest --test-dir build-san
 
 ### Полезно знать
 
+При удалении подтверждённого устройства Nexus разрывает сопряжение на обоих устройствах. Если второе устройство выключено или Nexus закрыт, отзыв сохраняется до следующей встречи в сети. Для повторного сопряжения снова подтвердите устройства.
+
 - Окно рисуется прямо в Wayland: через XWayland 23 с драйвером NVIDIA при наведении на миг всплывали старые кадры окна (другая страница). Буфер обмена и однопиксельные края экрана для общего курсора идут через отдельное соединение с XWayland без окна: GNOME на Wayland не показывает чужие копии буфера фоновым программам, а окно Wayland нельзя поставить у края экрана. В сеансе X11 всё работает через X, как раньше. Нужен пакет `qt6-wayland`.
 - Super+Пробел GNOME забирает себе. Смена раскладки, пока окно удалённого стола впереди, переключает язык и на другом компьютере.
 - На процессоре x265 даёт 20–40 к/с в 2560×1440. Для 60 к/с нужен NVENC или VA-API.
@@ -327,6 +329,8 @@ With clang and `-DNEXUS_FUZZ=ON` the fuzzers build with libFuzzer: `build/nexus_
 - For the pairing password dialog in Russian, run `sudo Scripts/install-deps.sh` once more: it installs the polkit action with Russian text. The Nexus package installs it from the start.
 
 ### Good to know
+
+Removing a confirmed device unpairs the two devices. If the other device is offline or Nexus is closed, Nexus keeps the revocation and delivers it when the two apps can reach each other again. To pair again, confirm the devices again.
 
 - The window is drawn on Wayland itself: through XWayland 23 with the NVIDIA driver, old frames of the window (another page) flashed up on hover. The clipboard and the shared pointer's one-pixel screen edges go through a connection of their own to XWayland, with no window: GNOME on Wayland hides other apps' clipboard copies from background programs, and a Wayland window cannot be placed at the screen's edge. In an X11 session everything goes through X as before. It needs the `qt6-wayland` package.
 - GNOME keeps Super+Space for itself. A layout change while the remote-desktop window is in front switches the language on the other computer too.

@@ -142,7 +142,7 @@ struct Inner {
     hook: Mutex<Option<Arc<dyn Fn(NexusEvent) + Send + Sync>>>,
     links: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<Command>>>>,
     peers: Arc<Mutex<HashMap<Uuid, PeerInfo>>>,
-    pairing_wait: Arc<Mutex<HashMap<Uuid, (String, Vec<oneshot::Sender<bool>>)>>>,
+    pairing_wait: session::PairingWaits,
     pair_refused: Arc<Mutex<HashMap<Uuid, (String, Instant)>>>,
     file_wait: Arc<Mutex<HashMap<Uuid, oneshot::Sender<bool>>>>,
     port: AtomicU16,
@@ -172,6 +172,7 @@ struct Inner {
     #[cfg(test)]
     adapters: Mutex<Option<Vec<std::net::Ipv4Addr>>>,
     status_connect: Mutex<HashSet<Uuid>>,
+    revoking: Mutex<HashSet<Uuid>>,
     seen_finds: Mutex<Vec<([u8; 32], std::time::Instant)>>,
     /// Answers LAN probes every second, whether or not the app asks for the device list.
     probe_ticker: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -225,6 +226,30 @@ impl Announce {
 }
 
 impl Inner {
+    fn retry_revocation(self: &Arc<Self>, runtime: &tokio::runtime::Handle, id: Uuid, hosts: &[String], port: u16) {
+        if port == 0 || hosts.is_empty() || !self.trust.lock().unwrap_or_else(PoisonError::into_inner).has_pending(id) {
+            return;
+        }
+        if !self.revoking.lock().unwrap_or_else(PoisonError::into_inner).insert(id) {
+            return;
+        }
+        let inner = Arc::clone(self);
+        let hosts = hosts.to_vec();
+        runtime.spawn(async move {
+            let tls = TlsTransport::new(material_of(&inner.identity));
+            for host in hosts {
+                let Ok(addr) = parse_socket(&host, port) else { continue };
+                if let Ok(Ok((link, fp))) = tokio::time::timeout(nexus_transport::HANDSHAKE_TIMEOUT, tls.connect(addr)).await {
+                    if session::revoke_session(link, fp, &inner.shared(), id).await.is_ok() {
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            inner.revoking.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        });
+    }
+
     /// This device's IPv4 addresses, read once per use: which home LAN and which mesh it is on.
     fn local_ipv4s(&self) -> Vec<std::net::Ipv4Addr> {
         #[cfg(test)]
@@ -416,6 +441,7 @@ impl NexusNode {
                 nearby: Mutex::new(HashMap::new()),
                 #[cfg(test)]
                 adapters: Mutex::new(None),
+                revoking: Mutex::new(HashSet::new()),
                 status_connect: Mutex::new(HashSet::new()),
                 seen_finds: Mutex::new(Vec::new()),
                 probe_ticker: Mutex::new(None),
@@ -517,9 +543,22 @@ impl NexusNode {
                 loop {
                     every.tick().await;
                     let id = inner.presence_id().to_string();
-                    if let Some(discovery) = inner.discovery.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+                    let pending = inner.trust.lock().unwrap_or_else(PoisonError::into_inner).has_pending_revocations();
+                    let peers = {
+                        let mut discovery = inner.discovery.lock().unwrap_or_else(PoisonError::into_inner);
+                        let Some(discovery) = discovery.as_mut() else { continue };
                         let _ = discovery.reannounce(&id);
-                        discovery.tick();
+                        if pending {
+                            discovery.poll().unwrap_or_default()
+                        } else {
+                            discovery.tick();
+                            Vec::new()
+                        }
+                    };
+                    for peer in peers {
+                        let device = inner.resolve_presence(peer.device_id);
+                        let hosts = if peer.endpoints.is_empty() { vec![peer.host] } else { peer.endpoints };
+                        inner.retry_revocation(&tokio::runtime::Handle::current(), device, &hosts, peer.port);
                     }
                 }
             });
@@ -613,6 +652,7 @@ impl NexusNode {
                 // Any address in the list can be answered by another device: only `id` itself counts.
                 match self.connect_expecting(host, port, Some(id)) {
                     Ok(connected) => return Ok(connected),
+                    Err(err @ (NexusError::Cancelled | NexusError::Rejected)) => return Err(err),
                     Err(err) => failure = Some(err),
                 }
             }
@@ -656,6 +696,8 @@ impl NexusNode {
             SightSource::Bluetooth => record.bluetooth = Some(observation),
         }
         prune_nearby(&mut nearby, Instant::now());
+        drop(nearby);
+        self.inner.retry_revocation(self.runtime.handle(), id, &reported, port);
     }
 
     pub fn cancel_transfer(&self, id: Uuid) {
@@ -1145,11 +1187,16 @@ impl NexusNode {
 
     pub fn remove_trust(&self, device_id: Uuid) -> Result<(), NexusError> {
         let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
-        trust.remove(device_id);
-        trust.save(&self.inner.trust_path)?;
+        let request = trust.saved_change(&self.inner.trust_path, |store| store.remove_locally(device_id))?;
         drop(trust);
-        self.close_links(device_id);
-        self.rotate_presence_key()
+        if let Some(tx) = self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).remove(&device_id) {
+            let _ = tx.send(request.map_or(Command::Close, Command::Revoke));
+        }
+        self.rotate_presence_key()?;
+        if let Some((hosts, port)) = self.remembered_lan(device_id) {
+            self.inner.retry_revocation(self.runtime.handle(), device_id, &hosts, port);
+        }
+        Ok(())
     }
 
     /// Moves to a new presence key, so a removed or blocked device no longer recognizes this device's
@@ -1201,18 +1248,17 @@ impl NexusNode {
     }
 
     pub fn decide_pairing(&self, device_id: Uuid, accept: bool) -> Result<(), NexusError> {
-        let (fingerprint, waiters) = self
-            .inner
-            .pairing_wait
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&device_id)
+        let mut pending = self.inner.pairing_wait.lock().unwrap_or_else(PoisonError::into_inner);
+        let (fingerprint, waiters, revision) = pending.remove(&device_id)
             .ok_or_else(|| NexusError::InvalidArgument("no pairing is waiting".into()))?;
-        if !accept {
+        if accept && waiters.iter().any(|waiter| !waiter.is_closed()) {
+            self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner).approve_pairing(device_id, fingerprint, revision);
+        } else if !accept {
             // The other device reconnects at once (a retry, the camera, status). Its next requests are refused
             // without asking again for a minute, so a refusal does not bring the same window back.
             self.inner.pair_refused.lock().unwrap_or_else(PoisonError::into_inner).insert(device_id, (fingerprint, Instant::now()));
         }
+        drop(pending);
         let mut delivered = false;
         for tx in waiters {
             delivered |= tx.send(accept).is_ok();
@@ -2703,6 +2749,93 @@ mod tests {
         let _ = std::fs::remove_dir_all(&receiver.inner.config.data_dir);
     }
 
+    fn wait_for_revocation(sender: &NexusNode, receiver: &NexusNode) {
+        let sender_id = sender.identity().device_id;
+        let receiver_id = receiver.identity().device_id;
+        receiver.wait_for(Duration::from_secs(5), |event| matches!(event,
+            NexusEvent::TrustChanged { device_id, state } if *device_id == sender_id && state == "removed"
+        )).unwrap();
+        let start = Instant::now();
+        while sender.inner.trust.lock().unwrap().has_pending(receiver_id) {
+            assert!(start.elapsed() < Duration::from_secs(5), "revocation was not acknowledged");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let stored = TrustStore::load(&receiver.inner.trust_path).unwrap();
+        assert_eq!(stored.stored(sender_id), TrustDecision::Unknown);
+        assert!(!TrustStore::load(&sender.inner.trust_path).unwrap().has_pending(receiver_id));
+    }
+
+    #[test]
+    fn removing_an_online_peer_revokes_only_that_pairing() {
+        let server = temp_node("remove-online", true);
+        let port = server.start().unwrap();
+        let client = temp_node("removed-online", true);
+        let other = temp_node("still-trusted", true);
+        let server_id = client.connect("127.0.0.1", port).unwrap();
+        other.connect("127.0.0.1", port).unwrap();
+        server.remove_trust(client.identity().device_id).unwrap();
+        wait_for_revocation(&server, &client);
+        assert_eq!(server.trusted().len(), 1);
+        assert_eq!(server.trusted()[0].device_id, other.identity().device_id);
+        assert_eq!(other.trusted()[0].device_id, server_id);
+        for node in [&server, &client, &other] { forget_node(node); }
+    }
+
+    #[test]
+    fn pending_revocation_survives_both_restarts_and_checks_the_discovered_key() {
+        let server = temp_node("remove-offline", true);
+        let port = server.start().unwrap();
+        let client = temp_node("removed-offline", true);
+        client.connect("127.0.0.1", port).unwrap();
+        let client_id = client.identity().device_id;
+        let client_config = client.inner.config.clone();
+        let server_config = server.inner.config.clone();
+        drop(client);
+        server.remove_trust(client_id).unwrap();
+        drop(server);
+
+        let server = NexusNode::open(server_config).unwrap();
+        let client = NexusNode::open(client_config).unwrap();
+        let forged = forged_node("wrong-revocation-target", client_id);
+        let port = forged.start().unwrap();
+        server.note_observed(client.presence_id(), "Phone", "ios", "", "127.0.0.1", port, SightSource::Lan);
+        let start = Instant::now();
+        while server.inner.revoking.lock().unwrap().contains(&client_id) {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(server.inner.trust.lock().unwrap().has_pending(client_id));
+        assert_eq!(client.trusted().len(), 1);
+        let port = client.start().unwrap();
+        server.note_observed(client.presence_id(), "Phone", "ios", "", "127.0.0.1", port, SightSource::Lan);
+        wait_for_revocation(&server, &client);
+        assert!(server.trusted().is_empty());
+        assert!(client.trusted().is_empty());
+        assert!(!client.events().iter().any(|e| matches!(e, NexusEvent::PairingRequested { .. })));
+        // A later explicit pairing can use the same identities.
+        server.connect("127.0.0.1", port).unwrap();
+        assert_eq!(server.trusted()[0].device_id, client_id);
+        for node in [&server, &client, &forged] { forget_node(node); }
+    }
+
+    #[test]
+    fn returning_peer_receives_pending_revocation_when_it_connects_first() {
+        let server = temp_node("remaining-trust", true);
+        let client = temp_node("removed-locally", true);
+        let port = server.start().unwrap();
+        let server_id = client.connect("127.0.0.1", port).unwrap();
+        let config = client.inner.config.clone();
+        drop(client);
+        let client = NexusNode::open(config).unwrap();
+        client.remove_trust(server_id).unwrap();
+        let port = client.start().unwrap();
+        assert!(server.connect("127.0.0.1", port).is_err());
+        wait_for_revocation(&client, &server);
+        assert!(!server.events().iter().any(|e| matches!(e, NexusEvent::Error { .. })));
+        forget_node(&server);
+        forget_node(&client);
+    }
+
     #[test]
     fn unequal_capabilities_intersect() {
         let server = temp_node("cap-s", true);
@@ -3126,6 +3259,38 @@ mod tests {
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn a_connection_after_local_approval_does_not_show_a_second_code() {
+        let server = Arc::new(temp_node("already-allowed", false));
+        let client = Arc::new(temp_node("still-confirming", false));
+        let port = server.start().unwrap();
+        let connect = || {
+            let client = Arc::clone(&client);
+            thread::spawn(move || client.connect("127.0.0.1", port))
+        };
+        let first = connect();
+        let requested = |event: &NexusEvent| matches!(event, NexusEvent::PairingRequested { .. });
+        server.wait_for(Duration::from_secs(5), requested).unwrap();
+        client.wait_for(Duration::from_secs(5), requested).unwrap();
+        server.decide_pairing(client.identity().device_id, true).unwrap();
+        assert!(server.trusted().is_empty(), "the other person has not accepted yet");
+        let second = connect();
+        let start = Instant::now();
+        while client.inner.pairing_wait.lock().unwrap().get(&server.identity().device_id)
+            .map_or(0, |entry| entry.1.len()) < 2
+        {
+            assert!(start.elapsed() < Duration::from_secs(5), "the second connection did not reuse approval");
+            thread::sleep(Duration::from_millis(10));
+        }
+        client.decide_pairing(server.identity().device_id, true).unwrap();
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+        assert_eq!(server.events().iter().filter(|event| requested(event)).count(), 1);
+        assert_eq!(client.events().iter().filter(|event| requested(event)).count(), 1);
+        forget_node(&server);
+        forget_node(&client);
     }
 
     #[test]

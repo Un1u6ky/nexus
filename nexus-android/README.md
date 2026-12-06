@@ -122,6 +122,8 @@ adb install -r app/Nexus.apk
 
 ### Полезно знать
 
+При удалении подтверждённого устройства Nexus разрывает сопряжение на обоих устройствах. Если второе устройство выключено или Nexus закрыт, отзыв сохраняется до следующей встречи в сети. Для повторного сопряжения снова подтвердите устройства.
+
 - Разделы — вкладки внизу экрана, как на iPhone: Devices (страница каждого устройства со сведениями и Find device, Add device и Blocked), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (Camera and microphone и Sound) и Remote. Каждая вкладка прокручивается целиком. Колокольчик и шестерёнка — справа вверху на каждой вкладке; настройки выезжают снизу, по порядку: этот телефон, папка для файлов, язык, Access for this phone, Quiet mode, Background, затем страницы Feedback, About и Log. Оформление — Material 3 Expressive; тема следует тёмному режиму системы, на Android 12 и новее цвета берутся из обоев.
 - Фото, контакты, календарь и уведомления уходят на компьютер, только пока Nexus работает. Свой звук телефон отдаёт только из приложений, которые это разрешают: звонки и защищённый звук остаются на телефоне.
 - Камеру и микрофон можно включить только на экране: Android не даёт включать их из фона. Уже запущенные, они идут и вне экрана.
@@ -251,6 +253,8 @@ Nexus does not touch photos, contacts, the calendar, or notifications until you 
 With background work on, tap Allow background work in Nexus Settings: Android then stops putting the Nexus network to sleep. On Xiaomi, Redmi, and POCO also tap Open app settings, turn on Autostart, and set Battery saver to No restrictions, or MIUI still closes Nexus.
 
 ### Good to know
+
+Removing a confirmed device unpairs the two devices. If the other device is offline or Nexus is closed, Nexus keeps the revocation and delivers it when the two apps can reach each other again. To pair again, confirm the devices again.
 
 - The sections are tabs at the bottom of the screen, as on the iPhone: Devices (each device's own page with its details and Find device, Add device, and Blocked), Share (Files, Clipboard, Links; swipe left or right to move between them), Media (Camera and microphone, and Sound), and Remote. Each tab scrolls as a whole. The bell and the gear sit at the top right on every tab; Settings slides up from the bottom, in order: this phone, the save folder, the language, Access for this phone, Quiet mode, Background, then the Feedback, About, and Log pages. The look is Material 3 Expressive; the theme follows the system dark mode, and on Android 12 and newer the colours come from the wallpaper.
 - Photos, contacts, the calendar, and notifications reach a computer only while Nexus runs. The phone sends its own sound only from apps that allow it: calls and protected sound stay on the phone.

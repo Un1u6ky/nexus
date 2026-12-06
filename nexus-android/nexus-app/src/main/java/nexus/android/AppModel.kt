@@ -134,6 +134,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     private val pairings = PromptLine<UUID, PairingPrompt> { it.id }
     var pairingCode by mutableStateOf<PairingCodeNotice?>(null)
+    private var approvalPrompt: PairingPrompt? = null
     var confirming by mutableStateOf(false)
     /** The incoming file on screen. A second offer waits in [offers] instead of taking its place. */
     var incoming by mutableStateOf<IncomingFile?>(null)
@@ -191,6 +192,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val watch = Executors.newSingleThreadExecutor()
     private val clipboardSaver = Executors.newSingleThreadExecutor()
     private val watchBusy = AtomicBoolean(false)
+    private var refreshAfterWatch = false
     /** Feature messages: links, the remote, presence, photos, contacts, calendar, notifications, and sound. */
     val hub = FeatureHub(app, main, io)
     /** The phone's screen as one more monitor of a computer. */
@@ -433,7 +435,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         val core = client ?: return
-        if (!watchBusy.compareAndSet(false, true)) return
+        if (!watchBusy.compareAndSet(false, true)) {
+            refreshAfterWatch = true
+            return
+        }
         val details = area in detailAreas
         watch.execute {
             val found = runCatching { core.devices() }.getOrNull()
@@ -451,6 +456,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (known != null) trusted = known
                 if (details) requestDetails()
+                if (refreshAfterWatch) {
+                    refreshAfterWatch = false
+                    refresh()
+                }
             }
         }
     }
@@ -527,6 +536,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             status = ApprovalDecision.rejectedMessage
             return
         }
+        approvalPrompt = prompt
         confirming = true
         // The system confirmation draws this as it is, so it goes in the window's language.
         launch(L.f("Allow %@ to pair with this phone.", prompt.name))
@@ -534,10 +544,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun finishApproval(ok: Boolean, message: String?) {
         confirming = false
-        val prompt = pairing
+        val prompt = approvalPrompt
+        approvalPrompt = null
         if (message != null) status = message
-        if (!ok || prompt == null) return
-        runCatching { client?.decidePairing(prompt.id, true) }
+        if (!ok || prompt == null || pairing !== prompt) return
+        val core = client ?: return
+        val decision = runCatching { core.decidePairing(prompt.id, true) }
+        if (decision.isFailure) {
+            dropPairing(prompt.id)
+            refresh()
+            return
+        }
         log("Allowed ${prompt.name} to pair", LogTag.PAIRING)
         dropPairing(prompt.id)
         status = null
@@ -553,6 +570,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         runCatching { client?.decidePairing(prompt.id, false) }
         log("Declined pairing with ${prompt.name}", LogTag.PAIRING)
         dropPairing(prompt.id)
+    }
+
+    private fun clearPairing(id: UUID) {
+        if (pairingCode?.id == id) pairingCode = null
+        dropPairing(id)
     }
 
     private fun dropPairing(id: UUID) {
@@ -813,9 +835,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun apply(event: NexusEvent) {
         when (event) {
-            is NexusEvent.DeviceFound, is NexusEvent.DeviceLost, is NexusEvent.TrustChanged -> refresh()
+            is NexusEvent.DeviceFound, is NexusEvent.DeviceLost -> refresh()
+            is NexusEvent.TrustChanged -> {
+                if (event.message == "removed") clearPairing(event.id)
+                refresh()
+            }
             is NexusEvent.PairingCompleted -> {
-                if (pairingCode?.id == event.id) pairingCode = null
+                clearPairing(event.id)
                 refresh()
             }
             is NexusEvent.PairingRequested -> {

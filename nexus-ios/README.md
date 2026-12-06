@@ -89,6 +89,8 @@ nexus-ios/Scripts/build-ipa.sh
 
 ### Полезно знать
 
+При удалении подтверждённого устройства Nexus разрывает сопряжение на обоих устройствах. Если второе устройство выключено или Nexus закрыт, отзыв сохраняется до следующей встречи в сети. Для повторного сопряжения снова подтвердите устройства.
+
 - Язык: Settings › Language открывает Настройки iOS, где у Nexus свой язык (русский или английский).
 
 - Разделы — четыре вкладки внизу экрана: Devices (страница каждого устройства со сведениями и Find device, Add device и Blocked), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (Camera and microphone и Sound) и Remote. Заголовок вкладки стоит в одной строке с колокольчиком и шестерёнкой. Настройки по порядку: этот iPhone, папка для файлов, язык, Access for this iPhone, Feedback, About и Log. Приложение работает и в вертикальной, и в горизонтальной ориентации: экран поворачивается вместе с iPhone.
@@ -183,6 +185,8 @@ The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a con
 Allow Local Network, Bluetooth, the camera, the microphone, and notifications. Without Local Network the iPhone does not see the computers, without Bluetooth there is no Find device, and without notifications Nexus cannot remind you of a call or a link in the background. iOS asks for Photos, Contacts, and Calendar when you turn them on in Settings › Share from this iPhone.
 
 ### Good to know
+
+Removing a confirmed device unpairs the two devices. If the other device is offline or Nexus is closed, Nexus keeps the revocation and delivers it when the two apps can reach each other again. To pair again, confirm the devices again.
 
 - Language: Settings › Language opens iOS Settings, where Nexus has its own language (Russian or English).
 
