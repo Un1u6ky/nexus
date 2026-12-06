@@ -65,9 +65,13 @@ Handoff, уведомления, звонки и сообщения, пульт 
 
 Новые возможности (`photos`, `contacts`, `calendar`, `media-control`, `quiet-mode`) не входят в подписанные биты HELLO, чтобы старое ядро на Windows, Android и Linux не отклоняло рукопожатие.
 
+### Сенсорная панель телефона
+
+iPhone и Android отправляют `remote-input` на доверенный Mac через обычную TLS-сессию NXS1. Запрос состояния может открыть соединение. События ввода используют уже открытое соединение. Телефон объединяет сдвиги, пока ждёт записи предыдущего сообщения. Ядро проверяет схему и возможности устройств, а проверка разрешений пульта и ввод остаются в приложении Mac.
+
 ### Общий курсор
 
-Курсор не идёт через NXS1. Это UDP-пакет `NXSP` на порту 47621 и запись mDNS `_nexusptr._udp`. Формула перехода за край и сборка пакета живут в `nexus-ffi` (`nexus_pointer_step`, `nexus_pointer_encode`, `nexus_pointer_decode`). Захват мыши и постановка курсора остаются в Swift, C# и C++ (на Linux — портал InputCapture и libei для захвата, Mutter RemoteDesktop для ввода). Пока переключатель включён, каждая сторона читает `_nexusptr._udp` и шлёт приветствие на адрес из этой записи. Файлы, перетащенные через край, идут обычной передачей NXS1 с полем `dragId` (`nexus_send_drag`). Rust кладёт их в `pointer-drop/<dragId>/` и сообщает пути, а системное перетаскивание под курсором (AppKit, OLE) начинает платформа. Linux такие файлы кладёт в папку загрузок и открывает на них Files: GNOME на Wayland не забирает файл у перетаскивания, начатого чужим курсором через Xwayland.
+Курсор не идёт через NXS1. На UDP-порту 47621 идут объявления `NXSK` и зашифрованные пакеты `NXSE`. Для обнаружения используется запись mDNS `_nexusptr._udp`. Формула перехода за край и сборка пакета живут в `nexus-ffi` (`nexus_pointer_step`, `nexus_pointer_encode`, `nexus_pointer_decode`). Захват мыши и постановка курсора остаются в Swift, C# и C++ (на Linux — портал InputCapture и libei для захвата, Mutter RemoteDesktop для ввода). Пока переключатель включён, каждая сторона читает `_nexusptr._udp` и шлёт приветствие на адрес из этой записи. Файлы, перетащенные через край, идут обычной передачей NXS1 с полем `dragId` (`nexus_send_drag`). Rust кладёт их в `pointer-drop/<dragId>/` и сообщает пути, а системное перетаскивание под курсором (AppKit, OLE) начинает платформа. Linux такие файлы кладёт в папку загрузок и открывает на них Files: GNOME на Wayland не забирает файл у перетаскивания, начатого чужим курсором через Xwayland.
 
 ### Виртуальный монитор
 
@@ -77,7 +81,7 @@ Handoff, уведомления, звонки и сообщения, пульт 
 
 ### Что ядро умеет сейчас
 
-Реализованы сессия, обнаружение по LAN, pairing, trust, передача файлов и буфер между Mac, Windows, Linux, iPhone и Android, а также вторая TLS-сессия камеры и микрофона с iPhone и Android на Mac, Windows и Linux. Формула общего курсора тоже в ядре, пиксели и ввод — нет. Декодирование кадра и запись в Nexus Microphone — тоже не в ядре. Остальные фичи из каталога — trait, состояние и `NotImplemented` или `Unsupported`. Успех не подделывается.
+Реализованы сессия, обнаружение по LAN, pairing, trust, передача файлов и буфер между Mac, Windows, Linux, iPhone и Android, а также вторая TLS-сессия камеры и микрофона с iPhone и Android на Mac, Windows и Linux. Формула общего курсора тоже в ядре, пиксели и ввод — нет. Декодирование кадра и запись в Nexus Microphone — тоже не в ядре. Ядро также переносит и проверяет сообщения фич. Доступность каждой функции по платформам указана в [каталоге](features.md).
 
 Платформа показывает диалоги разрешений сама. Ядро возвращает `PermissionRequired { feature, permission }`.
 
@@ -140,9 +144,13 @@ A computer's sound on a phone is a third TLS connection (`STREAM_OPEN`, `STREAM_
 
 New capabilities (`photos`, `contacts`, `calendar`, `media-control`, `quiet-mode`) are not part of the signed HELLO bits, so that an old core on Windows, Android, and Linux does not reject the handshake.
 
+### Phone trackpad
+
+iPhone and Android send `remote-input` to a trusted Mac over the ordinary NXS1 TLS session. A state request can open the connection. Input events use the open connection. The phone coalesces movement while waiting for the previous write. The core validates the schema and device capabilities. The Mac app checks remote control permissions and applies the input.
+
 ### Shared pointer
 
-The pointer does not go through NXS1. It is the UDP packet `NXSP` on port 47621 and the mDNS record `_nexusptr._udp`. The edge-crossing formula and packet building live in `nexus-ffi` (`nexus_pointer_step`, `nexus_pointer_encode`, `nexus_pointer_decode`). Capturing the mouse and placing the pointer stay in Swift, C#, and C++ (on Linux the InputCapture portal and libei for capture, Mutter RemoteDesktop for input). While the switch is on, each side reads `_nexusptr._udp` and sends a greeting to the address in that record. Files dragged over the edge go as an ordinary NXS1 transfer with a `dragId` field (`nexus_send_drag`). Rust puts them in `pointer-drop/<dragId>/` and reports the paths, and the platform starts the system drag under the pointer (AppKit, OLE). Linux puts such files in the downloads folder and opens Files on them: GNOME on Wayland does not take a file from a drag started by a remote pointer through Xwayland.
+The pointer does not go through NXS1. UDP port 47621 carries `NXSK` announcements and encrypted `NXSE` packets. Discovery uses the `_nexusptr._udp` mDNS record. The edge-crossing formula and packet building live in `nexus-ffi` (`nexus_pointer_step`, `nexus_pointer_encode`, `nexus_pointer_decode`). Capturing the mouse and placing the pointer stay in Swift, C#, and C++ (on Linux the InputCapture portal and libei for capture, Mutter RemoteDesktop for input). While the switch is on, each side reads `_nexusptr._udp` and sends a greeting to the address in that record. Files dragged over the edge go as an ordinary NXS1 transfer with a `dragId` field (`nexus_send_drag`). Rust puts them in `pointer-drop/<dragId>/` and reports the paths, and the platform starts the system drag under the pointer (AppKit, OLE). Linux puts such files in the downloads folder and opens Files on them: GNOME on Wayland does not take a file from a drag started by a remote pointer through Xwayland.
 
 ### Virtual display
 
@@ -152,7 +160,7 @@ A phone is only ever the viewer. On the iPhone that is `nexus-ios/features/virtu
 
 ### What the core does now
 
-Implemented: the session, LAN discovery, pairing, trust, file transfer, and the clipboard between Mac, Windows, Linux, iPhone, and Android, plus the second TLS session for the camera and microphone from the iPhone and Android to the Mac, Windows, and Linux. The shared-pointer formula is in the core too; pixels and input are not. Decoding a frame and writing into Nexus Microphone are not in the core either. The other features in the catalog are a trait, a state, and `NotImplemented` or `Unsupported`. Success is never faked.
+Implemented: the session, LAN discovery, pairing, trust, file transfer, and the clipboard between Mac, Windows, Linux, iPhone, and Android, plus the second TLS session for the camera and microphone from the iPhone and Android to the Mac, Windows, and Linux. The shared-pointer formula is in the core too; pixels and input are not. Decoding a frame and writing into Nexus Microphone are not in the core either. The core also transports and validates feature messages. See the [catalog](features.md) for platform support.
 
 The platform shows permission dialogs itself. The core returns `PermissionRequired { feature, permission }`.
 

@@ -63,7 +63,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 
 ### Готовый .ipa без Xcode
 
-У каждого релиза на GitHub есть `Nexus-<версия>.ipa`. Он не подписан Apple: на iPhone его ставят своей Apple ID через [AltStore](https://altstore.io) или [Sideloadly](https://sideloadly.io) на Mac или Windows.
+Возьмите `Nexus-<версия>.ipa` из артефактов ручного запуска GitHub Actions или со страницы релиза, если файл к нему приложен. Он не подписан Apple: на iPhone его ставят своей Apple ID через [AltStore](https://altstore.io) или [Sideloadly](https://sideloadly.io) на Mac или Windows.
 
 1. Поставьте AltStore или Sideloadly на компьютер и войдите своей Apple ID (бесплатной достаточно).
 2. Подключите iPhone и откройте в программе скачанный `Nexus-<версия>.ipa`.
@@ -77,7 +77,7 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 nexus-ios/Scripts/build-ipa.sh
 ```
 
-Файл появится в `nexus-ios/build/Nexus-<версия>.ipa`. На GitHub его собирает workflow «iPhone .ipa», только если запустить его вручную (Actions › iPhone .ipa › Run workflow): файл остаётся артефактом запуска. Релиз этот workflow не запускает, `.ipa` в релиз кладут вместе с остальными файлами.
+Файл появится в `nexus-ios/build/Nexus-<версия>.ipa`. На GitHub его собирает workflow «iPhone .ipa», только если запустить его вручную (Actions › iPhone .ipa › Run workflow): файл остаётся артефактом запуска. Релиз этот workflow не запускает, `.ipa` можно приложить к релизу вручную.
 
 ### Тесты
 
@@ -92,7 +92,7 @@ nexus-ios/Scripts/build-ipa.sh
 - Язык: Settings › Language открывает Настройки iOS, где у Nexus свой язык (русский или английский).
 
 - Разделы — четыре вкладки внизу экрана: Devices (страница каждого устройства со сведениями и Find device, Add device и Blocked), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (Camera and microphone и Sound) и Remote. Заголовок вкладки стоит в одной строке с колокольчиком и шестерёнкой. Настройки по порядку: этот iPhone, папка для файлов, язык, Access for this iPhone, Feedback, About и Log. Приложение работает и в вертикальной, и в горизонтальной ориентации: экран поворачивается вместе с iPhone.
-- Уход приложения в фон останавливает и камеру, и микрофон. Пункт управления их не останавливает. Шторка уведомлений для iOS — уход в фон, поэтому Nexus ждёт 20 секунд: микрофон под шторкой работает, камера стоит на паузе, а после закрытия шторки всё продолжается. Если не вернуться за 20 секунд, захват останавливается.
+- В фоне iOS приостанавливает камеру. Если вернуться в Nexus в течение 20 секунд, захват возобновится. После этого срока Nexus останавливает камеру. Уже подключённый микрофон может продолжать работу в фоне. Пункт управления и Центр уведомлений сами по себе не останавливают захват.
 - Передача файлов, которая уже идёт, продолжается около полуминуты после ухода Nexus с экрана; если за это время не закончилась, обрывается. Закрытое в переключателе программ приложение обрывает её сразу.
 - Пункт Remote camera на Mac скрыт: системная камера для других программ на Mac требует платный Apple Developer Program. Картинку с iPhone на Mac видно в OBS, а на Windows — как камеру Nexus Camera.
 - В Пункте управления, в «Аудио и видео», для камеры Nexus есть Портрет, Студийный свет, Реакции и подсветка краёв. Часть из них работает только при меньшей частоте кадров: в 1080p 60 к/с их может не быть.
@@ -158,7 +158,7 @@ With a free Apple ID the install lasts about 7 days; then press Run again.
 
 ### A ready .ipa without Xcode
 
-Each GitHub release has `Nexus-<version>.ipa`. Apple has not signed it: people install it on an iPhone with their own Apple ID through [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) on a Mac or a Windows PC.
+Download `Nexus-<version>.ipa` from the artifacts of a manually triggered GitHub Actions run, or from the release page if it is attached there. Apple has not signed it: people install it on an iPhone with their own Apple ID through [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) on a Mac or a Windows PC.
 
 1. Install AltStore or Sideloadly on the computer and sign in with your Apple ID (a free one is enough).
 2. Connect the iPhone and open the downloaded `Nexus-<version>.ipa` in that program.
@@ -172,7 +172,7 @@ To build such an .ipa yourself (Xcode and Rust needed):
 nexus-ios/Scripts/build-ipa.sh
 ```
 
-It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" workflow builds it only when run by hand (Actions › iPhone .ipa › Run workflow): the file stays an artifact of that run. A release does not start this workflow; the `.ipa` goes into the release with the other files.
+It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" workflow builds it only when run by hand (Actions › iPhone .ipa › Run workflow): the file stays an artifact of that run. The workflow runs independently of releases. The `.ipa` can be attached to a release manually.
 
 ### Tests
 
@@ -187,7 +187,7 @@ Allow Local Network, Bluetooth, the camera, the microphone, and notifications. W
 - Language: Settings › Language opens iOS Settings, where Nexus has its own language (Russian or English).
 
 - The sections are four tabs at the bottom of the screen: Devices (each device's own page with its details and Find device, Add device, and Blocked), Share (Files, Clipboard, Links; swipe left or right to move between them), Media (Camera and microphone, and Sound), and Remote. The tab's title sits on the same line as the bell and the gear. Settings, in order: this iPhone, the save folder, the language, Access for this iPhone, Feedback, About, and Log. The app works in portrait and in landscape: the screen turns with the iPhone.
-- Sending the app to the background stops both the camera and the microphone. Control Center does not stop them. iOS treats Notification Center as leaving the app, so Nexus waits 20 seconds: the microphone keeps running under it, the camera pauses, and both go on once it is closed. If the app does not come back within 20 seconds, capture stops.
+- iOS pauses the camera in the background. Return to Nexus within 20 seconds to resume capture. After that, Nexus stops the camera. An already connected microphone can keep running in the background. Opening Control Center or Notification Center by itself does not stop capture.
 - A file transfer that is already running goes on for about half a minute after Nexus leaves the screen; if it has not finished by then, it breaks. Closing the app in the app switcher breaks it at once.
 - The Mac hides Remote camera: a system camera for other apps on a Mac needs a paid Apple Developer Program membership. The iPhone picture shows in OBS on a Mac and as the Nexus Camera on Windows.
 - Control Center › Video Effects offers Portrait, Studio Light, Reactions, and Edge Light for the Nexus camera. Some of them need a lower frame rate: at 1080p 60 fps they may be missing.

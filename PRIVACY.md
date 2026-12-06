@@ -17,6 +17,7 @@ Nexus читает данные только для функции, которо
 - **файлы и папки**, которые вы отправляете;
 - **буфер обмена** — текст и картинки, пока включена синхронизация буфера;
 - **экран и ввод компьютера** — пока включён показ экрана, общий курсор или виртуальный монитор;
+- **ввод на сенсорной панели телефона** — жесты и набранный текст при управлении доверенным Mac, для которого включены пульт и Универсальный доступ;
 - **камеру и микрофон телефона** — только когда вы их запустили, и только пока Nexus открыт на телефоне (на iPhone микрофон может продолжать работать в фоне, система показывает это значком);
 - **звук устройства** — когда вы отправляете звук компьютера на телефон или звук телефона на компьютер;
 - **уведомления** — на Android с доступом к уведомлениям; уведомления iPhone на Windows и Linux приходят по Bluetooth от самой системы iPhone (ANCS);
@@ -31,7 +32,7 @@ Nexus читает данные только для функции, которо
 - **Только на ваши доверенные устройства**, напрямую: по локальной сети, по сети вроде Tailscale или по Bluetooth. Соединения зашифрованы.
 - **В локальную сеть и рядом по Bluetooth** Nexus объявляет о себе, чтобы ваши устройства находили друг друга. В объявлении есть имя устройства, платформа, сменяемый идентификатор, список возможностей и сетевые адреса. Постоянного идентификатора и отпечатка ключа в нём нет: идентификатор меняется каждые 15 минут и при смене сети, и узнать в нём ваше устройство могут только ваши доверенные устройства. Это видно любому в той же сети или рядом. Выберите имя устройства, которое вам не жалко показывать.
 - **Через Tailscale и похожие сети** трафик может идти через их узлы; он остаётся зашифрованным Nexus, а остальное определяет политика этой сети.
-- **Больше никуда.** Сам Nexus не обращается к серверам в интернете.
+- **В GitHub при проверке или скачивании обновления.** Nexus обращается к GitHub по кнопке «Проверить обновления» или «Обновить». На iPhone доступна проверка версии и ссылка на релиз. GitHub видит IP-адрес и время запроса. Запрос не содержит идентификатор устройства или версию Nexus. Автоматической проверки обновлений нет.
 
 ### Что хранится на устройстве
 
@@ -50,7 +51,7 @@ Nexus читает данные только для функции, которо
 ### Как удалить данные
 
 - Удалите устройство из списка доверенных — оно перестанет получать что-либо.
-- Удалите Nexus или его папку данных — исчезнут ключ, список устройств, история и кэши. Полученные файлы остаются, где вы их сохранили.
+- На Mac, Windows и Linux выберите «Удалить Nexus» в настройках. По умолчанию Nexus удаляет данные, ключ устройства и список доверия. При удалении только приложения или его папки данных ключ в системном хранилище может остаться. Полученные файлы остаются, где вы их сохранили.
 
 Разработчику удалять нечего: у него ваших данных нет.
 
@@ -81,6 +82,7 @@ Nexus reads data only for the feature you use, and only with the system's permis
 - **files and folders** you send;
 - **the clipboard** — text and pictures, while clipboard sync is on;
 - **a computer's screen and input** — while screen sharing, the shared pointer, or the virtual display is on;
+- **phone trackpad input** — gestures and typed text while controlling a trusted Mac with remote control and Accessibility enabled;
 - **a phone's camera and microphone** — only when you started them, and only while Nexus is open on the phone (on the iPhone the microphone can keep running in the background; the system shows an indicator);
 - **a device's sound** — when you send a computer's sound to a phone or a phone's sound to a computer;
 - **notifications** — on Android with notification access; iPhone notifications on Windows and Linux come over Bluetooth from the iPhone's own system (ANCS);
@@ -95,7 +97,7 @@ On older Android versions, finding devices over Bluetooth requires the location 
 - **Only to your trusted devices**, directly: over the local network, over a network such as Tailscale, or over Bluetooth. The connections are encrypted.
 - **To the local network and nearby over Bluetooth**, Nexus announces itself so your devices can find each other. The announcement holds the device name, the platform, a rotating identifier, the capability list, and network addresses. It holds no permanent identifier and no key fingerprint: the identifier changes every 15 minutes and on another network, and only your trusted devices can recognize your device in it. Anyone on the same network or nearby can see it. Pick a device name you do not mind showing.
 - **Over Tailscale and similar networks** traffic may pass through their nodes; it stays encrypted by Nexus, and the rest is governed by that network's policy.
-- **Nowhere else.** Nexus itself does not contact servers on the internet.
+- **To GitHub when you check for or download an update.** Nexus contacts GitHub when you press Check for updates or Update. On iPhone, Nexus checks for a new version and links to the release. GitHub sees your IP address and the time of the request. The request contains no device identifier or Nexus version. Nexus does not check for updates automatically.
 
 ### What is stored on the device
 
@@ -114,7 +116,7 @@ Received files are saved in the folder you chose. Files dragged with the shared 
 ### How to delete data
 
 - Remove a device from the trusted list — it stops receiving anything.
-- Uninstall Nexus or delete its data folder — the key, the device list, history, and caches are gone. Received files stay where you saved them.
+- On Mac, Windows, and Linux, choose Uninstall Nexus in Settings. By default Nexus removes its data, device key, and trust list. Removing only the app or its data folder can leave the key in the system key store. Received files stay where you saved them.
 
 The developer has nothing to delete: they have none of your data.
 

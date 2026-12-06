@@ -4,7 +4,7 @@
 
 ## Русский
 
-Это протокол передачи файлов, буфера и медиа с телефона. Окна macOS, Windows и iOS говорят на нём через Rust-ядро. Общий курсор и удалённый стол по NXS1 не идут.
+NXS1 передаёт файлы, буфер, медиа и сообщения фич. Приложения macOS, Windows, iOS, Android и Linux используют его через Rust-ядро. Общий курсор и удалённый стол по NXS1 не идут.
 
 ### Кадр
 
@@ -33,7 +33,7 @@
 
 Повтор nonce отклоняется.
 
-В подписанные биты HELLO входят только возможности, которые знает каждое выпущенное ядро: от `file-transfer` до `find-device` (биты 0–21). `photos`, `contacts`, `calendar` и `media-control` идут в списке, но не в подписи. Старое ядро выбрасывает незнакомые имена до проверки подписи, и с новыми битами в подписи она бы не сошлась. Список всё равно идёт внутри взаимного TLS с закреплённым отпечатком сертификата.
+В подписанные биты HELLO входят только возможности, которые знает каждое выпущенное ядро: от `file-transfer` до `find-device` (биты 0–21). `photos`, `contacts`, `calendar`, `media-control` и `quiet-mode` идут в списке, но не в подписи. Старое ядро выбрасывает незнакомые имена до проверки подписи, и с новыми битами в подписи она бы не сошлась. Список всё равно идёт внутри взаимного TLS с закреплённым отпечатком сертификата.
 
 ### Сессия
 
@@ -126,6 +126,7 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | `calendar` | `list` → `items` | `from`, `to` (unix, не больше 62 дней) → `items` (`id`, `title`, `start`, `end`, `allDay`, `location?`, `calendar?`, `color?` как `#RRGGBB`), `total?` |
 | `remote-input` | `space` | Переход на соседний рабочий стол Mac. `direction` принимает `previous` или `next`. Телефон отправляет сообщение, только если в ответе `state` получено `spaces: true` |
 | `remote-input` | `magnify`, `magnify-end` | Относительный множитель масштаба `scale` от 0,5 до 2. Первый множитель начинает жест, `magnify-end` завершает его. Телефон отправляет эти события после `magnify: true` в `state`. |
+| `remote-input` | `zoom` | Сообщение с булевым полем `increase`. Ядро принимает его, а хост Mac обрабатывает масштабирование через `magnify` |
 | `remote-input` | `move`, `scroll` | Относительные `dx`, `dy` от −4000 до 4000 включительно. Движение в точках, прокрутка в пикселях |
 | `remote-input` | `button`, `click`, `release` | `button` принимает `left`, `middle` или `right`. Для нажатия и отпускания передаётся `down` (bool), для клика — `count` (1 или 2). `release` отпускает все кнопки |
 | `remote-input` | `text`, `key` | Непустой текст UTF-8 до 1024 байт без управляющих символов либо клавиша `enter` или `backspace` |
@@ -253,7 +254,7 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 
 ## English
 
-This is the protocol for files, the clipboard, and phone media. The macOS, Windows, and iOS windows speak it through the Rust core. The shared pointer and remote desktop do not travel over NXS1.
+NXS1 carries files, clipboard data, media, and feature messages. The macOS, Windows, iOS, Android, and Linux apps use it through the Rust core. The shared pointer and remote desktop do not travel over NXS1.
 
 ### Frame
 
@@ -282,7 +283,7 @@ The signature is computed over canonical bytes, not over the JSON. The algorithm
 
 A repeated nonce is rejected.
 
-The signed HELLO bits hold only the capabilities every released core knows: `file-transfer` through `find-device` (bits 0–21). `photos`, `contacts`, `calendar`, and `media-control` are in the list but not in the signature. An old core drops unknown names before it checks the signature, and with new bits in the signature it would not match. The list still travels inside mutual TLS with a pinned certificate fingerprint.
+The signed HELLO bits hold only the capabilities every released core knows: `file-transfer` through `find-device` (bits 0–21). `photos`, `contacts`, `calendar`, `media-control`, and `quiet-mode` are in the list but not in the signature. An old core drops unknown names before it checks the signature, and with new bits in the signature it would not match. The list still travels inside mutual TLS with a pinned certificate fingerprint.
 
 ### Session
 
@@ -375,6 +376,7 @@ The queue of camera and sound samples waiting to be sent holds at most 4 MiB. Wh
 | `calendar` | `list` → `items` | `from`, `to` (unix, at most 62 days) → `items` (`id`, `title`, `start`, `end`, `allDay`, `location?`, `calendar?`, `color?` as `#RRGGBB`), `total?` |
 | `remote-input` | `space` | Switch to the adjacent Mac desktop. `direction` is `previous` or `next`. The phone sends this only after receiving `spaces: true` in the host state |
 | `remote-input` | `magnify`, `magnify-end` | Relative `scale` multiplier from 0.5 to 2. The first multiplier starts the gesture and `magnify-end` finishes it. The phone sends these messages after receiving `magnify: true` in `state`. |
+| `remote-input` | `zoom` | Message with a boolean `increase` field. The core accepts it and the Mac host handles magnification through `magnify` |
 | `remote-input` | `move`, `scroll` | Relative `dx`, `dy` from −4000 to 4000 inclusive. Movement uses points and scrolling uses pixels |
 | `remote-input` | `button`, `click`, `release` | `button` is `left`, `middle` or `right`. Press and release carry a boolean `down`, clicks carry `count` (1 or 2). `release` releases all buttons |
 | `remote-input` | `text`, `key` | Nonempty UTF-8 text up to 1024 bytes without control characters, or the `enter` or `backspace` key |

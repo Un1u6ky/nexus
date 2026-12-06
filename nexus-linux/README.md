@@ -88,18 +88,18 @@ cmake --build build
 
 ### Установка и запуск
 
-**Из пакета.** Двойной щелчок по `.deb` в «Файлах» открывает App Center, а `.rpm` — «Приложения» GNOME: «Установить», пароль, и Nexus появляется в списке приложений. Из терминала:
+**Из пакета.** Двойной щелчок по `.deb` в «Файлах» открывает App Center, а `.rpm` — «Приложения» GNOME: «Установить», пароль, и Nexus появляется в списке приложений. В примерах ниже указаны имена файлов для версии 1.1 на x86_64. Используйте имя скачанного или собранного файла.
 
 ```bash
-sudo apt install ./nexus_1.0.0-1_amd64.deb
+sudo apt install ./nexus_1.1.0-1_amd64.deb
 ```
 
 ```bash
-sudo dnf install ./nexus-1.0.0-1.x86_64.rpm
+sudo dnf install ./nexus-1.1.0-1.x86_64.rpm
 ```
 
 ```bash
-sudo pacman -U nexus-1.0.0-1-x86_64.pkg.tar.zst
+sudo pacman -U nexus-1.1.0-1-x86_64.pkg.tar.zst
 ```
 
 `apt` и `dnf` сами ставят нужные библиотеки и рекомендованные пакеты; `pacman` на Arch и Manjaro рекомендованные только показывает. Модуль камеры и расширение «Файлов», если их нет, ставятся кнопкой «Установить» в Настройках › «Драйверы и плагины»: она спрашивает пароль администратора и берёт пакет, подходящий системе (на Ubuntu — модуль из пакета ядра, на Manjaro — модуль для своего ядра, иначе `v4l2loopback-dkms`). Модуль камеры на Fedora лежит в RPM Fusion. Модуль, собранный через DKMS, при включённом Secure Boot попросит пароль MOK, как при сборке из исходников. Удалить: `sudo apt remove nexus`, `sudo dnf remove nexus` или `sudo pacman -R nexus`. Настройки и ключ устройства в домашней папке при этом остаются.
@@ -109,7 +109,7 @@ Nexus из пакета (`/usr/bin/nexus`) пользуется ярлыком �
 **AppImage.** Ничего не ставится:
 
 ```bash
-chmod +x Nexus-1.0-x86_64.AppImage && ./Nexus-1.0-x86_64.AppImage
+chmod +x Nexus-1.1-x86_64.AppImage && ./Nexus-1.1-x86_64.AppImage
 ```
 
 Nexus сам кладёт ярлык в меню и включает автозапуск, указывая на этот файл, так что его лучше сразу положить туда, где он будет жить (например, `~/Applications`). Без пакета системе не хватает трёх вещей, и две из них ставятся из настроек с паролем администратора: правило polkit для сопряжения — кнопкой «Установить» в Настройках › «Безопасность» (пока его нет, новое устройство разрешается одной кнопкой в окне), модуль камеры и расширение «Файлов» — как и с пакетом, в «Драйверах и плагинах». Третье — увеличенные буферы UDP для удалённого стола: без них экран работает, но на потерях может чаще подтормаживать. Удалить: удалить файл, ярлык `~/.local/share/applications/nexus.desktop` и автозапуск `~/.config/autostart/nexus.desktop`.
@@ -257,18 +257,18 @@ The script builds the core and the window in Release in a folder of its own, `bu
 
 ### Install and run
 
-**From a package.** A double click on the `.deb` in Files opens App Center, and on the `.rpm` GNOME Software: Install, the password, and Nexus shows in the app list. From a terminal:
+**From a package.** A double click on the `.deb` in Files opens App Center, and on the `.rpm` GNOME Software: Install, the password, and Nexus shows in the app list. The examples below use the x86_64 filenames for version 1.1. Use the filename you downloaded or built.
 
 ```bash
-sudo apt install ./nexus_1.0.0-1_amd64.deb
+sudo apt install ./nexus_1.1.0-1_amd64.deb
 ```
 
 ```bash
-sudo dnf install ./nexus-1.0.0-1.x86_64.rpm
+sudo dnf install ./nexus-1.1.0-1.x86_64.rpm
 ```
 
 ```bash
-sudo pacman -U nexus-1.0.0-1-x86_64.pkg.tar.zst
+sudo pacman -U nexus-1.1.0-1-x86_64.pkg.tar.zst
 ```
 
 `apt` and `dnf` install the libraries and the recommended packages themselves; `pacman` on Arch and Manjaro only lists the recommended ones. When the camera module or the Files extension is missing, the Install button in Settings › Drivers and plug-ins installs it: it asks for the administrator password and picks the package that fits the system (on Ubuntu the module from the kernel's package, on Manjaro the module for its kernel, otherwise `v4l2loopback-dkms`). On Fedora the camera module is in RPM Fusion. A module built through DKMS asks for a MOK password with Secure Boot on, as in a build from source. To remove: `sudo apt remove nexus`, `sudo dnf remove nexus`, or `sudo pacman -R nexus`. Settings and the device key in the home folder stay.
@@ -278,7 +278,7 @@ Nexus from a package (`/usr/bin/nexus`) uses the package's launcher and removes 
 **AppImage.** Nothing is installed:
 
 ```bash
-chmod +x Nexus-1.0-x86_64.AppImage && ./Nexus-1.0-x86_64.AppImage
+chmod +x Nexus-1.1-x86_64.AppImage && ./Nexus-1.1-x86_64.AppImage
 ```
 
 Nexus puts its launcher in the menu and turns on autostart by itself, pointing at this file, so move the file to where it will stay first (for example `~/Applications`). Without a package the system misses three things, and two of them are installed from Settings with the administrator password: the polkit rule for pairing, with Install in Settings › Security (until then a new device is allowed in the dialog alone), and the camera module and the Files extension, in Drivers and plug-ins as with the package. The third is the larger UDP buffers for remote desktop: without them the screen works, but may stutter more on losses. To remove: delete the file, the launcher `~/.local/share/applications/nexus.desktop`, and the autostart entry `~/.config/autostart/nexus.desktop`.
