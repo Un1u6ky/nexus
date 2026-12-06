@@ -2544,9 +2544,14 @@ mod tests {
                 }
             }
         })));
-        assert!(client.send_file(id, &file).is_err());
-        let left = std::fs::read_dir(&server.inner.config.save_dir).map(|rd| rd.count()).unwrap_or(0);
-        assert_eq!(left, 0);
+        assert_eq!(client.send_file(id, &file).unwrap_err(), NexusError::Cancelled);
+        // The receiver sends the cancellation before removing the partial file.
+        let remaining_files = || std::fs::read_dir(&server.inner.config.save_dir).unwrap().count();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while remaining_files() != 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(remaining_files(), 0, "receiver did not clean up the cancelled transfer");
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
