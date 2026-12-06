@@ -228,7 +228,7 @@ jobs:
       # v5 on purpose: v6 moved the cache into a closed component under Gradle's own terms of use.
       - uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: "9.9.2"
+          gradle-version: "9.9.3"
       - name: Unit tests and builds
         working-directory: nexus-android
         # No release key in CI: assembleRelease then builds without a signature, as the README says.

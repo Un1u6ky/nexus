@@ -43,7 +43,7 @@
 - JDK 17 или новее. Первая сборка тестов скачивает `org.json` для тестов из Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1` и Platform-Tools. Их ставит Android Studio или одни command-line tools: Studio не обязательна.
 - Rust ([rustup](https://rustup.rs)) с целями `aarch64-linux-android` и `x86_64-linux-android`.
-- [Gradle 9.9.2](https://services.gradle.org/distributions/gradle-9.9.2-bin.zip). Скрипта `gradlew` в каталоге нет, нужная версия записана в `gradle/wrapper/gradle-wrapper.properties`.
+- [Gradle 9.9.3](https://services.gradle.org/distributions/gradle-9.9.3-bin.zip). Скрипта `gradlew` в каталоге нет, нужная версия записана в `gradle/wrapper/gradle-wrapper.properties`.
 
 ### Сборка
 
@@ -73,11 +73,11 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM "platform-tools" "platforms;android
   "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 ```
 
-Gradle: распакуйте `gradle-9.9.2-bin.zip` в `~/.gradle/`. Сборка, из `nexus-android`:
+Gradle: распакуйте `gradle-9.9.3-bin.zip` в `~/.gradle/`. Сборка, из `nexus-android`:
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
-~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleRelease
+~/.gradle/gradle-9.9.3/bin/gradle :nexus-app:assembleRelease
 ```
 
 **Windows.** PowerShell, из `nexus-android`. `JAVA_HOME` может указывать на JDK внутри Android Studio. Каталог `bin` Gradle и `%USERPROFILE%\.cargo\bin` должны быть в PATH:
@@ -109,7 +109,7 @@ adb install -r app/Nexus.apk
 Тесты каждой возможности лежат в `features/<name>/src/test`, тесты схем сообщений, перевода и хранилища ключа — в `core/src/test`. Перевод строк между Kotlin и ядром (UTF-16 и UTF-8, эмодзи) проверяет `core/src/test/cpp/utf_test.c`: задача `:core:nativeUtfTest` собирает его компилятором C этого компьютера и запускается вместе с `testDebugUnitTest`; без компилятора C она пропускается с предупреждением. Все сразу:
 
 ```bash
-~/.gradle/gradle-9.9.2/bin/gradle testDebugUnitTest
+~/.gradle/gradle-9.9.3/bin/gradle testDebugUnitTest
 ```
 
 ### Первый запуск
@@ -173,7 +173,7 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 - JDK 17 or newer. The first test build downloads `org.json` for the tests from Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1`, and Platform-Tools. Android Studio installs them, or the command-line tools alone do: Studio is optional.
 - Rust ([rustup](https://rustup.rs)) with the `aarch64-linux-android` and `x86_64-linux-android` targets.
-- [Gradle 9.9.2](https://services.gradle.org/distributions/gradle-9.9.2-bin.zip). There is no `gradlew` script in the folder; the version is recorded in `gradle/wrapper/gradle-wrapper.properties`.
+- [Gradle 9.9.3](https://services.gradle.org/distributions/gradle-9.9.3-bin.zip). There is no `gradlew` script in the folder; the version is recorded in `gradle/wrapper/gradle-wrapper.properties`.
 
 ### Build
 
@@ -203,11 +203,11 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17 $SDKM "platform-tools" "platforms;android
   "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 ```
 
-Gradle: unpack `gradle-9.9.2-bin.zip` into `~/.gradle/`. Build, from `nexus-android`:
+Gradle: unpack `gradle-9.9.3-bin.zip` into `~/.gradle/`. Build, from `nexus-android`:
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk
-~/.gradle/gradle-9.9.2/bin/gradle :nexus-app:assembleRelease
+~/.gradle/gradle-9.9.3/bin/gradle :nexus-app:assembleRelease
 ```
 
 **Windows.** PowerShell, from `nexus-android`. `JAVA_HOME` can point at the JDK inside Android Studio. Gradle's `bin` directory and `%USERPROFILE%\.cargo\bin` have to be on PATH:
@@ -239,7 +239,7 @@ From Android Studio: pick the phone at the top of the window and press Run. Emul
 Each feature's tests live in `features/<name>/src/test`, the message schema, translation, and key store tests in `core/src/test`. The string conversion between Kotlin and the core (UTF-16 and UTF-8, emoji) is checked by `core/src/test/cpp/utf_test.c`: the `:core:nativeUtfTest` task builds it with this computer's C compiler and runs with `testDebugUnitTest`; without a C compiler it is skipped with a warning. All at once:
 
 ```bash
-~/.gradle/gradle-9.9.2/bin/gradle testDebugUnitTest
+~/.gradle/gradle-9.9.3/bin/gradle testDebugUnitTest
 ```
 
 ### First launch
