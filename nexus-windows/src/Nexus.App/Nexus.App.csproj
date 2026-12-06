@@ -76,6 +76,7 @@
     <ProjectReference Include="..\Nexus.Calls\Nexus.Calls.csproj" />
     <ProjectReference Include="..\Nexus.Messages\Nexus.Messages.csproj" />
     <ProjectReference Include="..\Nexus.DeviceControl\Nexus.DeviceControl.csproj" />
+    <ProjectReference Include="..\Nexus.RemoteInput\Nexus.RemoteInput.csproj" />
     <ProjectReference Include="..\Nexus.MediaControl\Nexus.MediaControl.csproj" />
     <ProjectReference Include="..\Nexus.Presence\Nexus.Presence.csproj" />
     <ProjectReference Include="..\Nexus.PhotoLibrary\Nexus.PhotoLibrary.csproj" />

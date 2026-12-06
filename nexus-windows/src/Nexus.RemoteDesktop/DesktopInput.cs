@@ -32,15 +32,135 @@ public static class DesktopInput
         }
 
         SetCursorPos(x, y);
-        var flags = button == 1
-            ? (down ? MouseRightDown : MouseRightUp)
-            : (down ? MouseLeftDown : MouseLeftUp);
-        var input = new Input
+        SendMouse(ButtonFlags(button, down));
+    }
+
+    public static void MoveRelative(int dx, int dy)
+    {
+        if (dx != 0 || dy != 0)
         {
-            Type = Mouse,
-            Mouse = new MouseInput { Flags = flags },
-        };
-        SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+            SendMouse(MouseMove, x: dx, y: dy);
+        }
+    }
+
+    public static bool PointerButton(byte button, bool down) => SendMouse(ButtonFlags(button, down));
+
+    public static void Click(byte button, int count)
+    {
+        var inputs = new Input[count * 2];
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            inputs[i] = MouseEvent(ButtonFlags(button, i % 2 == 0));
+        }
+
+        var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+        if (sent % 2 != 0)
+        {
+            PointerButton(button, false);
+        }
+    }
+
+    static uint ButtonFlags(byte button, bool down) => button switch
+    {
+        1 => down ? MouseRightDown : MouseRightUp,
+        2 => down ? MouseMiddleDown : MouseMiddleUp,
+        _ => down ? MouseLeftDown : MouseLeftUp,
+    };
+
+    public static void Wheel(int horizontal, int vertical)
+    {
+        if (vertical != 0)
+        {
+            SendMouse(MouseWheel, vertical);
+        }
+
+        if (horizontal != 0)
+        {
+            SendMouse(MouseHorizontalWheel, horizontal);
+        }
+    }
+
+    public static void TapKey(ushort virtualKey) => SendMany((virtualKey, true), (virtualKey, false));
+
+    public static bool SelectWindow(bool previous, bool begin)
+    {
+        if (IsDown(VkControl) || IsDown(0x5B) || IsDown(0x5C) ||
+            (!previous && IsDown(VkShift)) || IsDown(VkAlt) == begin)
+        {
+            return false;
+        }
+
+        Input[] tab = [KeyEvent(0x09, true), KeyEvent(0x09, false)];
+        if (begin)
+        {
+            tab = [KeyEvent(VkAlt, true), .. tab];
+        }
+
+        return SendChord(tab, previous ? [VkShift] : []);
+    }
+
+    public static bool FinishWindowSwitch(bool cancel)
+    {
+        if (cancel && IsDown(VkAlt))
+        {
+            TapKey(0x1B);
+        }
+
+        return SendChord([KeyEvent(VkAlt, false)]);
+    }
+
+    static bool SendChord(Input[] action, params ushort[] modifiers)
+    {
+        var pressed = modifiers.Where(key => !IsDown(key)).ToArray();
+        var batch = pressed.Select(key => KeyEvent(key, true))
+            .Concat(action)
+            .Concat(pressed.Reverse().Select(key => KeyEvent(key, false)))
+            .ToArray();
+        var sent = SendInput((uint)batch.Length, batch, Marshal.SizeOf<Input>());
+        if (sent > 0 && sent < batch.Length)
+        {
+            // Undo any key presses from the batch that were sent without their corresponding release.
+            var held = batch.Take((int)sent)
+                .Where(input => input.Type == Keyboard)
+                .GroupBy(input => input.Key.VirtualKey)
+                .Where(events => (events.Last().Key.Flags & KeyUp) == 0)
+                .Select(events => KeyEvent(events.Key, false))
+                .Reverse()
+                .ToArray();
+            if (held.Length > 0)
+            {
+                SendInput((uint)held.Length, held, Marshal.SizeOf<Input>());
+            }
+        }
+
+        return sent == batch.Length;
+    }
+
+    static bool IsDown(ushort key) => GetAsyncKeyState(key) < 0;
+
+    public static void TypeText(string text)
+    {
+        var inputs = new Input[text.Length * 2];
+        for (int i = 0; i < text.Length; i++)
+        {
+            var key = new KeyInput { Scan = text[i], Flags = UnicodeKey };
+            inputs[2 * i] = new Input { Type = Keyboard, Key = key };
+            key.Flags |= KeyUp;
+            inputs[2 * i + 1] = new Input { Type = Keyboard, Key = key };
+        }
+
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+    }
+
+    static Input MouseEvent(uint flags, int data = 0, int x = 0, int y = 0) => new()
+    {
+        Type = Mouse,
+        Mouse = new MouseInput { Flags = flags, Data = unchecked((uint)data), X = x, Y = y },
+    };
+
+    static bool SendMouse(uint flags, int data = 0, int x = 0, int y = 0)
+    {
+        return SendInput(1, new[] { MouseEvent(flags, data, x, y) }, Marshal.SizeOf<Input>()) == 1;
     }
 
     static byte applied;
@@ -102,29 +222,28 @@ public static class DesktopInput
 
     static void SendMany(params (ushort VirtualKey, bool Down)[] keys)
     {
-        var inputs = new Input[keys.Length];
-        for (var index = 0; index < keys.Length; index++)
-        {
-            var (virtualKey, down) = keys[index];
-            var flags = down ? 0u : KeyUp;
-            if (Extended(virtualKey))
-            {
-                flags |= ExtendedKey;
-            }
+        var inputs = keys.Select(key => KeyEvent(key.VirtualKey, key.Down)).ToArray();
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+    }
 
-            inputs[index] = new Input
-            {
-                Type = Keyboard,
-                Key = new KeyInput
-                {
-                    VirtualKey = virtualKey,
-                    Scan = (ushort)MapVirtualKey(virtualKey, 0),
-                    Flags = flags,
-                },
-            };
+    static Input KeyEvent(ushort virtualKey, bool down)
+    {
+        var flags = down ? 0u : KeyUp;
+        if (Extended(virtualKey))
+        {
+            flags |= ExtendedKey;
         }
 
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+        return new Input
+        {
+            Type = Keyboard,
+            Key = new KeyInput
+            {
+                VirtualKey = virtualKey,
+                Scan = (ushort)MapVirtualKey(virtualKey, 0),
+                Flags = flags,
+            },
+        };
     }
 
     static bool Extended(ushort virtualKey) => virtualKey is 0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x2D or 0x2E or 0x5B or 0x5C or 0x6F or 0xA3 or 0xA5;
@@ -136,22 +255,28 @@ public static class DesktopInput
             return;
         }
 
-        var input = new Input
-        {
-            Type = Mouse,
-            Mouse = new MouseInput { Flags = MouseWheel, Data = unchecked((uint)delta) },
-        };
-        SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+        Wheel(0, delta);
     }
 
     const uint Mouse = 0;
     const uint Keyboard = 1;
+    const uint MouseMove = 0x0001;
     const uint MouseLeftDown = 0x0002;
     const uint MouseLeftUp = 0x0004;
     const uint MouseRightDown = 0x0008;
     const uint MouseRightUp = 0x0010;
+    const uint MouseMiddleDown = 0x0020;
+    const uint MouseMiddleUp = 0x0040;
     const uint MouseWheel = 0x0800;
+    const uint MouseHorizontalWheel = 0x1000;
     const uint KeyUp = 0x0002;
+    const uint UnicodeKey = 0x0004;
+    const ushort VkShift = 0x10;
+    const ushort VkControl = 0x11;
+    const ushort VkAlt = 0x12;
+
+    [DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int virtualKey);
 
     [DllImport("user32.dll")]
     static extern bool SetCursorPos(int x, int y);

@@ -675,7 +675,7 @@
 "Title" = "Заголовок";
 "To" = "Кому";
 "Trackpad" = "Сенсорная панель";
-"Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus." = "Сенсорная панель недоступна. Разблокируйте Mac и разрешите управление с этого iPhone в настройках пульта Nexus.";
+"Trackpad unavailable. Unlock the computer and enable Remote control in Nexus." = "Сенсорная панель недоступна. Разблокируйте компьютер и разрешите управление с этого телефона в настройках пульта Nexus.";
 "Transfers" = "Передачи";
 "Trusted" = "Доверенное";
 "Two minutes later the clipboard goes back." = "Через две минуты буфер вернётся к прежнему.";

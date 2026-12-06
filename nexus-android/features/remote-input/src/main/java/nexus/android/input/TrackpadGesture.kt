@@ -10,6 +10,10 @@ internal class TrackpadGesture {
     var natural = true
     var spaces = false
     var zoomEnabled = false
+    var windowSwitcher = false
+    var switchingWindows = false
+        private set
+    private var switchX = 0f
     private var peak = 0
     private var x = 0f
     private var y = 0f
@@ -42,7 +46,19 @@ internal class TrackpadGesture {
         pinching = false
     }
 
+    private fun switchWindow(action: String) = emit(event("window-switch").put("action", action))
+
+    fun holdWindowSwitcher() {
+        if (switchingWindows) switchWindow("hold")
+    }
+
+    private fun finishWindowSwitcher(action: String) {
+        if (switchingWindows) switchWindow(action)
+        switchingWindows = false
+    }
+
     fun cancel() {
+        finishWindowSwitcher("cancel")
         finishPinch()
         if (dragged) button(false)
         dragged = false
@@ -63,6 +79,7 @@ internal class TrackpadGesture {
     }
 
     fun contacts(fingers: Int, px: Float, py: Float, now: Long, span: Float = 0f) {
+        if (fingers > 3) finishWindowSwitcher("cancel")
         if (fingers > 1) {
             if (dragged) { button(false); dragged = false; moved = true }
         }
@@ -115,9 +132,18 @@ internal class TrackpadGesture {
                 vy = dy*sign*16/dt
                 lastScroll = now
             }
-            3 -> if (spaces && !switched && abs(px-startX) >= 36 && abs(px-startX) > 1.4f*abs(py-startY)) {
-                switched = true
-                emit(event("space").put("direction", if (px < startX) "next" else "previous"))
+            3 -> {
+                if (windowSwitcher) {
+                    val distance = px - (if (switchingWindows) switchX else startX)
+                    if (abs(distance) >= 36 && (switchingWindows || abs(distance) > 1.4f * abs(py - startY))) {
+                        switchingWindows = true
+                        switchX = px
+                        switchWindow(if (distance < 0) "next" else "previous")
+                    }
+                } else if (spaces && !switched && abs(px-startX) >= 36 && abs(px-startX) > 1.4f*abs(py-startY)) {
+                    switched = true
+                    emit(event("space").put("direction", if (px < startX) "next" else "previous"))
+                }
             }
         }
         x = px
@@ -126,6 +152,7 @@ internal class TrackpadGesture {
     }
 
     fun end(now: Long, duration: Long): Boolean {
+        finishWindowSwitcher("commit")
         val inertia = peak == 2 && moved && !pinching && lastScroll > 0 && now - lastScroll < 120
         finishPinch()
         if (dragged) button(false)

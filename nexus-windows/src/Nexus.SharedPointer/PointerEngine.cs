@@ -940,11 +940,7 @@ public sealed class PointerEngine : IDisposable
         try
         {
             SetCursorPos(x, y);
-            var flags = button == 1
-                ? (down ? MouseRightDown : MouseRightUp)
-                : (down ? MouseLeftDown : MouseLeftUp);
-            var input = new Input { Type = Mouse, Mouse = new MouseInput { Flags = flags } };
-            SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+            DesktopInput.PointerButton(button, down);
             if (down)
             {
                 pressed.Add(button);
@@ -970,8 +966,7 @@ public sealed class PointerEngine : IDisposable
         Interlocked.Increment(ref applying);
         try
         {
-            var input = new Input { Type = Mouse, Mouse = new MouseInput { Flags = MouseWheel, Data = unchecked((uint)(short)delta) } };
-            SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+            DesktopInput.Wheel(0, (short)delta);
         }
         finally
         {
@@ -1737,41 +1732,6 @@ public sealed class PointerEngine : IDisposable
     readonly record struct DesktopScreen(int X, int Y, int Width, int Height);
 
     const string ClassName = "NexusPointerInput";
-    const uint Mouse = 0;
-    const uint MouseLeftDown = 0x0002;
-    const uint MouseLeftUp = 0x0004;
-    const uint MouseRightDown = 0x0008;
-    const uint MouseRightUp = 0x0010;
-    const uint MouseWheel = 0x0800;
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct Input
-    {
-        public uint Type;
-        public InputUnion Union;
-        public MouseInput Mouse
-        {
-            get => Union.Mouse;
-            set => Union.Mouse = value;
-        }
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    struct InputUnion
-    {
-        [FieldOffset(0)] public MouseInput Mouse;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct MouseInput
-    {
-        public int X;
-        public int Y;
-        public uint Data;
-        public uint Flags;
-        public uint Time;
-        public IntPtr Extra;
-    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct Point
@@ -1838,9 +1798,6 @@ public sealed class PointerEngine : IDisposable
 
     [DllImport("user32.dll")]
     static extern bool SetCursorPos(int x, int y);
-
-    [DllImport("user32.dll")]
-    static extern uint SendInput(uint count, Input[] inputs, int size);
 
     [DllImport("user32.dll")]
     static extern bool ClipCursor(ref Rect rect);

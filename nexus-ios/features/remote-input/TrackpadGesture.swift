@@ -14,6 +14,9 @@ struct TrackpadGesture {
     private var zoomSpan = 0.0
     var zoomEnabled = false
     private var spaceSent = false
+    var windowSwitcher = false
+    private(set) var switchingWindows = false
+    private var switchX = 0.0
     private var dragging = false
     private var afterTap = false
     private var lastTap: (CGPoint, Double)?
@@ -24,6 +27,10 @@ struct TrackpadGesture {
         if pinching && count != 2 {
             events.append(.magnifyEnd)
             pinching = false
+        }
+        if switchingWindows && (count == 0 || count > 3) {
+            events.append(.windowSwitch(count == 0 ? .commit : .cancel))
+            switchingWindows = false
         }
         if count == 0 {
             if dragging { events.append(.button(.left, down: false)) }
@@ -103,6 +110,13 @@ struct TrackpadGesture {
             scrollVelocity = CGPoint(x: dx * direction / dt, y: dy * direction / dt)
             return [.scroll(dx * direction, dy * direction)]
         case 3:
+            if windowSwitcher {
+                let travel = switchingWindows ? point.x - switchX : x
+                guard abs(travel) >= 36, switchingWindows || abs(x) > abs(y) * 1.4 else { return [] }
+                switchingWindows = true
+                switchX = point.x
+                return [.windowSwitch(travel < 0 ? .next : .previous)]
+            }
             guard !spaceSent, abs(x) >= 36, abs(x) > abs(y) * 1.4 else { return [] }
             spaceSent = true
             return [.space(x < 0 ? .next : .previous)]
@@ -117,9 +131,12 @@ struct TrackpadGesture {
     mutating func cancel() -> [InputMessage] {
         var events: [InputMessage] = dragging ? [.button(.left, down: false)] : []
         if pinching { events.append(.magnifyEnd) }
+        if switchingWindows { events.append(.windowSwitch(.cancel)) }
+        let windowSwitcher = self.windowSwitcher
         let zoomEnabled = self.zoomEnabled
         self = TrackpadGesture()
         self.zoomEnabled = zoomEnabled
+        self.windowSwitcher = windowSwitcher
         return events
     }
 }

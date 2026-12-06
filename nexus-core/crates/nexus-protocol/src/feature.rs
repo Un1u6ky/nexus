@@ -293,6 +293,8 @@ struct InputState {
     #[allow(dead_code)]
     spaces: Option<bool>,
     #[allow(dead_code)]
+    window_switcher: Option<bool>,
+    #[allow(dead_code)]
     enabled: bool,
     #[serde(default)]
     actions: Vec<String>,
@@ -452,6 +454,14 @@ pub fn check_feature(bytes: &[u8]) -> Result<FeatureEnvelope, ProtocolError> {
             let body: Space = parse(bytes)?;
             ensure(matches!(body.direction.as_str(), "previous" | "next"))?;
         }
+        ("remote-input", "window-switch") => {
+            #[derive(Deserialize)]
+            struct WindowSwitch {
+                action: String,
+            }
+            let body: WindowSwitch = parse(bytes)?;
+            ensure(matches!(body.action.as_str(), "next" | "previous" | "hold" | "commit" | "cancel"))?;
+        }
         ("remote-input", "key") => {
             let body: InputKey = parse(bytes)?;
             ensure(INPUT_KEYS.contains(&body.key.as_str()))?;
@@ -560,6 +570,12 @@ mod tests {
             r#"{"feature":"remote-input","kind":"state","enabled":true,"actions":["move"],"magnify":true}"#,
             r#"{"feature":"remote-input","kind":"space","direction":"next"}"#,
             r#"{"feature":"remote-input","kind":"space","direction":"previous"}"#,
+            r#"{"feature":"remote-input","kind":"state","enabled":true,"windowSwitcher":true}"#,
+            r#"{"feature":"remote-input","kind":"window-switch","action":"next"}"#,
+            r#"{"feature":"remote-input","kind":"window-switch","action":"previous"}"#,
+            r#"{"feature":"remote-input","kind":"window-switch","action":"hold"}"#,
+            r#"{"feature":"remote-input","kind":"window-switch","action":"commit"}"#,
+            r#"{"feature":"remote-input","kind":"window-switch","action":"cancel"}"#,
             r#"{"feature":"remote-input","kind":"key","key":"backspace"}"#,
             r#"{"feature":"remote-input","kind":"state-request"}"#,
             r#"{"feature":"remote-input","kind":"state","enabled":true,"actions":["move","text"]}"#,
@@ -600,6 +616,9 @@ mod tests {
             r#"{"feature":"remote-input","kind":"zoom"}"#,
             r#"{"feature":"remote-input","kind":"space","direction":"up"}"#,
             r#"{"feature":"remote-input","kind":"space"}"#,
+            r#"{"feature":"remote-input","kind":"window-switch"}"#,
+            r#"{"feature":"remote-input","kind":"window-switch","action":"enter"}"#,
+            r#"{"feature":"remote-input","kind":"state","enabled":true,"windowSwitcher":"true"}"#,
             r#"{"feature":"remote-input","kind":"key","key":"delete"}"#,
             r#"{"feature":"remote-input","kind":"key","key":"ctrl+alt+delete"}"#,
             r#"{"feature":"remote-input","kind":"state","enabled":true,"actions":["shutdown"]}"#,

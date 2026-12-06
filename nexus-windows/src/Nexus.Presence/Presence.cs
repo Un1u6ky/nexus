@@ -55,20 +55,25 @@ public sealed class PresenceMonitor : IDisposable
     }
 
     /// Whether the session shows the lock screen now.
-    public static bool IsLocked
+    public static bool IsLocked => SessionLockFlag == 0;
+
+    /// Whether Windows confirmed that the active session is unlocked.
+    public static bool IsUnlocked => SessionLockFlag == 1;
+
+    static int? SessionLockFlag
     {
         get
         {
             if (!WTSQuerySessionInformation(IntPtr.Zero, -1, 25, out var buffer, out var bytes) || buffer == IntPtr.Zero)
             {
-                return false;
+                return null;
             }
 
             try
             {
-                // WTSINFOEX: Level, then WTSINFOEX_LEVEL1 at offset 8 (it holds 64-bit times):
-                // SessionId, SessionState, SessionFlags. WTS_SESSIONSTATE_LOCK is 0.
-                return bytes >= 20 && Marshal.ReadInt32(buffer, 16) == 0;
+                // WTSINFOEX: Level, then WTSINFOEX_LEVEL1 at offset 8 (it holds 64-bit times).
+                // In level 1 the SessionFlags field follows SessionId and SessionState.
+                return bytes >= 20 && Marshal.ReadInt32(buffer) == 1 ? Marshal.ReadInt32(buffer, 16) : null;
             }
             finally
             {

@@ -9,6 +9,14 @@ import kotlin.math.hypot
 internal class TouchSurface(context: Context) : View(context) {
     val gesture = TrackpadGesture()
     private val hold = Runnable { gesture.hold() }
+    private val keepSwitcherOpen = object : Runnable {
+        override fun run() {
+            if (gesture.switchingWindows) {
+                gesture.holdWindowSwitcher()
+                postDelayed(this, 750)
+            }
+        }
+    }
     private val coast = object : Runnable {
         override fun run() {
             if (gesture.coast()) postOnAnimation(this)
@@ -17,6 +25,7 @@ internal class TouchSurface(context: Context) : View(context) {
 
     private fun cancel() {
         removeCallbacks(coast)
+        removeCallbacks(keepSwitcherOpen)
         removeCallbacks(hold)
         gesture.cancel()
     }
@@ -30,6 +39,7 @@ internal class TouchSurface(context: Context) : View(context) {
         val action = e.actionMasked
         if (action == MotionEvent.ACTION_CANCEL) { cancel(); return true }
         if (action == MotionEvent.ACTION_UP) {
+            removeCallbacks(keepSwitcherOpen)
             removeCallbacks(hold)
             if (gesture.end(e.eventTime, e.eventTime - e.downTime)) postOnAnimation(coast)
             return true
@@ -62,7 +72,14 @@ internal class TouchSurface(context: Context) : View(context) {
                 removeCallbacks(hold)
                 gesture.contacts(fingers, px, py, e.eventTime, span)
             }
-            MotionEvent.ACTION_MOVE -> gesture.motion(fingers, px, py, e.eventTime, span)
+            MotionEvent.ACTION_MOVE -> {
+                val wasSwitching = gesture.switchingWindows
+                gesture.motion(fingers, px, py, e.eventTime, span)
+                if (!wasSwitching && gesture.switchingWindows) {
+                    removeCallbacks(keepSwitcherOpen)
+                    postDelayed(keepSwitcherOpen, 750)
+                }
+            }
         }
         return true
     }

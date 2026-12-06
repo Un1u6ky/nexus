@@ -171,7 +171,7 @@ fun NexusApp(model: AppModel) {
                 androidx.compose.runtime.LaunchedEffect(model.hub.remotePeers()) {
                     if (model.hub.remotePeers().none { it.id == peer && it.trackpad }) model.hub.closeTrackpad()
                 }
-                nexus.android.input.TrackpadScreen(model.hub.trackpadReady, model.hub.trackpadSpaces, model.hub.trackpadZoom,
+                nexus.android.input.TrackpadScreen(model.hub.trackpadReady, model.hub.trackpadSpaces, model.hub.trackpadZoom, model.hub.trackpadWindowSwitcher,
                     model.hub.trackpadError, model.hub::sendInput, { model.hub.openTrackpad(peer) }, model.hub::closeTrackpad)
             } else if (model.display.showing != null) {
                 DisplayFullScreen(model.display)

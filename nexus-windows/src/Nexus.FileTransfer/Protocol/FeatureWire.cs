@@ -21,6 +21,7 @@ public static class FeatureName
     public const string DeviceControl = "device-control";
     public const string MediaControl = "media-control";
     public const string Presence = "presence";
+    public const string RemoteInput = "remote-input";
     public const string Photos = "photos";
     public const string Contacts = "contacts";
     public const string Calendar = "calendar";
@@ -31,7 +32,7 @@ public static class FeatureName
     public static readonly string[] All =
     {
         Handoff, Notifications, Calls, Messages, DeviceControl, MediaControl, Presence,
-        Photos, Contacts, Calendar, MediaStreaming,
+        Photos, Contacts, Calendar, MediaStreaming, RemoteInput,
     };
 }
 

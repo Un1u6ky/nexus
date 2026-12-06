@@ -801,7 +801,7 @@
  "To %@ · %@": "На %@ · %@",
  "Touch and hold a device for its history (what it sent to this phone), or to remove or block it.": "Нажмите и удерживайте устройство, чтобы открыть его историю (то, что оно прислало на этот телефон), убрать его или заблокировать.",
  "Trackpad": "Сенсорная панель",
- "Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus.": "Сенсорная панель недоступна. Разблокируйте Mac и разрешите управление с этого телефона в настройках пульта Nexus.",
+ "Trackpad unavailable. Unlock the computer and enable Remote control in Nexus.": "Сенсорная панель недоступна. Разблокируйте компьютер и разрешите управление с этого телефона в настройках пульта Nexus.",
  "Transfer cancelled": "Передача отменена",
  "Transfer cancelled: %@": "Передача отменена: %@",
  "Transfer completed": "Передача завершена",

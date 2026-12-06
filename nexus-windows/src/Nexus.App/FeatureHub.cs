@@ -15,6 +15,8 @@ using Nexus.PhoneNotifications;
 using Nexus.PhotoLibrary;
 using Nexus.Presence;
 using Nexus.Protocol;
+using Nexus.RemoteDesktop;
+using Nexus.RemoteInput;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Nexus.App;
@@ -27,10 +29,12 @@ public sealed class FeatureHub : IDisposable
     readonly SessionModel session;
     readonly DispatcherQueue dispatcher;
     readonly PresenceMonitor presenceMonitor = new();
+    readonly PhoneTrackpad trackpad = new();
     readonly Dictionary<Guid, (int Count, DateTimeOffset Until)> expected = new();
     readonly AwayWatch away = new();
     readonly string dataDirectory;
     DispatcherQueueTimer? awayTimer;
+    DispatcherQueueTimer? trackpadTimer;
 
     public FeatureHub(SessionModel session, DispatcherQueue dispatcher)
     {
@@ -74,6 +78,19 @@ public sealed class FeatureHub : IDisposable
 
         session.FeatureArrived += (id, feature, json) => dispatcher.TryEnqueue(() => Receive(id, feature, json));
         session.DeviceAppeared += Greet;
+        session.DeviceDeparted += trackpad.Release;
+        session.TrustedChanged += trusted =>
+        {
+            var peers = trusted.ToHashSet();
+            trackpad.ReleaseWhere(peer => !peers.Contains(peer));
+        };
+        Remote.Changed += () =>
+        {
+            if (!Remote.Allowed)
+            {
+                trackpad.ReleaseWhere(_ => true);
+            }
+        };
         session.TakesTransfer = TakesTransfer;
         session.Media += media =>
         {
@@ -90,6 +107,10 @@ public sealed class FeatureHub : IDisposable
         session.Signal += (id, rssi) => dispatcher.TryEnqueue(() => Heard(id, rssi));
         presenceMonitor.Changed += state => dispatcher.TryEnqueue(() =>
         {
+            if (state.State == PresenceKind.Locked)
+            {
+                trackpad.ReleaseWhere(_ => true);
+            }
             Changed?.Invoke();
             Broadcast(state);
         });
@@ -118,6 +139,11 @@ public sealed class FeatureHub : IDisposable
 
     public void SetPermission(DevicePermissions.Kind kind, Guid id, bool allowed)
     {
+        if (kind == DevicePermissions.Kind.Remote && !allowed)
+        {
+            trackpad.Release(id);
+        }
+
         Permissions.Set(kind, id, allowed);
         Permissions.Save(PermissionsFile);
         PermissionsChanged?.Invoke();
@@ -127,6 +153,7 @@ public sealed class FeatureHub : IDisposable
     /// A removed device starts again with everything on when it is added back.
     public void ForgetPermissions(Guid id)
     {
+        trackpad.Release(id);
         Permissions.Forget(id);
         Permissions.Save(PermissionsFile);
         PermissionsChanged?.Invoke();
@@ -150,11 +177,17 @@ public sealed class FeatureHub : IDisposable
         awayTimer.Interval = TimeSpan.FromSeconds(1);
         awayTimer.Tick += (_, _) => CheckAway();
         awayTimer.Start();
+        trackpadTimer = dispatcher.CreateTimer();
+        trackpadTimer.Interval = TimeSpan.FromMilliseconds(100);
+        trackpadTimer.Tick += (_, _) => trackpad.Tick();
+        trackpadTimer.Start();
     }
 
     public void Dispose()
     {
         awayTimer?.Stop();
+        trackpadTimer?.Stop();
+        trackpad.Dispose();
         presenceMonitor.Dispose();
         Streaming.Dispose();
     }
@@ -345,6 +378,12 @@ public sealed class FeatureHub : IDisposable
 
     void Receive(Guid id, string feature, string json)
     {
+        if (feature == FeatureName.RemoteInput)
+        {
+            ReceiveTrackpad(id, json);
+            return;
+        }
+
         var sender = NameOf(id);
         var request = FeatureWire.Envelope(json);
         switch (feature)
@@ -443,6 +482,45 @@ public sealed class FeatureHub : IDisposable
         }
 
         Changed?.Invoke();
+    }
+
+    void ReceiveTrackpad(Guid id, string json)
+    {
+        var kind = FeatureWire.Envelope(json)?.Kind;
+        if (kind == "release")
+        {
+            trackpad.Release(id);
+            return;
+        }
+
+        if (kind != "state-request" && !PhoneTrackpad.TakesInput(kind))
+        {
+            return;
+        }
+
+        var phone = session.Trusted.Any(peer => peer.DeviceId == id && peer.State == TrustState.Trusted)
+            && session.Devices.Any(device => device.DeviceId == id
+                && device.Platform is DevicePlatform.Ios or DevicePlatform.Android);
+        if (!phone)
+        {
+            return;
+        }
+
+        if (!Remote.Allowed || !Permissions.Allows(DevicePermissions.Kind.Remote, id)
+            || !DesktopInput.Interactive() || !PresenceMonitor.IsUnlocked)
+        {
+            trackpad.Release(id);
+            session.SendFeature(id, trackpad.State(false));
+            return;
+        }
+
+        if (kind == "state-request")
+        {
+            session.SendFeature(id, trackpad.State(true));
+            return;
+        }
+
+        trackpad.Receive(id, json);
     }
 
     void Control(string json, string? kind, string feature, Guid id, string name)

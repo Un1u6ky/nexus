@@ -278,7 +278,7 @@ struct RootView: View {
     private var remotePage: some View {
         let computers = model.features.computers(FeatureName.deviceControl)
         let selected = model.features.remoteSelection ?? computers.first?.id
-        let mac = model.features.computers(FeatureName.remoteInput).first { $0.id == selected && $0.platform == .macos }
+        let trackpad = model.features.computers(FeatureName.remoteInput).first { $0.id == selected }
         return RemoteScreen(
             computers: computers,
             selection: Binding(get: { model.features.remoteSelection }, set: { model.features.remoteSelection = $0 }),
@@ -286,7 +286,7 @@ struct RootView: View {
             error: model.features.remoteError,
             command: { feature, action, value in model.features.command(feature, action, value) },
             refresh: model.features.refreshRemote,
-            trackpad: mac.map { peer in { trackpadPeer = peer } }
+            trackpad: trackpad.map { peer in { trackpadPeer = peer } }
         )
         .fullScreenCover(item: $trackpadPeer) { peer in
             TrackpadScreen(hub: model.features, peer: peer.id) { model.trackpadOpen = $0 }

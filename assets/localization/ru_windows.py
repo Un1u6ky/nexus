@@ -234,7 +234,7 @@ RU_WINDOWS = {
     "%@ · turned off on its page": "%@ · выключено на его странице",
     "This PC does not take remote commands from this phone. Turn it on in Nexus › Devices.": "Этот ПК не принимает команды пульта с этого телефона. Включите это в Nexus › Устройства.",
     "This PC does not take remote commands. Turn it on in Nexus › Settings › Remote control.": "Этот ПК не принимает команды пульта. Включите их в Nexus › Настройки › Пульт.",
-    "The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing.": "Вкладка «Пульт» на доверенном iPhone или телефоне на Android блокирует этот ПК, усыпляет его или экран, меняет громкость и ставит на паузу, включает или переключает треки в той программе, что играет.",
+    "The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, controls volume and playback, and lets the phone act as a mouse and keyboard.": "Вкладка «Пульт» на доверенном iPhone или телефоне Android позволяет блокировать этот ПК, переводить его или экран в режим сна, управлять громкостью и воспроизведением и использовать телефон как мышь и клавиатуру.",
     "Name of this PC": "Имя этого ПК",
     "Security": "Безопасность",
     "Windows Hello": "Windows Hello",

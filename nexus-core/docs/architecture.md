@@ -67,7 +67,7 @@ Handoff, уведомления, звонки и сообщения, пульт 
 
 ### Сенсорная панель телефона
 
-iPhone и Android отправляют `remote-input` на доверенный Mac через обычную TLS-сессию NXS1. Запрос состояния может открыть соединение. События ввода используют уже открытое соединение. Телефон объединяет сдвиги, пока ждёт записи предыдущего сообщения. Ядро проверяет схему и возможности устройств, а проверка разрешений пульта и ввод остаются в приложении Mac.
+iPhone и Android отправляют `remote-input` на доверенный Mac или ПК с Windows через обычную TLS-сессию NXS1. Запрос состояния может открыть соединение. События ввода используют уже открытое соединение. Телефон объединяет сдвиги, пока ждёт записи предыдущего сообщения. Ядро проверяет схему и возможности устройств, а проверка разрешений пульта и ввод остаются в приложении компьютера. Windows передаёт относительное движение, кнопки, прокрутку и Unicode-текст через общий слой `SendInput` в `Nexus.RemoteDesktop`. Щипок поступает в Windows как движение двух контактов виртуальной точной сенсорной панели. Свайп тремя пальцами открывает Alt+Tab и держит Alt, пока телефон меняет выбор. Прерывание жеста или потеря связи отменяет выбор и отпускает Alt.
 
 ### Общий курсор
 
@@ -146,7 +146,7 @@ New capabilities (`photos`, `contacts`, `calendar`, `media-control`, `quiet-mode
 
 ### Phone trackpad
 
-iPhone and Android send `remote-input` to a trusted Mac over the ordinary NXS1 TLS session. A state request can open the connection. Input events use the open connection. The phone coalesces movement while waiting for the previous write. The core validates the schema and device capabilities. The Mac app checks remote control permissions and applies the input.
+iPhone and Android send `remote-input` to a trusted Mac or Windows PC over the ordinary NXS1 TLS session. A state request can open the connection. Input events use the open connection. The phone coalesces movement while waiting for the previous write. The core validates the schema and device capabilities. The computer app checks remote control permissions and applies the input. Windows sends relative motion, buttons, scrolling, and Unicode text through the shared `SendInput` code in `Nexus.RemoteDesktop`. Windows receives pinch deltas as two moving contacts on a synthetic precision touchpad. A three-finger swipe opens Alt+Tab and holds Alt while the phone changes the selection. Cancellation or connection loss dismisses the switcher and releases Alt.
 
 ### Shared pointer
 

@@ -235,6 +235,7 @@ public struct InputMessage: Codable, Equatable, Sendable {
     public var text: String?
     public var key: String?
     public var direction: SpaceDirection?
+    public var action: WindowSwitchAction?
     public var scale: Double?
 
     public init(kind: String, dx: Double? = nil, dy: Double? = nil, button: String? = nil, down: Bool? = nil, count: Int? = nil, text: String? = nil, key: String? = nil) {
@@ -261,6 +262,11 @@ public struct InputMessage: Codable, Equatable, Sendable {
     public static func magnify(scale: Double) -> InputMessage {
         var event = InputMessage(kind: "magnify")
         event.scale = scale
+        return event
+    }
+    public static func windowSwitch(_ action: WindowSwitchAction) -> InputMessage {
+        var event = InputMessage(kind: "window-switch")
+        event.action = action
         return event
     }
     public static let magnifyEnd = InputMessage(kind: "magnify-end")
@@ -311,6 +317,10 @@ public enum SpaceDirection: String, Codable, Sendable {
     case previous, next
 }
 
+public enum WindowSwitchAction: String, Codable, Sendable {
+    case next, previous, hold, commit, cancel
+}
+
 public enum InputButton: String, Codable, Sendable, CaseIterable {
     case left, right, middle
 
@@ -337,11 +347,13 @@ public struct InputState: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var spaces: Bool?
     public var magnify: Bool?
+    public var windowSwitcher: Bool?
     public var actions: [String]
 
-    public init(enabled: Bool, actions: [String], spaces: Bool? = nil, magnify: Bool? = nil) {
+    public init(enabled: Bool, actions: [String], spaces: Bool? = nil, magnify: Bool? = nil, windowSwitcher: Bool? = nil) {
         self.spaces = spaces
         self.magnify = magnify
+        self.windowSwitcher = windowSwitcher
         self.enabled = enabled
         self.actions = actions
     }

@@ -733,7 +733,7 @@ public sealed partial class MainWindow
         DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Clipboard, "", "Shared clipboard", ""));
         if (phoneDevice)
         {
-            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Remote, "\uE8EA", "Remote: control this PC", "Lock, sleep, volume, tracks"));
+            DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Remote, "\uE8EA", "Remote: control this PC", "Lock, sleep, volume, tracks, phone mouse and keyboard"));
             DevicePagePanel.Children.Add(PermissionRow(id, DevicePermissions.Kind.Notifications, "", "Notifications on this PC",
                 device.Platform == DevicePlatform.Ios ? "They come over Bluetooth, as to an accessory." : ""));
         }

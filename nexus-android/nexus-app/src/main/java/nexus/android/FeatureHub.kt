@@ -178,7 +178,7 @@ class FeatureHub(
 
     fun handoffPeers(): List<HandoffPeer> = computers(FeatureName.HANDOFF).map { HandoffPeer(it.id, it.name) }
 
-    fun remotePeers(): List<RemotePeer> = computers(FeatureName.DEVICE_CONTROL).map { RemotePeer(it.id, it.name, FeatureName.REMOTE_INPUT in it.capabilities && it.platform.equals("macos", true)) }
+    fun remotePeers(): List<RemotePeer> = computers(FeatureName.DEVICE_CONTROL).map { RemotePeer(it.id, it.name, FeatureName.REMOTE_INPUT in it.capabilities) }
 
     fun soundPeers(): List<SoundPeer> =
         computers(FeatureName.MEDIA_STREAMING).filter { it.host.isNotEmpty() && it.port != 0 }.map { SoundPeer(it.id, it.name) }
@@ -249,6 +249,8 @@ class FeatureHub(
         private set
     var trackpadSpaces by mutableStateOf(false)
         private set
+    var trackpadWindowSwitcher by mutableStateOf(false)
+        private set
     var trackpadError by mutableStateOf<String?>(null)
         private set
     private var input: nexus.android.input.TrackpadOutput? = null
@@ -260,6 +262,7 @@ class FeatureHub(
         trackpadError = null
         trackpadZoom = false
         trackpadSpaces = false
+        trackpadWindowSwitcher = false
         val output = nexus.android.input.TrackpadOutput { core.writeInput(id, it) }
         input = output
         main.postDelayed({
@@ -606,11 +609,12 @@ class FeatureHub(
                 val state = FeatureWire.parse(json) ?: return
                 trackpadReady = kind == "state" && state.optBoolean("enabled")
                 trackpadSpaces = trackpadReady && state.optBoolean("spaces")
+                trackpadWindowSwitcher = trackpadReady && state.optBoolean("windowSwitcher")
                 trackpadZoom = trackpadReady && state.optBoolean("magnify")
                 trackpadError = when {
                     trackpadReady -> null
                     kind == "error" -> state.optString("reason")
-                    else -> "Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus."
+                    else -> "Trackpad unavailable. Unlock the computer and enable Remote control in Nexus."
                 }
                 if (!trackpadReady) input?.release()
             }

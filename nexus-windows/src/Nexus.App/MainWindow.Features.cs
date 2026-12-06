@@ -458,7 +458,7 @@ public sealed partial class MainWindow
             content.Spacing = 4;
             allowed.IsOn = Hub.Remote.Allowed;
             allowed.Toggled += (_, _) => Hub.Remote.Allowed = allowed.IsOn;
-            content.Children.Add(ToggleCard("Let trusted phones control this PC", "The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing.", allowed));
+            content.Children.Add(ToggleCard("Let trusted phones control this PC", "The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, controls volume and playback, and lets the phone act as a mouse and keyboard.", allowed));
             content.Children.Add(phones);
             content.Children.Add(Strong("Recent commands"));
             content.Children.Add(recent);

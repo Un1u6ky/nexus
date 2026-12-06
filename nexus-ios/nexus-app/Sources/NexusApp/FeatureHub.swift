@@ -50,6 +50,7 @@ final class FeatureHub: ObservableObject {
     ]
 
     @Published var trackpadSpaces = false
+    @Published var trackpadWindowSwitcher = false
     @Published var trackpadZoom = false
     @Published var trackpadReady = false
     @Published var trackpadError: String?
@@ -60,6 +61,7 @@ final class FeatureHub: ObservableObject {
         trackpadReady = false
         trackpadError = nil
         trackpadSpaces = false
+        trackpadWindowSwitcher = false
         trackpadZoom = false
         trackpadPeer = id
         send(InputMessage.stateRequest, to: id)
@@ -290,9 +292,10 @@ final class FeatureHub: ObservableObject {
             guard trackpadPeer == id else { return }
             if let state = FeatureWire.decode(InputState.self, json) {
                 trackpadSpaces = state.spaces == true
+                trackpadWindowSwitcher = state.enabled && state.windowSwitcher == true
                 trackpadZoom = state.magnify == true
                 trackpadReady = state.enabled
-                trackpadError = state.enabled ? nil : String(localized: "Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus.")
+                trackpadError = state.enabled ? nil : String(localized: "Trackpad unavailable. Unlock the computer and enable Remote control in Nexus.")
             } else if let error = FeatureWire.decode(FeatureError.self, json) {
                 trackpadReady = false
                 trackpadError = error.reason

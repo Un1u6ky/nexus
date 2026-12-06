@@ -714,7 +714,7 @@ RU = {
     "Natural scrolling": "Естественная прокрутка",
     "Click vibration": "Вибрация при нажатии",
     "Allow Nexus in Accessibility on your Mac to use the trackpad.": "Чтобы пользоваться сенсорной панелью, разрешите Nexus управлять Mac в разделе «Универсальный доступ».",
-    "Trackpad unavailable. Unlock your Mac and enable Remote control in Nexus.": "Сенсорная панель недоступна. Разблокируйте Mac и разрешите управление с этого iPhone в настройках пульта Nexus.",
+    "Trackpad unavailable. Unlock the computer and enable Remote control in Nexus.": "Сенсорная панель недоступна. Разблокируйте компьютер и разрешите управление с этого телефона в настройках пульта Nexus.",
     "Connection lost.": "Связь потеряна.",
     "Lock, sleep, volume, tracks, phone mouse and keyboard": "Блокировка, сон, громкость, треки, мышь и клавиатура с телефона",
     "Keyboard": "Клавиатура",

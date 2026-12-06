@@ -17,6 +17,23 @@ final class DeviceFeatureTests: XCTestCase {
         for n in (0..<3).reversed() { XCTAssertTrue(g.contacts(n, at: p, time: 1.8).isEmpty) }
     }
 
+    func testWindowSwitcherStepsUntilLastFingerLifts() {
+        var g = TrackpadGesture()
+        g.windowSwitcher = true
+        let p = CGPoint(x: 150, y: 30)
+        _ = g.contacts(3, at: p, time: 0)
+        XCTAssertEqual(g.motion(to: CGPoint(x: 100, y: 30), time: 0.1, speed: 1, direction: 1), [.windowSwitch(.next)])
+        XCTAssertEqual(g.motion(to: CGPoint(x: 60, y: 30), time: 0.2, speed: 1, direction: 1), [.windowSwitch(.next)])
+        XCTAssertEqual(g.motion(to: CGPoint(x: 110, y: 30), time: 0.3, speed: 1, direction: 1), [.windowSwitch(.previous)])
+        XCTAssertTrue(g.contacts(2, at: p, time: 0.4).isEmpty)
+        XCTAssertTrue(g.contacts(1, at: p, time: 0.5).isEmpty)
+        XCTAssertEqual(g.contacts(0, at: p, time: 0.6), [.windowSwitch(.commit)])
+
+        _ = g.contacts(3, at: p, time: 1)
+        _ = g.motion(to: CGPoint(x: 100, y: 30), time: 1.1, speed: 1, direction: 1)
+        XCTAssertEqual(g.cancel(), [.windowSwitch(.cancel)])
+    }
+
     func testTrackpadPinchZoomAndScrollAreSeparate() {
         let center = CGPoint(x: 100, y: 100)
         var gesture = TrackpadGesture()

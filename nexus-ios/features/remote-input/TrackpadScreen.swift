@@ -69,6 +69,7 @@ struct TrackpadScreen: View {
     @State private var keyboard = false
     @State private var settings = false
     @State private var pressed: Set<InputButton> = []
+    @State private var switchingWindows = false
 
     var body: some View {
         NavigationStack {
@@ -87,7 +88,7 @@ struct TrackpadScreen: View {
                                 }
                             }.frame(height: 48)
                         }
-                        TouchSurface(speed: speed, natural: natural, zoom: hub.trackpadZoom, event: emit)
+                        TouchSurface(speed: speed, natural: natural, zoom: hub.trackpadZoom, windowSwitcher: hub.trackpadWindowSwitcher, event: emit)
                             .accessibilityLabel(Text("Trackpad"))
                     } else {
                         VStack(spacing: 16) {
@@ -154,19 +155,25 @@ struct TrackpadScreen: View {
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 800_000_000)
-                if !Task.isCancelled, hub.trackpadReady, let button = pressed.first { output.send(.button(button, down: true)) }
+                if Task.isCancelled || !hub.trackpadReady { continue }
+                if let button = pressed.first { output.send(.button(button, down: true)) }
+                if switchingWindows { output.send(.windowSwitch(.hold)) }
             }
         }
     }
 
     private func release() {
         pressed.removeAll()
+        switchingWindows = false
         output.send(.release)
     }
 
     private func emit(_ event: InputMessage) {
         guard phase == .active, hub.trackpadReady else { return }
         if event.kind == "space" && !hub.trackpadSpaces { return }
+        if let action = event.action {
+            switchingWindows = action == .next || action == .previous
+        }
         var message = event
         if let button = InputButton(rawValue: event.button ?? "") {
             let logical = button.swapped(swap)
@@ -238,11 +245,13 @@ private struct TouchSurface: UIViewRepresentable {
     let speed: Double
     let natural: Bool
     let zoom: Bool
+    let windowSwitcher: Bool
     let event: (InputMessage) -> Void
     func makeUIView(context: Context) -> Pad { Pad() }
     func updateUIView(_ pad: Pad, context: Context) {
         pad.speed = speed; pad.direction = natural ? -1 : 1; pad.send = event
         pad.gesture.zoomEnabled = zoom
+        pad.gesture.windowSwitcher = windowSwitcher
     }
     static func dismantleUIView(_ ui: Pad, coordinator: ()) { ui.stopInertia() }
 

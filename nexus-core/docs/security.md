@@ -41,7 +41,7 @@ Nexus соединяет устройства одного человека. Ч�
 - включать звук поиска;
 - получать сведения об устройстве: модель, систему, заряд батареи.
 
-Сенсорная панель iPhone или телефона на Android даёт полный ввод на разблокированном Mac. Mac проверяет доверие, возможность `remote-input`, разрешение пульта для телефона, общий переключатель пульта и Универсальный доступ. Отдельного запроса на каждый сеанс нет. При выходе с панели телефон отпускает кнопки. Если телефон пропал, Mac отпускает их после двух секунд тишины.
+Сенсорная панель iPhone или телефона на Android даёт управление мышью и клавиатурный ввод в разблокированном сеансе Mac или Windows. Хост проверяет доверие, возможность `remote-input`, разрешение пульта для телефона и общий переключатель пульта. Mac также проверяет «Универсальный доступ». Доступ даёт существующее разрешение пульта. Windows ограничивает ввод по уровню прав процесса и изолирует защищённый экран UAC. При переключении окон Windows формирует только фиксированные сочетания Alt+Tab. При прекращении жеста, отказе в доступе или двух секундах тишины хост отпускает Alt и виртуальные контакты щипка. При выходе с панели телефон отпускает кнопки. После двух секунд тишины их отпускает хост.
 
 Поэтому доверять стоит только своим устройствам, а лишние удалять.
 
@@ -162,7 +162,7 @@ Trust in Nexus is broad: by confirming a device, a person lets it into almost ev
 - start the find sound;
 - get device info: model, system, battery charge.
 
-The iPhone or Android trackpad grants full input on the unlocked Mac. The host checks trust, the shared `remote-input` capability, per-device and global remote control permissions, and Accessibility. The existing remote permission authorizes each session. Leaving the trackpad releases its buttons. The Mac also releases held buttons after two seconds of silence.
+The iPhone or Android trackpad grants pointer and keyboard input in an unlocked Mac or Windows session. The host checks trust, the shared `remote-input` capability, and per-device and global remote control permissions. The Mac also checks Accessibility. The existing remote permission authorizes the trackpad. Windows enforces process integrity levels and isolates the UAC secure desktop. Windows maps window switching to fixed Alt+Tab shortcuts. The host releases Alt and synthetic pinch contacts when the gesture ends, access is revoked, or the phone goes silent for two seconds. Leaving the trackpad releases its buttons. The host also releases held buttons after two seconds of silence.
 
 So trust only your own devices, and remove the ones you no longer need.
 

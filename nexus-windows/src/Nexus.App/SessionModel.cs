@@ -195,6 +195,8 @@ public sealed class SessionModel : IDisposable
     public event Action<Guid, string, string>? FeatureArrived;
     /// A trusted device was found, so a feature can greet it.
     public event Action<Guid>? DeviceAppeared;
+
+    public event Action<Guid>? DeviceDeparted;
     /// A Nexus advertisement over Bluetooth and its signal. Comes on the radio's thread.
     public event Action<Guid, int>? Signal;
     /// Whether an incoming transfer is one this PC asked for, so it is taken without a prompt.
@@ -734,9 +736,13 @@ public sealed class SessionModel : IDisposable
             case NexusEvent.Feature feature when feature.Json.Length > 0:
                 FeatureArrived?.Invoke(feature.PeerId, feature.Name, feature.Json);
                 break;
-            case NexusEvent.DeviceLost:
+            case NexusEvent.DeviceLost lost:
                 Detail("[DISCOVERY] a device left");
-                dispatcher.TryEnqueue(Refresh);
+                dispatcher.TryEnqueue(() =>
+                {
+                    DeviceDeparted?.Invoke(lost.Id);
+                    Refresh();
+                });
                 break;
             case NexusEvent.PairingCompleted completed:
                 Note("[PAIRING] connected");

@@ -83,4 +83,27 @@ class TrackpadTest {
             assertEquals(if (supported) listOf("next") else emptyList<String>(), messages.map { it.getString("direction") })
         }
     }
+
+    @Test fun windowSwitcherStepsWaitsForReleaseAndCancels() {
+        val messages = mutableListOf<org.json.JSONObject>()
+        val gesture = TrackpadGesture().apply { emit = { messages.add(it) }; windowSwitcher = true }
+        gesture.begin(150f, 0f, 0)
+        gesture.contacts(3, 150f, 0f, 20)
+        gesture.motion(3, 100f, 0f, 40)
+        gesture.motion(3, 60f, 0f, 60)
+        gesture.holdWindowSwitcher()
+        gesture.motion(3, 100f, 0f, 80)
+        gesture.contacts(2, 100f, 0f, 85)
+        assertTrue(gesture.switchingWindows)
+        gesture.end(90, 90)
+        assertFalse(gesture.switchingWindows)
+
+        gesture.begin(150f, 0f, 100)
+        gesture.contacts(3, 150f, 0f, 110)
+        gesture.motion(3, 100f, 0f, 120)
+        gesture.cancel()
+        assertTrue(messages.all { it.getString("kind") == "window-switch" })
+        assertEquals(listOf("next", "next", "hold", "previous", "commit", "next", "cancel"),
+            messages.map { it.getString("action") })
+    }
 }

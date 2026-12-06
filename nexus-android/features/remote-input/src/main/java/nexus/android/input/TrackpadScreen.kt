@@ -28,7 +28,7 @@ import nexus.android.core.L
 import org.json.JSONObject
 
 @Composable
-fun TrackpadScreen(ready: Boolean, spaces: Boolean, zoom: Boolean, error: String?, send: (JSONObject) -> Unit, retry: () -> Unit, close: () -> Unit) {
+fun TrackpadScreen(ready: Boolean, spaces: Boolean, zoom: Boolean, windowSwitcher: Boolean, error: String?, send: (JSONObject) -> Unit, retry: () -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val prefs = remember { context.getSharedPreferences("trackpad", Context.MODE_PRIVATE) }
@@ -135,6 +135,7 @@ fun TrackpadScreen(ready: Boolean, spaces: Boolean, zoom: Boolean, error: String
                         it.gesture.natural = natural
                         it.gesture.spaces = spaces
                         it.gesture.zoomEnabled = zoom
+                        it.gesture.windowSwitcher = windowSwitcher
                         it.gesture.emit = ::emit
                     })
             }

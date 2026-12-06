@@ -124,14 +124,17 @@ Trust — это `deviceId` плюс SHA-256 публичного ключа. С
 | `photos` | `fetch` | `ids` (до 60). Оригиналы уходят обычной передачей файлов |
 | `contacts` | `list` → `items` | `requestId`, `offset`, `limit` до 200, `query?` → `total`, `offset`, `items` (`id`, `name`, `org?`, `phones`, `emails` — `{ label, value }`) |
 | `calendar` | `list` → `items` | `from`, `to` (unix, не больше 62 дней) → `items` (`id`, `title`, `start`, `end`, `allDay`, `location?`, `calendar?`, `color?` как `#RRGGBB`), `total?` |
-| `remote-input` | `space` | Переход на соседний рабочий стол Mac. `direction` принимает `previous` или `next`. Телефон отправляет сообщение, только если в ответе `state` получено `spaces: true` |
+| `remote-input` | `window-switch` | При `windowSwitcher: true` в состоянии хоста поле `action` принимает `next` или `previous` для открытия Alt+Tab и смены выбора, `hold` для удержания без смены, `commit` для выбора после отпускания пальцев и `cancel` для отмены. Телефон отправляет `hold` примерно каждые 0,8 секунды, пока жест активен |
+| `remote-input` | `space` | Переход на соседний рабочий стол Mac. Для старых версий телефона Windows обрабатывает его как однократное переключение окна. `direction` принимает `previous` или `next`. Телефон отправляет сообщение, только если в ответе `state` получено `spaces: true` |
 | `remote-input` | `magnify`, `magnify-end` | Относительный множитель масштаба `scale` от 0,5 до 2. Первый множитель начинает жест, `magnify-end` завершает его. Телефон отправляет эти события после `magnify: true` в `state`. |
-| `remote-input` | `zoom` | Сообщение с булевым полем `increase`. Ядро принимает его, а хост Mac обрабатывает масштабирование через `magnify` |
+| `remote-input` | `zoom` | Сообщение с булевым полем `increase`. Устаревший вариант. Для щипка используется `magnify` |
 | `remote-input` | `move`, `scroll` | Относительные `dx`, `dy` от −4000 до 4000 включительно. Движение в точках, прокрутка в пикселях |
 | `remote-input` | `button`, `click`, `release` | `button` принимает `left`, `middle` или `right`. Для нажатия и отпускания передаётся `down` (bool), для клика — `count` (1 или 2). `release` отпускает все кнопки |
 | `remote-input` | `text`, `key` | Непустой текст UTF-8 до 1024 байт без управляющих символов либо клавиша `enter` или `backspace` |
 | `remote-input` | `state-request`, `state` | Запрос может открыть сессию. Ответ содержит `enabled` и список поддерживаемых действий `actions`. События ввода отправляются только по открытой сессии |
 | `quiet-mode` | `state`, `state-request` | `state`: `on` (включён ли режим «Не беспокоить»), `since` (unix, когда его меняли на этом устройстве). `state-request` просит прислать `state` |
+
+Windows объявляет в состоянии `move`, `button`, `click`, `scroll`, `text` и `key`. Если пульт доступен, Windows также объявляет `spaces: true` для старых клиентов и `windowSwitcher: true` для Alt+Tab. Поле `magnify: true` означает, что Windows смог открыть виртуальную точную сенсорную панель. Только доверенный iPhone или Android с разрешением пульта может управлять разблокированным сеансом Windows.
 
 `pointerSide` — где этот компьютер держит получателя у края своего экрана для общего курсора, `pointerStamp` — когда это выбрали (секунды с 1970). Mac и Windows кладут их в `presence` для компьютера, куда идёт курсор (или для всех компьютеров курсора, пока ни один не выбран), при появлении устройства и сразу после выбора, и при выключенном курсоре тоже. Получатель берёт их только от своего выбранного компьютера (или от любого, пока не выбран) и только если время новее его собственного выбора; сторону он ставит зеркально (слева ↔ справа) и обратно как новую не шлёт. Старое ядро лишние поля пропускает, новое принимает только эти три стороны.
 
@@ -374,14 +377,17 @@ The queue of camera and sound samples waiting to be sent holds at most 4 MiB. Wh
 | `photos` | `fetch` | `ids` (up to 60). The originals go as an ordinary file transfer |
 | `contacts` | `list` → `items` | `requestId`, `offset`, `limit` up to 200, `query?` → `total`, `offset`, `items` (`id`, `name`, `org?`, `phones`, `emails` — `{ label, value }`) |
 | `calendar` | `list` → `items` | `from`, `to` (unix, at most 62 days) → `items` (`id`, `title`, `start`, `end`, `allDay`, `location?`, `calendar?`, `color?` as `#RRGGBB`), `total?` |
-| `remote-input` | `space` | Switch to the adjacent Mac desktop. `direction` is `previous` or `next`. The phone sends this only after receiving `spaces: true` in the host state |
+| `remote-input` | `window-switch` | When the host advertises `windowSwitcher: true`, `action` is `next` or `previous` to open Alt+Tab and change its selection, `hold` to keep it open, `commit` on finger release, or `cancel` to dismiss. The phone sends `hold` about every 0.8 seconds while the gesture is active |
+| `remote-input` | `space` | Switch to an adjacent Mac desktop. Windows uses it for one-step window switching with older phone clients. `direction` is `previous` or `next`. The phone sends this only after receiving `spaces: true` in the host state |
 | `remote-input` | `magnify`, `magnify-end` | Relative `scale` multiplier from 0.5 to 2. The first multiplier starts the gesture and `magnify-end` finishes it. The phone sends these messages after receiving `magnify: true` in `state`. |
-| `remote-input` | `zoom` | Message with a boolean `increase` field. The core accepts it and the Mac host handles magnification through `magnify` |
+| `remote-input` | `zoom` | Message with a boolean `increase` field. Legacy form. Pinch gestures use `magnify` |
 | `remote-input` | `move`, `scroll` | Relative `dx`, `dy` from −4000 to 4000 inclusive. Movement uses points and scrolling uses pixels |
 | `remote-input` | `button`, `click`, `release` | `button` is `left`, `middle` or `right`. Press and release carry a boolean `down`, clicks carry `count` (1 or 2). `release` releases all buttons |
 | `remote-input` | `text`, `key` | Nonempty UTF-8 text up to 1024 bytes without control characters, or the `enter` or `backspace` key |
 | `remote-input` | `state-request`, `state` | A request can open a session. The response carries `enabled` and the supported `actions`. Input events use the open session only |
 | `quiet-mode` | `state`, `state-request` | `state`: `on` (whether Do Not Disturb is on), `since` (unix, when it was last changed on this device). `state-request` asks for a `state` |
+
+Windows advertises `move`, `button`, `click`, `scroll`, `text`, and `key` in its state. When remote control is available, Windows advertises `spaces: true` for older clients and `windowSwitcher: true` for Alt+Tab. The `magnify: true` flag indicates that Windows opened a synthetic precision touchpad. Only a trusted iPhone or Android phone with remote control permission can drive an unlocked Windows session.
 
 `pointerSide` is where this computer keeps the receiver at the edge of its screen for the shared pointer, `pointerStamp` when that was chosen (seconds since 1970). The Mac and Windows put them into `presence` for the computer the pointer goes to (or for every computer of the pointer while none is chosen), when the device appears and right after a choice, also while the pointer is off. The receiver takes them only from its own chosen computer (or from any while none is chosen) and only when the time is newer than its own choice; it sets the side mirrored (left ↔ right) and does not send it back as new. An older core skips the extra fields; a new one accepts only these three sides.
 
