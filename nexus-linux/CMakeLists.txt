@@ -75,6 +75,9 @@ nexus_feature(nexus_activity_handoff features/activity-handoff
 nexus_feature(nexus_device_control features/device-control
     SOURCES features/device-control/VolumeStep.cpp
     TESTS features/device-control/Tests/main.cpp)
+nexus_feature(nexus_remote_input features/remote-input
+    SOURCES features/remote-input/TrackpadGesture.cpp
+    TESTS features/remote-input/Tests/main.cpp)
 nexus_feature(nexus_media_control features/media-control
     SOURCES features/media-control/MediaKeys.cpp
     TESTS features/media-control/Tests/main.cpp)
@@ -179,7 +182,7 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Network)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1 x11)
+pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1 x11 xkbcommon)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -238,6 +241,8 @@ add_executable(Nexus
     features/activity-handoff/HandoffPage.cpp
     features/device-control/SystemControl.cpp
     features/device-control/RemotePage.cpp
+    features/remote-input/PhoneTrackpad.cpp
+    features/remote-input/SyntheticTouchpad.cpp
     features/virtual-display/VirtualDisplayPage.cpp
     features/virtual-display/MonitorModes.cpp
     features/media-streaming/PipeWireSound.cpp
@@ -271,6 +276,7 @@ target_link_libraries(Nexus PRIVATE
     nexus_secure_approval
     nexus_activity_handoff
     nexus_device_control
+    nexus_remote_input
     nexus_media_control
     nexus_virtual_display
     nexus_media_streaming

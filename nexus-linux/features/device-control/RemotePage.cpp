@@ -2,6 +2,7 @@
 
 #include "FeatureWire.hpp"
 #include "L.hpp"
+#include "PhoneTrackpad.hpp"
 #include "Session.hpp"
 #include "SystemControl.hpp"
 #include "VolumeStep.hpp"
@@ -21,7 +22,7 @@ RemotePage::RemotePage(Session* session, QWidget* parent) : Page(parent), sessio
     auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(12);
-    column->addWidget(noteLabel("The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, sets the volume, and presses the media keys."));
+    column->addWidget(noteLabel("The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, controls volume and playback, and lets the phone act as a mouse and keyboard."));
     allowed_ = new Switch;
     bool on = true;
     QFile saved(file_);
@@ -29,7 +30,7 @@ RemotePage::RemotePage(Session* session, QWidget* parent) : Page(parent), sessio
         on = QString::fromUtf8(saved.readAll()).trimmed() != "off";
     }
     allowed_->setChecked(on);
-    column->addWidget(settingRow("Let trusted phones control this PC", "Linux asks for no permission for this.", allowed_));
+    column->addWidget(settingRow("Let trusted phones control this PC", "Linux may ask for permission to control the mouse and keyboard.", allowed_));
     column->addWidget(label("Recent commands"));
     auto* host = new QWidget;
     recent_ = new QVBoxLayout(host);
@@ -37,7 +38,9 @@ RemotePage::RemotePage(Session* session, QWidget* parent) : Page(parent), sessio
     recent_->setSpacing(8);
     column->addWidget(host);
 
+    trackpad_ = new PhoneTrackpad(session_, [this] { return allowed_->isChecked(); }, this);
     connect(allowed_, &Switch::toggled, this, [this](bool value) {
+        trackpad_->refreshAccess();
         QFile file(file_);
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             file.write(value ? "on" : "off");

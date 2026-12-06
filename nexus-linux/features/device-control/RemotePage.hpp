@@ -11,6 +11,7 @@ class QVBoxLayout;
 
 namespace nexus {
 
+class PhoneTrackpad;
 class Session;
 class Switch;
 
@@ -44,6 +45,7 @@ private:
     Session* session_;
     QWidget* detail_ = nullptr;
     Switch* allowed_ = nullptr;
+    PhoneTrackpad* trackpad_ = nullptr;
     QVBoxLayout* recent_ = nullptr;
     QString file_;
     std::vector<Record> records_;

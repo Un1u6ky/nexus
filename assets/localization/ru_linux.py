@@ -129,6 +129,8 @@ RU_LINUX = {
     "That monitor could not be shared.": "Этот монитор не удалось показать.",
     "The screen sharing request was declined.": "Запрос на показ экрана отклонён.",
     "Input control was declined.": "Управление вводом отклонено.",
+    "Linux may ask for permission to control the mouse and keyboard.": "Linux может запросить разрешение на управление мышью и клавиатурой.",
+    "Linux could not start mouse and keyboard control. Allow input control if prompted and try again.": "Linux не удалось включить управление мышью и клавиатурой. Если появится запрос на управление вводом, разрешите его и повторите попытку.",
     "Screen sharing was not allowed.": "Показ экрана не разрешён.",
     "No monitor was chosen.": "Монитор не выбран.",
     "Refresh rate": "Частота обновления",

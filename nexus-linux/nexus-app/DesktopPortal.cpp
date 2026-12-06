@@ -22,6 +22,9 @@ constexpr const char* kPath = "/org/freedesktop/portal/desktop";
 constexpr const char* kRemote = "org.freedesktop.portal.RemoteDesktop";
 constexpr const char* kCast = "org.freedesktop.portal.ScreenCast";
 
+// All DesktopPortal instances use the same session bus from the GUI thread.
+unsigned nextPortalToken = 0;
+
 QDBusConnection bus() {
     return QDBusConnection::sessionBus();
 }
@@ -53,7 +56,7 @@ void DesktopPortal::saveToken(const QString& value) {
 }
 
 void DesktopPortal::request(const QString& interface, const QString& method, const QList<QVariant>& arguments, std::function<void(uint, QVariantMap)> next) {
-    const QString handle = QString("nexus%1").arg(++counter_);
+    const QString handle = QString("nexus%1").arg(++nextPortalToken);
     QList<QVariant> args = arguments;
     // The options map is always the last argument; it carries the token that names the request object.
     QVariantMap options = args.takeLast().toMap();
@@ -67,19 +70,20 @@ void DesktopPortal::request(const QString& interface, const QString& method, con
     // Asynchronous: Start waits for the person in GNOME's dialog, and a blocking call
     // could miss the answer.
     auto* watcher = new QDBusPendingCallWatcher(bus().asyncCall(message, 5 * 60 * 1000), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, method](QDBusPendingCallWatcher* self) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, method, requestPath = waiting_](QDBusPendingCallWatcher* self) {
         self->deleteLater();
+        if (waiting_ != requestPath || !next_) return;
         const QDBusMessage reply = self->reply();
         if (reply.type() == QDBusMessage::ErrorMessage) {
             std::fprintf(stderr, "Portal: %s failed: %s\n", qPrintable(method), qPrintable(reply.errorMessage()));
-            if (next_) {
-                next_ = nullptr;
-                fail(reply.errorMessage());
-            }
+            bus().disconnect(kService, waiting_, "org.freedesktop.portal.Request", "Response", this, SLOT(response(QDBusMessage)));
+            waiting_.clear();
+            next_ = nullptr;
+            fail(reply.errorMessage());
             return;
         }
         const QString path = reply.arguments().isEmpty() ? QString() : reply.arguments().first().value<QDBusObjectPath>().path();
-        if (!path.isEmpty() && path != waiting_ && next_) {
+        if (!path.isEmpty() && path != waiting_) {
             bus().disconnect(kService, waiting_, "org.freedesktop.portal.Request", "Response", this, SLOT(response(QDBusMessage)));
             waiting_ = path;
             bus().connect(kService, waiting_, "org.freedesktop.portal.Request", "Response", this, SLOT(response(QDBusMessage)));
@@ -88,7 +92,9 @@ void DesktopPortal::request(const QString& interface, const QString& method, con
 }
 
 void DesktopPortal::response(const QDBusMessage& message) {
+    if (message.path() != waiting_) return;
     bus().disconnect(kService, waiting_, "org.freedesktop.portal.Request", "Response", this, SLOT(response(QDBusMessage)));
+    waiting_.clear();
     const uint code = message.arguments().isEmpty() ? 2u : message.arguments().at(0).toUInt();
     QVariantMap results;
     if (message.arguments().size() > 1) {
@@ -103,7 +109,7 @@ void DesktopPortal::response(const QDBusMessage& message) {
 
 void DesktopPortal::fail(const QString& error) {
     starting_ = false;
-    session_.clear();
+    stop();
     node_ = 0;
     auto waiting = std::move(done_);
     done_.clear();
@@ -237,7 +243,7 @@ void DesktopPortal::mutterClosed(const QDBusMessage&) {
 }
 
 void DesktopPortal::start(bool withScreen, std::function<void(bool, QString)> done, const QString& connector) {
-    if (running() && (!withScreen || hasScreen())) {
+    if (!starting_ && running() && (!withScreen || hasScreen())) {
         done(true, {});
         return;
     }
@@ -256,7 +262,7 @@ void DesktopPortal::start(bool withScreen, std::function<void(bool, QString)> do
     }
     mutter_ = false;
     QVariantMap options;
-    options.insert("session_handle_token", QString("nexus_session%1").arg(counter_ + 1));
+    options.insert("session_handle_token", QString("nexus_session%1").arg(nextPortalToken + 1));
     request(kRemote, "CreateSession", {options}, [this](uint code, const QVariantMap& results) {
         if (code != 0) {
             fail("The screen sharing request was declined.");
@@ -284,6 +290,10 @@ void DesktopPortal::start(bool withScreen, std::function<void(bool, QString)> do
                 request(kRemote, "Start", {QVariant::fromValue(QDBusObjectPath(session_)), QString(), QVariantMap()}, [this](uint code, const QVariantMap& results) {
                     if (code != 0) {
                         fail("Screen sharing was not allowed.");
+                        return;
+                    }
+                    if (!withScreen_ && (results.value("devices").toUInt() & 3u) != 3u) {
+                        fail("Input control was declined.");
                         return;
                     }
                     saveToken(results.value("restore_token").toString());
@@ -352,6 +362,14 @@ void DesktopPortal::start(bool withScreen, std::function<void(bool, QString)> do
 void DesktopPortal::sessionClosed(const QDBusMessage&) {
     session_.clear();
     node_ = 0;
+    if (starting_) {
+        if (next_) {
+            bus().disconnect(kService, waiting_, "org.freedesktop.portal.Request", "Response", this, SLOT(response(QDBusMessage)));
+            waiting_.clear();
+            next_ = nullptr;
+        }
+        fail("Input control was declined.");
+    }
     emit closed();
 }
 

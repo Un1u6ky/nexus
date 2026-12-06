@@ -856,7 +856,7 @@ void DevicesPage::renderDevice() {
     };
     row(Kind::Clipboard, "Shared clipboard", "Copies go to this device and come from it.");
     if (phone) {
-        row(Kind::Remote, "Remote: control this PC", "Lock, sleep, volume, tracks");
+        row(Kind::Remote, "Remote: control this PC", "Lock, sleep, volume, tracks, phone mouse and keyboard");
         row(Kind::Notifications, "Notifications on this PC", device.platform == "ios" ? "They come over Bluetooth, as to an accessory." : "They come through Nexus while the phone is on this network.");
         // Do not disturb, kept the same on this PC and on an Android phone (Quiet mode).
         if (device.platform == "android" && quiet_->known()) {

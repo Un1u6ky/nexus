@@ -422,6 +422,7 @@ void Session::dispatch(const AppEvent& event) {
         if (verbose_) {
             note("A device left");
         }
+        emit deviceDisconnected(event.deviceId);
         refresh();
         break;
     case NEXUS_EVENT_PAIRING_REQUESTED:

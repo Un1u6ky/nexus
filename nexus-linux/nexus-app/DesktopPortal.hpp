@@ -31,6 +31,7 @@ public:
     bool virtualAvailable() const;
     void stop();
     bool running() const { return !session_.isEmpty(); }
+    bool usesMutter() const { return mutter_; }
     bool hasScreen() const { return node_ != 0; }
 
     quint32 node() const { return node_; }
@@ -77,7 +78,6 @@ private:
     QRect rect_;
     bool withScreen_ = false;
     bool starting_ = false;
-    int counter_ = 0;
     QString waiting_;
     std::function<void(uint, QVariantMap)> next_;
     std::vector<std::function<void(bool, QString)>> done_;

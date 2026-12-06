@@ -36,7 +36,7 @@ struct AppEvent {
 // The capabilities this app advertises, the same set as Mac and Windows.
 inline constexpr const char* kCapabilities =
     "file-transfer,clipboard,device-context,battery,find-device,"
-    "handoff,notifications,calls,messages,device-control,media-control,photos,contacts,calendar,media-streaming,quiet-mode,presence";
+    "handoff,notifications,calls,messages,device-control,media-control,photos,contacts,calendar,media-streaming,quiet-mode,presence,remote-input";
 
 using MediaHandler = std::function<void(const NexusMediaC& event)>;
 
@@ -139,6 +139,7 @@ signals:
     void featureArrived(QString peerId, QString feature, QString json);
     // A trusted device came onto the network.
     void deviceAppeared(QString peerId);
+    void deviceDisconnected(QString peerId);
 
 private:
     // Creates and starts the core once the device key can be read.
