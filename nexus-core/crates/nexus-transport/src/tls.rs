@@ -600,7 +600,11 @@ extern "system" {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    // Keep the explicit ring provider for all targets. Rustls deprecated its
+    // constructor because ring has no post-quantum key exchange.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    Arc::new(provider)
 }
 
 fn configs(material: &TlsMaterial, slot: Arc<Mutex<Option<Vec<u8>>>>) -> Result<(rustls::ClientConfig, rustls::ServerConfig), TransportError> {
