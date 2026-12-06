@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import NexusFFI
 import Security
@@ -152,7 +151,7 @@ public final class AppUpdater: @unchecked Sendable {
     /// Mounts the checked .dmg without showing it in Finder, copies Nexus.app into the work folder, ejects the
     /// image, and checks the copy's signature against the running app's certificate.
     public func prepare(dmg: URL) throws -> URL {
-        let requirement = try Self.requirement(sameSignerAs: appURL)
+        let signer = try Self.signer(of: appURL)
         let mount = try Self.attach(dmg)
         defer { Self.detach(mount) }
         let source = mount.appendingPathComponent("Nexus.app", isDirectory: true)
@@ -161,35 +160,49 @@ public final class AppUpdater: @unchecked Sendable {
         try? FileManager.default.removeItem(at: staged)
         guard Self.run("/usr/bin/ditto", [source.path, staged.path]) == 0 else { throw UpdateError.badImage }
         try? FileManager.default.removeItem(at: dmg)
-        try Self.verify(app: staged, requirement: requirement)
+        try Self.verify(app: staged, expectedSigner: signer)
         return staged
     }
 
-    /// "identifier … and certificate leaf = H…" for the app at `url`: the same signer, so the system keeps its
-    /// permissions for the new app. An ad-hoc or unsigned build has no certificate and cannot update itself.
-    public static func requirement(sameSignerAs url: URL) throws -> String {
+    private struct Signer: Equatable {
+        let identifier: String
+        let leafCertificate: Data
+    }
+
+    private static func signer(of url: URL) throws -> Signer {
         var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { throw UpdateError.notSigned }
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess,
+              let code, let signer = signingIdentity(of: code)
+        else { throw UpdateError.notSigned }
+        return signer
+    }
+
+    private static func signingIdentity(of code: SecStaticCode, requireSingleArchitecture: Bool = false) -> Signer? {
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let values = info as? [String: Any],
               let identifier = values[kSecCodeInfoIdentifier as String] as? String,
               let certificates = values[kSecCodeInfoCertificates as String] as? [SecCertificate],
               let leaf = certificates.first
-        else { throw UpdateError.notSigned }
-        let der = SecCertificateCopyData(leaf) as Data
-        let hash = Insecure.SHA1.hash(data: der).map { String(format: "%02X", $0) }.joined()
-        return "identifier \"\(identifier)\" and certificate leaf = H\"\(hash)\""
+        else { return nil }
+        // Signing information describes one slice. Nexus ships separate arm64 and x86_64 bundles.
+        if requireSingleArchitecture {
+            guard let executable = values[kSecCodeInfoMainExecutable as String] as? URL,
+                  let architectures = CFBundleCopyExecutableArchitecturesForURL(executable as CFURL),
+                  CFArrayGetCount(architectures) == 1
+            else { return nil }
+        }
+        return Signer(identifier: identifier, leafCertificate: SecCertificateCopyData(leaf) as Data)
     }
 
-    public static func verify(app: URL, requirement text: String) throws {
-        var requirement: SecRequirement?
+    private static func verify(app: URL, expectedSigner: Signer) throws {
         var code: SecStaticCode?
-        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement,
-              SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code
         else { throw UpdateError.otherSigner }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
-        guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else { throw UpdateError.otherSigner }
+        guard SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess,
+              signingIdentity(of: code, requireSingleArchitecture: true) == expectedSigner
+        else { throw UpdateError.otherSigner }
     }
 
     private static func attach(_ dmg: URL) throws -> URL {

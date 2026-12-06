@@ -61,8 +61,14 @@ broken.waitUntilExit()
 check(broken.terminationStatus != 0, "a failed swap reports it")
 check((try? String(contentsOf: target.appendingPathComponent("Contents/marker"), encoding: .utf8)) == "new", "a failed swap keeps the app")
 
-// An unsigned app has no certificate to compare: no self-update.
-check((try? AppUpdater.requirement(sameSignerAs: target)) == nil, "an unsigned app cannot update itself")
+// An unsigned app must be rejected before attempting to open a disk image.
+let unsignedUpdater = AppUpdater(appURL: target, currentVersion: "1.0")
+do {
+    _ = try unsignedUpdater.prepare(dmg: root.appendingPathComponent("missing.dmg"))
+    check(false, "an unsigned app cannot update itself")
+} catch {
+    check(error as? UpdateError == .notSigned, "an unsigned app fails the signer check before mounting the image")
+}
 
 // Quoting for the administrator path.
 check(AppUpdater.shellQuotedForTests("it's") == "'it'\\''s'", "single quotes are quoted for sh")
