@@ -5,14 +5,12 @@ import SwiftUI
 /// `wouldInterrupt` is true while a transfer, the shared screen, or the phone camera or microphone runs: Update
 /// asks first, since Nexus quits to be replaced.
 public struct UpdateSection: View {
-    private let version: String
+    @ObservedObject private var state: UpdateState
     private let wouldInterrupt: () -> Bool
-    @StateObject private var state: UpdateState
 
-    public init(version: String, wouldInterrupt: @escaping () -> Bool) {
-        self.version = version
+    public init(state: UpdateState, wouldInterrupt: @escaping () -> Bool) {
+        self.state = state
         self.wouldInterrupt = wouldInterrupt
-        _state = StateObject(wrappedValue: UpdateState(version: version))
     }
 
     public var body: some View {
@@ -30,7 +28,7 @@ public struct UpdateSection: View {
                         .disabled(state.busy)
                 }
             } label: {
-                Text("Version \(version)")
+                Text("Version \(state.version)")
                     .textSelection(.enabled)
             }
             if let progress = state.progress {
@@ -61,7 +59,8 @@ public struct UpdateSection: View {
 }
 
 @MainActor
-final class UpdateState: ObservableObject {
+public final class UpdateState: ObservableObject {
+    let version: String
     @Published var offer: UpdateOffer?
     @Published var status: String?
     @Published var progress: Double?
@@ -69,7 +68,8 @@ final class UpdateState: ObservableObject {
     @Published var asking = false
     private let updater: AppUpdater
 
-    init(version: String) {
+    public init(version: String) {
+        self.version = version
         let short = version.split(separator: " ").first.map(String.init) ?? version
         updater = AppUpdater(currentVersion: short)
     }

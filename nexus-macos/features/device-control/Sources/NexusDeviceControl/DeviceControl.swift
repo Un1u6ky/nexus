@@ -234,55 +234,51 @@ public struct RemoteControlSections: View {
         Group {
             Section {
                 Toggle("Let trusted phones control this Mac", isOn: $model.allowed)
-            } header: {
-                Text("Remote control")
-            } footer: {
-                Text("The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone can also control the mouse and type on this Mac.")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Section("Permission") {
-                HStack {
-                    Label(
-                        model.accessibility ? String(localized: "Accessibility is on.") : String(localized: "Accessibility is off: the media keys do not work."),
-                        systemImage: model.accessibility ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                    )
-                    .foregroundStyle(model.accessibility ? Color.green : Color.orange)
-                    Spacer()
-                    if !model.accessibility {
+                if model.allowed && !model.accessibility {
+                    HStack {
+                        Label("Allow Accessibility for mouse, keyboard, and media keys.", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                        Spacer()
                         Button("Allow…") {
                             MacControl.askAccessibility()
                         }
                     }
                 }
+            } footer: {
+                Text("Use the Remote tab on your phone to control this Mac.")
+                    .foregroundStyle(.secondary)
             }
-            Section("Phones") {
-                if phones.isEmpty {
-                    Text("No trusted phone with the remote is nearby.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(phones) { phone in
-                    Label(phone.name, systemImage: "iphone")
-                }
-            }
-            Section("Recent commands") {
-                if model.recent.isEmpty {
-                    Text("Nothing yet.").foregroundStyle(.secondary)
-                }
-                ForEach(model.recent) { item in
-                    HStack {
-                        Text(item.action)
-                        Spacer()
-                        if let failure = item.failure {
-                            Text(failure).foregroundStyle(.red).font(.caption)
-                        }
-                        Text("\(item.peerName) · \(item.date.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption)
+            if model.allowed {
+                Section("Phones") {
+                    if phones.isEmpty {
+                        Text("No trusted phone with the remote is nearby.")
                             .foregroundStyle(.secondary)
+                    }
+                    ForEach(phones) { phone in
+                        Label(phone.name, systemImage: "iphone")
+                    }
+                }
+            }
+            if !model.recent.isEmpty {
+                Section("Recent commands") {
+                    ForEach(model.recent) { item in
+                        HStack {
+                            Text(item.action)
+                            Spacer()
+                            if let failure = item.failure {
+                                Text(failure).foregroundStyle(.red).font(.caption)
+                            }
+                            Text("\(item.peerName) · \(item.date.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
         }
         .onAppear { model.accessibility = MacControl.hasAccessibility }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.accessibility = MacControl.hasAccessibility
+        }
     }
 }

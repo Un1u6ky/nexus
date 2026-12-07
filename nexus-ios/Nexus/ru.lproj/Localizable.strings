@@ -67,6 +67,7 @@
 "Allow" = "Разрешить";
 "Allow %@ to pair with this Mac." = "Разрешить сопряжение %@ с этим Mac.";
 "Allow %@ to pair with this iPhone." = "Разрешить сопряжение %@ с этим iPhone.";
+"Allow Accessibility for mouse, keyboard, and media keys." = "Для мыши, клавиатуры и клавиш управления медиа разрешите универсальный доступ.";
 "Allow Nexus in Accessibility on your Mac to use the trackpad." = "Чтобы пользоваться сенсорной панелью, разрешите Nexus управлять Mac в разделе «Универсальный доступ».";
 "Allow Nexus in Accessibility settings so the pointer can leave this screen." = "Разрешите Nexus в настройках Универсального доступа, чтобы курсор мог уходить с этого экрана.";
 "Allow Nexus in System Settings, General, Login Items." = "Разрешите Nexus в Системных настройках › Основные › Объекты входа.";
@@ -87,6 +88,7 @@
 "Arrangement" = "Расположение";
 "Asked for %lld item(s). They arrive in the save folder." = "Запрошено: %lld. Они придут в папку для файлов.";
 "Asking %@ to share the screen…" = "Прошу %@ показать экран…";
+"Back to Settings" = "К настройкам";
 "Battery" = "Батарея";
 "Be a display for another computer" = "Стать монитором другого компьютера";
 "Block" = "Заблокировать";
@@ -95,6 +97,7 @@
 "Blocked device" = "Заблокированное устройство";
 "Blocked devices stay off the other pages." = "Заблокированные устройства не показываются на других страницах.";
 "Blocked devices stay off the other tabs." = "Заблокированные устройства не показываются на других вкладках.";
+"Bluetooth signal" = "Сигнал Bluetooth";
 "Calendar" = "Календарь";
 "Call" = "Позвонить";
 "Call %@" = "Позвонить: %@";
@@ -202,6 +205,7 @@
 "Drop files here or press ⌘V" = "Перетащите файлы сюда или нажмите ⌘V";
 "Drop files or a folder" = "Перетащите файлы или папку";
 "Drop files to send them to %@" = "Перетащите файлы, чтобы отправить их на %@";
+"Edit…" = "Изменить…";
 "Email" = "Почта";
 "English" = "English";
 "Events from discovery, pairing, and transfers show up here." = "Здесь появляются события поиска, сопряжения и передач.";
@@ -230,6 +234,7 @@
 "Inbox" = "Входящие";
 "Incoming file" = "Входящий файл";
 "Incoming files are saved here." = "Входящие файлы сохраняются сюда.";
+"Incoming files folder" = "Папка входящих файлов";
 "Install" = "Установить";
 "Install Nexus Microphone" = "Установить Nexus Microphone";
 "Installed" = "Установлен";
@@ -262,7 +267,9 @@
 "Looking for computers that want an extra display…" = "Ищу компьютеры, которым нужен ещё один монитор…";
 "Looking for devices…" = "Ищу устройства…";
 "Looking for new devices on this network…" = "Ищу новые устройства в этой сети…";
+"Mac name" = "Имя этого Mac";
 "Mac sound → phone" = "Звук Mac → телефон";
+"Maintenance" = "Обслуживание";
 "Media" = "Медиа";
 "Media keys reach whatever app plays on the computer. The computer does not say what is playing." = "Медиаклавиши доходят до любого приложения, которое играет на компьютере. Что именно играет, компьютер не сообщает.";
 "Message" = "Сообщение";
@@ -294,6 +301,7 @@
 "Nexus Microphone is not installed. Other apps cannot pick the phone until it is." = "Nexus Microphone не установлен. Пока его нет, другие программы не могут выбрать телефон.";
 "Nexus Microphone, the phone microphone for other apps" = "Nexus Microphone — микрофон телефона для других приложений";
 "Nexus asks for the password again a minute after it is gone, to remove Nexus Microphone." = "Через минуту после удаления Nexus снова спросит пароль, чтобы убрать Nexus Microphone.";
+"Nexus can run in the background. If you quit it on the phone, this Mac treats the phone as away." = "Nexus может работать в фоне. Если закрыть приложение на телефоне, Mac посчитает, что телефон ушёл.";
 "Nexus can see this computer over Bluetooth, but it has not shared an address yet." = "Nexus видит этот компьютер по Bluetooth, но адреса он ещё не прислал.";
 "Nexus could not complete that." = "Nexus не смог это сделать.";
 "Nexus could not open its data." = "Nexus не смог открыть свои данные.";
@@ -408,6 +416,7 @@
 "Other devices will have to be paired with this Mac again." = "После этого другие устройства придётся связать с этим Mac заново.";
 "Page" = "Страница";
 "Pair" = "Сопряжение";
+"Pair a phone with this Mac to use Lock when away." = "Свяжите телефон с этим Mac, чтобы включить блокировку при уходе.";
 "Pairing code %@" = "Код сопряжения %@";
 "Pairing was not confirmed." = "Сопряжение не подтверждено.";
 "Pairing with %@" = "Сопряжение с %@";
@@ -419,7 +428,9 @@
 "Permissions" = "Разрешения";
 "Phone" = "Телефон";
 "Phone data" = "Данные";
+"Phone microphone and camera" = "Микрофон и камера телефона";
 "Phone number" = "Номер телефона";
+"Phone remote" = "Пульт с телефона";
 "Phone sound on this Mac" = "Звук телефона на этом Mac";
 "Phone sound → Mac" = "Звук телефона → Mac";
 "Phones" = "Телефоны";
@@ -486,6 +497,7 @@
 "Search history" = "Поиск в истории";
 "Second display" = "Второй монитор";
 "Section" = "Раздел";
+"Sections in the Nexus window" = "Разделы в окне Nexus";
 "Select a device, or drop files straight on it." = "Выберите устройство или перетащите файлы прямо на него.";
 "Select the computer that sits to the right of this screen." = "Выберите компьютер, который стоит справа от этого экрана.";
 "Send" = "Отправить";
@@ -621,6 +633,7 @@
 "The phone is not on this network." = "Телефона нет в этой сети.";
 "The phone media could not start." = "Камера и микрофон телефона не запустились.";
 "The phone started sending its own sound." = "Телефон начал передавать свой звук.";
+"The phone's microphone as an input for other apps." = "Микрофон телефона как вход для других программ.";
 "The phone's microphone as an input for other apps. macOS asks for an administrator password once." = "Микрофон телефона как вход для других программ. macOS один раз спросит пароль администратора.";
 "The photo could not be sent." = "Фото не отправлено.";
 "The pointer and keyboard go to this computer and come from it" = "Курсор и клавиатура уходят на этот компьютер и приходят с него";
@@ -698,6 +711,7 @@
 "Updated" = "Обновлено";
 "Updated %@" = "Обновлено %@";
 "Use as Display" = "Сделать монитором";
+"Use the Remote tab on your phone to control this Mac." = "Управляйте этим Mac на вкладке «Пульт» на телефоне.";
 "Verbose" = "Подробно";
 "Version %@" = "Версия %@";
 "Version %@ is available." = "Доступна версия %@.";

@@ -16,100 +16,85 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     let desktop: DesktopController
     let virtualDisplay: VirtualDisplayController
+    @StateObject private var update = UpdateState(version: SettingsView.version)
+    @State private var page: Page?
+    @State private var editingName = false
+    @FocusState private var nameFocused: Bool
     @State private var choosingFolder = false
     @State private var showingLog = false
-    @State private var customizingPages = false
+
+    private enum Page {
+        case windowSections, remote, awayLock, phoneMedia, about
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .windowSections: "Sections in the Nexus window"
+            case .remote: "Phone remote"
+            case .awayLock: "Lock when away"
+            case .phoneMedia: "Phone microphone and camera"
+            case .about: "About"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .windowSections: "sidebar.left"
+            case .remote: "iphone"
+            case .awayLock: "lock"
+            case .phoneMedia: "video"
+            case .about: "info.circle"
+            }
+        }
+    }
+
+    private var trustedPhones: [TrustedDeviceRecord] {
+        model.trusted.filter { $0.state == .trusted && ($0.platform == .ios || $0.platform == .android) }
+    }
 
     var body: some View {
-        Form {
-            Section {
-                TextField("Name", text: $model.nameDraft)
-                    .onSubmit { model.renameDevice(model.nameDraft) }
-                HStack {
-                    Spacer()
-                    Button("Save name") { model.renameDevice(model.nameDraft) }
-                        .disabled(!nameChanged)
-                }
-            } header: {
-                Text("This Mac")
-            } footer: {
-                Text("Other devices see this Mac under this name.")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section {
-                Toggle("Launch at login", isOn: Binding(
-                    get: { model.launchAtLogin },
-                    set: { model.setLaunchAtLogin($0) }
-                ))
-                if let note = model.launchAtLoginNote {
-                    Text(note)
-                        .foregroundStyle(.red)
-                }
-            } header: {
-                Text("General")
-            } footer: {
-                Text("Nexus opens in the menu bar when you sign in to this Mac.")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section {
-                Button("Customize Nexus…", systemImage: "slider.horizontal.3") {
-                    customizingPages = true
-                }
-            }
-
-            LanguageSection()
-
-            Section {
-                LabeledContent("Save folder") {
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder.fill")
-                            .foregroundStyle(.tint)
-                        Text(model.saveDirectory.lastPathComponent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+        VStack(spacing: 0) {
+            if let page {
+                VStack(alignment: .leading, spacing: 10) {
+                    Button {
+                        self.page = nil
+                    } label: {
+                        Label("Back to Settings", systemImage: "chevron.left")
                     }
-                    .help(model.saveDirectory.path)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+
+                    Text(page.title)
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
                 }
-                HStack {
-                    Spacer()
-                    Button("Choose…") { choosingFolder = true }
-                }
-            } header: {
-                Text("Files")
-            } footer: {
-                Text("Incoming files are saved here.")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .padding(.bottom, 4)
             }
 
-            AwayLockSection(hub: model.features, phones: model.trusted.filter { $0.state == .trusted && ($0.platform == .ios || $0.platform == .android) })
-
-            RemoteControlSections(model: model.features.remote, phones: model.features.peers(FeatureName.deviceControl, phonesOnly: true))
-
-            DriversSection(model: model)
-
-            FeedbackSection()
-
-            AboutSection()
-
-            UpdateSection(version: Self.version) { [model, desktop] in model.updateWouldInterrupt || desktop.sharing }
-
-            Section("Log") {
-                HStack {
-                    Text("Events from discovery, pairing, and transfers.")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Show Log") { showingLog = true }
+            Form {
+                switch page {
+                case nil:
+                    overview
+                case .windowSections:
+                    PageCustomizationView(model: model)
+                case .remote:
+                    RemoteControlSections(
+                        model: model.features.remote,
+                        phones: model.features.peers(FeatureName.deviceControl, phonesOnly: true)
+                    )
+                case .awayLock:
+                    AwayLockSection(hub: model.features, phones: trustedPhones)
+                case .phoneMedia:
+                    DriversSection(model: model)
+                case .about:
+                    about
                 }
             }
-
-            UninstallSection(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
+            .formStyle(.grouped)
+            .id(page)
         }
-        .formStyle(.grouped)
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
@@ -121,8 +106,119 @@ struct SettingsView: View {
         .sheet(isPresented: $showingLog) {
             LogSheet(model: model)
         }
-        .sheet(isPresented: $customizingPages) {
-            PageCustomizationView(model: model)
+    }
+
+    @ViewBuilder
+    private var overview: some View {
+        Section("General") {
+            if editingName {
+                HStack {
+                    TextField("Mac name", text: $model.nameDraft)
+                        .focused($nameFocused)
+                        .onAppear { nameFocused = true }
+                        .onSubmit(saveName)
+                    Button("Cancel") { editingName = false }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Save name", action: saveName)
+                        .disabled(!nameChanged)
+                }
+            } else {
+                LabeledContent("Mac name") {
+                    HStack {
+                        Text(model.deviceName)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Button("Edit…") {
+                            model.nameDraft = model.deviceName
+                            editingName = true
+                        }
+                    }
+                }
+            }
+
+            Toggle("Launch at login", isOn: Binding(
+                get: { model.launchAtLogin },
+                set: { model.setLaunchAtLogin($0) }
+            ))
+            if let note = model.launchAtLoginNote {
+                Text(note).foregroundStyle(.red)
+            }
+
+            LanguageSettings()
+
+            LabeledContent("Incoming files folder") {
+                HStack {
+                    Text(model.saveDirectory.lastPathComponent)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(model.saveDirectory.path)
+                    Button("Choose…") { choosingFolder = true }
+                }
+            }
+        }
+
+        Section {
+            settingsLink(.windowSections)
+            settingsLink(.remote) {
+                RemoteControlSummary(model: model.features.remote)
+            }
+            settingsLink(.awayLock) {
+                AwayLockSummary(hub: model.features, phones: trustedPhones)
+            }
+            settingsLink(.phoneMedia)
+        }
+
+        Section {
+            settingsLink(.about)
+        }
+    }
+
+    @ViewBuilder
+    private var about: some View {
+        UpdateSection(state: update) { [model, desktop] in model.updateWouldInterrupt || desktop.sharing }
+        FeedbackSection()
+        AboutSection()
+
+        Section("Maintenance") {
+            Button("Show Log") { showingLog = true }
+        }
+
+        UninstallSection(model: model, desktop: desktop, virtualDisplay: virtualDisplay)
+    }
+
+    private func settingsLink(_ destination: Page) -> some View {
+        settingsLink(destination) { EmptyView() }
+    }
+
+    private func settingsLink<Summary: View>(_ destination: Page, @ViewBuilder summary: () -> Summary) -> some View {
+        Button {
+            editingName = false
+            page = destination
+        } label: {
+            HStack(spacing: 10) {
+                Label(destination.title, systemImage: destination.icon)
+                    .labelStyle(.titleAndIcon)
+                Spacer()
+                summary()
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func saveName() {
+        guard nameChanged else { return }
+        let name = model.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.renameDevice(name)
+        if model.deviceName == name {
+            editingName = false
         }
     }
 
@@ -137,6 +233,31 @@ struct SettingsView: View {
     private var nameChanged: Bool {
         let draft = model.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         return !draft.isEmpty && draft != model.deviceName
+    }
+}
+
+private struct RemoteControlSummary: View {
+    @ObservedObject var model: RemoteControlModel
+
+    var body: some View {
+        Text(model.allowed ? LocalizedStringKey("On") : LocalizedStringKey("Off"))
+    }
+}
+
+private struct AwayLockSummary: View {
+    @ObservedObject var hub: FeatureHub
+    var phones: [TrustedDeviceRecord]
+
+    var body: some View {
+        if hub.lockWhenAway {
+            if let phone = phones.first(where: { $0.deviceId == hub.awayPhone }) {
+                Text(phone.deviceName)
+            } else {
+                Text("On")
+            }
+        } else {
+            Text("Off")
+        }
     }
 }
 
@@ -166,42 +287,44 @@ private struct AwayLockSection: View {
             Toggle("Lock this Mac when my phone goes away", isOn: Binding(
                 get: { hub.lockWhenAway },
                 set: { on in
-                    if on, hub.awayPhone == nil { hub.awayPhone = chosen }
+                    if on { hub.awayPhone = chosen }
                     hub.lockWhenAway = on
                 }
             ))
-            .disabled(phones.isEmpty)
-            if hub.lockWhenAway {
+            .disabled(phones.isEmpty && !hub.lockWhenAway)
+            if hub.lockWhenAway && !phones.isEmpty {
                 Picker("Phone", selection: Binding(get: { chosen }, set: { hub.awayPhone = $0 })) {
                     ForEach(phones) { Text($0.deviceName).tag(Optional($0.deviceId)) }
                 }
-                LabeledContent("Signal") {
+                DisclosureGroup("Bluetooth signal") {
                     signal
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
             }
-        } header: {
-            Text("Lock when away")
         } footer: {
-            Text("This Mac follows the phone's Bluetooth signal. When the phone is gone or far for about half a minute and nobody has used the Mac for 30 seconds, the Mac locks. Nexus must stay open on the phone, in the background is fine: after it is swiped away, the Mac counts the phone as gone.")
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if phones.isEmpty {
+                Text("Pair a phone with this Mac to use Lock when away.")
+                    .foregroundStyle(.secondary)
+            } else if hub.lockWhenAway {
+                Text("Nexus can run in the background. If you quit it on the phone, this Mac treats the phone as away.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
 
 /// The language of Nexus on this Mac: the system's, English, or Russian. macOS reads it when an app starts,
 /// so a change takes effect after a restart.
-private struct LanguageSection: View {
+private struct LanguageSettings: View {
     enum Choice: String, CaseIterable, Identifiable {
         case system, en, ru
         var id: String { rawValue }
     }
 
-    @State private var choice = LanguageSection.current
+    @State private var choice = LanguageSettings.current
     /// The language this run of Nexus started in. It is read once: the view is rebuilt after every change.
-    private static let started = LanguageSection.current
+    private static let started = LanguageSettings.current
     private var started: Choice { Self.started }
 
     static var current: Choice {
@@ -214,29 +337,25 @@ private struct LanguageSection: View {
     }
 
     var body: some View {
-        Section {
-            Picker("Language", selection: $choice) {
-                Text("System").tag(Choice.system)
-                Text(verbatim: "English").tag(Choice.en)
-                Text(verbatim: "Русский").tag(Choice.ru)
+        Picker("Language", selection: $choice) {
+            Text("System").tag(Choice.system)
+            Text(verbatim: "English").tag(Choice.en)
+            Text(verbatim: "Русский").tag(Choice.ru)
+        }
+        .onChange(of: choice) { _, value in
+            if value == .system {
+                UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+            } else {
+                UserDefaults.standard.set([value.rawValue], forKey: "AppleLanguages")
             }
-            .onChange(of: choice) { _, value in
-                if value == .system {
-                    UserDefaults.standard.removeObject(forKey: "AppleLanguages")
-                } else {
-                    UserDefaults.standard.set([value.rawValue], forKey: "AppleLanguages")
-                }
+        }
+        if choice != started {
+            HStack {
+                Text("Language changes after Nexus restarts.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Restart Nexus", action: Self.restart)
             }
-            if choice != started {
-                HStack {
-                    Text("Language changes after Nexus restarts.")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Restart Nexus", action: Self.restart)
-                }
-            }
-        } header: {
-            Text("Language")
         }
     }
 
@@ -250,8 +369,7 @@ private struct LanguageSection: View {
     }
 }
 
-/// Settings › About: the two donation pages, opened in the browser. The version and updates are UpdateSection, the
-/// card right under it.
+/// Settings › About: the two donation pages, opened in the browser.
 private struct AboutSection: View {
     static let boostyURL = URL(string: "https://boosty.to/un1u6ky/donate")!
     static let tributeURL = URL(string: "https://web.tribute.tg/d/UwQ")!
@@ -262,7 +380,6 @@ private struct AboutSection: View {
             LabeledContent("Support Nexus") {
                 HStack {
                     Button { open(Self.boostyURL) } label: { Text(verbatim: "Boosty") }
-                        .buttonStyle(.borderedProminent)
                     Button { open(Self.tributeURL) } label: { Text(verbatim: "Tribute") }
                 }
             }
@@ -271,12 +388,6 @@ private struct AboutSection: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-        } header: {
-            Text("About")
-        } footer: {
-            Text("Nexus is free. If it helps you, you can support its development.")
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -326,15 +437,11 @@ private struct FeedbackSection: View {
             }
         } header: {
             Text("Feedback")
-        } footer: {
-            Text("Found a bug or have an idea? Write to us. Say which devices you use and what happened.")
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
 
-/// Settings › Log: the event log in a sheet, with the Verbose switch.
+/// Settings › About › Log: the event log in a sheet, with the Verbose switch.
 private struct LogSheet: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -357,7 +464,7 @@ private struct LogSheet: View {
     }
 }
 
-/// Settings › Drivers and plug-ins: Nexus Microphone for every app, and Nexus Camera for OBS.
+/// Settings › Phone microphone and camera: Nexus Microphone for every app, and Nexus Camera for OBS.
 private struct DriversSection: View {
     @ObservedObject var model: AppModel
     @State private var obs = ObsPlugin.currentStatus()
@@ -385,7 +492,11 @@ private struct DriversSection: View {
                 }
             } label: {
                 Text(verbatim: "Nexus Microphone")
-                Text("The phone's microphone as an input for other apps. macOS asks for an administrator password once.")
+                if model.microphoneDriver == .missing || model.microphoneDriver == .outdated {
+                    Text("The phone's microphone as an input for other apps. macOS asks for an administrator password once.")
+                } else {
+                    Text("The phone's microphone as an input for other apps.")
+                }
             }
             if let error = model.microphoneDriverError {
                 Text(error).foregroundStyle(.red)
@@ -416,8 +527,6 @@ private struct DriversSection: View {
             if let obsError {
                 Text(obsError).foregroundStyle(.red)
             }
-        } header: {
-            Text("Drivers and plug-ins")
         }
         .onAppear {
             model.microphoneDriver = MicrophoneDriver.currentStatus()
@@ -437,7 +546,7 @@ private struct DriversSection: View {
     }
 }
 
-/// Settings › Uninstall Nexus, the last section: removes what Nexus put on this Mac and moves Nexus.app to the Trash.
+/// Settings › About › Uninstall Nexus: removes what Nexus put on this Mac and moves Nexus.app to the Trash.
 private struct UninstallSection: View {
     @ObservedObject var model: AppModel
     let desktop: DesktopController

@@ -720,7 +720,7 @@ private struct SettingsView: View {
                         PageCustomizationView(model: model)
                     } label: {
                         Label {
-                            Text("Customize Nexus")
+                            Text("Sections in the Nexus window")
                         } icon: {
                             TileIcon(symbol: "slider.horizontal.3", color: .indigo)
                         }
@@ -825,7 +825,7 @@ private struct PageCustomizationView: View {
                 }
             }
         }
-        .navigationTitle("Customize Nexus")
+        .navigationTitle("Sections in the Nexus window")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
