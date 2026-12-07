@@ -25,7 +25,7 @@ nexus-discovery = { path = "nexus-core/crates/nexus-discovery" }
 nexus-transfer = { path = "nexus-core/crates/nexus-transfer" }
 nexus-update = { path = "nexus-core/crates/nexus-update" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 sha2 = "0.11"
 hmac = "0.13"
 p256 = { version = "0.14", features = ["ecdsa", "ecdh", "pkcs8"] }
