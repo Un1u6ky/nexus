@@ -6,6 +6,14 @@
 
 Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
 
+### 1.2 — 7 декабря 2026
+
+- **Телефон как тачпад и клавиатура.** На iPhone и Android откройте «Пульт», выберите доверенный Mac, Windows или Linux и нажмите «Сенсорная панель». Поддерживаются движение указателя, три кнопки мыши, прокрутка, щипок и ввод текста.
+- **Отзыв сопряжения.** При удалении доверенного устройства Nexus отзывает сопряжение и на второй стороне. Если устройство не в сети, оно получит отзыв при следующем подключении.
+- **Удаление Nexus из настроек.** На Mac, Windows и Linux можно удалить приложение и отдельно выбрать, удалять ли ключ устройства и список доверенных устройств.
+- **Поиск устройства.** Кнопка поиска сбрасывается, когда найденное устройство останавливает звук. Список устройств Windows обновляется без мерцания.
+- **Безопасность.** Усилена защита уведомлений и подтверждения сопряжения на Android, обновлена проверка подписи обновлений macOS и исправлена уязвимость в зависимости Rust.
+
 ### 1.1 — 4 декабря 2026
 
 - **Обновление из настроек** на Mac, Windows, Linux и Android: «Проверить обновления» и «Обновить» в Settings › About. Nexus выходит в интернет (на `github.com`) только по этим кнопкам, проверяет подпись списка `latest.json` ключом выпусков и SHA-256 скачанного файла. На iPhone Nexus только сообщает о новой версии и даёт ссылку на релиз. Версия 1.0 этого не умеет, поэтому с 1.0 на 1.1 обновляются вручную.
@@ -42,6 +50,14 @@
 ## English
 
 This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
+
+### 1.2 — December 7, 2026
+
+- **Use your phone as a trackpad and keyboard.** On iPhone or Android, open Remote, select a trusted Mac, Windows PC, or Linux PC, and tap Trackpad. Use it to move the pointer, click any of the three mouse buttons, scroll, pinch, and type.
+- **Revoke a pairing.** Removing a trusted device also revokes the pairing on the other device. If it is offline, it receives the revocation when it reconnects.
+- **Uninstall from Settings.** On Mac, Windows, and Linux, you can uninstall Nexus and choose whether to remove the device key and the trusted-device list.
+- **Find a device.** The Find button resets when the other device stops playing its sound. The Windows device list updates without flickering.
+- **Security.** This release hardens Android notifications and pairing approval, updates macOS update signature verification, and fixes a vulnerability in a Rust dependency.
 
 ### 1.1 — December 4, 2026
 
