@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C10000000000000000000004 /* PageVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* PageVisibility.swift */; };
+		C10000000000000000000005 /* PageVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* PageVisibility.swift */; };
 		BB0000000000000000000101 /* NexusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000201 /* NexusApp.swift */; };
 		BB0000000000000000000102 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000202 /* RootView.swift */; };
 		BB0000000000000000000103 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000203 /* AppModel.swift */; };
@@ -128,6 +130,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C10000000000000000000006 /* PageVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageVisibility.swift; sourceTree = "<group>"; };
 		BB0000000000000000000005 /* Nexus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nexus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000000000000000000201 /* NexusApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusApp.swift; sourceTree = "<group>"; };
 		BB0000000000000000000202 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -302,6 +305,7 @@
 			children = (
 				BB0000000000000000000201 /* NexusApp.swift */,
 				BB0000000000000000000202 /* RootView.swift */,
+				C10000000000000000000006 /* PageVisibility.swift */,
 				C10000000000000000000003 /* LaunchSplash.swift */,
 				BB0000000000000000000203 /* AppModel.swift */,
 				BC0000000000000000000001 /* FeatureHub.swift */,
@@ -766,6 +770,7 @@
 			files = (
 				BB0000000000000000000101 /* NexusApp.swift in Sources */,
 				BB0000000000000000000102 /* RootView.swift in Sources */,
+				C10000000000000000000004 /* PageVisibility.swift in Sources */,
 				C10000000000000000000001 /* LaunchSplash.swift in Sources */,
 				BB0000000000000000000103 /* AppModel.swift in Sources */,
 				BB0000000000000000000104 /* BluetoothNearby.swift in Sources */,
@@ -823,6 +828,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB0000000000000000000503 /* DeviceFeatureTests.swift in Sources */,
+				C10000000000000000000005 /* PageVisibility.swift in Sources */,
 				C30000000000000000000003 /* UpdateCheck.swift in Sources */,
 				C10000000000000000000002 /* LaunchSplash.swift in Sources */,
 				BB0000000000000000000504 /* Battery.swift in Sources */,

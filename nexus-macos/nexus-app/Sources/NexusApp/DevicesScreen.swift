@@ -1,4 +1,5 @@
 import NexusCore
+import NexusFeatureMenu
 import NexusDeviceContext
 import NexusFileTransfer
 import SwiftUI
@@ -190,6 +191,7 @@ struct DeviceDetailScreen: View {
     var details: DeviceDetails?
     var presence: String?
     @ObservedObject var hub: FeatureHub
+    let pageVisibility: PageVisibility
     var back: () -> Void
     /// This Mac is ringing the device now. The model clears it after 20 seconds or when the device answers.
     var ringing: Bool
@@ -231,13 +233,23 @@ struct DeviceDetailScreen: View {
                     ActionTile(title: ringing ? String(localized: "Stop") : String(localized: "Find"), symbol: ringing ? "stop.fill" : "speaker.wave.2.fill", enabled: online) {
                         if ringing { stopSound() } else { play() }
                     }
-                    ActionTile(title: String(localized: "Files"), symbol: "square.and.arrow.up", enabled: device?.canSendFiles ?? false, action: sendFiles)
+                    if pageVisibility.shows(.fileTransfer) {
+                        ActionTile(title: String(localized: "Files"), symbol: "square.and.arrow.up", enabled: device?.canSendFiles ?? false, action: sendFiles)
+                    }
                     if phone {
-                        ActionTile(title: String(localized: "Camera"), symbol: "camera", enabled: online) { openArea(.remoteCamera) }
-                        ActionTile(title: String(localized: "Microphone"), symbol: "mic", enabled: online) { openArea(.remoteAudio) }
+                        if pageVisibility.shows(.remoteCamera) {
+                            ActionTile(title: String(localized: "Camera"), symbol: "camera", enabled: online) { openArea(.remoteCamera) }
+                        }
+                        if pageVisibility.shows(.remoteAudio) {
+                            ActionTile(title: String(localized: "Microphone"), symbol: "mic", enabled: online) { openArea(.remoteAudio) }
+                        }
                     } else {
-                        ActionTile(title: String(localized: "Screen"), symbol: "display", enabled: online) { openArea(.remoteDesktop) }
-                        ActionTile(title: String(localized: "Pointer"), symbol: "cursorarrow", enabled: online) { openArea(.sharedPointer) }
+                        if pageVisibility.shows(.remoteDesktop) {
+                            ActionTile(title: String(localized: "Screen"), symbol: "display", enabled: online) { openArea(.remoteDesktop) }
+                        }
+                        if pageVisibility.shows(.sharedPointer) {
+                            ActionTile(title: String(localized: "Pointer"), symbol: "cursorarrow", enabled: online) { openArea(.sharedPointer) }
+                        }
                     }
                 }
 

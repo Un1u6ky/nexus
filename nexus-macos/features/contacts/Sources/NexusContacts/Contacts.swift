@@ -113,11 +113,11 @@ public final class ContactsBrowserModel: ObservableObject {
 public struct ContactsScreen: View {
     var phones: [FeaturePeer]
     @ObservedObject var model: ContactsBrowserModel
-    var call: (String, String) -> Void
-    var message: (String) -> Void
+    var call: ((String, String) -> Void)?
+    var message: ((String) -> Void)?
     @State private var query = ""
 
-    public init(phones: [FeaturePeer], model: ContactsBrowserModel, call: @escaping (String, String) -> Void, message: @escaping (String) -> Void) {
+    public init(phones: [FeaturePeer], model: ContactsBrowserModel, call: ((String, String) -> Void)?, message: ((String) -> Void)?) {
         self.phones = phones
         self.model = model
         self.call = call
@@ -172,12 +172,16 @@ public struct ContactsScreen: View {
                                 .frame(width: 70, alignment: .leading)
                             Text(phone.value).textSelection(.enabled)
                             Spacer()
-                            Button("Call", systemImage: "phone.fill") { call(phone.value, item.name) }
-                                .labelStyle(.iconOnly)
-                                .help("Call from the phone")
-                            Button("Message", systemImage: "message.fill") { message(phone.value) }
-                                .labelStyle(.iconOnly)
-                                .help("Write a message on the phone")
+                            if let call {
+                                Button("Call", systemImage: "phone.fill") { call(phone.value, item.name) }
+                                    .labelStyle(.iconOnly)
+                                    .help("Call from the phone")
+                            }
+                            if let message {
+                                Button("Message", systemImage: "message.fill") { message(phone.value) }
+                                    .labelStyle(.iconOnly)
+                                    .help("Write a message on the phone")
+                            }
                         }
                     }
                     ForEach(item.emails, id: \.self) { email in

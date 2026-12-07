@@ -48,4 +48,42 @@ check(!quiet.take(secondsSinceLaunch: 0.1, loginLaunch: true, sendLaunch: false)
 check(LaunchSplash.Step.allCases.map { LaunchSplash.step(at: [0.1, 0.3, 0.6, 0.8, 1.0][$0.rawValue]) } == LaunchSplash.Step.allCases, "the steps follow the concept: 0-200, 200-500, 500-700, 700-900 ms, then the app")
 check(LaunchSplash.progress(0, from: 0.2, to: 0.5) == 0 && LaunchSplash.progress(0.5, from: 0.2, to: 0.5) == 1 && LaunchSplash.progress(0.35, from: 0.2, to: 0.5) > 0.5, "a step eases out from 0 to 1")
 
+let suite = "nexus-page-visibility-tests-\(UUID())"
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+var visibility = PageVisibility(defaults: defaults)
+check(AppSection.allCases.allSatisfy { visibility.shows($0) }, "every section starts visible")
+check(AppArea.allCases.allSatisfy { visibility.shows($0) }, "every page starts visible")
+visibility.setSection(.devices, enabled: false)
+visibility.setPage(.devices, enabled: false)
+visibility.setSection(.settings, enabled: false)
+visibility.setPage(.settings, enabled: false)
+check(visibility.shows(.devices as AppArea) && visibility.shows(.settings as AppArea), "devices and settings are pinned")
+
+visibility.setPage(.remoteDesktop, enabled: false)
+visibility.setPage(.sharedPointer, enabled: false)
+visibility.setSection(.share, enabled: false)
+visibility.setSection(.phone, enabled: false)
+check(visibility.tabs(in: .screen).flatMap(\.areas) == [.virtualDisplay], "screen opens straight to the virtual display")
+check(!visibility.shows(.fileTransfer) && !visibility.shows(.remoteCamera), "hidden sections also hide their page shortcuts")
+visibility.save(to: defaults)
+visibility = PageVisibility(defaults: defaults)
+check(visibility.tabs(in: .screen).flatMap(\.areas) == [.virtualDisplay], "a single visible page survives reloading preferences")
+check(!visibility.shows(AppSection.share) && !visibility.shows(AppSection.phone), "hidden sections survive reloading preferences")
+
+visibility.setSection(.screen, enabled: false)
+visibility.setSection(.screen, enabled: true)
+check(visibility.tabs(in: .screen).flatMap(\.areas) == [.virtualDisplay], "showing a section restores its page choices")
+visibility.setPage(.virtualDisplay, enabled: false)
+check(!visibility.shows(AppSection.screen), "a section with no visible pages is hidden")
+visibility.setSection(.screen, enabled: true)
+check(visibility.tabs(in: .screen).flatMap(\.areas) == [.remoteDesktop, .virtualDisplay, .sharedPointer], "turning an empty section on restores its pages")
+
+visibility.setSection(.phone, enabled: true)
+visibility.setPage(.remoteCamera, enabled: false)
+visibility.setPage(.photos, enabled: false)
+let phoneTabs = visibility.tabs(in: .phone)
+check(phoneTabs.first { $0.title == "Camera and sound" }?.areas == [.remoteAudio, .mediaStreaming], "media choices are independent")
+check(phoneTabs.first { $0.title == "Phone data" }?.areas == [.contacts, .calendar], "nested tabs keep visible pages in order")
+
 print("feature list tests passed")

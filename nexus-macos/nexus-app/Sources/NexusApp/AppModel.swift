@@ -15,27 +15,6 @@ import NexusRemoteCamera
 import ServiceManagement
 import SwiftUI
 
-enum AppArea: String, CaseIterable, Identifiable {
-    case devices = "Devices"
-    case handoff = "Activity handoff"
-    case mediaStreaming = "Sound on phone"
-    case photos = "Photos"
-    case contacts = "Contacts"
-    case calendar = "Calendar"
-    case callsMessages = "Calls & Messages"
-    case notifications = "Notifications"
-    case fileTransfer = "File transfer"
-    case remoteDesktop = "Remote desktop"
-    case virtualDisplay = "Virtual display"
-    case clipboardSync = "Clipboard sync"
-    case sharedPointer = "Shared pointer"
-    case remoteCamera = "Remote camera"
-    case remoteAudio = "Remote audio"
-    case settings = "Settings"
-
-    var id: String { rawValue }
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     @Published var devices: [NearbyDevice] = []
@@ -94,7 +73,18 @@ final class AppModel: ObservableObject {
     @Published var saveDirectory: URL
     @Published var deviceName = ""
     @Published var nameDraft = ""
-    @Published var area: AppArea = .devices
+    @Published private(set) var area: AppArea = .devices
+    @Published private(set) var pageVisibility = PageVisibility()
+
+    func customizePages(_ change: (inout PageVisibility) -> Void) {
+        var visibility = pageVisibility
+        change(&visibility)
+        visibility.save()
+        pageVisibility = visibility
+        if !visibility.shows(area) {
+            selectArea(visibility.tabs(in: AppSection.of(area)).first?.areas.first ?? .devices)
+        }
+    }
     /// The device open on the Devices page, or nil for the list of devices.
     @Published var deviceDetail: UUID?
     /// The device each section works with, picked in the toolbar ("share", "screen", "phone"). Kept across launches.
@@ -829,6 +819,7 @@ final class AppModel: ObservableObject {
     }
 
     func selectArea(_ area: AppArea) {
+        guard pageVisibility.shows(area) else { return }
         plannedFeature = nil
         deviceDetail = nil
         self.area = area

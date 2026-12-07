@@ -1,4 +1,5 @@
 import NexusCore
+import NexusFeatureMenu
 import NexusMediaStreaming
 import NexusRemoteAudio
 import NexusRemoteCamera
@@ -9,6 +10,7 @@ import SwiftUI
 struct CameraSoundPage: View {
     @ObservedObject var model: AppModel
     @ObservedObject var streaming: MediaStreamingModel
+    let pageVisibility: PageVisibility
     /// The phone from the toolbar, nil when no trusted phone is known.
     var phone: TrustedDeviceRecord?
     /// The phone can play this Mac's sound right now.
@@ -19,15 +21,19 @@ struct CameraSoundPage: View {
     var body: some View {
         Form {
             Section {
-                cameraRow
-                microphoneRow
-                soundRow
-                hearingRow
+                if pageVisibility.shows(.remoteCamera) { cameraRow }
+                if pageVisibility.shows(.remoteAudio) { microphoneRow }
+                if pageVisibility.shows(.mediaStreaming) {
+                    soundRow
+                    hearingRow
+                }
             } footer: {
-                Text("Camera and microphone share one session: stopping one leaves the other running.")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if pageVisibility.shows(.remoteCamera), pageVisibility.shows(.remoteAudio) {
+                    Text("Camera and microphone share one session: stopping one leaves the other running.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            if preview && model.canStopCamera {
+            if pageVisibility.shows(.remoteCamera), preview, model.canStopCamera {
                 Section("Preview") {
                     CameraPreview(playback: model.cameraPlayback)
                         .aspectRatio(16 / 9, contentMode: .fit)

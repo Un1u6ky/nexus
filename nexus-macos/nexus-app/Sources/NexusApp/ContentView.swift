@@ -120,6 +120,7 @@ struct ContentView: View {
     }
 
     private var section: AppSection { AppSection.of(model.area) }
+    private var tabs: [AppSection.Tab] { model.pageVisibility.tabs(in: section) }
 
     private var paneTitle: String {
         if let feature = model.plannedFeature { return feature.title }
@@ -148,8 +149,13 @@ struct ContentView: View {
     }
 
     private func open(_ value: AppSection) {
-        if value == section, model.deviceDetail == nil { return }
-        model.selectArea(lastArea[value] ?? value.tabs.first?.areas.first ?? .devices)
+        if value == section, model.deviceDetail == nil, model.plannedFeature == nil { return }
+        guard let first = model.pageVisibility.tabs(in: value).first?.areas.first else { return }
+        if let remembered = lastArea[value], model.pageVisibility.shows(remembered) {
+            model.selectArea(remembered)
+        } else {
+            model.selectArea(first)
+        }
     }
 
     private func show(_ area: AppArea) {
@@ -187,7 +193,7 @@ struct ContentView: View {
     private var sidebarList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(AppSection.allCases.filter { $0 != .settings }, id: \.self) { value in
+                ForEach(AppSection.allCases.filter { $0 != .settings && model.pageVisibility.shows($0) }, id: \.self) { value in
                     sectionRow(value, badge: value == .devices ? waitingCount : 0)
                 }
                 if !myDevices.isEmpty {
@@ -321,16 +327,20 @@ struct ContentView: View {
     /// the device menu: on macOS 26 two toolbar controls side by side run into one another in a narrow window.
     @ViewBuilder
     private var sectionTabs: some View {
-        if model.plannedFeature == nil, section.tabs.count > 1 {
+        if model.plannedFeature == nil, tabs.count > 1 {
             Picker("Page", selection: Binding(
-                get: { section.tabs.firstIndex { $0.areas.contains(model.area) } ?? 0 },
-                set: { index in
-                    let tab = section.tabs[index]
-                    show(lastInner[tab.title] ?? tab.areas[0])
+                get: { tabs.first { $0.areas.contains(model.area) }?.title ?? "" },
+                set: { title in
+                    guard let tab = tabs.first(where: { $0.title == title }), let first = tab.areas.first else { return }
+                    if let remembered = lastInner[title], tab.areas.contains(remembered) {
+                        show(remembered)
+                    } else {
+                        show(first)
+                    }
                 }
             )) {
-                ForEach(Array(section.tabs.enumerated()), id: \.offset) { index, tab in
-                    Text(LocalizedStringKey(tab.title)).tag(index)
+                ForEach(tabs, id: \.title) { tab in
+                    Text(LocalizedStringKey(tab.title)).tag(tab.title)
                 }
             }
             .pickerStyle(.segmented)
@@ -380,7 +390,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func inner(_ content: some View) -> some View {
-        if let tab = section.tabs.first(where: { $0.areas.contains(model.area) }), tab.inner, tab.areas.count > 1 {
+        if let tab = tabs.first(where: { $0.areas.contains(model.area) }), tab.inner, tab.areas.count > 1 {
             VStack(spacing: 0) {
                 Picker("Page", selection: Binding(get: { model.area }, set: { area in
                     lastInner[tab.title] = area
@@ -494,6 +504,7 @@ struct ContentView: View {
                         details: model.deviceDetails[id],
                         presence: presenceLabels[id],
                         hub: hub,
+                        pageVisibility: model.pageVisibility,
                         back: { model.deviceDetail = nil },
                         ringing: model.findsOut.contains(id),
                         play: { model.playFind(id) },
@@ -542,6 +553,7 @@ struct ContentView: View {
                 CameraSoundPage(
                     model: model,
                     streaming: hub.streaming,
+                    pageVisibility: model.pageVisibility,
                     phone: target.flatMap { device in model.trusted.first { $0.deviceId == device.deviceId } },
                     phoneTakesSound: !only(hub.peers(FeatureName.mediaStreaming, phonesOnly: true)).isEmpty
                 )
@@ -551,11 +563,13 @@ struct ContentView: View {
                 ContactsScreen(
                     phones: only(hub.peers(FeatureName.contacts, phonesOnly: true)),
                     model: hub.contacts,
-                    call: { number, name in hub.dial(number, name: name) },
-                    message: { number in
+                    call: model.pageVisibility.shows(.callsMessages) ? { number, name in
+                        hub.dial(number, name: name)
+                    } : nil,
+                    message: model.pageVisibility.shows(.callsMessages) ? { number in
                         hub.messages.to = number
                         model.selectArea(.callsMessages)
-                    }
+                    } : nil
                 )
             case .calendar:
                 CalendarScreen(phones: only(hub.peers(FeatureName.calendar, phonesOnly: true)), model: hub.calendar)
@@ -657,49 +671,7 @@ enum SidebarItem: Hashable {
     case planned(PlannedFeature)
 }
 
-/// The five parts of the window. Each one but Devices and Settings has its pages as tabs in the toolbar.
-enum AppSection: String, CaseIterable, Hashable {
-    case devices = "Devices"
-    case share = "Share"
-    case screen = "Screen"
-    case phone = "Phone"
-    case settings = "Settings"
-
-    struct Tab {
-        /// English, translated where it is drawn; also the key for the tab's last inner page.
-        let title: String
-        let areas: [AppArea]
-        /// False when the tab draws all its pages on one page, so no switch is shown inside it.
-        var inner = true
-    }
-
-    var tabs: [Tab] {
-        switch self {
-        case .devices: return [Tab(title: "Devices", areas: [.devices])]
-        case .share: return [
-            Tab(title: "Files", areas: [.fileTransfer]),
-            Tab(title: "Clipboard", areas: [.clipboardSync]),
-            Tab(title: "Handoff", areas: [.handoff]),
-        ]
-        case .screen: return [
-            Tab(title: "Remote desktop", areas: [.remoteDesktop]),
-            Tab(title: "Display", areas: [.virtualDisplay]),
-            Tab(title: "Pointer", areas: [.sharedPointer]),
-        ]
-        case .phone: return [
-            Tab(title: "Notifications", areas: [.notifications]),
-            Tab(title: "Calls", areas: [.callsMessages]),
-            Tab(title: "Camera and sound", areas: [.remoteCamera, .remoteAudio, .mediaStreaming], inner: false),
-            Tab(title: "Phone data", areas: [.photos, .contacts, .calendar]),
-        ]
-        case .settings: return [Tab(title: "Settings", areas: [.settings])]
-        }
-    }
-
-    static func of(_ area: AppArea) -> AppSection {
-        allCases.first { $0.tabs.contains { $0.areas.contains(area) } } ?? .devices
-    }
-
+private extension AppSection {
     var symbol: String {
         switch self {
         case .devices: return "macbook.and.iphone"
@@ -717,21 +689,6 @@ enum AppSection: String, CaseIterable, Hashable {
         case .screen: return .indigo
         case .phone: return .orange
         case .settings: return .gray
-        }
-    }
-}
-
-extension AppArea {
-    /// The name on the small switch inside a tab that holds more than one page.
-    var innerTitle: String {
-        switch self {
-        case .remoteCamera: return "Camera"
-        case .remoteAudio: return "Microphone"
-        case .mediaStreaming: return "Sound"
-        case .photos: return "Photos"
-        case .contacts: return "Contacts"
-        case .calendar: return "Calendar"
-        default: return rawValue
         }
     }
 }

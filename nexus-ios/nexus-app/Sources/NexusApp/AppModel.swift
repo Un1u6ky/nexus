@@ -9,21 +9,6 @@ struct ClipboardHistoryItem: Identifiable {
     let thumbnail: UIImage?
 }
 
-enum AppArea: String, CaseIterable, Identifiable {
-    case devices = "Confirm devices"
-    case fileTransfer = "File transfer"
-    case clipboardSync = "Clipboard sync"
-    case remoteCamera = "Remote camera"
-    case remoteAudio = "Remote audio"
-    case findDevice = "Find device"
-    case device = "Device info"
-    case handoff = "Links"
-    case remote = "Remote"
-    case inbox = "Inbox"
-
-    var id: String { rawValue }
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     @Published var devices: [NearbyDevice] = []
@@ -65,7 +50,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var recentTransfers: [TransferRecord] = TransferHistory.load()
     /// How loud the microphone hears right now, 0 to 1, while a computer listens.
     @Published private(set) var micLevel: Double = 0
-    @Published var area: AppArea = .devices
+    @Published private(set) var area: AppArea = .devices
+    @Published private(set) var pageVisibility = PageVisibility()
     @Published var trusting: UUID?
     @Published var settingsOpen = false
     @Published var importing = false
@@ -506,7 +492,18 @@ final class AppModel: ObservableObject {
         pollTimer = timer
     }
 
+    func customizePages(_ change: (inout PageVisibility) -> Void) {
+        var visibility = pageVisibility
+        change(&visibility)
+        visibility.save()
+        pageVisibility = visibility
+        if !visibility.allows(area) {
+            selectArea(visibility.entry(for: AppTab(area)) ?? .devices)
+        }
+    }
+
     func selectArea(_ area: AppArea) {
+        guard pageVisibility.allows(area) else { return }
         self.area = area
         watchDeviceDetails()
     }
@@ -1226,7 +1223,7 @@ final class AppModel: ObservableObject {
     /// A file handed over from the system share sheet.
     func acceptShared(_ url: URL) {
         guard url.isFileURL else { return }
-        area = .fileTransfer
+        selectArea(.fileTransfer)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let stored = Self.materialize(url)

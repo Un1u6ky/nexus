@@ -2,6 +2,49 @@ import LocalAuthentication
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    func testCustomizeTabsAndRestoreTheirFeatures() throws {
+        let suite = "nexus-page-visibility-tests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var visibility = PageVisibility(defaults: defaults)
+        XCTAssertTrue(AppTab.allCases.allSatisfy(visibility.shows))
+        XCTAssertEqual(visibility.sharePages, [.files, .clipboard, .links])
+
+        visibility.setTab(.devices, enabled: false)
+        XCTAssertTrue(visibility.shows(.devices))
+        visibility.setFeature(.files, enabled: false)
+        visibility.setFeature(.links, enabled: false)
+        XCTAssertEqual(visibility.sharePages, [.clipboard])
+        XCTAssertEqual(visibility.entry(for: .share), .clipboardSync)
+        XCTAssertFalse(visibility.allows(.fileTransfer))
+
+        visibility.setTab(.share, enabled: false)
+        visibility.setFeature(.camera, enabled: false)
+        visibility.setFeature(.microphone, enabled: false)
+        visibility.setFeature(.sound, enabled: false)
+        visibility.setFeature(.remoteControl, enabled: false)
+        visibility.save(to: defaults)
+
+        visibility = PageVisibility(defaults: defaults)
+        XCTAssertNil(visibility.entry(for: .share))
+        XCTAssertTrue(visibility.shows(.media))
+        XCTAssertTrue(visibility.shows(.virtualDisplay))
+        XCTAssertFalse(visibility.shows(.camera))
+        XCTAssertFalse(visibility.shows(.microphone))
+        XCTAssertFalse(visibility.shows(.sound))
+        XCTAssertTrue(visibility.shows(.remote))
+        XCTAssertTrue(visibility.shows(.trackpad))
+        XCTAssertFalse(visibility.shows(.remoteControl))
+
+        visibility.setTab(.share, enabled: true)
+        XCTAssertEqual(visibility.sharePages, [.clipboard])
+        visibility.setFeature(.clipboard, enabled: false)
+        XCTAssertFalse(visibility.shows(.share))
+        visibility.setTab(.share, enabled: true)
+        XCTAssertEqual(visibility.sharePages, [.files, .clipboard, .links])
+    }
+
     func testTrackpadTapsAndThreeFingerSwipe() {
         var g = TrackpadGesture()
         let p = CGPoint(x: 100, y: 30)

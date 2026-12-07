@@ -63,7 +63,7 @@ private struct SendOfferWindow: View {
             prepare: model.start,
             send: { id, urls in
                 model.sendFiles(to: id)
-                model.send(urls: urls)
+                model.send(urls: urls, to: id)
             }
         )
     }

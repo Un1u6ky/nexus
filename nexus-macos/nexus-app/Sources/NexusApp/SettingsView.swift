@@ -18,6 +18,7 @@ struct SettingsView: View {
     let virtualDisplay: VirtualDisplayController
     @State private var choosingFolder = false
     @State private var showingLog = false
+    @State private var customizingPages = false
 
     var body: some View {
         Form {
@@ -52,6 +53,12 @@ struct SettingsView: View {
                 Text("Nexus opens in the menu bar when you sign in to this Mac.")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section {
+                Button("Customize Nexus…", systemImage: "slider.horizontal.3") {
+                    customizingPages = true
+                }
             }
 
             LanguageSection()
@@ -113,6 +120,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showingLog) {
             LogSheet(model: model)
+        }
+        .sheet(isPresented: $customizingPages) {
+            PageCustomizationView(model: model)
         }
     }
 

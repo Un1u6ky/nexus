@@ -2,62 +2,10 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The tabs at the bottom of the screen. Each one shows one or a few pages.
-enum AppTab: Hashable {
-    case devices, share, media, remote
-
-    init(_ area: AppArea) {
-        switch area {
-        // What computers sent is the history of a device, on the Devices tab.
-        case .devices, .device, .findDevice, .inbox: self = .devices
-        case .fileTransfer, .clipboardSync, .handoff: self = .share
-        case .remoteCamera, .remoteAudio: self = .media
-        case .remote: self = .remote
-        }
-    }
-
-    var area: AppArea {
-        switch self {
-        case .devices: return .devices
-        case .share: return .fileTransfer
-        case .media: return .remoteCamera
-        case .remote: return .remote
-        }
-    }
-}
-
-/// The three pages of the Share tab, switched at the top.
-enum SharePage: String, CaseIterable, Identifiable {
-    case files = "Files"
-    case clipboard = "Clipboard"
-    case links = "Links"
-
-    var id: String { rawValue }
-
-    init?(_ area: AppArea) {
-        switch area {
-        case .fileTransfer: self = .files
-        case .clipboardSync: self = .clipboard
-        case .handoff: self = .links
-        default: return nil
-        }
-    }
-
-    var area: AppArea {
-        switch self {
-        case .files: return .fileTransfer
-        case .clipboard: return .clipboardSync
-        case .links: return .handoff
-        }
-    }
-}
-
 struct RootView: View {
     @State private var trackpadPeer: FeaturePeer?
     @ObservedObject var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
-    /// The Share page on screen. It lives here, not in the app model, so a switch redraws only this tab.
-    @State private var shareShown: SharePage = .files
     /// What computers sent, behind the bell at the top of every tab.
     @State private var inboxOpen = false
     /// The launch animation over the window, only for the first window of a launch by hand.
@@ -90,15 +38,21 @@ struct RootView: View {
             page(String(localized: "Devices")) { devicesPage }
                 .tabItem { Label("Devices", systemImage: "checkmark.shield") }
                 .tag(AppTab.devices)
-            page(String(localized: "Share")) { sharePage }
-                .tabItem { Label("Share", systemImage: "arrow.up.arrow.down.circle") }
-                .tag(AppTab.share)
-            page(String(localized: "Media")) { mediaPage }
-                .tabItem { Label("Media", systemImage: "play.rectangle.on.rectangle") }
-                .tag(AppTab.media)
-            page(String(localized: "Remote")) { remotePage }
-                .tabItem { Label("Remote", systemImage: "av.remote") }
-                .tag(AppTab.remote)
+            if model.pageVisibility.shows(.share) {
+                page(String(localized: "Share")) { sharePage }
+                    .tabItem { Label("Share", systemImage: "arrow.up.arrow.down.circle") }
+                    .tag(AppTab.share)
+            }
+            if model.pageVisibility.shows(.media) {
+                page(String(localized: "Media")) { mediaPage }
+                    .tabItem { Label("Media", systemImage: "play.rectangle.on.rectangle") }
+                    .tag(AppTab.media)
+            }
+            if model.pageVisibility.shows(.remote) {
+                page(String(localized: "Remote")) { remotePage }
+                    .tabItem { Label("Remote", systemImage: "av.remote") }
+                    .tag(AppTab.remote)
+            }
         }
         .sheet(isPresented: $inboxOpen) {
             NavigationStack {
@@ -155,8 +109,8 @@ struct RootView: View {
         Binding(
             get: { AppTab(model.area) },
             set: { tab in
-                guard tab != AppTab(model.area) else { return }
-                model.selectArea(tab.area)
+                guard tab != AppTab(model.area), let entry = model.pageVisibility.entry(for: tab) else { return }
+                model.selectArea(entry)
             }
         )
     }
@@ -243,35 +197,45 @@ struct RootView: View {
         return labels
     }
 
+    @ViewBuilder
     private var sharePage: some View {
-        // The title Share stays on the left as on the other tabs; Files, Clipboard, and Links switch under it.
-        VStack(spacing: 0) {
-            Picker("Page", selection: $shareShown.animation(.easeInOut(duration: 0.25))) {
-                ForEach(SharePage.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            // A paged TabView: a sideways swipe moves between Files, Clipboard, and Links, as the control does.
-            TabView(selection: $shareShown.animation(.easeInOut(duration: 0.25))) {
-                filesPage.tag(SharePage.files)
-                clipboardPage.tag(SharePage.clipboard)
-                LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
-                    model.features.sendHandoff(message, to: peer)
+        let pages = model.pageVisibility.sharePages
+        if let first = pages.first {
+            if pages.count == 1 {
+                shareContent(first)
+            } else {
+                let shown = Binding(
+                    get: { SharePage(model.area).flatMap { pages.contains($0) ? $0 : nil } ?? first },
+                    set: { model.selectArea($0.area) }
+                ).animation(.easeInOut(duration: 0.25))
+                VStack(spacing: 0) {
+                    Picker("Page", selection: shown) {
+                        ForEach(pages) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    TabView(selection: shown) {
+                        ForEach(pages) { shareContent($0).tag($0) }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
                 }
-                .tag(SharePage.links)
+                .background(Color(.systemGroupedBackground))
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
         }
-        .background(Color(.systemGroupedBackground))
-        .onAppear {
-            if let page = SharePage(model.area) { shareShown = page }
-        }
-        .onChange(of: shareShown) { _, page in
-            if SharePage(model.area) != page { model.selectArea(page.area) }
-        }
-        .onChange(of: model.area) { _, area in
-            if let page = SharePage(area), page != shareShown { shareShown = page }
+    }
+
+    @ViewBuilder
+    private func shareContent(_ page: SharePage) -> some View {
+        switch page {
+        case .files:
+            filesPage
+        case .clipboard:
+            clipboardPage
+        case .links:
+            LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
+                model.features.sendHandoff(message, to: peer)
+            }
         }
     }
 
@@ -286,7 +250,8 @@ struct RootView: View {
             error: model.features.remoteError,
             command: { feature, action, value in model.features.command(feature, action, value) },
             refresh: model.features.refreshRemote,
-            trackpad: trackpad.map { peer in { trackpadPeer = peer } }
+            trackpad: model.pageVisibility.shows(.trackpad) ? trackpad.map { peer in { trackpadPeer = peer } } : nil,
+            showsControls: model.pageVisibility.shows(.remoteControl)
         )
         .fullScreenCover(item: $trackpadPeer) { peer in
             TrackpadScreen(hub: model.features, peer: peer.id) { model.trackpadOpen = $0 }
@@ -321,27 +286,39 @@ struct RootView: View {
     }
 
     private var mediaPage: some View {
-        List {
-            Section {
-                CameraStatusView(detail: model.cameraDetail, cameraOn: model.cameraOn, connected: model.cameraConnected, stop: { model.stopCamera() })
-                AudioStatusView(detail: model.audioDetail, microphoneOn: model.microphoneOn, connected: model.microphoneConnected, level: model.micLevel, stop: { model.stopMicrophone() })
-            } header: {
-                Text("Camera and microphone")
+        let camera = model.pageVisibility.shows(.camera)
+        let microphone = model.pageVisibility.shows(.microphone)
+        return List {
+            if camera || microphone {
+                Section {
+                    if camera {
+                        CameraStatusView(detail: model.cameraDetail, cameraOn: model.cameraOn, connected: model.cameraConnected, stop: { model.stopCamera() })
+                    }
+                    if microphone {
+                        AudioStatusView(detail: model.audioDetail, microphoneOn: model.microphoneOn, connected: model.microphoneConnected, level: model.micLevel, stop: { model.stopMicrophone() })
+                    }
+                } header: {
+                    Text(camera && microphone ? LocalizedStringKey("Camera and microphone") : LocalizedStringKey(camera ? "Camera" : "Microphone"))
+                }
             }
-            Section {
-                MacSoundView(player: model.features.sound, stop: model.features.stopSound)
-            } header: {
-                Text("Sound")
+            if model.pageVisibility.shows(.sound) {
+                Section {
+                    MacSoundView(player: model.features.sound, stop: model.features.stopSound)
+                } header: {
+                    Text("Sound")
+                }
+                PhoneSoundView(
+                    computers: model.features.computers(FeatureName.mediaStreaming),
+                    target: Binding(get: { model.features.soundTarget }, set: { model.features.soundTarget = $0 }),
+                    sharedData: PhoneSoundShare.container != nil,
+                    sending: model.features.sendingSound,
+                    muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
+                    sendingTo: model.features.sendingSound ? PhoneSoundShare.target : nil
+                )
             }
-            PhoneSoundView(
-                computers: model.features.computers(FeatureName.mediaStreaming),
-                target: Binding(get: { model.features.soundTarget }, set: { model.features.soundTarget = $0 }),
-                sharedData: PhoneSoundShare.container != nil,
-                sending: model.features.sendingSound,
-                muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
-                sendingTo: model.features.sendingSound ? PhoneSoundShare.target : nil
-            )
-            DisplaySection(display: model.display)
+            if model.pageVisibility.shows(.virtualDisplay) {
+                DisplaySection(display: model.display)
+            }
         }
         .listStyle(.insetGrouped)
     }
@@ -739,6 +716,17 @@ private struct SettingsView: View {
                     Text("Incoming files are saved here.")
                 }
                 Section {
+                    NavigationLink {
+                        PageCustomizationView(model: model)
+                    } label: {
+                        Label {
+                            Text("Customize Nexus")
+                        } icon: {
+                            TileIcon(symbol: "slider.horizontal.3", color: .indigo)
+                        }
+                    }
+                }
+                Section {
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
@@ -803,6 +791,42 @@ private struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+private struct PageCustomizationView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Devices", isOn: .constant(true))
+                    .disabled(true)
+            } footer: {
+                Text("Choose the pages and features shown in the Nexus window.")
+            }
+
+            ForEach(AppTab.allCases.filter { $0 != .devices }, id: \.self) { tab in
+                Section {
+                    Toggle(LocalizedStringKey(tab.rawValue), isOn: Binding(
+                        get: { model.pageVisibility.shows(tab) },
+                        set: { enabled in model.customizePages { $0.setTab(tab, enabled: enabled) } }
+                    ))
+                    .fontWeight(.semibold)
+
+                    ForEach(tab.features, id: \.self) { feature in
+                        Toggle(LocalizedStringKey(feature.rawValue), isOn: Binding(
+                            get: { model.pageVisibility.featureEnabled(feature) },
+                            set: { enabled in model.customizePages { $0.setFeature(feature, enabled: enabled) } }
+                        ))
+                        .padding(.leading, 14)
+                        .disabled(!model.pageVisibility.tabEnabled(tab))
+                    }
+                }
+            }
+        }
+        .navigationTitle("Customize Nexus")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
