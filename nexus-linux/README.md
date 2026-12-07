@@ -11,6 +11,7 @@
 ### Что умеет
 
 - **Устройства.** Этот ПК, «Мои устройства» карточками (статус, LAN/BLE, заряд), «Добавить устройство» с ждущими подтверждения и «Заблокированные». На странице устройства — присутствие (активен, в фоне, заблокирован), «Найти», «Файлы», «Камера» и «Микрофон» или «Экран» и «Курсор», «Разрешения» (общий буфер, пульт и уведомления у телефона, общий курсор и ссылки у компьютера), «Убрать» и «Заблокировать». Новое сопряжение подтверждается паролем пользователя через polkit. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали.
+- **Отвязка устройств.** При удалении подтверждённого устройства Nexus разрывает сопряжение на обоих устройствах. Если второе устройство выключено или Nexus закрыт, отзыв сохраняется до следующей встречи в сети. Для повторного сопряжения снова подтвердите устройства.
 - **Файлы** в обе стороны с компьютерами и телефонами: кнопками, перетаскиванием в окно и через Ctrl+V. Принятый файл можно показать в «Файлах».
 - **Буфер обмена** с Mac, Windows, iPhone и Android: текст и фото, с историей последних 10 копий. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer.
 - **Удалённый стол** с Mac и Windows в обе стороны. Linux отдаёт экран в HEVC, 60 или 120 к/с, монитор выбирается из списка, и принимает мышь и клавиатуру. Курсор идёт отдельно от картинки и двигается у зрителя, даже когда экран стоит. Частоту 60 или 120 можно сменить, не прекращая показ. Подтверждённый компьютер подключается без вопроса.
@@ -158,8 +159,6 @@ cmake --build build-san && ctest --test-dir build-san
 
 ### Полезно знать
 
-При удалении подтверждённого устройства Nexus разрывает сопряжение на обоих устройствах. Если второе устройство выключено или Nexus закрыт, отзыв сохраняется до следующей встречи в сети. Для повторного сопряжения снова подтвердите устройства.
-
 - Окно рисуется прямо в Wayland: через XWayland 23 с драйвером NVIDIA при наведении на миг всплывали старые кадры окна (другая страница). Буфер обмена и однопиксельные края экрана для общего курсора идут через отдельное соединение с XWayland без окна: GNOME на Wayland не показывает чужие копии буфера фоновым программам, а окно Wayland нельзя поставить у края экрана. В сеансе X11 всё работает через X, как раньше. Нужен пакет `qt6-wayland`.
 - Super+Пробел GNOME забирает себе. Смена раскладки, пока окно удалённого стола впереди, переключает язык и на другом компьютере.
 - На процессоре x265 даёт 20–40 к/с в 2560×1440. Для 60 к/с нужен NVENC или VA-API.
@@ -183,6 +182,7 @@ The Nexus app for Linux, in C++ and Qt 6. The window has a sidebar of five secti
 ### What it does
 
 - **Devices.** This PC, My devices as cards (status, LAN/BLE, charge), Add device with the devices waiting for confirmation, and Blocked. A device's page has its presence (active, in background, locked), Find, Files, Camera and Microphone or Screen and Pointer, Permissions (the shared clipboard, the remote and notifications for a phone, the shared pointer and links for a computer), Remove, and Block. A new pairing is confirmed with the user's password through polkit. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match.
+- **Unpairing devices.** Removing a confirmed device unpairs the two devices. If the other device is offline or Nexus is closed, Nexus keeps the revocation and delivers it when the two apps can reach each other again. To pair again, confirm the devices again.
 - **Files** both ways with computers and phones: with buttons, by dropping onto the window, and with Ctrl+V. A received file can be shown in Files.
 - **Clipboard** with a Mac, Windows, an iPhone, and an Android phone: text and photos, with a history of the last 10 copies. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer.
 - **Remote desktop** with a Mac and Windows both ways. Linux shares its screen as HEVC at 60 or 120 fps, the monitor picked from a list, and takes the mouse and keyboard. The pointer goes apart from the picture and moves for the viewer even while the screen stands still. The rate, 60 or 120, can change without stopping the share. A confirmed computer connects without a prompt.
@@ -329,8 +329,6 @@ With clang and `-DNEXUS_FUZZ=ON` the fuzzers build with libFuzzer: `build/nexus_
 - For the pairing password dialog in Russian, run `sudo Scripts/install-deps.sh` once more: it installs the polkit action with Russian text. The Nexus package installs it from the start.
 
 ### Good to know
-
-Removing a confirmed device unpairs the two devices. If the other device is offline or Nexus is closed, Nexus keeps the revocation and delivers it when the two apps can reach each other again. To pair again, confirm the devices again.
 
 - The window is drawn on Wayland itself: through XWayland 23 with the NVIDIA driver, old frames of the window (another page) flashed up on hover. The clipboard and the shared pointer's one-pixel screen edges go through a connection of their own to XWayland, with no window: GNOME on Wayland hides other apps' clipboard copies from background programs, and a Wayland window cannot be placed at the screen's edge. In an X11 session everything goes through X as before. It needs the `qt6-wayland` package.
 - GNOME keeps Super+Space for itself. A layout change while the remote-desktop window is in front switches the language on the other computer too.
