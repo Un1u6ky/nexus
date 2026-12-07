@@ -89,9 +89,19 @@ codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements 
 MIC_SYSTEM="/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
 MIC_HOME="$HOME/Library/Audio/Plug-Ins/HAL/NexusMicrophone.driver"
 MIC_SOURCE="features/remote-audio/microphone-driver"
-# The signed driver ships inside the app. On another Mac the Remote audio page installs it from there into
-# /Library/Audio/Plug-Ins/HAL after one administrator prompt; source-hash tells the page which copy is newer.
-MIC_HASH="$( { cat "$MIC_SOURCE/NexusMicrophone.c" "$MIC_SOURCE/Info.plist"; printf '%s' "$SIGN"; } | shasum -a 256 | cut -d' ' -f1)"
+# A release version alone does not change the driver. Keep the rest of the plist and the signer in the hash.
+microphone_hash() {
+    {
+        cat "$MIC_SOURCE/NexusMicrophone.c"
+        awk -v version="$1" -v build="$2" '
+            /<key>CFBundleShortVersionString<\/key>/ { print; getline; sub(/>[^<]*</, ">" version "<") }
+            /<key>CFBundleVersion<\/key>/ { print; getline; sub(/>[^<]*</, ">" build "<") }
+            { print }
+        ' "$MIC_SOURCE/Info.plist"
+        printf '%s' "$SIGN"
+    } | shasum -a 256 | cut -d' ' -f1
+}
+MIC_HASH="$(microphone_hash "" "")"
 MIC_BUNDLED="$APP/Contents/Resources/NexusMicrophone.driver"
 MIC="$MIC_BUNDLED/Contents"
 mkdir -p "$MIC/MacOS" "$MIC/Resources"
@@ -103,6 +113,13 @@ cp "$MIC_SOURCE/Info.plist" "$MIC/Info.plist"
 : > "$MIC/Resources/nexus-microphone-live"
 chmod 640 "$MIC/Resources/nexus-microphone" "$MIC/Resources/nexus-microphone-live"
 printf '%s\n' "$MIC_HASH" > "$MIC/Resources/source-hash"
+# Versions 1.0 through 1.2 hashed their release versions too. Recompute those hashes with the current
+# code, other plist fields and signer, so an older installation only matches an equivalent driver.
+{
+    microphone_hash 1.0 1
+    microphone_hash 1.1 2
+    microphone_hash 1.2 3
+} > "$MIC/Resources/compatible-source-hashes"
 # Signed here as the user. Root cannot use a keychain identity, and copying keeps the signature.
 codesign --force --sign "$SIGN" "$MIC_BUNDLED"
 
@@ -121,7 +138,8 @@ if [ "$ARCH" != "arm64" ]; then
     echo "Intel build: left Nexus Microphone on this Mac as it is."
 elif [ "${NEXUS_MIC_INSTALL:-1}" = "0" ]; then
     echo "NEXUS_MIC_INSTALL=0: left Nexus Microphone in $MIC_INSTALLED as it is. The Remote audio page installs the one in the app."
-elif [ "${NEXUS_MIC_REINSTALL:-0}" != "1" ] && [ "$MIC_CURRENT" = "$MIC_HASH" ] && [ -x "$MIC_INSTALLED/Contents/MacOS/NexusMicrophone" ]; then
+elif [ "${NEXUS_MIC_REINSTALL:-0}" != "1" ] && [ -x "$MIC_INSTALLED/Contents/MacOS/NexusMicrophone" ] &&
+    { [ "$MIC_CURRENT" = "$MIC_HASH" ] || grep -Fxq -- "$MIC_CURRENT" "$MIC/Resources/compatible-source-hashes"; }; then
     echo "Nexus Microphone is up to date in $MIC_INSTALLED. Left it in place."
 else
     STAGE="$(mktemp -d /tmp/nexus-mic.XXXXXX)"

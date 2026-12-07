@@ -33,6 +33,10 @@ check(MicrophoneDriver.status(bundled: nil, installed: "a") == .notBundled, "a b
 check(MicrophoneDriver.status(bundled: "a", installed: nil) == .missing, "no installed driver asks to install")
 check(MicrophoneDriver.status(bundled: "b", installed: "a") == .outdated, "another hash in the app asks to update")
 check(MicrophoneDriver.status(bundled: "a", installed: "a") == .current, "the same hash needs nothing")
+check(MicrophoneDriver.status(bundled: "a", installed: "b", compatible: ["b", "c"]) == .current,
+      "an equivalent driver from an older release needs no update")
+check(MicrophoneDriver.status(bundled: "a", installed: "d", compatible: ["b", "c"]) == .outdated,
+      "a driver whose hash is not recognized still needs an update")
 let install = MicrophoneDriver.installScript
 let remove = install.range(of: "rm -rf ")
 let copy = install.range(of: "cp -R ")

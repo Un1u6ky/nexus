@@ -128,7 +128,7 @@ swift run nexus-handoff-tests   # и так же notifications, calls, messages,
 - При входе в систему окно не открывается, Nexus остаётся в строке меню.
 - Вторая сторона для проверки — ПК на Windows или команда `nexus` из корня ([README.md](../README.md#ядро-и-cli)). Без окна есть и своя проверка: `swift run nexus-cli listen --dir ~/Downloads` и `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Перетаскиваемые курсором файлы ждут в `~/Library/Application Support/Nexus/pointer-drop` и удаляются через час.
-- Файлы, через которые Nexus отдаёт звук драйверу Nexus Microphone, принадлежат пользователю, поставившему драйвер, и группе coreaudiod: другие пользователи этого Mac их не читают. Драйвер, поставленный до этой версии, страница Remote audio предложит обновить. Ссылку `nexus-send://` Nexus принимает только от своего расширения Finder.
+- Файлы, через которые Nexus отдаёт звук драйверу Nexus Microphone, принадлежат пользователю, поставившему драйвер, и группе coreaudiod: другие пользователи этого Mac их не читают. Nexus предлагает обновить драйвер, если изменились его код, параметры или подпись. Новый номер версии приложения сам по себе обновления драйвера не требует. Ссылку `nexus-send://` Nexus принимает только от своего расширения Finder.
 - Виртуальный монитор использует частный API macOS. Если в новой версии macOS его не станет, страница Virtual display скажет, что монитор добавить нельзя. Монитор живёт, пока его показывают: закрыли окно на другом компьютере — монитор пропал, окна вернулись на экраны Mac.
 
 ## English
@@ -257,5 +257,5 @@ swift run nexus-handoff-tests   # and likewise notifications, calls, messages, d
 - A login launch does not open the window; Nexus stays in the menu bar.
 - The other side for a check can be a Windows PC or the `nexus` command from the root ([README.md](../README.md#core-and-cli)). There is also a check without the window: `swift run nexus-cli listen --dir ~/Downloads` and `swift run nexus-cli send --host 127.0.0.1 --port <port> ~/some-file`.
 - Files dragged with the pointer wait in `~/Library/Application Support/Nexus/pointer-drop` and are removed after an hour.
-- The files through which Nexus hands sound to the Nexus Microphone driver belong to the user who installed the driver and to the coreaudiod group: other users of this Mac cannot read them. The Remote audio page offers to update a driver installed before this version. Nexus takes a `nexus-send://` link only from its own Finder extension.
+- The files through which Nexus hands sound to the Nexus Microphone driver belong to the user who installed the driver and to the coreaudiod group: other users of this Mac cannot read them. Nexus offers to update the driver when its code, settings, or signer change. A new app version alone needs no driver update. Nexus takes a `nexus-send://` link only from its own Finder extension.
 - The virtual display uses a private macOS API. If a later macOS drops it, the Virtual display page says a monitor cannot be added. The monitor lives while it is shown: when the window on the other computer closes, the monitor goes and windows move back to the Mac's screens.

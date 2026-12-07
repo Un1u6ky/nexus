@@ -2,7 +2,7 @@ import Foundation
 
 /// Nexus Microphone, the HAL driver that lists the phone as an input for other apps. The signed driver ships inside
 /// Nexus.app (Contents/Resources/NexusMicrophone.driver). The Remote audio page copies it into
-/// /Library/Audio/Plug-Ins/HAL after one administrator prompt, and again when the copy in the app is newer.
+/// /Library/Audio/Plug-Ins/HAL after one administrator prompt, and again when the driver changes.
 public enum MicrophoneDriver {
     public enum Status: Equatable {
         /// This build carries no driver (swift run). The page shows nothing.
@@ -18,15 +18,19 @@ public enum MicrophoneDriver {
         Bundle.main.resourceURL?.appendingPathComponent("NexusMicrophone.driver").path
     }
 
-    /// package-app.sh writes a hash of the driver source and the signing identity into each copy.
-    public static func status(bundled: String?, installed: String?) -> Status {
+    /// The bundled driver also lists equivalent hashes used by older releases.
+    public static func status(bundled: String?, installed: String?, compatible: [String] = []) -> Status {
         guard let bundled, !bundled.isEmpty else { return .notBundled }
         guard let installed, !installed.isEmpty else { return .missing }
-        return bundled == installed ? .current : .outdated
+        return bundled == installed || compatible.contains(installed) ? .current : .outdated
     }
 
     public static func currentStatus() -> Status {
-        status(bundled: bundledPath.flatMap(hash(in:)), installed: hash(in: installedPath))
+        let bundled = bundledPath
+        let compatible = bundled.flatMap {
+            try? String(contentsOfFile: $0 + "/Contents/Resources/compatible-source-hashes", encoding: .utf8)
+        }?.split(whereSeparator: \.isNewline).map(String.init) ?? []
+        return status(bundled: bundled.flatMap(hash(in:)), installed: hash(in: installedPath), compatible: compatible)
     }
 
     static func hash(in driver: String) -> String? {
