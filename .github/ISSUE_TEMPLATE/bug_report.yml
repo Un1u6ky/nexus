@@ -52,7 +52,7 @@ body:
     attributes:
       label: Версии / Versions
       description: Версия Nexus и систем на обоих устройствах / Nexus version and both systems' versions
-      placeholder: "Nexus 1.1.0; macOS 26.1 → Windows 11 24H2"
+      placeholder: "Nexus 1.2.0; macOS 26.1 → Windows 11 24H2"
     validations:
       required: true
 

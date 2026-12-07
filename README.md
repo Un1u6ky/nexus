@@ -143,7 +143,7 @@ cd fuzz && cargo +nightly fuzz run frame -- -max_total_time=60
 Подписать релиз для обновления из Настроек (ключ — `~/.nexus-release/update-signing.key`, вне репозитория):
 
 ```bash
-Scripts/sign-release.sh "<папка с файлами релиза>" 1.1 notes.txt
+Scripts/sign-release.sh "<папка с файлами релиза>" 1.2 notes.txt
 ```
 
 ### Как создан Nexus
@@ -288,7 +288,7 @@ Send a file to `host:port`:
 Sign a release for Update in Settings (the key is `~/.nexus-release/update-signing.key`, outside the repository):
 
 ```bash
-Scripts/sign-release.sh "<folder with the release files>" 1.1 notes.txt
+Scripts/sign-release.sh "<folder with the release files>" 1.2 notes.txt
 ```
 
 ### How Nexus is made
