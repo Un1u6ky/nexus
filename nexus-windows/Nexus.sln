@@ -123,6 +123,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.RemoteInput", "src\Ne
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.RemoteInput.Tests", "tests\Nexus.RemoteInput.Tests\Nexus.RemoteInput.Tests.csproj", "{7F748563-4DE8-49FD-A6A3-4B2811D253E3}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.WindowSections.Tests", "tests\Nexus.WindowSections.Tests\Nexus.WindowSections.Tests.csproj", "{7819610A-23DD-4530-A0FD-C6CDA79220B0}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -132,6 +134,10 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{7819610A-23DD-4530-A0FD-C6CDA79220B0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7819610A-23DD-4530-A0FD-C6CDA79220B0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7819610A-23DD-4530-A0FD-C6CDA79220B0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7819610A-23DD-4530-A0FD-C6CDA79220B0}.Release|Any CPU.Build.0 = Release|Any CPU
 		{D646D4D7-F3FD-4F69-9582-FDA428345B4D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{D646D4D7-F3FD-4F69-9582-FDA428345B4D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D646D4D7-F3FD-4F69-9582-FDA428345B4D}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -366,6 +372,7 @@ Global
 		{5D33A31D-0425-470B-9EEB-426BB871F433}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{7819610A-23DD-4530-A0FD-C6CDA79220B0} = {66F0BAEC-9D00-4268-8587-6BD5E1BEE450}
 		{7F748563-4DE8-49FD-A6A3-4B2811D253E3} = {66F0BAEC-9D00-4268-8587-6BD5E1BEE450}
 		{EA2EC46F-EEC1-43E4-BE7E-C5CDD5613907} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}
 		{D646D4D7-F3FD-4F69-9582-FDA428345B4D} = {A2AAD7F2-2761-4602-AAB6-3CE08B1AD430}

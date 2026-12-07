@@ -540,7 +540,7 @@ public sealed class FeatureHub : IDisposable
 
         if (!Remote.Allowed)
         {
-            Send(FeatureError.Make(feature, null, L.T("This PC does not take remote commands. Turn it on in Nexus › Settings › Remote control.")), id);
+            Send(FeatureError.Make(feature, null, L.T("This PC does not take remote commands. Turn it on in Nexus › Settings › Phone remote.")), id);
             return;
         }
 

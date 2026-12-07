@@ -144,7 +144,7 @@ public sealed partial class MainWindow : Window
             hub.Dispose();
             SystemMicrophone.Close();
             model.Dispose();
-            // Settings › Uninstall Nexus: the key and the data go once the core is closed.
+            // Settings › About › Uninstall Nexus: the key and the data go once the core is closed.
             afterClose?.Invoke();
         };
         model.Changed += Render;
@@ -263,7 +263,7 @@ public sealed partial class MainWindow : Window
                 {
                     if (hub.Open(link) is string page)
                     {
-                        ShowPage(page);
+                        Go(page);
                     }
                 }
 
@@ -403,11 +403,6 @@ public sealed partial class MainWindow : Window
     /// Draws the window from the session. Each section draws only while it shows; the rest waits.
     private void Render()
     {
-        if (NameBox.FocusState == FocusState.Unfocused && NameBox.Text != model.DeviceName)
-        {
-            NameBox.Text = model.DeviceName;
-        }
-
         model.DevicePageOpen = section == "devices";
         SyncScan();
         var waiting = model.Devices.Count(item => item.Trust == TrustState.Unknown && item.Online);
@@ -439,6 +434,8 @@ public sealed partial class MainWindow : Window
                 RenderMedia();
                 break;
             case "settings":
+                RenderSettingsPage();
+                SettingsDeviceName.Text = model.DeviceName;
                 RefreshSaveFolder();
                 break;
         }
@@ -488,7 +485,7 @@ public sealed partial class MainWindow : Window
             monitorsFilled = false;
         }
 
-        if ((mode == "display" || mode == "settings") && !displayDriverChecked)
+        if ((mode == "display" || (settingsOpen && settingsPage == SettingsPage.Drivers)) && !displayDriverChecked)
         {
             displayDriverChecked = true;
             ThreadPool.QueueUserWorkItem(_ => display.CheckDriver());
@@ -728,14 +725,12 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void SaveName(object sender, RoutedEventArgs e) => model.Rename(NameBox.Text);
-
     private const string FeedbackMail = "nexus_app_feedback@proton.me";
 
     /// The version from Directory.Build.props, as 1.0.0: the fourth part of the assembly version is always 0.
     private static string AppVersion => typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "?";
 
-    /// Settings › Feedback: a mail to the Nexus address in the default mail app, with the version and Windows build.
+    /// Settings › About › Feedback: a mail to the Nexus address in the default mail app, with the version and Windows build.
     private async void WriteFeedback(object sender, RoutedEventArgs e)
     {
         var body = $"\n\n—\nNexus {AppVersion}, {Environment.OSVersion.VersionString}";
@@ -908,7 +903,9 @@ public sealed partial class MainWindow : Window
             path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         }
 
-        SaveFolderPath.Text = path;
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        SaveFolderPath.Text = name.Length == 0 ? path : name;
+        ToolTipService.SetToolTip(SaveFolderPath, path);
     }
 
     private async void PasteFiles(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

@@ -31,6 +31,10 @@
                 <Setter Property="Padding" Value="16,12" />
                 <Setter Property="MinHeight" Value="64" />
             </Style>
+            <Style x:Key="CompactSettingsRow" TargetType="Border" BasedOn="{StaticResource Row}">
+                <Setter Property="MinHeight" Value="44" />
+                <Setter Property="Padding" Value="12,5" />
+            </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
@@ -64,17 +68,17 @@
                         <InfoBadge x:Name="WaitingBadge" Value="0" Visibility="Collapsed" />
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Share" Tag="share">
+                <NavigationViewItem x:Name="ShareNavItem" Content="Share" Tag="share">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8AB;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Screen" Tag="screen">
+                <NavigationViewItem x:Name="ScreenNavItem" Content="Screen" Tag="screen">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE7F4;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Phone" Tag="phone">
+                <NavigationViewItem x:Name="PhoneNavItem" Content="Phone" Tag="phone">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8EA;" />
                     </NavigationViewItem.Icon>
@@ -133,6 +137,12 @@
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE72B;" FontSize="12" />
                                 <TextBlock Text="Devices" />
+                            </StackPanel>
+                        </HyperlinkButton>
+                        <HyperlinkButton x:Name="SettingsBackLink" Click="BackToSettings" Padding="0,2" Visibility="Collapsed" AutomationProperties.Name="Back to Settings">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                                <TextBlock Text="Settings" />
                             </StackPanel>
                         </HyperlinkButton>
                         <TextBlock x:Name="PageTitleText" Text="Devices" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
@@ -546,7 +556,7 @@
                     <ScrollViewer x:Name="MediaDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
                         <StackPanel Spacing="4">
                             <TextBlock x:Name="MediaEmpty" Visibility="Collapsed" Text="Add a device on the Devices page. It shows up here." Style="{StaticResource RowCaption}" FontSize="14" Margin="2,0,0,8" />
-                            <Border Style="{StaticResource Row}">
+                            <Border x:Name="CameraRow" Style="{StaticResource Row}">
                                 <StackPanel Spacing="6">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
@@ -568,7 +578,7 @@
                                     <TextBlock x:Name="CameraNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" Margin="36,0,0,0" Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource Row}">
+                            <Border x:Name="MicrophoneRow" Style="{StaticResource Row}">
                                 <StackPanel Spacing="6">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
@@ -590,7 +600,7 @@
                                     <TextBlock x:Name="MicrophoneNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" Margin="36,0,0,0" Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource Row}">
+                            <Border x:Name="StreamRow" Style="{StaticResource Row}">
                                 <StackPanel Spacing="6">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
@@ -611,7 +621,7 @@
                                     <TextBlock x:Name="StreamNotice" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="WrapWholeWords" Margin="36,0,0,0" Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource Row}">
+                            <Border x:Name="StreamMuteRow" Style="{StaticResource Row}">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -626,7 +636,7 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
-                            <Border Style="{StaticResource Row}">
+                            <Border x:Name="HearingRow" Style="{StaticResource Row}">
                                 <StackPanel Spacing="6">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
@@ -644,7 +654,7 @@
                                     <TextBlock x:Name="HearingNotice" Style="{StaticResource RowCaption}" Margin="36,0,0,0" Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="Camera and microphone share one session: stopping one leaves the other running." Style="{StaticResource RowCaption}" Margin="2,6,0,0" />
+                            <TextBlock x:Name="MediaSessionNote" Text="Camera and microphone share one session: stopping one leaves the other running." Style="{StaticResource RowCaption}" Margin="2,6,0,0" />
                             <Grid x:Name="CameraHost" MinHeight="280" Margin="0,12,0,0" Visibility="Collapsed" SizeChanged="FitCamera">
                                 <SwapChainPanel x:Name="CameraView" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
@@ -657,11 +667,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <SelectorBar x:Name="DataTabs" Margin="-8,0,0,0" SelectionChanged="DataTabChanged">
-                            <SelectorBarItem Text="Photos" Tag="photos" />
-                            <SelectorBarItem Text="Contacts" Tag="contacts" />
-                            <SelectorBarItem Text="Calendar" Tag="calendar" />
-                        </SelectorBar>
+                        <SelectorBar x:Name="DataTabs" Margin="-8,0,0,0" SelectionChanged="DataTabChanged" />
                         <Grid x:Name="DataHost" Grid.Row="1" />
                     </Grid>
 
@@ -669,160 +675,143 @@
                     <Grid x:Name="FeatureHost" Visibility="Collapsed" />
 
                     <!-- Settings -->
-                    <ScrollViewer x:Name="SettingsDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
-                        <StackPanel Spacing="4">
-                            <Border Style="{StaticResource Row}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="Name of this PC" Style="{StaticResource RowTitle}" />
-                                        <TextBlock Text="Other devices see this name." Style="{StaticResource RowCaption}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <TextBox x:Name="NameBox" Width="180" AutomationProperties.Name="Device name" />
-                                        <Button Content="Save name" Click="SaveName" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                            <Border Style="{StaticResource Row}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="Start with Windows" Style="{StaticResource RowTitle}" />
-                                        <TextBlock Text="Nexus opens when you sign in." Style="{StaticResource RowCaption}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AutostartEnabledState" VerticalAlignment="Center" />
-                                        <ToggleSwitch x:Name="AutostartEnabled" IsOn="True" Toggled="AutostartChanged" VerticalAlignment="Center" AutomationProperties.Name="Start with Windows" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                            <Border Style="{StaticResource Row}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="Save folder" Style="{StaticResource RowTitle}" />
-                                        <TextBlock x:Name="SaveFolderPath" Style="{StaticResource RowCaption}" />
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Content="Choose folder" Click="ChooseSaveFolder" VerticalAlignment="Center" />
-                                </Grid>
-                            </Border>
-                            <StackPanel x:Name="SettingsLanguage" Spacing="4" />
-                            <TextBlock Text="Lock when away" Style="{StaticResource GroupTitle}" />
-                            <StackPanel x:Name="SettingsAway" Spacing="4" />
-                            <TextBlock Text="Security" Style="{StaticResource GroupTitle}" />
-                            <Border Style="{StaticResource Row}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="Windows Hello" Style="{StaticResource RowTitle}" />
-                                        <TextBlock Text="Asked for each new device you confirm." Style="{StaticResource RowCaption}" />
-                                        <TextBlock x:Name="HelloNote" Style="{StaticResource RowCaption}" Visibility="Collapsed" />
-                                    </StackPanel>
-                                    <TextBlock x:Name="HelloState" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                </Grid>
-                            </Border>
-                            <TextBlock Text="Remote control" Style="{StaticResource GroupTitle}" />
-                            <StackPanel x:Name="SettingsRemote" Spacing="4" />
-                            <TextBlock Text="Drivers and plug-ins" Style="{StaticResource GroupTitle}" />
-                            <StackPanel x:Name="SettingsDrivers" Spacing="4" />
-                            <TextBlock Text="Feedback" Style="{StaticResource GroupTitle}" />
-                            <Border Style="{StaticResource Row}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="Found a bug or have an idea? Write to us. Say which devices you use and what happened." Style="{StaticResource RowCaption}" FontSize="14" />
-                                    <Grid ColumnSpacing="8">
+                    <ScrollViewer x:Name="SettingsDetail" Visibility="Collapsed"
+                                  HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                  HorizontalContentAlignment="Stretch" Padding="0,0,12,24">
+                        <Grid>
+                            <StackPanel x:Name="SettingsOverview" Spacing="4">
+                                <TextBlock Text="General" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="2,0,0,4" />
+                                <Border Style="{StaticResource CompactSettingsRow}">
+                                    <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="FeedbackAddress" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                        <Button x:Name="CopyFeedbackButton" Grid.Column="1" Content="Copy address" Click="CopyFeedbackAddress" />
-                                        <Button Grid.Column="2" Content="Write an email" Click="WriteFeedback" Style="{StaticResource AccentButtonStyle}" />
+                                        <TextBlock Text="Name of this PC" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SettingsDeviceName" Grid.Column="1" MaxWidth="160" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                        <Button Grid.Column="2" Content="Edit…" Click="EditName" VerticalAlignment="Center" />
                                     </Grid>
-                                    <TextBlock x:Name="FeedbackNote" Visibility="Collapsed" Style="{StaticResource RowCaption}" />
-                                </StackPanel>
-                            </Border>
-                            <TextBlock Text="About" Style="{StaticResource GroupTitle}" />
-                            <Border Style="{StaticResource Row}">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnSpacing="8">
+                                </Border>
+                                <Border Style="{StaticResource CompactSettingsRow}">
+                                    <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Start with Windows" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                            <TextBlock x:Name="AutostartEnabledState" VerticalAlignment="Center" />
+                                            <ToggleSwitch x:Name="AutostartEnabled" IsOn="True" Toggled="AutostartChanged" VerticalAlignment="Center" AutomationProperties.Name="Start with Windows" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <StackPanel x:Name="SettingsLanguage" />
+                                <Border Style="{StaticResource CompactSettingsRow}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Incoming files folder" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SaveFolderPath" Grid.Column="1" MaxWidth="130" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                        <Button Grid.Column="2" Content="Choose…" Click="ChooseSaveFolder" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                                <StackPanel x:Name="SettingsLinks" Spacing="4" Margin="0,8,0,0" />
+                                <StackPanel x:Name="SettingsAboutLink" Margin="0,8,0,0" />
+                            </StackPanel>
+
+                            <StackPanel x:Name="SettingsWindowSections" Spacing="4" Visibility="Collapsed" />
+                            <StackPanel x:Name="SettingsAway" Spacing="4" Visibility="Collapsed" />
+                            <StackPanel x:Name="SettingsRemote" Spacing="4" Visibility="Collapsed" />
+                            <StackPanel x:Name="SettingsDrivers" Spacing="4" Visibility="Collapsed" />
+                            <StackPanel x:Name="SettingsAbout" Spacing="4" Visibility="Collapsed">
+                                <Border Style="{StaticResource Row}">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock x:Name="AppVersionText" IsTextSelectionEnabled="True" Style="{StaticResource RowTitle}" />
+                                                <TextBlock Text="Nexus goes to the internet only when you press Check for updates or Update." TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                            </StackPanel>
+                                            <Button x:Name="CheckUpdatesButton" Grid.Column="1" Content="Check for updates" Click="CheckForUpdates" VerticalAlignment="Center" />
+                                            <Button x:Name="InstallUpdateButton" Grid.Column="2" Content="Update" Click="InstallUpdate" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <ProgressBar x:Name="UpdateProgress" Maximum="1" Visibility="Collapsed" />
+                                        <TextBlock x:Name="UpdateStatus" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                        <TextBlock x:Name="UpdateNotes" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="Feedback" Style="{StaticResource GroupTitle}" />
+                                <Border Style="{StaticResource Row}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="Found a bug or have an idea? Write to us. Say which devices you use and what happened." Style="{StaticResource RowCaption}" FontSize="14" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="FeedbackAddress" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            <Button x:Name="CopyFeedbackButton" Grid.Column="1" Content="Copy address" Click="CopyFeedbackAddress" />
+                                            <Button Grid.Column="2" Content="Write an email" Click="WriteFeedback" Style="{StaticResource AccentButtonStyle}" />
+                                        </Grid>
+                                        <TextBlock x:Name="FeedbackNote" Visibility="Collapsed" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Row}">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock Text="Support Nexus" Style="{StaticResource RowTitle}" />
+                                                <TextBlock Text="Nexus is free. If it helps you, you can support its development." Style="{StaticResource RowCaption}" />
+                                            </StackPanel>
+                                            <Button x:Name="BoostyButton" Grid.Column="1" Click="OpenBoosty" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
+                                            <Button x:Name="TributeButton" Grid.Column="2" Click="OpenTribute" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <TextBlock x:Name="DonateNote" Visibility="Collapsed" IsTextSelectionEnabled="True" Style="{StaticResource RowCaption}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="Maintenance" Style="{StaticResource GroupTitle}" />
+                                <Border Style="{StaticResource Row}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock Text="Support Nexus" Style="{StaticResource RowTitle}" />
-                                            <TextBlock Text="Nexus is free. If it helps you, you can support its development." Style="{StaticResource RowCaption}" />
+                                            <TextBlock Text="Log" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="Events from discovery, pairing, and transfers." Style="{StaticResource RowCaption}" />
                                         </StackPanel>
-                                        <Button x:Name="BoostyButton" Grid.Column="1" Click="OpenBoosty" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
-                                        <Button x:Name="TributeButton" Grid.Column="2" Click="OpenTribute" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Content="Show Log" Click="ShowLog" VerticalAlignment="Center" />
                                     </Grid>
-                                    <TextBlock x:Name="DonateNote" Visibility="Collapsed" IsTextSelectionEnabled="True" Style="{StaticResource RowCaption}" />
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource Row}">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnSpacing="8">
+                                </Border>
+                                <Border Style="{StaticResource Row}">
+                                    <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock x:Name="AppVersionText" IsTextSelectionEnabled="True" Style="{StaticResource RowTitle}" />
-                                            <TextBlock Text="Nexus goes to the internet only when you press Check for updates or Update." TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
+                                            <TextBlock Text="Uninstall Nexus" Style="{StaticResource RowTitle}" />
+                                            <TextBlock Text="Removes the display driver, Nexus Camera, start with Windows, the Explorer menu, the data, and the app from this PC." TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
                                         </StackPanel>
-                                        <Button x:Name="CheckUpdatesButton" Grid.Column="1" Content="Check for updates" Click="CheckForUpdates" VerticalAlignment="Center" />
-                                        <Button x:Name="InstallUpdateButton" Grid.Column="2" Content="Update" Click="InstallUpdate" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" />
+                                        <Button x:Name="UninstallButton" Grid.Column="1" Content="Uninstall Nexus…" Click="UninstallNexus" VerticalAlignment="Center" Foreground="White" Background="#C42B1C" />
                                     </Grid>
-                                    <ProgressBar x:Name="UpdateProgress" Maximum="1" Visibility="Collapsed" />
-                                    <TextBlock x:Name="UpdateStatus" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
-                                    <TextBlock x:Name="UpdateNotes" Visibility="Collapsed" IsTextSelectionEnabled="True" TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
-                                </StackPanel>
-                            </Border>
-                            <TextBlock Text="Log" Style="{StaticResource GroupTitle}" />
-                            <Border Style="{StaticResource Row}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="Log" Style="{StaticResource RowTitle}" />
-                                        <TextBlock Text="Events from discovery, pairing, and transfers." Style="{StaticResource RowCaption}" />
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Content="Show Log" Click="ShowLog" VerticalAlignment="Center" />
-                                </Grid>
-                            </Border>
-                            <TextBlock Text="Uninstall Nexus" Style="{StaticResource GroupTitle}" />
-                            <Border Style="{StaticResource Row}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="Uninstall Nexus" Style="{StaticResource RowTitle}" />
-                                        <TextBlock Text="Removes the display driver, Nexus Camera, start with Windows, the Explorer menu, the data, and the app from this PC." TextWrapping="Wrap" Style="{StaticResource RowCaption}" />
-                                    </StackPanel>
-                                    <Button x:Name="UninstallButton" Grid.Column="1" Content="Uninstall Nexus…" Click="UninstallNexus" VerticalAlignment="Center" Foreground="White" Background="#C42B1C" />
-                                </Grid>
-                            </Border>
-                        </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
                     </ScrollViewer>
                 </Grid>
             </Grid>

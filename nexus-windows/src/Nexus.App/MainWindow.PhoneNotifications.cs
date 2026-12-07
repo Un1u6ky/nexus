@@ -305,7 +305,6 @@ public sealed partial class MainWindow
         Go("notifications");
         AppWindow.Show();
         Activate();
-        Render();
     }
 
     private async Task PerformPhoneActionAsync(uint uid, AncsAction action)

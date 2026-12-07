@@ -1467,7 +1467,7 @@ public sealed class SessionModel : IDisposable
 
     void Note(string message) => Append(message, false);
 
-    /// Discovery chatter: kept in the log only while Verbose is on in Settings › Log.
+    /// Discovery chatter: kept in the log only while Verbose is on in Settings › About › Log.
     void Detail(string message)
     {
         if (Verbose)

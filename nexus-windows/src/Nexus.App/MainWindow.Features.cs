@@ -136,7 +136,7 @@ public sealed partial class MainWindow
         var show = FeatureMode && featurePages.ContainsKey(mode);
         var data = mode is "photos" or "contacts" or "calendar";
         FeatureHost.Visibility = show && !data ? Visibility.Visible : Visibility.Collapsed;
-        if (settingsOpen && remotePage is not null)
+        if (settingsOpen && settingsPage == SettingsPage.Remote && remotePage is not null)
         {
             remotePage.Update();
         }
@@ -450,6 +450,7 @@ public sealed partial class MainWindow
         readonly ToggleSwitch allowed = new();
         readonly StackPanel phones = new() { Spacing = 8 };
         readonly StackPanel recent = new() { Spacing = 8 };
+        readonly TextBlock recentTitle = Strong("Recent commands");
         string shown = "";
 
         public RemotePage(MainWindow window) : base(window)
@@ -460,7 +461,7 @@ public sealed partial class MainWindow
             allowed.Toggled += (_, _) => Hub.Remote.Allowed = allowed.IsOn;
             content.Children.Add(ToggleCard("Let trusted phones control this PC", "The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, controls volume and playback, and lets the phone act as a mouse and keyboard.", allowed));
             content.Children.Add(phones);
-            content.Children.Add(Strong("Recent commands"));
+            content.Children.Add(recentTitle);
             content.Children.Add(recent);
         }
 
@@ -489,11 +490,7 @@ public sealed partial class MainWindow
             }
 
             recent.Children.Clear();
-            if (Hub.Remote.Recent.Count == 0)
-            {
-                recent.Children.Add(Note("Nothing yet."));
-            }
-
+            recentTitle.Visibility = Hub.Remote.Recent.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             foreach (var item in Hub.Remote.Recent)
             {
                 var text = new StackPanel { Spacing = 2 };
@@ -939,7 +936,8 @@ public sealed partial class MainWindow
             empty.Visibility = contacts.Items.Count == 0 && !contacts.Loading ? Visibility.Visible : Visibility.Collapsed;
             status.Text = contacts.Status ?? "";
             status.Visibility = string.IsNullOrEmpty(contacts.Status) ? Visibility.Collapsed : Visibility.Visible;
-            var key = $"{contacts.Items.Count}{contacts.Updated?.Ticks}|{search.Text}";
+            var showCalls = Window.shell.Destination("calls") is not null;
+            var key = $"{contacts.Items.Count}{contacts.Updated?.Ticks}|{search.Text}|{showCalls}";
             if (key == shown)
             {
                 return;
@@ -949,11 +947,11 @@ public sealed partial class MainWindow
             list.Children.Clear();
             foreach (var item in ContactSearch.Filter(contacts.Items, search.Text).Take(500))
             {
-                list.Children.Add(Card(item));
+                list.Children.Add(Card(item, showCalls));
             }
         }
 
-        Border Card(ContactItem item)
+        Border Card(ContactItem item, bool showCalls)
         {
             var panel = new StackPanel { Spacing = 4 };
             panel.Children.Add(new TextBlock { Text = item.Name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.WrapWholeWords });
@@ -974,6 +972,12 @@ public sealed partial class MainWindow
                 var value = new TextBlock { Text = phone.Value, IsTextSelectionEnabled = true, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(value, 1);
                 row.Children.Add(value);
+                if (!showCalls)
+                {
+                    panel.Children.Add(row);
+                    continue;
+                }
+
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
                 var call = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(8, 4, 8, 4) };
                 ToolTipService.SetToolTip(call, "Call from the phone");
@@ -982,13 +986,13 @@ public sealed partial class MainWindow
                 call.Click += (_, _) =>
                 {
                     Hub.Dial(number, name);
-                    Window.ShowPage("calls");
+                    Window.Go("calls");
                 };
                 var message = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(8, 4, 8, 4) };
                 ToolTipService.SetToolTip(message, "Write a message on the phone");
                 message.Click += (_, _) =>
                 {
-                    Window.ShowPage("calls");
+                    Window.Go("calls");
                     (Window.featurePages["calls"] as CallsPage)?.Address(number);
                 };
                 buttons.Children.Add(call);
@@ -1141,21 +1145,19 @@ public sealed partial class MainWindow
 
     // Settings: language and Lock when away
 
-    private readonly ComboBox languageBox = new() { MinWidth = 200 };
+    private readonly ComboBox languageBox = new() { MinWidth = 130 };
     private readonly TextBlock languageNote = Small();
     private readonly Button restartButton = new() { Content = "Restart Nexus", Visibility = Visibility.Collapsed };
     private readonly ToggleSwitch awayToggle = new();
     private readonly PeerPicker awayPicker = new("Phone");
     private readonly TextBlock awaySignal = Small();
+    private readonly StackPanel awayDetails = new() { Spacing = 4 };
     private bool syncingAway;
 
     private readonly TextBlock driverDisplayState = Small();
     private readonly Button driverDisplayButton = new();
     private readonly TextBlock driverCableState = Small();
-    private string helloShown = "";
 
-    /// Settings in the Mac's order: this PC (name, startup, save folder, language), Lock when away,
-    /// Security, Remote control, Drivers and plug-ins, Feedback, About, and the log last.
     private void BuildSettingsExtra()
     {
         languageBox.Items.Add(new ComboBoxItem { Content = L.T("System"), Tag = L.System });
@@ -1171,18 +1173,19 @@ public sealed partial class MainWindow
                 RenderSettingsExtra();
             }
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(languageBox, "Language");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(languageBox, L.T("Language"));
         restartButton.Click += (_, _) => Restart();
         var languageControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         languageControls.Children.Add(restartButton);
         languageControls.Children.Add(languageBox);
         var languageRow = SettingRow("Language", "", languageControls);
+        languageRow.Style = (Style)Root.Resources["CompactSettingsRow"];
         SettingsLanguage.Children.Add(languageRow);
         ((StackPanel)((Grid)languageRow.Child).Children.OfType<StackPanel>().First()).Children.Add(languageNote);
 
         awayToggle.IsOn = hub.Away.Enabled;
         awayToggle.MinWidth = 0;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(awayToggle, "Lock this PC when my phone goes away");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(awayToggle, L.T("Lock this PC when my phone goes away"));
         awayToggle.Toggled += (_, _) =>
         {
             if (!syncingAway)
@@ -1199,11 +1202,20 @@ public sealed partial class MainWindow
         };
         awayPicker.Box.Header = null;
         awayPicker.Box.MinWidth = 180;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(awayPicker.Box, "Phone");
-        SettingsAway.Children.Add(SettingRow("Lock this PC when my phone goes away", "Like Dynamic Lock: the PC locks when the phone's Bluetooth is not heard for 45 seconds or stays weak for 25, and nobody has used the PC for 30 seconds. The phone is heard while Nexus is open on it, while an iPhone is connected on the Notifications page, or while it is connected to this PC over Bluetooth for calls or music.", awayToggle));
-        var phoneRow = SettingRow("Phone", "", awayPicker.Box);
-        ((StackPanel)((Grid)phoneRow.Child).Children.OfType<StackPanel>().First()).Children.Add(awaySignal);
-        SettingsAway.Children.Add(phoneRow);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(awayPicker.Box, L.T("Phone"));
+        SettingsAway.Children.Add(SettingRow("Lock this PC when my phone goes away", "", awayToggle));
+        awayDetails.Children.Add(SettingRow("Phone", "", awayPicker.Box));
+        var signalDetails = new StackPanel { Spacing = 8 };
+        signalDetails.Children.Add(awaySignal);
+        signalDetails.Children.Add(Small(L.T("Like Dynamic Lock: the PC locks when the phone's Bluetooth is not heard for 45 seconds or stays weak for 25, and nobody has used the PC for 30 seconds. The phone is heard while Nexus is open on it, while an iPhone is connected on the Notifications page, or while it is connected to this PC over Bluetooth for calls or music.")));
+        awayDetails.Children.Add(new Expander
+        {
+            Header = L.T("Bluetooth signal"),
+            Content = signalDetails,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        });
+        SettingsAway.Children.Add(awayDetails);
 
         if (remotePage is not null)
         {
@@ -1217,7 +1229,10 @@ public sealed partial class MainWindow
         var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps. Nexus has no microphone driver of its own on Windows: install a virtual audio cable, and Nexus finds it.", null, "\uE720");
         ((StackPanel)((Grid)cableRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverCableState);
         SettingsDrivers.Children.Add(cableRow);
-        RenderSettingsExtra();
+        BuildSettingsLinks();
+        UiText.Translate(SettingsLanguage);
+        UiText.Translate(SettingsAway);
+        UiText.Translate(SettingsDrivers);
     }
 
     private void RenderSettingsExtra()
@@ -1227,65 +1242,42 @@ public sealed partial class MainWindow
             return;
         }
 
-        var changed = L.Choice != LaunchLanguage;
-        languageNote.Text = changed ? L.T("Language changes after Nexus restarts.") : "";
-        languageNote.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
-        restartButton.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
-        syncingAway = true;
-        awayToggle.IsOn = hub.Away.Enabled;
-        awayPicker.Sync(hub.TrustedPhones(), hub.Away.Phone);
-        awayPicker.Box.IsEnabled = hub.Away.Enabled;
-        syncingAway = false;
-        awaySignal.Visibility = hub.Away.Enabled ? Visibility.Visible : Visibility.Collapsed;
-        awaySignal.Text = hub.AwaySignal is double signal
-            ? L.F("Signal: {0} dBm", Math.Round(signal))
-            : hub.AwayLinked ? L.T("Connected over Bluetooth, no signal heard")
-            : hub.AwayQuiet is int quiet ? L.F("Not heard for {0} s", quiet) : L.T("Not heard yet");
-
-        // Drivers: Installed, Install, or Update, as Windows sees them now.
-        var displayReady = display.DriverInstalled && !display.DriverOutdated;
-        driverDisplayState.Text = L.T(displayReady ? "Installed" : display.DriverOutdated ? "A newer driver is in this build." : "Not installed");
-        driverDisplayButton.Content = L.T(display.Installing ? "Installing…" : display.DriverOutdated ? "Update" : "Install");
-        driverDisplayButton.IsEnabled = !display.Installing;
-        driverDisplayButton.Visibility = displayReady ? Visibility.Collapsed : Visibility.Visible;
-        cableInstalled ??= SystemMicrophone.CableInstalled();
-        driverCableState.Text = L.T(cableInstalled == true ? "Installed" : "Not installed");
-        if (helloShown.Length == 0)
+        switch (settingsPage)
         {
-            helloShown = "-";
-            _ = CheckHelloAsync();
+            case null:
+                var changed = L.Choice != LaunchLanguage;
+                languageNote.Text = changed ? L.T("Language changes after Nexus restarts.") : "";
+                languageNote.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+                restartButton.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+                remoteSummary.Text = L.T(hub.Remote.Allowed ? "On" : "Off");
+                awaySummary.Text = hub.Away.Enabled
+                    ? hub.TrustedPhones().FirstOrDefault(phone => phone.Id == hub.Away.Phone)?.Name ?? L.T("On")
+                    : L.T("Off");
+                break;
+            case SettingsPage.Away:
+                syncingAway = true;
+                awayToggle.IsOn = hub.Away.Enabled;
+                awayPicker.Sync(hub.TrustedPhones(), hub.Away.Phone);
+                syncingAway = false;
+                awayDetails.Visibility = hub.Away.Enabled ? Visibility.Visible : Visibility.Collapsed;
+                awaySignal.Text = hub.AwaySignal is double signal
+                    ? L.F("Signal: {0} dBm", Math.Round(signal))
+                    : hub.AwayLinked ? L.T("Connected over Bluetooth, no signal heard")
+                    : hub.AwayQuiet is int quiet ? L.F("Not heard for {0} s", quiet) : L.T("Not heard yet");
+                break;
+            case SettingsPage.Drivers:
+                var displayReady = display.DriverInstalled && !display.DriverOutdated;
+                driverDisplayState.Text = L.T(displayReady ? "Installed" : display.DriverOutdated ? "A newer driver is in this build." : "Not installed");
+                driverDisplayButton.Content = L.T(display.Installing ? "Installing…" : display.DriverOutdated ? "Update" : "Install");
+                driverDisplayButton.IsEnabled = !display.Installing;
+                driverDisplayButton.Visibility = displayReady ? Visibility.Collapsed : Visibility.Visible;
+                cableInstalled ??= SystemMicrophone.CableInstalled();
+                driverCableState.Text = L.T(cableInstalled == true ? "Installed" : "Not installed");
+                break;
+            case SettingsPage.Remote when remotePage is not null:
+                UiText.Translate(remotePage.Root);
+                break;
         }
-
-        UiText.Translate(SettingsLanguage);
-        UiText.Translate(SettingsAway);
-        UiText.Translate(SettingsDrivers);
-        if (remotePage is not null)
-        {
-            UiText.Translate(remotePage.Root);
-        }
-    }
-
-    /// Security › Windows Hello: Set up, or why it cannot be asked, as pairing would say it.
-    private async Task CheckHelloAsync()
-    {
-        var availability = Windows.Security.Credentials.UI.UserConsentVerifierAvailability.DeviceNotPresent;
-        try
-        {
-            availability = await Windows.Security.Credentials.UI.UserConsentVerifier.CheckAvailabilityAsync();
-        }
-        catch (Exception)
-        {
-        }
-
-        var ready = availability == Windows.Security.Credentials.UI.UserConsentVerifierAvailability.Available;
-        HelloState.Text = L.T(ready ? "Set up" : "Not set up");
-        HelloState.Foreground = ready
-            ? ThemeBrush.Get("SystemFillColorSuccessBrush")
-            : ThemeBrush.Get("SystemFillColorCautionBrush");
-        var decision = Nexus.SecureApproval.DeviceApproval.Decide(availability, null);
-        HelloNote.Text = ready || decision.Message is null ? "" : L.T(decision.Message);
-        HelloNote.Visibility = HelloNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        helloShown = ready ? "ready" : "missing";
     }
 
     /// The language choice when Nexus started, to tell whether a restart is due.

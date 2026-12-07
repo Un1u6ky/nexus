@@ -557,7 +557,6 @@ RU = {
     "Customize Nexus…": "Настроить Nexus…",
     "Sections in the Nexus window": "Разделы в окне Nexus",
     "Phone remote": "Пульт с телефона",
-    "Phone microphone and camera": "Микрофон и камера телефона",
     "Back to Settings": "К настройкам",
     "Mac name": "Имя этого Mac",
     "Edit…": "Изменить…",

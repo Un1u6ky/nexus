@@ -24,14 +24,14 @@ struct SettingsView: View {
     @State private var showingLog = false
 
     private enum Page {
-        case windowSections, remote, awayLock, phoneMedia, about
+        case windowSections, remote, awayLock, drivers, about
 
         var title: LocalizedStringKey {
             switch self {
             case .windowSections: "Sections in the Nexus window"
             case .remote: "Phone remote"
             case .awayLock: "Lock when away"
-            case .phoneMedia: "Phone microphone and camera"
+            case .drivers: "Drivers and plug-ins"
             case .about: "About"
             }
         }
@@ -41,7 +41,7 @@ struct SettingsView: View {
             case .windowSections: "sidebar.left"
             case .remote: "iphone"
             case .awayLock: "lock"
-            case .phoneMedia: "video"
+            case .drivers: "puzzlepiece.extension"
             case .about: "info.circle"
             }
         }
@@ -86,7 +86,7 @@ struct SettingsView: View {
                     )
                 case .awayLock:
                     AwayLockSection(hub: model.features, phones: trustedPhones)
-                case .phoneMedia:
+                case .drivers:
                     DriversSection(model: model)
                 case .about:
                     about
@@ -166,7 +166,7 @@ struct SettingsView: View {
             settingsLink(.awayLock) {
                 AwayLockSummary(hub: model.features, phones: trustedPhones)
             }
-            settingsLink(.phoneMedia)
+            settingsLink(.drivers)
         }
 
         Section {
@@ -464,7 +464,7 @@ private struct LogSheet: View {
     }
 }
 
-/// Settings › Phone microphone and camera: Nexus Microphone for every app, and Nexus Camera for OBS.
+/// Settings › Drivers and plug-ins: Nexus Microphone for every app, and Nexus Camera for OBS.
 private struct DriversSection: View {
     @ObservedObject var model: AppModel
     @State private var obs = ObsPlugin.currentStatus()

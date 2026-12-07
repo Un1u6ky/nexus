@@ -15,14 +15,6 @@ namespace Nexus.App;
 /// on, and each section keeps its own device between runs.
 public sealed partial class MainWindow
 {
-    /// The tabs of each section: a key the code compares, and the English name the bar shows.
-    static readonly Dictionary<string, (string Key, string Name)[]> SectionTabsOf = new()
-    {
-        ["share"] = new[] { ("files", "Files"), ("clipboard", "Clipboard"), ("handoff", "Handoff") },
-        ["screen"] = new[] { ("desktop", "Remote desktop"), ("display", "Display"), ("pointer", "Pointer") },
-        ["phone"] = new[] { ("notifications", "Notifications"), ("calls", "Calls"), ("media", "Camera and sound"), ("data", "Phone data") },
-    };
-
     static readonly Dictionary<string, string> SectionNames = new()
     {
         ["devices"] = "Devices",
@@ -35,8 +27,9 @@ public sealed partial class MainWindow
     private string section = "devices";
     /// The device whose page is open under Devices, or null for the Devices page itself.
     private Guid? openDevice;
-    private ShellState shell = new();
+    private WindowSections shell = new();
     private string tabsShownFor = "";
+    private string dataTabsShown = "";
     private string menuShown = "";
     private string myDevicesShown = "";
     private readonly List<NavigationViewItem> myDeviceItems = new();
@@ -59,15 +52,13 @@ public sealed partial class MainWindow
                     return "settings";
             }
 
-            var tab = TabOf(section);
-            return tab == "data" ? shell.Data : tab;
+            return shell.SelectedTab(section) switch
+            {
+                "data" => shell.SelectedData() ?? "devices",
+                { } tab => tab,
+                _ => "devices",
+            };
         }
-    }
-
-    private string TabOf(string name)
-    {
-        var tabs = SectionTabsOf[name];
-        return shell.Tabs.TryGetValue(name, out var tab) && tabs.Any(item => item.Key == tab) ? tab : tabs[0].Key;
     }
 
     private static string ShellFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "window-sections.json");
@@ -78,7 +69,7 @@ public sealed partial class MainWindow
         {
             if (File.Exists(ShellFile))
             {
-                shell = JsonSerializer.Deserialize<ShellState>(File.ReadAllText(ShellFile)) ?? new();
+                shell = JsonSerializer.Deserialize<WindowSections>(File.ReadAllText(ShellFile)) ?? new();
             }
         }
         catch (Exception)
@@ -88,17 +79,11 @@ public sealed partial class MainWindow
 
         shell.Tabs ??= new();
         shell.Devices ??= new();
-        if (shell.Data is not ("photos" or "contacts" or "calendar"))
-        {
-            shell.Data = "photos";
-        }
+        shell.Hidden ??= new();
 
         Nav.ItemInvoked += NavInvoked;
         Nav.SelectedItem = DevicesNavItem;
-        foreach (var item in DataTabs.Items)
-        {
-            item.Text = L.T(item.Text);
-        }
+        BuildWindowSectionsSettings();
 
         BuildPointerSideBox();
         DressRowSwitches();
@@ -118,42 +103,36 @@ public sealed partial class MainWindow
         }
     }
 
-    /// Opens the page that shows a tab key, as an incoming file opens Files and a contact's Message opens Calls.
-    private void Go(string page)
+    /// Opens a visible page, optionally with the device chosen from its card.
+    private void Go(string page, Guid? device = null)
     {
-        openDevice = null;
         if (page is "devices" or "settings")
         {
             section = page;
         }
-        else if (page is "photos" or "contacts" or "calendar")
+        else if (shell.Destination(page) is { } destination)
         {
-            section = "phone";
-            shell.Tabs["phone"] = "data";
-            shell.Data = page;
+            section = destination.Section;
+            shell.Tabs[section] = destination.Tab.Key;
+            if (destination.Tab.Key == "data" && page != "data")
+            {
+                shell.Data = page;
+            }
+
+            if (device is Guid id)
+            {
+                shell.Devices[section] = id;
+            }
         }
-        else if (SectionTabsOf.FirstOrDefault(pair => pair.Value.Any(tab => tab.Key == page)) is { Key: not null } owner)
+        else
         {
-            section = owner.Key;
-            shell.Tabs[owner.Key] = page;
+            return;
         }
 
+        openDevice = null;
         SaveShell();
         Render();
     }
-
-    /// Opens a tab with one device chosen in its section, as the tiles on a device's page do.
-    private void GoWith(string page, Guid device)
-    {
-        if (SectionTabsOf.FirstOrDefault(pair => pair.Value.Any(tab => tab.Key == page)) is { Key: not null } owner)
-        {
-            shell.Devices[owner.Key] = device;
-        }
-
-        Go(page);
-    }
-
-    private void ShowPage(string page) => Go(page);
 
     private void NavSelected(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
@@ -167,10 +146,15 @@ public sealed partial class MainWindow
             section = "devices";
             openDevice = id;
         }
-        else
+        else if (SectionNames.ContainsKey(tag) && shell.ShowsSection(tag))
         {
             section = tag;
             openDevice = null;
+        }
+        else
+        {
+            SyncNav();
+            return;
         }
 
         Render();
@@ -188,6 +172,10 @@ public sealed partial class MainWindow
             openDevice = null;
             Render();
         }
+        else if (args.InvokedItemContainer is NavigationViewItem { Tag: "settings" } && settingsOpen && settingsPage is not null)
+        {
+            ShowSettingsPage(null);
+        }
     }
 
     private void BackToDevices(object sender, RoutedEventArgs e)
@@ -198,7 +186,8 @@ public sealed partial class MainWindow
 
     private void SectionTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (syncingTabs || !windowReady || sender.SelectedItem is not SelectorBarItem { Tag: string tab } || !SectionTabsOf.ContainsKey(section))
+        if (syncingTabs || !windowReady || sender.SelectedItem is not SelectorBarItem { Tag: string tab }
+            || !WindowSections.Layout.ContainsKey(section) || !shell.VisibleTabs(section).Any(item => item.Key == tab))
         {
             return;
         }
@@ -210,7 +199,8 @@ public sealed partial class MainWindow
 
     private void DataTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (syncingTabs || !windowReady || sender.SelectedItem is not SelectorBarItem { Tag: string tab })
+        if (syncingTabs || !windowReady || sender.SelectedItem is not SelectorBarItem { Tag: string tab }
+            || !shell.VisiblePages("phone", "data").Any(page => page.Key == tab))
         {
             return;
         }
@@ -230,8 +220,23 @@ public sealed partial class MainWindow
             openDevice = null;
         }
 
-        PageTitleText.Text = device?.DeviceName ?? L.T(SectionNames[section]);
+        if (!shell.ShowsSection(section))
+        {
+            section = "devices";
+        }
+
+        if (!settingsOpen && settingsPage is not null)
+        {
+            settingsPage = null;
+            SettingsDetail.ChangeView(null, 0, null, true);
+        }
+
+        PageTitleText.Text = device?.DeviceName ?? L.T(settingsPage is { } page ? SettingsPages[page].Title : SectionNames[section]);
         BackLink.Visibility = device is null ? Visibility.Collapsed : Visibility.Visible;
+        SettingsBackLink.Visibility = settingsOpen && settingsPage is not null ? Visibility.Visible : Visibility.Collapsed;
+        ShareNavItem.Visibility = shell.ShowsSection("share") ? Visibility.Visible : Visibility.Collapsed;
+        ScreenNavItem.Visibility = shell.ShowsSection("screen") ? Visibility.Visible : Visibility.Collapsed;
+        PhoneNavItem.Visibility = shell.ShowsSection("phone") ? Visibility.Visible : Visibility.Collapsed;
         SyncTabs();
         SyncDeviceMenu();
         SyncMyDevices();
@@ -240,43 +245,49 @@ public sealed partial class MainWindow
 
     private void SyncTabs()
     {
-        var key = SectionTabsOf.ContainsKey(section) ? section : "";
+        var tabs = WindowSections.Layout.ContainsKey(section) ? shell.VisibleTabs(section).ToArray() : [];
+        var dataPages = mode is "photos" or "contacts" or "calendar" ? shell.VisiblePages("phone", "data").ToArray() : [];
         syncingTabs = true;
         try
         {
-            if (key != tabsShownFor)
+            var tabsKey = string.Join("|", tabs.Select(tab => tab.Key));
+            if (tabsKey != tabsShownFor)
             {
-                tabsShownFor = key;
+                tabsShownFor = tabsKey;
                 SectionTabs.Items.Clear();
-                if (key.Length > 0)
+                foreach (var tab in tabs)
                 {
-                    foreach (var (tab, name) in SectionTabsOf[key])
-                    {
-                        SectionTabs.Items.Add(new SelectorBarItem { Text = L.T(name), Tag = tab });
-                    }
+                    SectionTabs.Items.Add(new SelectorBarItem { Text = L.T(tab.Title), Tag = tab.Key });
                 }
             }
 
-            SectionTabs.Visibility = key.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (key.Length > 0)
+            var dataKey = string.Join("|", dataPages.Select(page => page.Key));
+            if (dataKey != dataTabsShown)
             {
-                var tab = TabOf(key);
-                var item = SectionTabs.Items.FirstOrDefault(entry => entry.Tag as string == tab);
-                if (!ReferenceEquals(SectionTabs.SelectedItem, item))
+                dataTabsShown = dataKey;
+                DataTabs.Items.Clear();
+                foreach (var page in dataPages)
                 {
-                    SectionTabs.SelectedItem = item;
+                    DataTabs.Items.Add(new SelectorBarItem { Text = L.T(page.Title), Tag = page.Key });
                 }
             }
 
-            var data = DataTabs.Items.FirstOrDefault(entry => entry.Tag as string == shell.Data);
-            if (!ReferenceEquals(DataTabs.SelectedItem, data))
-            {
-                DataTabs.SelectedItem = data;
-            }
+            SyncSelector(SectionTabs, tabs.Length == 0 ? null : shell.SelectedTab(section));
+            SyncSelector(DataTabs, dataPages.Length == 0 ? null : shell.SelectedData());
         }
         finally
         {
             syncingTabs = false;
+        }
+    }
+
+    private static void SyncSelector(SelectorBar selector, string? selected)
+    {
+        selector.Visibility = selector.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        var item = selector.Items.FirstOrDefault(entry => entry.Tag as string == selected);
+        if (item is not null && !ReferenceEquals(selector.SelectedItem, item))
+        {
+            selector.SelectedItem = item;
         }
     }
 
@@ -326,7 +337,7 @@ public sealed partial class MainWindow
     private void SyncDeviceMenu()
     {
         // With nobody online the menu goes away, as on the Mac.
-        var list = SectionTabsOf.ContainsKey(section) && mode is not ("clipboard" or "notifications") ? Choices(section) : Array.Empty<NearbyDevice>();
+        var list = WindowSections.Layout.ContainsKey(section) && mode is not ("clipboard" or "notifications") ? Choices(section) : Array.Empty<NearbyDevice>();
         DeviceMenu.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (list.Count == 0)
         {
@@ -610,12 +621,5 @@ public sealed partial class MainWindow
             toggle.Toggled += (_, _) => Show();
             Show();
         }
-    }
-
-    private sealed class ShellState
-    {
-        public Dictionary<string, string> Tabs { get; set; } = new();
-        public Dictionary<string, Guid> Devices { get; set; } = new();
-        public string Data { get; set; } = "photos";
     }
 }

@@ -51,6 +51,14 @@ public sealed partial class MainWindow
             }
         }
 
+        var showCamera = shell.PageEnabled("camera");
+        var showMicrophone = shell.PageEnabled("microphone");
+        var showSound = shell.PageEnabled("sound");
+        CameraRow.Visibility = showCamera ? Visibility.Visible : Visibility.Collapsed;
+        MicrophoneRow.Visibility = showMicrophone ? Visibility.Visible : Visibility.Collapsed;
+        StreamRow.Visibility = StreamMuteRow.Visibility = HearingRow.Visibility = showSound ? Visibility.Visible : Visibility.Collapsed;
+        MediaSessionNote.Visibility = showCamera && showMicrophone ? Visibility.Visible : Visibility.Collapsed;
+
         // Camera
         var cameraOn = phone.CameraConnection == "Connected";
         CameraStateText.Text = cameraOn
@@ -62,7 +70,7 @@ public sealed partial class MainWindow
         CameraPreviewSwitch.IsEnabled = cameraOn;
         CameraNotice.Text = cameraError;
         CameraNotice.Visibility = cameraError.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        CameraHost.Visibility = cameraOn && cameraPreview ? Visibility.Visible : Visibility.Collapsed;
+        CameraHost.Visibility = showCamera && cameraOn && cameraPreview ? Visibility.Visible : Visibility.Collapsed;
         if (cameraOn)
         {
             cameraLive = true;

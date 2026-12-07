@@ -665,20 +665,28 @@ public sealed partial class MainWindow
         var tiles = new List<(string Glyph, string Name, Action Act, bool Ready)>
         {
             ("", "Find", () => ToggleFind(id), FindReady(device)),
-            ("", "Files", () => GoWith("files", id), device.Online),
         };
+        AddShortcut("files", "", "Files");
         if (phoneDevice)
         {
-            tiles.Add(("", "Camera", () => GoWith("media", id), device.Online));
-            tiles.Add(("", "Microphone", () => GoWith("media", id), device.Online));
+            AddShortcut("camera", "", "Camera");
+            AddShortcut("microphone", "", "Microphone");
         }
         else
         {
-            tiles.Add(("", "Screen", () => GoWith("desktop", id), device.Online));
-            tiles.Add(("", "Pointer", () => GoWith("pointer", id), device.Online));
+            AddShortcut("desktop", "", "Screen");
+            AddShortcut("pointer", "", "Pointer");
         }
 
-        var columns = wideDevices ? 4 : 2;
+        void AddShortcut(string page, string glyph, string title)
+        {
+            if (shell.Destination(page) is not null)
+            {
+                tiles.Add((glyph, title, () => Go(page, id), device.Online));
+            }
+        }
+
+        var columns = Math.Min(wideDevices ? 4 : 2, tiles.Count);
         var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
         for (var column = 0; column < columns; column++)
         {
