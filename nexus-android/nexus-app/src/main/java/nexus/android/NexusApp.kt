@@ -648,6 +648,11 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                     trailing = { FilledTonalButton(onClick = onChooseFolder) { Text(L.t("Choose folder")) } },
                 )
             }
+            Group(1) {
+                NavRow(L.t("Sections in the Nexus window"), Icons.Filled.SwapHoriz) {
+                    page = "Sections in the Nexus window"
+                }
+            }
             SectionTitle(L.t("Language"))
             val choices = listOf(L.SYSTEM to L.t("System"), L.ENGLISH to "English", L.RUSSIAN to "Русский")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -657,11 +662,6 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                         onClick = { model.chooseLanguage(value) },
                         shape = SegmentedButtonDefaults.itemShape(index, choices.size),
                     ) { Text(label, maxLines = 1) }
-                }
-            }
-            Group(1) {
-                NavRow(L.t("Sections in the Nexus window"), Icons.Filled.SwapHoriz) {
-                    page = "Sections in the Nexus window"
                 }
             }
             SectionTitle(L.t("Access for this phone"))
