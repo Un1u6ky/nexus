@@ -2,6 +2,30 @@ import LocalAuthentication
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    func testSharedVideosOnlyImportPublishedBatchesAndKeepDuplicateNames() throws {
+        let manager = FileManager.default
+        let container = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: container) }
+        let temporary = container.appendingPathComponent("app-temporary")
+        let batch = try SharedVideos.stage(in: container)
+        for value in ["first", "second"] {
+            let item = batch.appendingPathComponent(UUID().uuidString)
+            try manager.createDirectory(at: item, withIntermediateDirectories: false)
+            try Data(value.utf8).write(to: item.appendingPathComponent("IMG_0001.MOV"))
+        }
+
+        XCTAssertTrue(SharedVideos.takePending(in: container, temporaryDirectory: temporary).isEmpty)
+        try SharedVideos.publish(batch)
+        let imported = SharedVideos.takePending(in: container, temporaryDirectory: temporary)
+        XCTAssertEqual(imported.map(\.lastPathComponent), ["IMG_0001.MOV", "IMG_0001.MOV"])
+        XCTAssertEqual(Set(try imported.map { try String(contentsOf: $0, encoding: .utf8) }), ["first", "second"])
+        XCTAssertTrue(SharedVideos.takePending(in: container, temporaryDirectory: temporary).isEmpty)
+        XCTAssertEqual(Set(SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary)), Set(imported))
+
+        imported.forEach(SharedVideos.remove)
+        XCTAssertTrue(SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary).isEmpty)
+    }
+
     func testCustomizeTabsAndRestoreTheirFeatures() throws {
         let suite = "nexus-page-visibility-tests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -413,6 +437,10 @@ final class FeatureMessageTests: XCTestCase {
         XCTAssertEqual(
             PhoneSoundShare.groupCandidates(named: "group.local.nexus.ios", provisioned: [], bundleID: "local.nexus.ios"),
             ["group.local.nexus.ios"]
+        )
+        XCTAssertEqual(
+            PhoneSoundShare.groupCandidates(named: "group.local.nexus.ios", provisioned: [], bundleID: "local.nexus.ios.ABCDE12345.share"),
+            ["group.local.nexus.ios.ABCDE12345", "group.local.nexus.ios"]
         )
         XCTAssertEqual(PhoneSoundShare.groups(inProfile: Data("no plist".utf8)), [])
     }

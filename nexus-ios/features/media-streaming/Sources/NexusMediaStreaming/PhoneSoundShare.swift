@@ -16,7 +16,7 @@ enum PhoneSoundShare {
     }()
 
     /// The groups to try, best first: those in the profile that start with the Info.plist name, then the
-    /// others in the profile, then group.<app bundle id> (the extension's id without ".broadcast"), then the Info.plist name.
+    /// others in the profile, then group.<app bundle id> without the extension suffix, then the Info.plist name.
     static func groupCandidates(named: String?, provisioned: [String], bundleID: String?) -> [String] {
         var list: [String] = []
         func add(_ value: String?) {
@@ -27,7 +27,8 @@ enum PhoneSoundShare {
         }
         provisioned.forEach(add)
         if let bundleID {
-            add("group." + (bundleID.hasSuffix(".broadcast") ? String(bundleID.dropLast(".broadcast".count)) : bundleID))
+            let suffix = [".broadcast", ".share"].first { bundleID.hasSuffix($0) } ?? ""
+            add("group." + bundleID.dropLast(suffix.count))
         }
         add(named)
         return list

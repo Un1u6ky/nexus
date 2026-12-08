@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds an unsigned Nexus .ipa for people to install with their own Apple ID (AltStore, Sideloadly).
-# The app and its broadcast extension get an ad-hoc signature that only carries their entitlements (the App
+# The app and its extensions get an ad-hoc signature that only carries their entitlements (the App
 # Group), so the installer knows what to ask for when it signs them again with that person's Apple ID.
 # Output: nexus-ios/build/Nexus-<version>.ipa
 set -euo pipefail
@@ -34,13 +34,12 @@ entitlements() {
 entitlements "$IOS/features/media-streaming/broadcast/NexusBroadcast.entitlements" "$BUILD/broadcast.entitlements"
 entitlements "$IOS/Nexus/Nexus.entitlements" "$BUILD/app.entitlements"
 
-# Inside out: frameworks and the extension first, the app last.
+# Inside out: frameworks and extensions first, the app last.
 find "$APP" -name "*.dylib" -o -name "*.framework" | while read -r item; do
     codesign --force --sign - --timestamp=none "$item"
 done
-for extension in "$APP"/PlugIns/*.appex; do
-    [ -d "$extension" ] && codesign --force --sign - --timestamp=none --entitlements "$BUILD/broadcast.entitlements" "$extension"
-done
+codesign --force --sign - --timestamp=none --entitlements "$BUILD/broadcast.entitlements" "$APP/PlugIns/NexusBroadcast.appex"
+codesign --force --sign - --timestamp=none --entitlements "$BUILD/app.entitlements" "$APP/PlugIns/NexusShare.appex"
 codesign --force --sign - --timestamp=none --entitlements "$BUILD/app.entitlements" "$APP"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")"

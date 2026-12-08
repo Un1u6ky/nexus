@@ -98,7 +98,7 @@ struct RootView: View {
                 model.send(urls: urls)
             }
         }
-        .sheet(isPresented: $model.choosingShareTarget) {
+        .sheet(isPresented: $model.choosingShareTarget, onDismiss: model.dismissSharedVideos) {
             ShareTargetSheet(devices: model.devices.filter(\.canSendFiles)) { device in
                 model.sendShared(to: device.deviceId)
             }

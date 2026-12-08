@@ -96,6 +96,12 @@
 		C20000000000000000000015 /* DisplayTouch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000005 /* DisplayTouch.swift */; };
 		C20000000000000000000025 /* DisplayTouch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000005 /* DisplayTouch.swift */; };
 		C20000000000000000000016 /* PhoneDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000006 /* PhoneDisplay.swift */; };
+		C40000000000000000000006 /* NexusShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C40000000000000000000005 /* NexusShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C4000000000000000000000D /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4000000000000000000000A /* ShareViewController.swift */; };
+		C4000000000000000000000E /* SharedVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4000000000000000000000C /* SharedVideos.swift */; };
+		C4000000000000000000000F /* SharedVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4000000000000000000000C /* SharedVideos.swift */; };
+		C40000000000000000000010 /* SharedVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4000000000000000000000C /* SharedVideos.swift */; };
+		C40000000000000000000011 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -113,6 +119,13 @@
 			remoteGlobalIDString = BB0000000000000000000006;
 			remoteInfo = Nexus;
 		};
+		C40000000000000000000007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BB000000000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C40000000000000000000001;
+			remoteInfo = NexusShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -122,6 +135,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
+				C40000000000000000000006 /* NexusShare.appex in Embed Foundation Extensions */,
 				BD000000000000000000000A /* NexusBroadcast.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
@@ -193,6 +207,10 @@
 		C20000000000000000000004 /* DisplayProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayProbe.swift; sourceTree = "<group>"; };
 		C20000000000000000000005 /* DisplayTouch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayTouch.swift; sourceTree = "<group>"; };
 		C20000000000000000000006 /* PhoneDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDisplay.swift; sourceTree = "<group>"; };
+		C40000000000000000000005 /* NexusShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NexusShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C4000000000000000000000A /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		C4000000000000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C4000000000000000000000C /* SharedVideos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedVideos.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -211,6 +229,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		BD0000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C40000000000000000000013 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -238,6 +263,7 @@
 			children = (
 				BB0000000000000000000005 /* Nexus.app */,
 				BB0000000000000000000501 /* NexusDeviceTests.xctest */,
+				C40000000000000000000005 /* NexusShare.appex */,
 				BD0000000000000000000008 /* NexusBroadcast.appex */,
 			);
 			name = Products;
@@ -266,6 +292,7 @@
 				BB0000000000000000000336 /* NexusDeviceContext */,
 				BB0000000000000000000337 /* NexusSecureApproval */,
 				BB0000000000000000000338 /* NexusFindDevice */,
+				C40000000000000000000009 /* NexusShare */,
 				BD000000000000000000000D /* NexusBroadcast */,
 				BC0000000000000000000009 /* NexusActivityHandoff */,
 				BC000000000000000000000C /* NexusNotifications */,
@@ -399,6 +426,7 @@
 				BB0000000000000000000213 /* TransferStateMachine.swift */,
 				BB0000000000000000000299 /* SavedFiles.swift */,
 				BB0000000000000000000221 /* TransferChime.swift */,
+				C4000000000000000000000C /* SharedVideos.swift */,
 				BB0000000000000000000226 /* FileTransferScreen.swift */,
 			);
 			name = NexusFileTransfer;
@@ -615,6 +643,16 @@
 			path = "features/virtual-display/Sources/NexusVirtualDisplay";
 			sourceTree = "<group>";
 		};
+		C40000000000000000000009 /* NexusShare */ = {
+			isa = PBXGroup;
+			children = (
+				C4000000000000000000000A /* ShareViewController.swift */,
+				C4000000000000000000000B /* Info.plist */,
+			);
+			name = NexusShare;
+			path = "features/file-transfer/share";
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -631,6 +669,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				C40000000000000000000008 /* PBXTargetDependency */,
 				BD000000000000000000000C /* PBXTargetDependency */,
 			);
 			name = Nexus;
@@ -672,6 +711,22 @@
 			productReference = BD0000000000000000000008 /* NexusBroadcast.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		C40000000000000000000001 /* NexusShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C40000000000000000000002 /* Build configuration list for PBXNativeTarget "NexusShare" */;
+			buildPhases = (
+				C40000000000000000000012 /* Sources */,
+				C40000000000000000000013 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NexusShare;
+			productName = NexusShare;
+			productReference = C40000000000000000000005 /* NexusShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -705,6 +760,7 @@
 			targets = (
 				BB0000000000000000000006 /* Nexus */,
 				BB0000000000000000000509 /* NexusDeviceTests */,
+				C40000000000000000000001 /* NexusShare */,
 				BD0000000000000000000001 /* NexusBroadcast */,
 			);
 		};
@@ -798,6 +854,7 @@
 				BB0000000000000000000122 /* Battery.swift in Sources */,
 				BB0000000000000000000123 /* DeviceContext.swift in Sources */,
 				BB0000000000000000000124 /* SecureApproval.swift in Sources */,
+				C4000000000000000000000F /* SharedVideos.swift in Sources */,
 				BD0000000000000000000016 /* PhoneSoundShare.swift in Sources */,
 				BC0000000000000000000002 /* FeatureHub.swift in Sources */,
 				BC0000000000000000000004 /* FeatureWire.swift in Sources */,
@@ -842,6 +899,7 @@
 				BB000000000000000000050E /* CameraStatus.swift in Sources */,
 				BB00000000000000000005AA /* AudioStatus.swift in Sources */,
 				BB000000000000000000050F /* TransferChime.swift in Sources */,
+				C40000000000000000000010 /* SharedVideos.swift in Sources */,
 				BD0000000000000000000017 /* PhoneSoundShare.swift in Sources */,
 				BC00000000000000000000FF /* ProtocolConstants.swift in Sources */,
 				BC0000000000000000000005 /* FeatureWire.swift in Sources */,
@@ -871,6 +929,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C40000000000000000000012 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C4000000000000000000000D /* ShareViewController.swift in Sources */,
+				C4000000000000000000000E /* SharedVideos.swift in Sources */,
+				C40000000000000000000011 /* PhoneSoundShare.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -883,6 +951,11 @@
 			isa = PBXTargetDependency;
 			target = BB0000000000000000000006 /* Nexus */;
 			targetProxy = BF0000000000000000000001 /* PBXContainerItemProxy */;
+		};
+		C40000000000000000000008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C40000000000000000000001 /* NexusShare */;
+			targetProxy = C40000000000000000000007 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1155,6 +1228,50 @@
 			};
 			name = Release;
 		};
+		C40000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Nexus/Nexus.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "features/file-transfer/share/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NEXUS_BUNDLE_ID).share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C40000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Nexus/Nexus.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "features/file-transfer/share/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(NEXUS_BUNDLE_ID).share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1190,6 +1307,15 @@
 			buildConfigurations = (
 				BD0000000000000000000003 /* Debug */,
 				BD0000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C40000000000000000000002 /* Build configuration list for PBXNativeTarget "NexusShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C40000000000000000000003 /* Debug */,
+				C40000000000000000000004 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

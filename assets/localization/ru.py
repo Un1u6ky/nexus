@@ -18,6 +18,8 @@ RU = {
     "Remote camera": "Камера телефона",
     "Remote audio": "Микрофон телефона",
     "Photos": "Фото",
+    "Open Nexus to choose a computer and send the files.": "Откройте Nexus, чтобы выбрать компьютер и отправить файлы.",
+    "Nexus could not import the shared files.": "Не удалось загрузить файлы в Nexus.",
     "Photo": "Фото",
     "Contacts": "Контакты",
     "Calendar": "Календарь",

@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     @Published var startupError: String?
     @Published var statusMessage: String?
     @Published var sharedFiles: [URL] = []
+    private var sharedVideos: Set<URL> = []
     @Published var choosingShareTarget = false
     @Published var verboseLogs = false
     @Published var saveDirectory: URL
@@ -215,6 +216,7 @@ final class AppModel: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        importSharedVideos(recovering: true)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support")
         let ownDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
@@ -442,6 +444,7 @@ final class AppModel: ObservableObject {
             // on screen, and the camera and microphone keep running there. Leaving the screen comes as .background.
             break
         case .active:
+            if started { importSharedVideos() }
             if let pending = pendingBackground {
                 // Back before the grace ran out: nothing was stopped. The camera encoder may be gone, though.
                 pending.cancel()
@@ -922,7 +925,7 @@ final class AppModel: ObservableObject {
         statusMessage = nil
     }
 
-    func send(urls: [URL]) {
+    func send(urls: [URL], importedVideos: Set<URL> = []) {
         guard !urls.isEmpty else { return }
         guard let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }) else { return }
         guard device.canSendFiles else { return }
@@ -934,6 +937,7 @@ final class AppModel: ObservableObject {
         let confirmed = device.trust == .trusted
         record("[TRANSFER] sending \(urls.count) item(s) to \(deviceName)\(device.trust == .trusted ? "" : " (not confirmed)")")
         for url in urls {
+            let imported = importedVideos.contains(url)
             // The importer revokes the file when this function returns, so the
             // access has to start here, before the copy moves to the background.
             let scoped = url.startAccessingSecurityScopedResource()
@@ -952,10 +956,13 @@ final class AppModel: ObservableObject {
             )
             let client = client
             Task.detached { [weak self] in
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                defer {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                    if imported { SharedVideos.remove(url) }
+                }
                 do {
                     guard let client else { throw NexusError.io(String(localized: "Nexus is not running.")) }
-                    let stored = Self.materialize(url)
+                    let stored = imported ? url : Self.materialize(url)
                     await MainActor.run {
                         self?.pendingFileNames.append(fileName)
                         self?.peerNames[deviceId] = deviceName
@@ -1237,13 +1244,33 @@ final class AppModel: ObservableObject {
         deliverSharedFiles()
     }
 
+    private func importSharedVideos(recovering: Bool = false) {
+        guard let container = PhoneSoundShare.container else { return }
+        let files = SharedVideos.takePending(in: container, recovering: recovering)
+        guard !files.isEmpty else { return }
+        sharedVideos.formUnion(files)
+        sharedFiles.append(contentsOf: files)
+        selectArea(.fileTransfer)
+        deliverSharedFiles()
+    }
+
     func sendShared(to id: UUID) {
         guard devices.contains(where: { $0.deviceId == id && $0.canSendFiles }) else { return }
         selectedID = id
-        choosingShareTarget = false
         let urls = sharedFiles
+        let imported = sharedVideos
         sharedFiles = []
-        send(urls: urls)
+        sharedVideos = []
+        deliverSharedFiles()
+        send(urls: urls, importedVideos: imported)
+    }
+
+    func dismissSharedVideos() {
+        guard !sharedVideos.isEmpty else { return }
+        sharedFiles.removeAll { sharedVideos.contains($0) }
+        sharedVideos.forEach(SharedVideos.remove)
+        sharedVideos = []
+        deliverSharedFiles()
     }
 
     private var offeredShareChoice = false
