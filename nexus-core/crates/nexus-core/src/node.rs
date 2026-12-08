@@ -2788,6 +2788,10 @@ mod tests {
         let client = temp_node("removed-offline", true);
         client.connect("127.0.0.1", port).unwrap();
         let client_id = client.identity().device_id;
+        // The client can return from connect before the server has saved its presence key.
+        server.wait_for(Duration::from_secs(5), |event| matches!(event,
+            NexusEvent::PairingCompleted { device_id } if *device_id == client_id
+        )).expect("server must finish pairing before the client goes offline");
         let client_config = client.inner.config.clone();
         let server_config = server.inner.config.clone();
         drop(client);
@@ -2799,6 +2803,7 @@ mod tests {
         let forged = forged_node("wrong-revocation-target", client_id);
         let port = forged.start().unwrap();
         server.note_observed(client.presence_id(), "Phone", "ios", "", "127.0.0.1", port, SightSource::Lan);
+        assert!(server.inner.revoking.lock().unwrap().contains(&client_id), "the stored presence key must trigger a delivery attempt");
         let start = Instant::now();
         while server.inner.revoking.lock().unwrap().contains(&client_id) {
             assert!(start.elapsed() < Duration::from_secs(10));
