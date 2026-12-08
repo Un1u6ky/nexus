@@ -233,7 +233,6 @@ RU_WINDOWS = {
     "%@ cannot open links now. It takes them while it is on this network.": "%@ сейчас не откроет ссылку. Ссылки доходят, пока оно в этой сети.",
     "%@ · turned off on its page": "%@ · выключено на его странице",
     "This PC does not take remote commands from this phone. Turn it on in Nexus › Devices.": "Этот ПК не принимает команды пульта с этого телефона. Включите это в Nexus › Устройства.",
-    "This PC does not take remote commands. Turn it on in Nexus › Settings › Phone remote.": "Этот ПК не принимает команды пульта. Включите их в Nexus › Настройки › Пульт с телефона.",
     "Devices and Settings are always visible.": "«Устройства» и «Настройки» видны всегда.",
     "The Remote tab on a trusted iPhone or Android phone locks this PC, puts it or its display to sleep, controls volume and playback, and lets the phone act as a mouse and keyboard.": "Вкладка «Пульт» на доверенном iPhone или телефоне Android позволяет блокировать этот ПК, переводить его или экран в режим сна, управлять громкостью и воспроизведением и использовать телефон как мышь и клавиатуру.",
     "Name of this PC": "Имя этого ПК",

@@ -127,6 +127,12 @@ QAbstractButton#actionTile:checked { border-color: @accent; }
 QAbstractButton#actionTile:disabled { background: @window; }
 QPushButton#expanderHeader { background: transparent; border: none; border-radius: 12px; padding: 0; text-align: left; }
 QPushButton#expanderHeader:hover { background: @hover; }
+QPushButton#settingsLink { background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 0; }
+QPushButton#settingsLink:hover { background: @hover; }
+QPushButton#settingsLink:pressed { background: @controlPressed; }
+QPushButton#settingsLink:focus { border-color: @accent; }
+QPushButton#settingsLink[separated="true"] { border-top-color: @stroke; }
+QPushButton#settingsLink[separated="true"]:focus { border-color: @accent; }
 QPushButton#backLink { background: transparent; border: none; color: @accent; padding: 2px 4px; font-weight: 600; }
 QPushButton#backLink:hover { text-decoration: underline; }
 QPushButton#destructive { background: #E01B24; color: white; border: 1px solid #E01B24; font-weight: 600; }

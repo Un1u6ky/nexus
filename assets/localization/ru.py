@@ -557,6 +557,7 @@ RU = {
     "Customize Nexus…": "Настроить Nexus…",
     "Sections in the Nexus window": "Разделы в окне Nexus",
     "Phone remote": "Пульт с телефона",
+    "This PC does not take remote commands. Turn it on in Nexus › Settings › Phone remote.": "Этот ПК не принимает команды пульта. Включите их в Nexus › Настройки › Пульт с телефона.",
     "Back to Settings": "К настройкам",
     "Mac name": "Имя этого Mac",
     "Edit…": "Изменить…",

@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QString>
 
+#include <functional>
 #include <vector>
 
 class QFrame;
@@ -35,6 +36,7 @@ public:
     QWidget* detail() override { return detail_; }
     void shown() override;
     void render() override;
+    std::function<bool()> canOpenCalls;
 
 signals:
     // Call on a number of a contact: the Calls & Messages page asks the phone to dial.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,8 @@ struct SectionTab {
 const std::vector<SectionTab>& sectionTabs(const std::string& section);
 // The second row under Phone › Phone data: photos, contacts, calendar.
 const std::vector<SectionTab>& dataTabs();
+// Each tab contains one feature, except Camera and sound and Phone data.
+std::vector<SectionTab> tabFeatures(const SectionTab& tab);
 
 struct MenuDevice {
     std::string id;
@@ -36,11 +39,22 @@ struct SectionMemory {
     // Section key to device id.
     std::map<std::string, std::string> devices;
     std::string data = "photos";
+    std::set<std::string> hidden;
+
+    bool sectionEnabled(const std::string& section) const;
+    bool featureEnabled(const std::string& feature) const;
+    bool showsSection(const std::string& section) const;
+    bool allows(const std::string& section, const std::string& tab, const std::string& feature = {}) const;
+    std::vector<SectionTab> visibleTabs(const std::string& section) const;
+    std::vector<SectionTab> visibleData() const;
+    void setSection(const std::string& section, bool enabled);
+    void setFeature(const std::string& feature, bool enabled);
 };
 
 // The tab a section opens on: the saved one while the section still has it, else its first tab.
 std::string tabOf(const SectionMemory& memory, const std::string& section);
-// One tab-separated line per entry: "tab", "device", or "data", then the section and the value.
+std::string dataOf(const SectionMemory& memory);
+// One tab-separated line per entry: "tab", "device", "data", or "hidden", then the section and the value.
 std::string writeSections(const SectionMemory& memory);
 SectionMemory readSections(const std::string& text);
 

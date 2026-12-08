@@ -4,6 +4,7 @@ in place of the iPhone's). localize.py writes nexus-android/core/src/main/assets
 
 RU_ANDROID = {
     # Tabs, pages, and common words
+    "Trackpad is unavailable on this computer.": "Сенсорная панель недоступна на этом компьютере.",
     "Back": "Назад",
     "More": "Ещё",
     "Dismiss": "Скрыть",

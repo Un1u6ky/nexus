@@ -33,6 +33,7 @@ class NotificationsPage;
 class Page;
 class PointerPage;
 class PresenceCenter;
+class RemotePage;
 class Switch;
 class Session;
 class ResizeFrame;
@@ -91,9 +92,12 @@ private:
     // files: the Files tab, which also lists unconfirmed devices nearby that can take files.
     std::vector<MenuEntry> menuEntries(Pick pick, bool files) const;
     void pickDevice(const QString& id);
+    bool allowsPath(const QString& path) const;
+    void renderVisibility();
     void loadSections();
     void saveSections() const;
-    QWidget* buildSettings(QWidget* remote);
+    QStackedWidget* buildSettings(RemotePage* remote);
+    void buildCustomization(QVBoxLayout* column);
     void buildTray();
     void waitForTray(int attempts);
     void renderAway();
@@ -131,7 +135,8 @@ private:
     DevicePage* devicePage_ = nullptr;
     DevicesPage* devicesPage_ = nullptr;
     NotificationsPage* notifications_ = nullptr;
-    QWidget* settings_ = nullptr;
+    QStackedWidget* settings_ = nullptr;
+    QLabel* mediaSessionNote_ = nullptr;
     QLabel* saveFolder_ = nullptr;
     PresenceCenter* presence_ = nullptr;
     Switch* awayOn_ = nullptr;

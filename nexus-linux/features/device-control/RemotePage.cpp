@@ -17,7 +17,7 @@
 namespace nexus {
 
 RemotePage::RemotePage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    file_ = session_->dataDir() + "/remote-control.txt";
+    file_ = Session::dataDirectory() + "/remote-control.txt";
     detail_ = new QWidget(parent);
     auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
@@ -45,9 +45,14 @@ RemotePage::RemotePage(Session* session, QWidget* parent) : Page(parent), sessio
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             file.write(value ? "on" : "off");
         }
+        emit enabledChanged(value);
     });
     connect(session_, &Session::featureArrived, this, &RemotePage::receive);
     fill();
+}
+
+bool RemotePage::enabled() const {
+    return allowed_->isChecked();
 }
 
 void RemotePage::receive(const QString& peerId, const QString& feature, const QString& json) {
@@ -60,7 +65,7 @@ void RemotePage::receive(const QString& peerId, const QString& feature, const QS
         return;
     }
     if (!allowed_->isChecked()) {
-        session_->sendFeature(peerId, wire::error(feature, {}, L::t("This PC does not take remote commands. Turn it on in Nexus › Remote control.")));
+        session_->sendFeature(peerId, wire::error(feature, {}, "This PC does not take remote commands. Turn it on in Nexus › Settings › Phone remote."));
         return;
     }
     if (!session_->allows(DevicePermissions::Kind::Remote, peerId)) {

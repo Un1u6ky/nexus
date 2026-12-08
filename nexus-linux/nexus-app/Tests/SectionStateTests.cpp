@@ -53,6 +53,34 @@ int main() {
     expect(readSections("junk\ntab\tshare\n\ntab\t\tfiles\r\n").tabs.empty(), "broken lines are skipped");
     expect(readSections("tab\tshare\tclipboard\r\n").tabs.at("share") == "clipboard", "a Windows line end is dropped");
 
+    memory.setFeature("media", false); // The tab still has its own individual features.
+    expect(memory.allows("phone", "media", "camera"), "Camera and sound is filtered by its features");
+    memory.setFeature("camera", false);
+    expect(!memory.allows("phone", "media", "camera") && memory.allows("phone", "media", "microphone"),
+        "Camera and microphone are independently visible");
+    memory.setFeature("microphone", false);
+    memory.setFeature("sound", false);
+    expect(tabOf(memory, "phone") == "notifications", "A fully hidden tab falls back to the first visible one");
+    memory.setFeature("calendar", false);
+    expect(dataOf(memory) == "photos", "A hidden saved data page falls back to Photos");
+    expect(!memory.allows("phone", "data", "calendar"), "Shortcuts cannot open a hidden data page");
+    memory.setFeature("photos", false);
+    memory.setFeature("contacts", false);
+    expect(!memory.allows("phone", "data") && dataOf(memory).empty(), "Phone data hides with its last page");
+    memory.setSection("phone", false);
+    expect(!memory.showsSection("phone") && memory.visibleTabs("phone").empty(), "Hiding Phone hides every tab");
+    memory.setSection("phone", true);
+    expect(!memory.allows("phone", "media"), "Reopening a section preserves its feature choices");
+    for (const auto& tab : sectionTabs("share")) {
+        memory.setFeature(tab.key, false);
+    }
+    expect(!memory.showsSection("share"), "A section without visible tabs is hidden");
+    memory.setSection("share", true);
+    expect(memory.visibleTabs("share").size() == 3, "Enabling an empty section restores its features");
+    memory.setSection("devices", false);
+    expect(memory.showsSection("devices") && memory.showsSection("settings"), "Devices and Settings stay available");
+    expect(readSections(writeSections(memory)).hidden == memory.hidden, "Hidden items survive restart");
+
     std::cout << checks << " checks passed\n";
     return 0;
 }

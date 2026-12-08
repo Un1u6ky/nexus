@@ -171,6 +171,10 @@ QPushButton* Sidebar::addSection(const QString& key, const QString& title, Glyph
     return item;
 }
 
+void Sidebar::setSectionVisible(const QString& section, bool visible) {
+    items_.at(section).button->setVisible(visible);
+}
+
 void Sidebar::setCurrent(const QString& section, const QString& device) {
     current_ = section;
     currentDevice_ = device;

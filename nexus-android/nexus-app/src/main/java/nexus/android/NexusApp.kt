@@ -64,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import nexus.android.audio.AudioScreen
 import nexus.android.camera.CameraScreen
 import nexus.android.clipboard.ClipboardScreen
@@ -117,26 +119,16 @@ import nexus.android.ui.Page
 import nexus.android.ui.SectionTitle
 import nexus.android.ui.ToggleRow
 
-/** The tabs at the bottom of the screen. Share holds Files, Clipboard, and Links. The area names stay English: they are keys. What a computer sent is the history of that device, on Devices. */
-private enum class Tab(val label: String, val icon: ImageVector, val area: String) {
-    Devices("Devices", Icons.Filled.VerifiedUser, "Confirm devices"),
-    Share("Share", Icons.Filled.SwapHoriz, "File transfer"),
-    Media("Media", Icons.Filled.Videocam, "Remote camera"),
-    Remote("Remote", Icons.Filled.SettingsRemote, "Device control"),
-}
+private val Section.icon: ImageVector
+    get() = when (this) {
+        Section.Devices -> Icons.Filled.VerifiedUser
+        Section.Share -> Icons.Filled.SwapHoriz
+        Section.Media -> Icons.Filled.Videocam
+        Section.Remote -> Icons.Filled.SettingsRemote
+    }
 
 /** Pages that open from Devices with a back arrow. The names stay English: they are keys. */
 private val devicePages = setOf("Add device", "Device", "Device info", "Find device", "Blocked devices")
-
-private fun tabOf(area: String): Tab = when (area) {
-    "File transfer", "Clipboard sync", "Activity handoff" -> Tab.Share
-    "Remote camera", "Remote audio" -> Tab.Media
-    "Device control" -> Tab.Remote
-    else -> Tab.Devices
-}
-
-/** The parts of the Share tab: the shown name and the area it opens. */
-private val shareParts = listOf("Files" to "File transfer", "Clipboard" to "Clipboard sync", "Links" to "Activity handoff")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,7 +147,7 @@ fun NexusApp(model: AppModel) {
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) model.hub.startPhoneSound(result.resultCode, data)
     }
-    val tab = tabOf(model.area)
+    val tab = Section.of(model.area)
     val info = model.area in devicePages
     var inboxOpen by remember { mutableStateOf(false) }
     var recentOpen by remember { mutableStateOf(false) }
@@ -222,10 +214,10 @@ fun NexusApp(model: AppModel) {
                     },
                     bottomBar = {
                         NavigationBar {
-                            Tab.entries.forEach { item ->
+                            Section.entries.filter(model.pageVisibility::shows).forEach { item ->
                                 NavigationBarItem(
                                     selected = tab == item,
-                                    onClick = { if (tab != item || info) model.select(item.area) },
+                                    onClick = { if (tab != item || info) model.pageVisibility.entry(item)?.let(model::select) },
                                     // The count of devices that wait sits on Devices › Add device, not on the tab.
                                     icon = { Icon(item.icon, contentDescription = null) },
                                     label = { Text(L.t(item.label), maxLines = 1) },
@@ -236,7 +228,7 @@ fun NexusApp(model: AppModel) {
                 ) { padding ->
                     Box(Modifier.padding(padding).fillMaxSize()) {
                         AnimatedContent(
-                            targetState = if (tab == Tab.Share) "Share" else model.area,
+                            targetState = if (tab == Section.Share) "Share" else model.area,
                             transitionSpec = { fadeIn() togetherWith fadeOut() },
                             label = "tab",
                         ) { shown ->
@@ -278,6 +270,8 @@ fun NexusApp(model: AppModel) {
                                     command = { feature, action, value -> model.hub.command(feature, action, value) },
                                     refresh = model.hub::refreshRemote,
                                     openTrackpad = model.hub::openTrackpad,
+                                    showControls = model.pageVisibility.shows(WindowFeature.Controls),
+                                    showTrackpad = model.pageVisibility.shows(WindowFeature.Trackpad),
                                 )
                                 "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
                                 else -> Unit
@@ -331,36 +325,48 @@ private fun DeviceArea(model: AppModel, id: java.util.UUID) {
 
 @Composable
 private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> Unit, onAllRecent: () -> Unit) {
-    // A sideways swipe moves between Files, Clipboard, and Links, as the buttons at the top do.
-    val shown = shareParts.indexOfFirst { it.second == model.area }.coerceAtLeast(0)
-    val pager = rememberPagerState(initialPage = shown) { shareParts.size }
+    // AnimatedContent can keep this page composed briefly while the section leaves.
+    val pages = model.pageVisibility.sharePages
+    if (pages.isEmpty()) return
+    key(pages) {
+        SharePager(model, pages, onSend, onSendPhotos, onAllRecent)
+    }
+}
+
+@Composable
+private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -> Unit, onSendPhotos: () -> Unit, onAllRecent: () -> Unit) {
+    val area = model.area
+    val shown = pages.indexOfFirst { it.shareArea == area }
+    val pager = rememberPagerState(initialPage = shown.coerceAtLeast(0)) { pages.size }
+    val scope = rememberCoroutineScope()
+    // The outgoing page may still be composed if Share is opened again during the transition.
     LaunchedEffect(shown) {
-        if (pager.currentPage != shown) pager.animateScrollToPage(shown)
+        if (shown >= 0 && pager.settledPage != shown) pager.scrollToPage(shown)
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { page ->
-            val area = shareParts[page].second
-            if (model.area != area) model.select(area)
+            if (Section.of(model.area) == Section.Share) {
+                pages.getOrNull(page)?.shareArea?.takeIf { it != model.area }?.let(model::select)
+            }
         }
     }
     Column(Modifier.fillMaxSize()) {
-        SingleChoiceSegmentedButtonRow(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        ) {
-            shareParts.forEachIndexed { index, (label, area) ->
-                SegmentedButton(
-                    // The page the pager is heading to, not the one it settles on: the bar moves with the swipe, as on the iPhone.
-                    selected = pager.targetPage == index,
-                    onClick = { model.select(area) },
-                    shape = SegmentedButtonDefaults.itemShape(index, shareParts.size),
-                    icon = {},
-                ) { Text(L.t(label), maxLines = 1) }
+        if (pages.size > 1) {
+            SingleChoiceSegmentedButtonRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                pages.forEachIndexed { index, feature ->
+                    SegmentedButton(
+                        selected = pager.targetPage == index,
+                        onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                        shape = SegmentedButtonDefaults.itemShape(index, pages.size),
+                        icon = {},
+                    ) { Text(L.t(feature.label), maxLines = 1) }
+                }
             }
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
-            when (shareParts[page].second) {
+            when (pages[page].shareArea) {
                 "Clipboard sync" -> ClipboardScreen(
                     enabled = model.clipboardEnabled,
                     onEnabled = { model.clipboardEnabled = it },
@@ -404,27 +410,36 @@ private fun SharePage(model: AppModel, onSend: () -> Unit, onSendPhotos: () -> U
 @Composable
 private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
     val hub = model.hub
+    val visibility = model.pageVisibility
+    val camera = visibility.shows(WindowFeature.Camera)
+    val microphone = visibility.shows(WindowFeature.Microphone)
     Page {
-        item { SectionTitle(L.t("Camera and microphone")) }
-        item { CameraScreen(model.cameraDetail, model.cameraOn, model.cameraConnected, model::stopCamera) }
-        item { AudioScreen(model.audioDetail, model.microphoneOn, model.microphoneConnected, model.micLevel, model::stopMicrophone) }
-        item { SectionTitle(L.t("Sound")) }
-        item { ComputerSoundCard(hub.soundPlaying, hub.soundSource, hub.soundDetail, hub::stopSound) }
-        item {
-            PhoneSoundCard(
-                supported = PhoneSoundShare.supported,
-                sending = hub.phoneSending,
-                computers = hub.soundPeers(),
-                target = hub.soundTarget,
-                onTarget = hub::chooseSoundTarget,
-                muteWhileSending = hub.muteWhileSending,
-                onMute = hub::changeMuteWhileSending,
-                onStart = onPhoneSound,
-                onStop = hub::stopPhoneSound,
-            )
+        if (camera || microphone) item {
+            SectionTitle(L.t(if (camera && microphone) "Camera and microphone" else if (camera) "Camera" else "Microphone"))
         }
-        item { SectionTitle(L.t("Display")) }
-        item { DisplayCard(model.display) }
+        if (camera) item { CameraScreen(model.cameraDetail, model.cameraOn, model.cameraConnected, model::stopCamera) }
+        if (microphone) item { AudioScreen(model.audioDetail, model.microphoneOn, model.microphoneConnected, model.micLevel, model::stopMicrophone) }
+        if (visibility.shows(WindowFeature.Sound)) {
+            item { SectionTitle(L.t("Sound")) }
+            item { ComputerSoundCard(hub.soundPlaying, hub.soundSource, hub.soundDetail, hub::stopSound) }
+            item {
+                PhoneSoundCard(
+                    supported = PhoneSoundShare.supported,
+                    sending = hub.phoneSending,
+                    computers = hub.soundPeers(),
+                    target = hub.soundTarget,
+                    onTarget = hub::chooseSoundTarget,
+                    muteWhileSending = hub.muteWhileSending,
+                    onMute = hub::changeMuteWhileSending,
+                    onStart = onPhoneSound,
+                    onStop = hub::stopPhoneSound,
+                )
+            }
+        }
+        if (visibility.shows(WindowFeature.Display)) {
+            item { SectionTitle(L.t("Display")) }
+            item { DisplayCard(model.display) }
+        }
     }
 }
 
@@ -568,7 +583,7 @@ private fun RecentSheet(model: AppModel, onDismiss: () -> Unit) {
 private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
     val context = LocalContext.current
     val hub = model.hub
-    // The page inside Settings: null for the list, or "Feedback", "About", "Log". The names are keys.
+    // The page inside Settings, or null for the list. The names are keys.
     var page by remember { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf<String?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -593,7 +608,7 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(key(page) { rememberScrollState() })
                 .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -604,6 +619,7 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                     Text(L.t(shown), style = MaterialTheme.typography.headlineSmall)
                 }
                 when (shown) {
+                    "Sections in the Nexus window" -> WindowCustomization(model)
                     "Feedback" -> FeedbackSettings()
                     "About" -> AboutSettings()
                     else -> LogSettings(model.logs)
@@ -641,6 +657,11 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                         onClick = { model.chooseLanguage(value) },
                         shape = SegmentedButtonDefaults.itemShape(index, choices.size),
                     ) { Text(label, maxLines = 1) }
+                }
+            }
+            Group(1) {
+                NavRow(L.t("Sections in the Nexus window"), Icons.Filled.SwapHoriz) {
+                    page = "Sections in the Nexus window"
                 }
             }
             SectionTitle(L.t("Access for this phone"))
@@ -705,6 +726,26 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WindowCustomization(model: AppModel) {
+    val visibility = model.pageVisibility
+    Note(L.t("Choose the pages and features shown in the Nexus window."))
+    Section.entries.filter { it != Section.Devices }.forEach { section ->
+        Group(section.features.size + 1) { index ->
+            if (index == 0) {
+                ToggleRow(L.t(section.label), null, visibility.enabled(section), icon = section.icon) {
+                    model.customize(model.pageVisibility.withSection(section, it))
+                }
+            } else {
+                val feature = section.features[index - 1]
+                ToggleRow(L.t(feature.label), null, visibility.enabled(feature), enabled = visibility.enabled(section)) {
+                    model.customize(model.pageVisibility.withFeature(feature, it))
+                }
             }
         }
     }

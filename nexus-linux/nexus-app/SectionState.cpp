@@ -21,6 +21,94 @@ const std::vector<SectionTab>& dataTabs() {
     return tabs;
 }
 
+std::vector<SectionTab> tabFeatures(const SectionTab& tab) {
+    if (tab.key == "media") {
+        return {{"camera", "Camera"}, {"microphone", "Microphone"}, {"sound", "Sound"}};
+    }
+    if (tab.key == "data") {
+        return dataTabs();
+    }
+    return {tab};
+}
+
+bool SectionMemory::sectionEnabled(const std::string& section) const {
+    return sectionTabs(section).empty() || hidden.count("section." + section) == 0;
+}
+
+bool SectionMemory::featureEnabled(const std::string& feature) const {
+    return hidden.count("feature." + feature) == 0;
+}
+
+bool SectionMemory::showsSection(const std::string& section) const {
+    return sectionTabs(section).empty() || !visibleTabs(section).empty();
+}
+
+bool SectionMemory::allows(const std::string& section, const std::string& tab, const std::string& feature) const {
+    const auto tabs = visibleTabs(section);
+    const auto found = std::find_if(tabs.begin(), tabs.end(), [&](const SectionTab& item) { return item.key == tab; });
+    if (found == tabs.end()) {
+        return false;
+    }
+    if (feature.empty()) {
+        return true;
+    }
+    const auto features = tabFeatures(*found);
+    return featureEnabled(feature) && std::any_of(features.begin(), features.end(),
+        [&](const SectionTab& item) { return item.key == feature; });
+}
+
+std::vector<SectionTab> SectionMemory::visibleTabs(const std::string& section) const {
+    std::vector<SectionTab> visible;
+    if (sectionEnabled(section)) {
+        for (const auto& tab : sectionTabs(section)) {
+            const auto features = tabFeatures(tab);
+            if (std::any_of(features.begin(), features.end(), [&](const SectionTab& feature) { return featureEnabled(feature.key); })) {
+                visible.push_back(tab);
+            }
+        }
+    }
+    return visible;
+}
+
+std::vector<SectionTab> SectionMemory::visibleData() const {
+    std::vector<SectionTab> visible;
+    if (sectionEnabled("phone")) {
+        for (const auto& tab : dataTabs()) {
+            if (featureEnabled(tab.key)) {
+                visible.push_back(tab);
+            }
+        }
+    }
+    return visible;
+}
+
+void SectionMemory::setSection(const std::string& section, bool enabled) {
+    if (sectionTabs(section).empty()) {
+        return;
+    }
+    const auto key = "section." + section;
+    if (!enabled) {
+        hidden.insert(key);
+        return;
+    }
+    hidden.erase(key);
+    if (!showsSection(section)) {
+        for (const auto& tab : sectionTabs(section)) {
+            for (const auto& feature : tabFeatures(tab)) {
+                setFeature(feature.key, true);
+            }
+        }
+    }
+}
+
+void SectionMemory::setFeature(const std::string& feature, bool enabled) {
+    if (enabled) {
+        hidden.erase("feature." + feature);
+    } else {
+        hidden.insert("feature." + feature);
+    }
+}
+
 std::string chooseDevice(const std::vector<MenuDevice>& listed, const std::string& saved) {
     if (!saved.empty() && std::any_of(listed.begin(), listed.end(), [&](const MenuDevice& device) { return device.id == saved; })) {
         return saved;
@@ -33,7 +121,7 @@ std::string chooseDevice(const std::vector<MenuDevice>& listed, const std::strin
 }
 
 std::string tabOf(const SectionMemory& memory, const std::string& section) {
-    const auto& tabs = sectionTabs(section);
+    const auto tabs = memory.visibleTabs(section);
     if (tabs.empty()) {
         return {};
     }
@@ -42,6 +130,14 @@ std::string tabOf(const SectionMemory& memory, const std::string& section) {
         return saved->second;
     }
     return tabs.front().key;
+}
+
+std::string dataOf(const SectionMemory& memory) {
+    const auto tabs = memory.visibleData();
+    if (std::any_of(tabs.begin(), tabs.end(), [&](const SectionTab& tab) { return tab.key == memory.data; })) {
+        return memory.data;
+    }
+    return tabs.empty() ? std::string() : tabs.front().key;
 }
 
 std::string writeSections(const SectionMemory& memory) {
@@ -55,6 +151,9 @@ std::string writeSections(const SectionMemory& memory) {
         }
     }
     out << "data\t\t" << memory.data << '\n';
+    for (const auto& item : memory.hidden) {
+        out << "hidden\t\t" << item << '\n';
+    }
     return out.str();
 }
 
@@ -81,6 +180,8 @@ SectionMemory readSections(const std::string& text) {
             memory.tabs[section] = value;
         } else if (kind == "device" && !section.empty()) {
             memory.devices[section] = value;
+        } else if (kind == "hidden" && section.empty()) {
+            memory.hidden.insert(value);
         } else if (kind == "data") {
             const auto& tabs = dataTabs();
             if (std::any_of(tabs.begin(), tabs.end(), [&](const SectionTab& tab) { return tab.key == value; })) {

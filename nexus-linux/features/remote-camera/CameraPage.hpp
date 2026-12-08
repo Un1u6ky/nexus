@@ -27,6 +27,7 @@ public:
     QString title() const override { return "Remote camera"; }
     QString section() const override { return "phone"; }
     QString tab() const override { return "media"; }
+    QString featureKey() const override { return "camera"; }
     Pick pick() const override { return Pick::Phones; }
     void select(const QString& id) override;
     Glyph glyph() const override { return Glyph::Camera; }

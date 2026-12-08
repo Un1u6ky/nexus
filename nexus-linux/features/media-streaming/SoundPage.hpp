@@ -27,6 +27,7 @@ public:
     QString title() const override { return "Sound on phone"; }
     QString section() const override { return "phone"; }
     QString tab() const override { return "media"; }
+    QString featureKey() const override { return "sound"; }
     Glyph glyph() const override { return Glyph::Headphones; }
     Pick pick() const override { return Pick::Phones; }
     void select(const QString& id) override { selected_ = id; }

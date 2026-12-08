@@ -92,6 +92,9 @@ ContactsPage::ContactsPage(Session* session, QWidget* parent) : Page(parent), se
 
 void ContactsPage::shown() {
     render();
+    if (!picked_.isEmpty()) {
+        showContact(picked_);
+    }
     if (!selected_.isEmpty() && (phone_ != selected_ || items_.empty()) && !loading_) {
         load();
     }
@@ -217,7 +220,7 @@ void ContactsPage::showContact(const QString& id) {
         auto* text = new QLabel(label.isEmpty() ? value : label + " · " + value, card_);
         text->setTextInteractionFlags(Qt::TextSelectableByMouse);
         row->addWidget(text, 1);
-        if (phone) {
+        if (phone && (!canOpenCalls || canOpenCalls())) {
             auto* call = button("Call", card_);
             connect(call, &QPushButton::clicked, this, [this, value, name] { emit callRequested(value, name); });
             row->addWidget(call);

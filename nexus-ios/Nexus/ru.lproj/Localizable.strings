@@ -666,6 +666,7 @@
 "This Mac has no main display to share." = "У этого Mac нет основного экрана для показа.";
 "This Mac is playing a sound." = "Этот Mac играет звук.";
 "This Mac's display now" = "Сейчас монитор этого Mac";
+"This PC does not take remote commands. Turn it on in Nexus › Settings › Phone remote." = "Этот ПК не принимает команды пульта. Включите их в Nexus › Настройки › Пульт с телефона.";
 "This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode." = "У этой сборки нет App Group, поэтому расширение трансляции не может взять ключ этого iPhone. Подпишите цели Nexus и NexusBroadcast с App Group в Xcode.";
 "This camera did not report a frame size." = "Камера не сообщила размер кадра.";
 "This computer is not ready for a file yet." = "Этот компьютер пока не готов принять файл.";

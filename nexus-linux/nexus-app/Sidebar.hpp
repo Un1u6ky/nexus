@@ -55,6 +55,7 @@ public:
 
     // A section key: devices, share, screen, phone, or settings. A device id marks its row under My devices instead.
     void setCurrent(const QString& section, const QString& device = {});
+    void setSectionVisible(const QString& section, bool visible);
     void setDeviceName(const QString& name);
     // A small count next to a section, such as devices waiting or new notifications. Zero hides it.
     void setBadge(const QString& section, int count);

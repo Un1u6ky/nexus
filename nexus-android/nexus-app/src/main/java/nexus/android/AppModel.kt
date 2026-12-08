@@ -80,6 +80,18 @@ class IncomingFile(val device: UUID, val transfer: UUID, val peer: String, val n
 
 class AppModel(app: Application) : AndroidViewModel(app) {
     var area by mutableStateOf("Confirm devices")
+        private set
+    private val preferences = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
+    internal var pageVisibility by mutableStateOf(PageVisibility(preferences.getStringSet("hiddenPages", null).orEmpty().toSet()))
+        private set
+
+    internal fun customize(visibility: PageVisibility) {
+        pageVisibility = visibility
+        preferences.edit().putStringSet("hiddenPages", visibility.hidden).apply()
+        if (!visibility.allows(area)) {
+            select(visibility.entry(Section.of(area)) ?: Section.Devices.area)
+        }
+    }
     /** The confirmed device whose own page is open, under the area "Device". */
     var openedDevice by mutableStateOf<UUID?>(null)
         private set
@@ -465,6 +477,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun select(area: String) {
+        if (!pageVisibility.allows(area)) return
         this.area = area
         if (area in detailAreas) requestDetails()
         if (area == "Device control") hub.refreshRemote()

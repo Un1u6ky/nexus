@@ -37,6 +37,8 @@ public:
     virtual QString tab() const = 0;
     // Photos, contacts, or calendar for the second row of tabs under Phone › Phone data; empty elsewhere.
     virtual QString dataTab() const { return {}; }
+    // A visibility key for an individual feature within a tab.
+    virtual QString featureKey() const { return dataTab().isEmpty() ? tab() : dataTab(); }
     virtual Glyph glyph() const = 0;
     virtual Pick pick() const { return Pick::None; }
     // The device the section's menu chose, or empty when there is none. Called before render().

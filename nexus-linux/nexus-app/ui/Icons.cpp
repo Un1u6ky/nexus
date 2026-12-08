@@ -205,6 +205,36 @@ void paintGlyph(QPainter& painter, Glyph glyph, const QRectF& rect, const QColor
             painter.drawLine(g.p(4, y), g.p(20, y));
         }
         break;
+    case Glyph::Sidebar:
+        painter.drawRoundedRect(g.r(3, 4.5, 18, 15), g.s(2), g.s(2));
+        painter.drawLine(g.p(9, 4.5), g.p(9, 19.5));
+        painter.drawLine(g.p(5.5, 8.5), g.p(6.5, 8.5));
+        painter.drawLine(g.p(5.5, 12), g.p(6.5, 12));
+        break;
+    case Glyph::Lock:
+        painter.drawRoundedRect(g.r(5, 10, 14, 11), g.s(2), g.s(2));
+        painter.drawArc(g.r(8, 3, 8, 12), 0, 180 * 16);
+        painter.drawLine(g.p(8, 9), g.p(8, 10));
+        painter.drawLine(g.p(16, 9), g.p(16, 10));
+        break;
+    case Glyph::Plug: {
+        QPainterPath path;
+        path.moveTo(g.p(6, 8));
+        path.lineTo(g.p(18, 8));
+        path.lineTo(g.p(18, 11));
+        path.cubicTo(g.p(18, 14.5), g.p(15.5, 17), g.p(12, 17));
+        path.cubicTo(g.p(8.5, 17), g.p(6, 14.5), g.p(6, 11));
+        path.closeSubpath();
+        painter.drawPath(path);
+        painter.drawLine(g.p(9, 8), g.p(9, 3));
+        painter.drawLine(g.p(15, 8), g.p(15, 3));
+        painter.drawLine(g.p(12, 17), g.p(12, 22));
+        break;
+    }
+    case Glyph::Chevron:
+        painter.drawLine(g.p(9, 5), g.p(16, 12));
+        painter.drawLine(g.p(16, 12), g.p(9, 19));
+        break;
     case Glyph::Gear: {
         QPainterPath path;
         const QPointF c = g.p(12, 12);

@@ -29,6 +29,10 @@ public:
     QString tab() const override { return "remote"; }
     Glyph glyph() const override { return Glyph::Remote; }
     QWidget* detail() override { return detail_; }
+    bool enabled() const;
+
+signals:
+    void enabledChanged(bool on);
 
 private:
     struct Record {

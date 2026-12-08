@@ -4,6 +4,8 @@
 
 #include <QString>
 
+#include <functional>
+
 class QLabel;
 class QStackedWidget;
 class QVBoxLayout;
@@ -45,6 +47,7 @@ public:
     void setOnScreen(bool on);
     // Opens Add device and Blocked, for a snapshot of both.
     void expandAll();
+    std::function<bool(const QString&)> canOpenTab;
 
 signals:
     // A tile asks for a tab of another section with this device chosen there: "share/files", "screen/pointer".

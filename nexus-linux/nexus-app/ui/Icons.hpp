@@ -32,6 +32,10 @@ enum class Glyph {
     Phone,
     Bell,
     Moon,
+    Sidebar,
+    Lock,
+    Plug,
+    Chevron,
 };
 
 // Line icons drawn with QPainter, so they follow the palette and need no theme.

@@ -760,6 +760,13 @@ void DevicesPage::renderDevice() {
     for (Kind kind : {Kind::Clipboard, Kind::Remote, Kind::Notifications, Kind::Links, Kind::Pointer}) {
         key += session_->allows(kind, open_) ? "1" : "0";
     }
+    const auto allowed = [this](const QString& path) { return !canOpenTab || canOpenTab(path); };
+    const std::vector<QString> paths = phone
+        ? std::vector<QString>{"share/files", "phone/media/camera", "phone/media/microphone"}
+        : std::vector<QString>{"share/files", "screen/desktop", "screen/pointer"};
+    for (const auto& path : paths) {
+        key += allowed(path) ? "1" : "0";
+    }
     if (key == deviceKey_) {
         return;
     }
@@ -799,40 +806,33 @@ void DevicesPage::renderDevice() {
     device_->addLayout(header);
     device_->addSpacing(4);
 
-    // Four tiles of the same size.
     auto* tiles = new QHBoxLayout;
     tiles->setSpacing(12);
     auto* findTile = new ActionTile(Glyph::Speaker, ringing_ == open_ ? "Stop Sound" : "Find", host);
     findTile->setCheckable(true);
     findTile->setChecked(ringing_ == open_);
+    findTile->setEnabled(device.online);
     connect(findTile, &QAbstractButton::clicked, this, &DevicesPage::ringTile);
     tiles->addWidget(findTile);
-    auto* files = new ActionTile(Glyph::Transfer, "Files", host);
+
     const QString id = open_;
-    connect(files, &QAbstractButton::clicked, this, [this, id] { emit openTab("share/files", id); });
-    tiles->addWidget(files);
-    std::vector<ActionTile*> all = {findTile, files};
+    const auto addTile = [this, host, tiles, &allowed, id, online = device.online](
+            Glyph glyph, const QString& title, const QString& path) {
+        if (!allowed(path)) {
+            return;
+        }
+        auto* tile = new ActionTile(glyph, title, host);
+        tile->setEnabled(online);
+        connect(tile, &QAbstractButton::clicked, this, [this, id, path] { emit openTab(path, id); });
+        tiles->addWidget(tile);
+    };
+    addTile(Glyph::Transfer, "Files", paths[0]);
     if (phone) {
-        auto* camera = new ActionTile(Glyph::Camera, "Camera", host);
-        auto* microphone = new ActionTile(Glyph::Microphone, "Microphone", host);
-        connect(camera, &QAbstractButton::clicked, this, [this, id] { emit openTab("phone/media", id); });
-        connect(microphone, &QAbstractButton::clicked, this, [this, id] { emit openTab("phone/media", id); });
-        tiles->addWidget(camera);
-        tiles->addWidget(microphone);
-        all.push_back(camera);
-        all.push_back(microphone);
+        addTile(Glyph::Camera, "Camera", paths[1]);
+        addTile(Glyph::Microphone, "Microphone", paths[2]);
     } else {
-        auto* screen = new ActionTile(Glyph::Display, "Screen", host);
-        auto* pointer = new ActionTile(Glyph::Pointer, "Pointer", host);
-        connect(screen, &QAbstractButton::clicked, this, [this, id] { emit openTab("screen/desktop", id); });
-        connect(pointer, &QAbstractButton::clicked, this, [this, id] { emit openTab("screen/pointer", id); });
-        tiles->addWidget(screen);
-        tiles->addWidget(pointer);
-        all.push_back(screen);
-        all.push_back(pointer);
-    }
-    for (ActionTile* tile : all) {
-        tile->setEnabled(device.online);
+        addTile(Glyph::Display, "Screen", paths[1]);
+        addTile(Glyph::Pointer, "Pointer", paths[2]);
     }
     device_->addLayout(tiles);
     if (!device.online) {

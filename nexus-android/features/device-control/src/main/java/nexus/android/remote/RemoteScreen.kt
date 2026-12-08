@@ -56,6 +56,7 @@ import nexus.android.ui.Banner
 import nexus.android.ui.Card
 import nexus.android.ui.Empty
 import nexus.android.ui.Note
+import nexus.android.ui.Note
 import nexus.android.ui.Page
 import nexus.android.ui.SectionTitle
 
@@ -87,14 +88,17 @@ fun RemoteScreen(
     command: (String, String, Double?) -> Unit,
     refresh: () -> Unit,
     openTrackpad: (UUID) -> Unit,
+    showControls: Boolean,
+    showTrackpad: Boolean,
 ) {
+    if (!showControls && !showTrackpad) return
     val chosen = computers.firstOrNull { it.id == selection } ?: computers.firstOrNull()
     LaunchedEffect(chosen?.id) { if (chosen != null) refresh() }
     var volume by remember { mutableFloatStateOf(0.5f) }
     var dragging by remember { mutableStateOf(false) }
     LaunchedEffect(state?.volume) { val level = state?.volume; if (level != null && !dragging) volume = level.toFloat() }
     var askShutDown by remember { mutableStateOf(false) }
-    if (askShutDown && chosen != null) {
+    if (showControls && askShutDown && chosen != null) {
         AlertDialog(
             onDismissRequest = { askShutDown = false },
             title = { Text(L.f("Shut down %@?", chosen.name)) },
@@ -136,10 +140,14 @@ fun RemoteScreen(
                 }
             }
         }
-        if (chosen?.trackpad == true) item {
+        if (showTrackpad && chosen?.trackpad == true) item {
             FilledTonalButton(onClick = { openTrackpad(chosen.id) }, modifier = Modifier.fillMaxWidth()) {
                 Text(L.t("Trackpad"))
             }
+        }
+        if (!showControls) {
+            if (chosen?.trackpad != true) item { Note(L.t("Trackpad is unavailable on this computer.")) }
+            return@Page
         }
         item { Banner(error, error = true) }
         item { SectionTitle(L.t("Media")) }
