@@ -197,12 +197,18 @@ int main() {
     roomy.queue.clear();
     roomy.indicated = true;
     roomy.mtu = 185;
-    expect(nexus::attRead(roomy, *infoUuid, 10) == mac.info, "a short value at a large MTU takes one read");
+    std::uint16_t mtu = nexus::att::kDefaultMtu;
+    expect(nexus::attRead(roomy, *infoUuid, 10, &mtu) == mac.info, "a short value at a large MTU takes one read");
     expect(std::none_of(roomy.sent.begin(), roomy.sent.end(), [](const auto& pdu) { return pdu[0] == nexus::att::kReadBlobRequest; }), "no blob read when it fits");
     const std::vector<std::uint8_t> ringBytes(155, 0x5A);
     expect(nexus::attWrite(mac, *findUuid, ringBytes, 10) && mac.written == ringBytes, "a 155-byte ring goes in prepared pieces");
     roomy.queue.clear();
-    expect(nexus::attWrite(roomy, *findUuid, ringBytes, 10) && roomy.written == ringBytes, "at MTU 185 the ring is one write");
+    const auto linkUuid = nexus::att::uuid(nexus::kNearbyLink);
+    roomy.findUuid = *linkUuid;
+    expect(nexus::attWrite(roomy, *linkUuid, payload, 10, mtu) && roomy.written == payload,
+        "a presence reply uses the MTU already negotiated for the read");
+    expect(std::count_if(roomy.sent.begin(), roomy.sent.end(), [](const auto& pdu) { return pdu[0] == nexus::att::kMtuRequest; }) == 1,
+        "reading and replying on one ATT connection exchanges the MTU once");
     nexus::LeLink none;
     expect(!none.open("not an address", "public", 10), "a bad address does not open");
     std::cout << checks << " checks passed\n";

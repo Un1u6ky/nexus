@@ -54,9 +54,11 @@ public:
 };
 
 // The whole value of the characteristic with this UUID, read after an MTU exchange.
-std::optional<AttBytes> attRead(AttTransport& link, const Uuid128& characteristic, int timeoutMs = 5000);
+std::optional<AttBytes> attRead(AttTransport& link, const Uuid128& characteristic, int timeoutMs = 5000,
+                                std::uint16_t* negotiatedMtu = nullptr);
 // Writes the value with a response; a value longer than the MTU allows goes in prepared pieces.
-bool attWrite(AttTransport& link, const Uuid128& characteristic, const AttBytes& value, int timeoutMs = 5000);
+bool attWrite(AttTransport& link, const Uuid128& characteristic, const AttBytes& value, int timeoutMs = 5000,
+              std::optional<std::uint16_t> negotiatedMtu = std::nullopt);
 
 // An LE ATT channel to one device (L2CAP CID 4). `addressType` is BlueZ's "public" or "random".
 class LeLink : public AttTransport {

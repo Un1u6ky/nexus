@@ -166,8 +166,11 @@ std::optional<Uuid128> uuid(const std::string& text) {
 
 }
 
-std::optional<AttBytes> attRead(AttTransport& link, const Uuid128& characteristic, int timeoutMs) {
+std::optional<AttBytes> attRead(AttTransport& link, const Uuid128& characteristic, int timeoutMs, std::uint16_t* negotiatedMtu) {
     const std::uint16_t mtu = exchangeMtu(link, timeoutMs);
+    if (negotiatedMtu) {
+        *negotiatedMtu = mtu;
+    }
     AttBytes request{att::kReadByTypeRequest};
     put16(request, 1);
     put16(request, 0xFFFF);
@@ -216,8 +219,9 @@ std::optional<AttBytes> attRead(AttTransport& link, const Uuid128& characteristi
     return value;
 }
 
-bool attWrite(AttTransport& link, const Uuid128& characteristic, const AttBytes& value, int timeoutMs) {
-    const std::uint16_t mtu = exchangeMtu(link, timeoutMs);
+bool attWrite(AttTransport& link, const Uuid128& characteristic, const AttBytes& value, int timeoutMs,
+              std::optional<std::uint16_t> negotiatedMtu) {
+    const std::uint16_t mtu = negotiatedMtu ? *negotiatedMtu : exchangeMtu(link, timeoutMs);
     const auto handle = valueHandle(link, characteristic, timeoutMs);
     if (!handle || value.size() > att::kLongest) {
         return false;

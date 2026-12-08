@@ -380,11 +380,18 @@ void BluetoothNearby::readInfo(const QString& path) {
     lastRead_[path] = now();
     // Over an LE link of our own: Device1.Connect went over classic Bluetooth to a Mac or a paired iPhone.
     QPointer<BluetoothNearby> self(this);
-    std::thread([self, path, address = where->second.first, type = where->second.second] {
+    std::thread([self, path, address = where->second.first, type = where->second.second, presence = payload_()] {
         std::optional<std::vector<std::uint8_t>> value;
         LeLink link;
         if (const auto info = att::uuid(kNearbyInfo); info && link.open(address, type)) {
-            value = attRead(link, *info);
+            std::uint16_t mtu = att::kDefaultMtu;
+            value = attRead(link, *info, 5000, &mtu);
+            // The Mac may have a stale copy of our GATT table. Report our presence on the link
+            // we already opened to read the Mac, where its own service is available.
+            const auto peer = value ? parsePresence(*value) : std::nullopt;
+            if (const auto writeTo = att::uuid(kNearbyLink); writeTo && peer && peer->platform == "macos") {
+                attWrite(link, *writeTo, presence, 1000, mtu);
+            }
         }
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, path, value] {
             if (self) {
@@ -469,6 +476,15 @@ void BluetoothNearby::readDone(const QString& path, const std::optional<std::vec
     auto presence = parsePresence(*value);
     if (!presence) {
         return;
+    }
+    if (throughBlueZ && presence->platform == "macos") {
+        withBlueZCharacteristic(path, kNearbyLink, [this](const QString& characteristic) {
+            if (!characteristic.isEmpty()) {
+                auto write = call(characteristic, "org.bluez.GattCharacteristic1", "WriteValue");
+                write << array(payload_()) << QVariantMap{{"type", "request"}};
+                bus().call(write, QDBus::NoBlock);
+            }
+        });
     }
     if (resolve) {
         resolve(*presence);
@@ -596,6 +612,8 @@ QVariantMap BluetoothNearby::properties(const QString& path) const {
         // Only the service, as on Windows: the 31 bytes of a classic advertisement hold
         // no room for the payload, so others read the Info characteristic.
         values.insert("Type", QString("peripheral"));
+        // Mark this LE advertisement discoverable even when the adapter is not discoverable.
+        values.insert("Discoverable", true);
         values.insert("ServiceUUIDs", QStringList{kNearbyService});
     }
     return values;

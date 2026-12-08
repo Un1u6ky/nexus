@@ -152,6 +152,7 @@ cmake --build build-san && ctest --test-dir build-san
 - Если включён брандмауэр, разрешите входящий TCP для Nexus, mDNS (UDP 5353), UDP 47623 (удалённый стол) и UDP 47621 (общий курсор).
 - При первом включении общего курсора GNOME спросит разрешение на захват ввода.
 - Bluetooth должен быть включён, иначе Find device работает только по сети.
+- Mac видит этот компьютер по BLE, даже если системная видимость Bluetooth в Linux выключена. Когда Linux читает данные присутствия Mac по BLE, он передаёт свои по той же связи.
 - iPhone, сопряжённый для уведомлений, видит этот компьютер по BLE и звонит ему без Wi-Fi: по связи для уведомлений Linux пишет iPhone свои данные и ждёт звонок уведомлением.
 - «Поделиться через Nexus» появляется в меню «Файлов» сразу, если стоит пакет `python3-nautilus` (его ставят пакет Nexus и `Scripts/install-deps.sh`); «Файлы» нужно перезапустить: `nautilus -q`. Без пакета пункт лежит в подменю «Сценарии», а в Настройках › «Драйверы и плагины» рядом с переключателем есть кнопка «Установить».
 - Значок в трее на Ubuntu показывает расширение AppIndicator, оно включено из коробки. В чистом GNOME его нужно поставить.
@@ -325,6 +326,7 @@ With clang and `-DNEXUS_FUZZ=ON` the fuzzers build with libFuzzer: `build/nexus_
 - If a firewall is on, allow inbound TCP for Nexus, mDNS (UDP 5353), UDP 47623 (remote desktop), and UDP 47621 (shared pointer).
 - The first time the shared pointer is turned on, GNOME asks to allow input capture.
 - Bluetooth should be on, or Find device works only over the network.
+- A Mac sees this computer over BLE even when system-wide Bluetooth discoverability is off on Linux. When Linux reads the Mac's presence over BLE, it sends its own presence on the same link.
 - An iPhone paired for its notifications sees this computer over BLE and rings it without Wi-Fi: over the notifications link Linux writes its details to the iPhone and takes the ring as a notification.
 - Share with Nexus shows in the Files menu itself when the `python3-nautilus` package is installed (the Nexus package and `Scripts/install-deps.sh` install it); restart Files with `nautilus -q`. Without the package the entry is under Scripts, and Settings › Drivers and plug-ins has an Install button next to the switch.
 - The tray icon on Ubuntu is shown by the AppIndicator extension, which is on out of the box. Plain GNOME needs it installed.

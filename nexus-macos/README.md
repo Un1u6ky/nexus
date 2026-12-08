@@ -115,6 +115,7 @@ swift run nexus-handoff-tests   # и так же notifications, calls, messages,
 ### Первый запуск
 
 - macOS спросит доступ к локальной сети и Bluetooth.
+- В списке устройств отметка BLE у Linux обновляется и тогда, когда Linux сам передаёт Mac свои данные присутствия по Bluetooth.
 - Связка ключей «Вход» может спросить пароль Mac: приложение читает свой ключ устройства. «Разрешать всегда» запоминает выбор до следующего обновления Nexus; после обновления связка спросит ещё раз. Универсальный доступ и запись экрана обновление не сбрасывает.
 - Удалённый стол, виртуальный монитор и Sound on phone требуют «Запись экрана и системного звука», управление этим Mac, общий курсор, сенсорная панель телефона и медиаклавиши с пульта требуют «Универсальный доступ».
 - Микрофон телефона: страница «Микрофон телефона» предлагает «Установить Nexus Microphone» (или «Обновить», если в новой версии Nexus драйвер новее). macOS один раз спросит пароль администратора: драйвер копируется в `/Library/Audio/Plug-Ins/HAL`, звук системы на мгновение перезапускается.
@@ -246,6 +247,7 @@ swift run nexus-handoff-tests   # and likewise notifications, calls, messages, d
 ### First launch
 
 - macOS asks for Local Network and Bluetooth.
+- The BLE badge for a Linux computer also updates when Linux sends its presence directly to the Mac over Bluetooth.
 - The login keychain may ask for the Mac password, because the app reads its own device key. "Always Allow" remembers the choice until the next Nexus update; after an update the keychain asks once more. An update does not reset Accessibility or Screen Recording.
 - Remote desktop, the virtual display, and Sound on phone need Screen & System Audio Recording; controlling this Mac, the shared pointer, the phone trackpad, and remote media keys need Accessibility.
 - Phone microphone: the Phone microphone page offers Install Nexus Microphone (or Update, when a newer Nexus carries a newer driver). macOS asks for an administrator password once: the driver is copied into `/Library/Audio/Plug-Ins/HAL`, and the system audio restarts for a moment.

@@ -18,6 +18,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     static let service = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757301")
     static let info = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757302")
     static let find = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757303")
+    static let link = CBUUID(string: "E7584E58-5553-426C-4500-4E6578757304")
 
     var onNearby: ((NearbyAdvertisement) -> Void)?
     var onFind: ((Data) -> Void)?
@@ -291,6 +292,14 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         // macOS takes one answer for the whole batch, given with its first request.
         guard let first = requests.first else { return }
+        if first.characteristic.uuid == Self.link {
+            let sighting = linkSighting(requests)
+            peripheral.respond(to: first, withResult: sighting == nil ? .invalidAttributeValueLength : .success)
+            if let sighting {
+                onNearby?(sighting)
+            }
+            return
+        }
         var result = CBATTError.Code.success
         var whole: [Data] = []
         for request in requests {
@@ -311,6 +320,17 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         peripheral.respond(to: first, withResult: result)
         guard result == .success else { return }
         whole.forEach { onFind?($0) }
+    }
+
+    private func linkSighting(_ requests: [CBATTRequest]) -> NearbyAdvertisement? {
+        var data = Data()
+        for request in requests.sorted(by: { $0.offset < $1.offset }) {
+            guard request.characteristic.uuid == Self.link, request.offset == data.count,
+                  let value = request.value, value.count <= 512 - data.count else { return nil }
+            data.append(value)
+        }
+        guard data.count >= 21, data[0] == 2, data[1] == 3 else { return nil }
+        return resolvedSighting(from: data, fallbackName: nil)
     }
 
     private func infoDue(_ id: UUID) -> Bool {
@@ -337,8 +357,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         let payload = presencePayload()
         let characteristic = CBMutableCharacteristic(type: Self.info, properties: [.read], value: payload, permissions: [.readable])
         let find = CBMutableCharacteristic(type: Self.find, properties: [.write], value: nil, permissions: [.writeable])
+        let link = CBMutableCharacteristic(type: Self.link, properties: [.write], value: nil, permissions: [.writeable])
         let service = CBMutableService(type: Self.service, primary: true)
-        service.characteristics = [characteristic, find]
+        service.characteristics = [characteristic, find, link]
         peripheralManager.add(service)
         var manufacturer = Data([0x58, 0x4E])
         manufacturer.append(payload)
