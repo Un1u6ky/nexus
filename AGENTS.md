@@ -6,8 +6,6 @@ Read this file before changing the repository. Platform notes: [README.md](READM
 
 ## Communication with the user (MANDATORY, takes priority)
 
-## Communication with the user (MANDATORY, takes priority)
-
 This rule concerns communication with the user: the language of responses and the format of questions, not the code itself. English-language artifacts (specifications, commits, comments, names within the code) are NOT subject to this rule.
 
 Russian is the maintainer's preferred language. Contributors who communicate in another language or explicitly request one should receive responses in that language. Issues, pull requests, and review comments on GitHub may be in English or Russian.
