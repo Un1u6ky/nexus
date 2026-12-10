@@ -6,21 +6,65 @@ Read this file before changing the repository. Platform notes: [README.md](READM
 
 ## Communication with the user (MANDATORY, takes priority)
 
+## Communication with the user (MANDATORY, takes priority)
+
 This rule concerns communication with the user: the language of responses and the format of questions, not the code itself. English-language artifacts (specifications, commits, comments, names within the code) are NOT subject to this rule.
 
-The Russian rule is the maintainer's own preference. A contributor who writes to you in another language, or asks for one, gets answers in their language. Issues, pull requests, and review comments on GitHub may be in English or Russian.
+Russian is the maintainer's preferred language. Contributors who communicate in another language or explicitly request one should receive responses in that language. Issues, pull requests, and review comments on GitHub may be in English or Russian.
 
-- Any text addressed to the user, such as chat responses, reports intended for the user to review, or questions, must be in Russian.
-- Internal reasoning and rough notes may (and should) be in English. This restriction applies only to content visible to the user.
-- Questions for the user must be posed EXCLUSIVELY via the `AskUserQuestion` tool, not as free-form text in the chat. Any choice or clarification requiring user input must be presented as a structured question with specific options (users can always give a custom answer by selecting "Other"). Asking a question in plain text, for example "Should I do X or Y?" at the end of a response, is a violation; such questions must go through the tool.
+- All communication addressed to the maintainer, including chat responses, progress updates, reports, explanations, and questions, must be in Russian unless explicitly requested otherwise.
+- Internal reasoning and working notes are not subject to language restrictions.
+- When user input is genuinely required, use the available structured user-input tool (such as `AskUserQuestion` or `request_user_input`). Present clear options and explain their trade-offs when relevant.
+- If no structured user-input tool is available, ask a concise question directly in the chat.
+- Do not ask unnecessary questions when the existing code, documentation, project conventions, or request provide enough context to make a reasonable decision independently.
+- Ask for clarification when ambiguity materially affects architecture, security, compatibility, user experience, or the intended outcome.
+- Do not end responses with unnecessary follow-up questions, generic offers of further assistance, or requests for confirmation.
+- Keep communication concise, technically precise, and focused on relevant information.
+- Report actual results, limitations, unresolved issues, and verification status honestly. Never claim that a build, test, or verification succeeded unless it was actually performed.
+
+## Engineering judgment (MANDATORY)
+
+- Understand the intent behind the request, not just its literal wording.
+- Before making changes, inspect the relevant code, documentation, architecture, and existing conventions.
+- Consider the project as a coherent product rather than a collection of independent files.
+- Choose the most appropriate location, abstraction, and level of detail for every change.
+- Follow established patterns unless there is a concrete technical reason to change them.
+- Prefer root-cause solutions over workarounds, temporary fixes, and unnecessary complexity.
+- Consider consistency across platforms, features, documentation, and user experience.
+- Make reasonable decisions independently when the existing project context provides enough information.
+- Do not expand the scope of the task unnecessarily.
+- Before finishing, review the entire diff for correctness, consistency, maintainability, and unintended consequences. Correct discovered issues before reporting completion.
 
 ## Documentation (`nexus-core/docs/`, MANDATORY)
 
 Whenever a feature is implemented or updated, the corresponding documentation in `nexus-core/docs/` must be updated accordingly, in both its Russian and its English section. If you implement something new or change the behavior of an existing feature, update the relevant document in `docs/` (e.g., `architecture.md`, `features.md`, `ffi.md`, or `protocol.md`) as part of the same task, so the documentation stays in sync with the code. A feature is not complete until its documentation is updated.
 
+Before editing documentation, read the relevant document in full and understand its purpose, intended audience, section hierarchy, and existing level of detail.
+
+- Place information according to its semantic purpose, not merely keyword similarity.
+- Preserve the document's logical structure and narrative flow.
+- Update existing descriptions instead of appending disconnected paragraphs.
+- Keep product descriptions, feature descriptions, usage instructions, architectural decisions, protocol details, and implementation details at their appropriate levels.
+- Avoid duplication between documents. Prefer references to the authoritative documentation when appropriate.
+- Preserve the existing writing style, terminology, and formatting.
+- Keep Russian and English sections semantically equivalent.
+- After editing, reread the affected sections in context and verify that the changes belong there naturally.
+
 ## READMEs (MANDATORY)
 
 The same applies to the READMEs: the main [README.md](README.md) and the one for each operating system (`nexus-macos/README.md`, `nexus-windows/README.md`, `nexus-ios/README.md`, `nexus-android/README.md`, `nexus-linux/README.md`). When a change affects what a README says, such as what an app can do, the requirements, the build, install, or test steps, or the first-launch permissions, update every README it touches in the same task. The main README describes what Nexus does and where each app builds. Each OS README keeps the same sections, in Russian and in English: what it is, what it does, requirements, build, install and run, tests, first launch, good to know.
+
+README files are product-facing entry points, not exhaustive technical documentation.
+
+- The main README introduces Nexus as a whole. Its introduction explains the product's purpose and value, not the implementation or behavior of individual features.
+- Individual features belong in the relevant feature or capabilities section.
+- Platform-specific capabilities and limitations belong in the corresponding platform README.
+- Build, installation, permissions, and troubleshooting information belong in their respective sections.
+- Detailed implementation and protocol information belongs in `nexus-core/docs/`, not in product introductions.
+- Maintain a consistent level of detail between features. Do not disproportionately expand one feature simply because it was changed recently.
+- Do not create new sections when an appropriate existing section already exists.
+- Update a README only when the change affects information relevant to its intended audience.
+- Review the README from the perspective of a first-time visitor before completing the task.
 
 ## Russian translations (MANDATORY)
 
