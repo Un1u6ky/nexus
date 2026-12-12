@@ -34,8 +34,8 @@ DisableDirPage=auto
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; Windows 10 1809, as TargetPlatformMinVersion of Nexus.App.
-MinVersion=10.0.17763
+; Windows 11, as TargetPlatformMinVersion of Nexus.App.
+MinVersion=10.0.22000
 WizardStyle=modern
 SetupIconFile=..\src\Nexus.App\Assets\Nexus.ico
 UninstallDisplayIcon={app}\Nexus.App.exe

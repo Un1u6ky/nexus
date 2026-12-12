@@ -42,7 +42,7 @@
 
 ### Что нужно
 
-- Телефон с Android 8 или новее.
+- Android 8 или новее. APK содержит ядро Nexus для 64-битных архитектур `arm64-v8a` (ARM64) и `x86_64` (x64).
 - JDK 17 или новее. Первая сборка тестов скачивает `org.json` для тестов из Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1` и Platform-Tools. Их ставит Android Studio или одни command-line tools: Studio не обязательна.
 - Rust ([rustup](https://rustup.rs)) с целями `aarch64-linux-android` и `x86_64-linux-android`.
@@ -175,7 +175,7 @@ The window and `FeatureHub` (feature messages) live in `nexus-app`; the JNI call
 
 ### Requirements
 
-- A phone with Android 8 or newer.
+- Android 8 or later. The APK includes the Nexus core for the 64-bit `arm64-v8a` (ARM64) and `x86_64` (x64) architectures.
 - JDK 17 or newer. The first test build downloads `org.json` for the tests from Maven Central.
 - Android SDK: Platform 37, Build-Tools 37, NDK `28.2.13676358`, CMake `3.22.1`, and Platform-Tools. Android Studio installs them, or the command-line tools alone do: Studio is optional.
 - Rust ([rustup](https://rustup.rs)) with the `aarch64-linux-android` and `x86_64-linux-android` targets.

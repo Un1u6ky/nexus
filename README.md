@@ -50,7 +50,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Передача файлов и папок | да | да | да | да | да |
 | Буфер обмена: текст и фото, история с повторной отправкой | да | да | да | да | да |
 | Удалённый стол: экран и управление | да | да | — | — | да |
-| Виртуальный монитор: экран другого компьютера или телефона как второй монитор, 60 или 120 Гц | да | да, со своим драйвером Nexus Display | только монитор | только монитор | да, в GNOME на Wayland |
+| Виртуальный монитор: экран другого компьютера или телефона как второй монитор, 60 или 120 Гц | да | да, со своим драйвером Nexus Display | только монитор | только монитор | показывает монитор другого ПК, создаёт свой в GNOME на Wayland |
 | Общий курсор и клавиатура | да | да | — | — | да |
 | Перенос файлов курсором между компьютерами | да | да | — | — | с Linux; на Linux — в загрузки |
 | Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | да |
@@ -97,6 +97,8 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows или Linux | Gradle из терминала, Android Studio не обязательна | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6 и пакеты из `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
+
+Для Nexus на Windows нужна Windows 11 x64 (сборка 22000 и новее).
 
 Готовые сборки Mac и Windows не подписаны Apple и Microsoft. На Mac при первом запуске откройте «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть» (или `xattr -dr com.apple.quarantine /Applications/Nexus.app`), на Windows в окне SmartScreen — «Подробнее → Выполнить в любом случае». Подробно — в README каждой системы.
 
@@ -197,7 +199,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Files and folders | yes | yes | yes | yes | yes |
 | Clipboard: text and photos, with history and resending | yes | yes | yes | yes | yes |
 | Remote desktop: screen and control | yes | yes | — | — | yes |
-| Virtual display: another computer's or a phone's screen as a second monitor, 60 or 120 Hz | yes | yes, with its own Nexus Display driver | display only | display only | yes, in GNOME on Wayland |
+| Virtual display: another computer's or a phone's screen as a second monitor, 60 or 120 Hz | yes | yes, with its own Nexus Display driver | display only | display only | shows another PC’s display, creates its own in GNOME on Wayland |
 | Shared pointer and keyboard | yes | yes | — | — | yes |
 | Dragging files across computers with the pointer | yes | yes | — | — | from Linux; into Linux they go to Downloads |
 | Phone camera on a computer | in OBS | yes | sends | sends | yes |
@@ -244,6 +246,8 @@ Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus
 | iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows, or Linux | Gradle from a terminal; Android Studio is optional | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6, and the packages from `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
+
+Nexus for Windows requires Windows 11 x64 (build 22000 or later).
 
 The ready-made Mac and Windows builds are not signed by Apple or Microsoft. On the Mac, at first launch open System Settings → Privacy & Security → Open Anyway (or run `xattr -dr com.apple.quarantine /Applications/Nexus.app`); on Windows, in the SmartScreen window choose More info → Run anyway. Details are in each system's README.
 
