@@ -394,22 +394,17 @@ enum Role {
 pub struct TlsLink {
     role: Role,
     reader: FrameReader,
+    // Keep scratch space out of the nested async reads that run on FFI callers' stacks.
+    read_buffer: Box<[u8]>,
     write_timeout: Duration,
 }
 
 impl TlsLink {
-    fn client(stream: tokio_rustls::client::TlsStream<TcpStream>) -> Self {
+    fn new(role: Role) -> Self {
         Self {
-            role: Role::Client(stream),
+            role,
             reader: FrameReader::default(),
-            write_timeout: WRITE_TIMEOUT,
-        }
-    }
-
-    fn server(stream: tokio_rustls::server::TlsStream<TcpStream>) -> Self {
-        Self {
-            role: Role::Server(stream),
-            reader: FrameReader::default(),
+            read_buffer: vec![0; 16 * 1024].into_boxed_slice(),
             write_timeout: WRITE_TIMEOUT,
         }
     }
@@ -450,35 +445,33 @@ impl TlsLink {
     }
 
     pub async fn read_frame(&mut self) -> Result<Frame, TransportError> {
-        let mut buf = [0u8; 16 * 1024];
         loop {
             if let Some(frame) = self.reader.next_frame()? {
                 return Ok(frame);
             }
-            let n = self.read(&mut buf).await?;
+            let n = Self::read(&mut self.role, &mut self.read_buffer).await?;
             if n == 0 {
                 return Err(TransportError::Io("connection closed".into()));
             }
-            self.reader.push(&buf[..n]);
+            self.reader.push(&self.read_buffer[..n]);
         }
     }
 
     /// `Ok(None)` means the idle time passed and no complete frame arrived.
     /// Bytes already read stay in the buffer, so a later read continues the same frame.
     pub async fn read_frame_for(&mut self, idle: std::time::Duration) -> Result<Option<Frame>, TransportError> {
-        let mut buf = [0u8; 16 * 1024];
         loop {
             if let Some(frame) = self.reader.next_frame()? {
                 return Ok(Some(frame));
             }
             if idle.is_zero() {
-                return self.read_if_ready(&mut buf).await;
+                return self.read_if_ready().await;
             }
-            match tokio::time::timeout(idle, self.read(&mut buf)).await {
+            match tokio::time::timeout(idle, Self::read(&mut self.role, &mut self.read_buffer)).await {
                 Err(_) => return Ok(None),
                 Ok(Err(err)) => return Err(err),
                 Ok(Ok(0)) => return Err(TransportError::Io("connection closed".into())),
-                Ok(Ok(n)) => self.reader.push(&buf[..n]),
+                Ok(Ok(n)) => self.reader.push(&self.read_buffer[..n]),
             }
         }
     }
@@ -486,9 +479,9 @@ impl TlsLink {
     /// One poll. A zero timer used to return before the runtime looked at the socket,
     /// and a timed-out read could leave the cancel frame inside the TLS buffer where
     /// a later peek of the kernel socket would not see it.
-    async fn read_if_ready(&mut self, buf: &mut [u8]) -> Result<Option<Frame>, TransportError> {
+    async fn read_if_ready(&mut self) -> Result<Option<Frame>, TransportError> {
         let n = std::future::poll_fn(|cx| {
-            let mut read_buf = ReadBuf::new(buf);
+            let mut read_buf = ReadBuf::new(&mut self.read_buffer);
             let poll = match &mut self.role {
                 Role::Client(stream) => Pin::new(stream).poll_read(cx, &mut read_buf),
                 Role::Server(stream) => Pin::new(stream).poll_read(cx, &mut read_buf),
@@ -506,7 +499,7 @@ impl TlsLink {
         if n == 0 {
             return Err(TransportError::Io("connection closed".into()));
         }
-        self.reader.push(&buf[..n]);
+        self.reader.push(&self.read_buffer[..n]);
         Ok(self.reader.next_frame()?)
     }
 
@@ -546,8 +539,8 @@ impl TlsLink {
         rc == 0 && value != 0
     }
 
-    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
-        match &mut self.role {
+    async fn read(role: &mut Role, buf: &mut [u8]) -> Result<usize, TransportError> {
+        match role {
             Role::Client(stream) => stream.read(buf).await.map_err(|e| TransportError::Io(e.to_string())),
             Role::Server(stream) => stream.read(buf).await.map_err(|e| TransportError::Io(e.to_string())),
         }
@@ -691,7 +684,7 @@ impl TlsTransport {
             .map_err(|e| TransportError::Io(e.to_string()))?;
         let fp = cert_fingerprint(link.get_ref().1.peer_certificates())?;
         let _ = slot;
-        Ok((TlsLink::client(link), fp))
+        Ok((TlsLink::new(Role::Client(link)), fp))
     }
 
     pub async fn accept_stream(&self, stream: TcpStream) -> Result<(TlsLink, [u8; 32]), TransportError> {
@@ -701,7 +694,7 @@ impl TlsTransport {
         let link = acceptor.accept(stream).await.map_err(|e| TransportError::Io(e.to_string()))?;
         let fp = cert_fingerprint(link.get_ref().1.peer_certificates())?;
         let _ = slot;
-        Ok((TlsLink::server(link), fp))
+        Ok((TlsLink::new(Role::Server(link)), fp))
     }
 }
 
@@ -728,8 +721,7 @@ mod tests {
         TlsMaterial { cert_der: cert.der().to_vec(), key_pkcs8: zeroize::Zeroizing::new(pair.serialize_der()) }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_peer_that_stops_reading_ends_the_write_and_silence_is_watched() {
+    async fn connected_pair() -> (TlsLink, TlsLink) {
         let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let cert = rcgen::CertificateParams::new(vec!["nexus".into()]).unwrap().self_signed(&pair).unwrap();
         let mut server = TlsTransport::new(material(&pair, &cert));
@@ -740,9 +732,24 @@ mod tests {
             (server, link)
         });
         let client = TlsTransport::new(material(&pair, &cert));
-        let (mut link, _) = client.connect(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)).await.unwrap();
-        // The other side holds its end open and never reads.
+        let (link, _) = client.connect(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)).await.unwrap();
         let (_server, held) = accept.await.unwrap();
+        (link, held)
+    }
+
+    #[tokio::test]
+    async fn frame_reads_keep_scratch_space_off_the_stack() {
+        let (mut link, _) = connected_pair().await;
+        // The 16 KiB scratch space must not be copied into every read future or into the link itself.
+        assert!(std::mem::size_of_val(&link) < 16 * 1024);
+        assert!(std::mem::size_of_val(&link.read_frame()) < 4 * 1024);
+        assert!(std::mem::size_of_val(&link.read_frame_for(Duration::from_secs(1))) < 4 * 1024);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_peer_that_stops_reading_ends_the_write_and_silence_is_watched() {
+        // The other side holds its end open and never reads.
+        let (mut link, held) = connected_pair().await;
         #[cfg(unix)]
         {
             assert!(link.keepalive_on(), "the dialing side asks the system to watch a silent connection");
