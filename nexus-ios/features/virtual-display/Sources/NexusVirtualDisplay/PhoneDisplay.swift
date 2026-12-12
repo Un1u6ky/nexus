@@ -144,10 +144,12 @@ final class PhoneDisplay: ObservableObject {
 /// The Display section of the Media tab: the computers that offer a monitor, each with Use as Display.
 struct DisplaySection: View {
     @ObservedObject var display: PhoneDisplay
+    var device: UUID? = nil
 
     var body: some View {
+        let peers = display.peers.filter { device == nil || $0.id == device }
         Section {
-            if display.peers.isEmpty {
+            if peers.isEmpty {
                 HStack(spacing: 12) {
                     Image(systemName: "rectangle.on.rectangle")
                         .font(.title3)
@@ -158,7 +160,7 @@ struct DisplaySection: View {
                 }
                 .padding(.vertical, 4)
             } else {
-                ForEach(display.peers) { peer in
+                ForEach(peers) { peer in
                     HStack(spacing: 12) {
                         Image(systemName: "rectangle.on.rectangle")
                             .font(.system(size: 15, weight: .semibold))

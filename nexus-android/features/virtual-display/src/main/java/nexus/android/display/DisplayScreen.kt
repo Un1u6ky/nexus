@@ -68,7 +68,8 @@ import nexus.android.ui.IconBadge
 
 /** The Second display card of the Media tab: the computers that offer a monitor, each with Use as Display. */
 @Composable
-fun DisplayCard(display: PhoneDisplay) {
+fun DisplayCard(display: PhoneDisplay, device: java.util.UUID? = null) {
+    val peers = display.peers.filter { device == null || it.id == device }
     val context = LocalContext.current
     DisposableEffect(display) {
         display.startLooking()
@@ -79,7 +80,7 @@ fun DisplayCard(display: PhoneDisplay) {
             IconBadge(Icons.Filled.Monitor, active = display.showing != null, size = 48)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(L.t("Second display"), style = MaterialTheme.typography.titleMedium)
-                if (display.peers.isEmpty()) {
+                if (peers.isEmpty()) {
                     Text(
                         L.t("Press Add Display in Nexus on a Mac, Windows, or Linux computer, and it shows up here."),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -88,7 +89,7 @@ fun DisplayCard(display: PhoneDisplay) {
                 }
             }
         }
-        display.peers.forEach { peer ->
+        peers.forEach { peer ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(peer.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Button(onClick = {

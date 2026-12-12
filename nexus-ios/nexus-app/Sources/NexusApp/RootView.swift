@@ -1,6 +1,4 @@
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct RootView: View {
     @State private var trackpadPeer: FeaturePeer?
@@ -22,6 +20,9 @@ struct RootView: View {
             }
         }
         .task { model.start() }
+        .fullScreenCover(item: $trackpadPeer) { peer in
+            TrackpadScreen(hub: model.features, peer: peer.id) { model.trackpadOpen = $0 }
+        }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(to: phase)
         }
@@ -44,12 +45,12 @@ struct RootView: View {
                     .tag(AppTab.share)
             }
             if model.pageVisibility.shows(.media) {
-                page(String(localized: "Media")) { mediaPage }
+                page(String(localized: "Media")) { mediaPage() }
                     .tabItem { Label("Media", systemImage: "play.rectangle.on.rectangle") }
                     .tag(AppTab.media)
             }
             if model.pageVisibility.shows(.remote) {
-                page(String(localized: "Remote")) { remotePage }
+                page(String(localized: "Remote")) { remotePage() }
                     .tabItem { Label("Remote", systemImage: "av.remote") }
                     .tag(AppTab.remote)
             }
@@ -92,11 +93,6 @@ struct RootView: View {
         }
         .sheet(item: $model.incomingOffer) { offer in
             IncomingSheet(offer: offer, confirmed: model.trusted.contains { $0.deviceId == offer.peerId && $0.state == .trusted }, directory: model.saveDirectory, accept: model.acceptIncoming, decline: model.declineIncoming, chooseDirectory: model.chooseSaveDirectory)
-        }
-        .fileImporter(isPresented: $model.importing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                model.send(urls: urls)
-            }
         }
         .sheet(isPresented: $model.choosingShareTarget, onDismiss: model.dismissSharedVideos) {
             ShareTargetSheet(devices: model.devices.filter(\.canSendFiles)) { device in
@@ -184,8 +180,59 @@ struct RootView: View {
             stopFind: model.stopLocalFind,
             canShare: { id in model.deviceRows.first { $0.id == id }?.shares ?? false },
             play: model.playFind,
-            stopSound: model.stopRemoteFind
+            stopSound: model.stopRemoteFind,
+            actions: deviceActions,
+            permissions: devicePermissions
         )
+    }
+
+    @ViewBuilder
+    private func deviceActions(_ record: TrustedDeviceRecord) -> some View {
+        let computer = record.platform != .ios && record.platform != .android
+        let visibility = model.pageVisibility
+        let mediaAvailable = visibility.shows(.media)
+        if visibility.shows(.files) || (computer && (visibility.shows(.remote) || mediaAvailable)) {
+            HStack(spacing: 8) {
+                if visibility.shows(.files) {
+                    Button {
+                        model.selectArea(.fileTransfer, fromDevice: record.deviceId)
+                    } label: {
+                        DeviceActionTile(title: "Files", symbol: "square.and.arrow.up")
+                    }
+                }
+                if computer && visibility.shows(.remote) {
+                    Button {
+                        model.selectArea(.remote, fromDevice: record.deviceId)
+                    } label: {
+                        DeviceActionTile(title: "Remote", symbol: "av.remote")
+                    }
+                }
+                if computer && mediaAvailable {
+                    Button {
+                        model.selectArea(.remoteCamera, fromDevice: record.deviceId)
+                    } label: {
+                        DeviceActionTile(title: "Media", symbol: "play.rectangle")
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private func devicePermissions(_ record: TrustedDeviceRecord) -> some View {
+        let id = record.deviceId
+        return Group {
+            Toggle("Shared clipboard", isOn: permission(.clipboard, for: id))
+            if record.platform != .ios && record.platform != .android {
+                Toggle("Receive links and text from this device", isOn: permission(.links, for: id))
+            }
+        }
+    }
+
+    private func permission(_ kind: FeatureHub.DevicePermission, for id: UUID) -> Binding<Bool> {
+        Binding(get: { model.features.allows(kind, from: id) }, set: { model.features.setPermission(kind, for: id, allowed: $0) })
     }
 
     private var presenceLabels: [UUID: String] {
@@ -229,7 +276,7 @@ struct RootView: View {
     private func shareContent(_ page: SharePage) -> some View {
         switch page {
         case .files:
-            filesPage
+            filesPage()
         case .clipboard:
             clipboardPage
         case .links:
@@ -244,32 +291,32 @@ struct RootView: View {
         }
     }
 
-    private var remotePage: some View {
-        let computers = model.features.computers(FeatureName.deviceControl)
-        let selected = model.features.remoteSelection ?? computers.first?.id
+    private func remotePage() -> some View {
+        let hub = model.features
+        let computers = hub.computers(FeatureName.deviceControl)
+        let selected = hub.remoteSelection ?? computers.first?.id
         let trackpad = model.features.computers(FeatureName.remoteInput).first { $0.id == selected }
         return RemoteScreen(
             computers: computers,
-            selection: Binding(get: { model.features.remoteSelection }, set: { model.features.remoteSelection = $0 }),
-            state: selected.flatMap { model.features.remoteStates[$0] },
-            error: model.features.remoteError,
-            command: { feature, action, value in model.features.command(feature, action, value) },
-            refresh: model.features.refreshRemote,
+            selection: Binding(get: { hub.remoteSelection }, set: { hub.remoteSelection = $0 }),
+            state: selected.flatMap { hub.remoteStates[$0] },
+            error: selected.flatMap { hub.remoteError(for: $0) },
+            command: { feature, action, value in
+                guard let selected, hub.computers(FeatureName.deviceControl).contains(where: { $0.id == selected }) else { return }
+                hub.command(feature, action, value, to: selected)
+            },
+            refresh: hub.refreshRemote,
             trackpad: model.pageVisibility.shows(.trackpad) ? trackpad.map { peer in { trackpadPeer = peer } } : nil,
             showsControls: model.pageVisibility.shows(.remoteControl)
         )
-        .fullScreenCover(item: $trackpadPeer) { peer in
-            TrackpadScreen(hub: model.features, peer: peer.id) { model.trackpadOpen = $0 }
-        }
     }
 
-    private var filesPage: some View {
+    private func filesPage() -> some View {
         FileTransferView(
             startupError: model.startupError,
             devices: model.devices,
             selectedID: $model.selectedID,
             refresh: model.refresh,
-            setImporting: { model.importing = true },
             statusMessage: $model.statusMessage,
             send: { model.send(urls: $0) },
             transfers: model.visibleTransfers,
@@ -281,7 +328,7 @@ struct RootView: View {
 
     private var clipboardPage: some View {
         ClipboardSyncView(
-            peerNames: model.devices.filter { $0.trust == .trusted && $0.online }.map(\.deviceName),
+            peerNames: model.clipboardTargets().map(\.deviceName),
             enabled: $model.clipboardEnabled,
             status: model.statusMessage,
             history: model.clipboardHistory,
@@ -292,17 +339,32 @@ struct RootView: View {
         )
     }
 
-    private var mediaPage: some View {
+    private func mediaPage() -> some View {
         let camera = model.pageVisibility.shows(.camera)
         let microphone = model.pageVisibility.shows(.microphone)
+        let peer = model.mediaDevice
+        let hub = model.features
+        let captureMatches = peer == nil || model.captureDevice == peer
+        let soundMatches = peer == nil || hub.soundSource == peer
         return List {
             if camera || microphone {
                 Section {
                     if camera {
-                        CameraStatusView(detail: model.cameraDetail, cameraOn: model.cameraOn, connected: model.cameraConnected, stop: { model.stopCamera() })
+                        CameraStatusView(
+                            detail: captureMatches ? model.cameraDetail : String(localized: "Not connected."),
+                            cameraOn: captureMatches && model.cameraOn,
+                            connected: captureMatches && model.cameraConnected,
+                            stop: { if peer == nil || model.captureDevice == peer { model.stopCamera() } }
+                        )
                     }
                     if microphone {
-                        AudioStatusView(detail: model.audioDetail, microphoneOn: model.microphoneOn, connected: model.microphoneConnected, level: model.micLevel, stop: { model.stopMicrophone() })
+                        AudioStatusView(
+                            detail: captureMatches ? model.audioDetail : String(localized: "Not connected."),
+                            microphoneOn: captureMatches && model.microphoneOn,
+                            connected: captureMatches && model.microphoneConnected,
+                            level: model.micLevel,
+                            stop: { if peer == nil || model.captureDevice == peer { model.stopMicrophone() } }
+                        )
                     }
                 } header: {
                     Text(camera && microphone ? LocalizedStringKey("Camera and microphone") : LocalizedStringKey(camera ? "Camera" : "Microphone"))
@@ -310,21 +372,31 @@ struct RootView: View {
             }
             if model.pageVisibility.shows(.sound) {
                 Section {
-                    MacSoundView(player: model.features.sound, stop: model.features.stopSound)
+                    MacSoundView(player: hub.sound, matchesDevice: soundMatches) {
+                        if peer == nil || hub.soundSource == peer { hub.stopSound() }
+                    }
                 } header: {
                     Text("Sound")
                 }
                 PhoneSoundView(
-                    computers: model.features.computers(FeatureName.mediaStreaming),
-                    target: Binding(get: { model.features.soundTarget }, set: { model.features.soundTarget = $0 }),
+                    computers: hub.soundPeers(including: peer),
+                    target: Binding(
+                        get: { model.mediaDevice ?? hub.soundTarget },
+                        set: {
+                            if model.mediaDevice != nil { model.mediaDevice = $0 }
+                            hub.soundTarget = $0
+                        }
+                    ),
                     sharedData: PhoneSoundShare.container != nil,
                     sending: model.features.sendingSound,
                     muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
-                    sendingTo: model.features.sendingSound ? PhoneSoundShare.target : nil
+                    sendingTo: hub.sendingSound ? PhoneSoundShare.target : nil,
+                    device: peer,
+                    prepareStart: { hub.prepareSound(to: peer) }
                 )
             }
             if model.pageVisibility.shows(.virtualDisplay) {
-                DisplaySection(display: model.display)
+                DisplaySection(display: model.display, device: peer)
             }
         }
         .listStyle(.insetGrouped)
@@ -353,9 +425,21 @@ private struct ShareTargetSheet: View {
     }
 }
 
-/// Devices: this iPhone with its battery, the confirmed devices with theirs, Add device, and Blocked. A confirmed
-/// device opens its own page with its details, Find, Remove, and Block, as a tile does on the Mac and Windows.
-private struct DevicesPage: View {
+private struct DeviceActionTile: View {
+    var title: LocalizedStringKey
+    var symbol: String
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol).font(.title3)
+            Text(title).font(.subheadline).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, minHeight: 52)
+    }
+}
+
+/// The local phone, confirmed devices, and links to add or unblock devices.
+private struct DevicesPage<Actions: View, Permissions: View>: View {
     var devices: [NearbyDevice]
     var trusted: [TrustedDeviceRecord]
     var details: [UUID: DeviceDetails]
@@ -374,6 +458,8 @@ private struct DevicesPage: View {
     var canShare: (UUID) -> Bool = { _ in false }
     var play: (UUID) -> Void = { _ in }
     var stopSound: (UUID) -> Void = { _ in }
+    var actions: (TrustedDeviceRecord) -> Actions
+    var permissions: (TrustedDeviceRecord) -> Permissions
 
     var body: some View {
         List {
@@ -433,7 +519,7 @@ private struct DevicesPage: View {
                 Text("Confirmed")
             } footer: {
                 if !confirmedRecords.isEmpty {
-                    Text("Tap a device for its details, Find device, Remove, and Block.")
+                    Text("Tap a device to see its details, actions, and permissions.")
                 }
             }
 
@@ -492,7 +578,9 @@ private struct DevicesPage: View {
             play: { play(id) },
             stopSound: { stopSound(id) },
             remove: { removeTrusted(id) },
-            block: { blockTrusted(id) }
+            block: { blockTrusted(id) },
+            actions: { actions(record) },
+            permissions: { permissions(record) }
         )
     }
 

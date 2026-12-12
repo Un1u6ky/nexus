@@ -15,6 +15,7 @@ struct ClipboardHistoryItem: Identifiable {
 final class AppModel: ObservableObject {
     @Published var devices: [NearbyDevice] = []
     @Published var selectedID: UUID?
+    @Published var mediaDevice: UUID?
     @Published var transfers: [UUID: TransferSnapshot] = [:]
     @Published var pairingPrompt: PairingPrompt? {
         didSet {
@@ -57,7 +58,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var pageVisibility = PageVisibility()
     @Published var trusting: UUID?
     @Published var settingsOpen = false
-    @Published var importing = false
     @Published var choosingFolder = false
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var cameraConnected = false
@@ -99,6 +99,7 @@ final class AppModel: ObservableObject {
     private var findsOutStarted: [UUID: Date] = [:]
     /// The device that started the sound playing on this iPhone now. Stop here sends the stop back to it.
     private var findRinger: UUID?
+    @Published private(set) var captureDevice: UUID?
     @Published var deviceDetails: [UUID: DeviceDetails] = [:]
     private var rememberedDevices: [UUID: (device: NearbyDevice, seen: Date)] = [:]
     private var statusAsked: [UUID: Date] = [:]
@@ -509,8 +510,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func selectArea(_ area: AppArea) {
+    func selectArea(_ area: AppArea, fromDevice id: UUID? = nil) {
         guard pageVisibility.allows(area) else { return }
+        if let id {
+            switch area {
+            case .fileTransfer: selectedID = id
+            case .remote: features.remoteSelection = id
+            default: break
+            }
+        }
+        if AppTab(area) == .media, id != nil || AppTab(self.area) != .media {
+            mediaDevice = id
+        }
         self.area = area
         watchDeviceDetails()
     }
@@ -641,9 +652,11 @@ final class AppModel: ObservableObject {
 
     func applyMedia(_ event: NexusMediaEvent) {
         switch event {
-        case .opened(let video, let audio, let maxWidth, let maxHeight, let maxFps):
+        case .opened(let device, let video, let audio, let maxWidth, let maxHeight, let maxFps):
+            captureDevice = device
             beginPhoneMedia(video: video, audio: audio, maxWidth: Int(maxWidth), maxHeight: Int(maxHeight), maxFps: Int(maxFps))
         case .stopped(_):
+            captureDevice = nil
             releaseCaptures()
             cameraOn = false
             microphoneOn = false
@@ -657,8 +670,8 @@ final class AppModel: ObservableObject {
             }
         case .keyframeWanted:
             cameraCapture?.requestKeyframe()
-        case .streamOpened(let sampleRate, let channels):
-            features.soundOpened(sampleRate: sampleRate, channels: channels)
+        case .streamOpened(let device, let sampleRate, let channels):
+            features.soundOpened(from: device, sampleRate: sampleRate, channels: channels)
         case .streamAudio(_, let bytes):
             features.sound.push(bytes)
         case .streamStopped(let reason):
@@ -744,55 +757,57 @@ final class AppModel: ObservableObject {
         record("[FEATURE] \([video ? "camera" : nil, audio ? "microphone" : nil].compactMap { $0 }.joined(separator: " and ")) asked by a computer")
         expectVideo = video
         expectAudio = audio
-        pendingVideo = nil
-        pendingAudio = false
+        cameraOn = false
+        microphoneOn = false
+        cameraConnected = video
+        microphoneConnected = audio
+        cameraDetail = video ? String(localized: "Starting…") : String(localized: "Not connected.")
+        audioDetail = audio ? String(localized: "Starting…") : String(localized: "Not connected.")
         let client = client
         if video {
             let capture = RemoteCameraCapture()
             cameraCapture = capture
-            cameraConnected = true
-            cameraOn = false
-            cameraDetail = String(localized: "Starting…")
             capture.start(maxWidth: maxWidth, maxHeight: maxHeight, maxFps: maxFps, send: { flags, timestamp, bytes in
                 try? client?.sendMedia(video: true, flags: flags, timestampUs: timestamp, bytes: bytes)
-            }, ready: { [weak self] width, height, fps in
+            }, ready: { [weak self, weak capture] width, height, fps in
                 Task { @MainActor in
-                    self?.pendingVideo = (width, height, fps)
-                    self?.cameraOn = width > 0 && height > 0
-                    self?.cameraDetail = String(localized: "Connected.")
-                    self?.publishReady()
+                    guard let self, let capture, self.cameraCapture === capture else { return }
+                    self.pendingVideo = (width, height, fps)
+                    self.cameraOn = width > 0 && height > 0
+                    self.cameraDetail = String(localized: "Connected.")
+                    self.publishReady()
                 }
-            }, failed: { [weak self] message in
+            }, failed: { [weak self, weak capture] message in
                 Task { @MainActor in
-                    self?.stopPhoneMedia(detail: message)
+                    guard let self, let capture, self.cameraCapture === capture else { return }
+                    self.stopPhoneMedia(detail: message)
                 }
             })
         }
         if audio {
             let capture = RemoteAudioCapture()
             audioCapture = capture
-            microphoneConnected = true
-            microphoneOn = false
-            audioDetail = String(localized: "Starting…")
             let blocks = LevelTicker()
-            capture.start(send: { [weak self] timestamp, bytes in
+            capture.start(send: { [weak self, weak capture] timestamp, bytes in
                 try? client?.sendMedia(video: false, flags: 0, timestampUs: timestamp, bytes: bytes)
                 // Five 20 ms blocks a reading: the bar moves ten times a second without redrawing on every block.
                 guard blocks.tick() else { return }
                 let level = MicLevel.of(bytes)
                 Task { @MainActor in
-                    if self?.audioCapture === capture { self?.micLevel = level }
+                    if let capture, self?.audioCapture === capture { self?.micLevel = level }
                 }
-            }, ready: { [weak self] in
+            }, ready: { [weak self, weak capture] in
                 Task { @MainActor in
-                    self?.pendingAudio = true
-                    self?.microphoneOn = true
-                    self?.audioDetail = String(localized: "Connected.")
-                    self?.publishReady()
+                    guard let self, let capture, self.audioCapture === capture else { return }
+                    self.pendingAudio = true
+                    self.microphoneOn = true
+                    self.audioDetail = String(localized: "Connected.")
+                    self.publishReady()
                 }
-            }, failed: { [weak self] message in
+            }, failed: { [weak self, weak capture] message in
                 Task { @MainActor in
-                    self?.stopPhoneMedia(detail: message)
+                    guard let self, let capture, self.audioCapture === capture else { return }
+                    self.stopPhoneMedia(detail: message)
                 }
             })
         }
@@ -942,9 +957,8 @@ final class AppModel: ObservableObject {
     }
 
     func send(urls: [URL], importedVideos: Set<URL> = []) {
-        guard !urls.isEmpty else { return }
-        guard let selectedID, let device = devices.first(where: { $0.deviceId == selectedID }) else { return }
-        guard device.canSendFiles else { return }
+        guard !urls.isEmpty, let selectedDevice, selectedDevice.canSendFiles else { return }
+        let device = selectedDevice
         statusMessage = nil
         TransferChime.sending()
         let deviceId = device.deviceId
@@ -1147,13 +1161,13 @@ final class AppModel: ObservableObject {
 
     func removeTrusted(_ id: UUID) {
         record("[PAIRING] removed \(nameOf(id))")
-        try? client?.removeTrust(id)
+        if let client, (try? client.removeTrust(id)) != nil { features.resetPermissions(for: id) }
         refresh()
     }
 
     func blockTrusted(_ id: UUID) {
         record("[PAIRING] blocked \(nameOf(id))")
-        try? client?.block(id)
+        if let client, (try? client.block(id)) != nil { features.resetPermissions(for: id) }
         refresh()
     }
 
@@ -1411,13 +1425,14 @@ final class AppModel: ObservableObject {
     }
 
     /// Clipboard travels on the file connection, so a trusted device that is only nearby has nowhere to send.
-    private func clipboardTargets() -> [NearbyDevice] {
+    func clipboardTargets() -> [NearbyDevice] {
         devices.filter { device in
             device.trust == .trusted
                 && device.online
                 && device.transports.contains(.localNetwork)
                 && device.lanService?.host?.isEmpty == false
                 && (device.lanService?.port ?? 0) != 0
+                && features.allows(.clipboard, from: device.deviceId)
         }
     }
 
@@ -1603,19 +1618,19 @@ final class AppModel: ObservableObject {
             }
         case .clipboard(let id, let text):
             record("[FEATURE] clipboard from \(nameOf(id))")
-            guard clipboardEnabled else { break }
+            guard clipboardEnabled, features.allows(.clipboard, from: id) else { break }
             PasteboardAccess.writeText(text)
             rememberClipboardText(text, from: id)
         case .find(_, let packet):
             receiveFind(packet)
         case .clipboardImage(let id, let path):
-            guard clipboardEnabled else { break }
             let url = URL(fileURLWithPath: path)
+            defer { try? FileManager.default.removeItem(at: url) }
+            guard clipboardEnabled, features.allows(.clipboard, from: id) else { break }
             if let data = try? Data(contentsOf: url), !data.isEmpty {
                 PasteboardAccess.writeImage(data)
                 rememberClipboardImage(data, from: id)
             }
-            try? FileManager.default.removeItem(at: url)
         case .deviceStatusRequested(let id):
             replyToDeviceStatus(from: id)
         case .deviceStatus(let id, let model, let system, let state, let percent):

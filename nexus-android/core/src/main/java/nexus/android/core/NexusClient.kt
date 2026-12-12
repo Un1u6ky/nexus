@@ -2,6 +2,7 @@ package nexus.android.core
 
 import android.os.Handler
 import android.os.Looper
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -246,6 +247,12 @@ class NexusClient {
         }
     }
 
+    private fun mediaDevice(bytes: ByteArray): UUID? {
+        if (bytes.size != 16) return null
+        val buffer = ByteBuffer.wrap(bytes)
+        return UUID(buffer.long, buffer.long)
+    }
+
     @Suppress("unused")
     private fun onNativeMedia(
         kind: Int,
@@ -259,10 +266,10 @@ class NexusClient {
         bytes: ByteArray,
     ) {
         val event = when (kind) {
-            1 -> NexusMedia.Opened(flags and 1 != 0, flags and 2 != 0, width, height, fps)
+            1 -> NexusMedia.Opened(mediaDevice(bytes), flags and 1 != 0, flags and 2 != 0, width, height, fps)
             5 -> NexusMedia.Stopped
             6 -> NexusMedia.KeyframeWanted
-            7 -> NexusMedia.StreamOpened(sampleRate, channels)
+            7 -> NexusMedia.StreamOpened(mediaDevice(bytes), sampleRate, channels)
             8 -> NexusMedia.StreamAudio(timestampUs, bytes)
             9 -> NexusMedia.StreamStopped(bytes.decodeToString())
             else -> NexusMedia.Other

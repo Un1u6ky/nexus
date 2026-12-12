@@ -13,10 +13,34 @@ final class FeatureHub: ObservableObject {
     private let photoSharing = PhotoSharing()
     private let contactSharing = ContactSharing()
     private let calendarSharing = CalendarSharing()
+    enum DevicePermission: String, CaseIterable {
+        case clipboard, links
+    }
+
+    @Published private var deniedPermissions = UserDefaults.standard.dictionary(forKey: "Nexus.devicePermissions") as? [String: [String]] ?? [:] {
+        didSet { UserDefaults.standard.set(deniedPermissions, forKey: "Nexus.devicePermissions") }
+    }
+
+    func allows(_ kind: DevicePermission, from id: UUID) -> Bool {
+        !(deniedPermissions[kind.rawValue]?.contains(id.uuidString) ?? false)
+    }
+
+    func setPermission(_ kind: DevicePermission, for id: UUID, allowed: Bool) {
+        var denied = Set(deniedPermissions[kind.rawValue] ?? [])
+        if allowed { denied.remove(id.uuidString) } else { denied.insert(id.uuidString) }
+        deniedPermissions[kind.rawValue] = denied.isEmpty ? nil : denied.sorted()
+    }
+
+    func resetPermissions(for id: UUID) {
+        for kind in DevicePermission.allCases where !allows(kind, from: id) {
+            setPermission(kind, for: id, allowed: true)
+        }
+    }
+
     @Published var handoffHistory: [HandoffRecord] = []
     @Published var remoteSelection: UUID?
     @Published var remoteStates: [UUID: ControlState] = [:]
-    @Published var remoteError: String?
+    @Published private var remoteErrors: [UUID: String] = [:]
     @Published var presence = PresenceBook()
     @Published var composing: MessageCompose?
     @Published var sharePhotos: Bool { didSet { UserDefaults.standard.set(sharePhotos, forKey: "Nexus.sharePhotos") } }
@@ -32,14 +56,16 @@ final class FeatureHub: ObservableObject {
     @Published private(set) var volumeViewNeeded = false
     private var volumeRetryPending = false
     private var volumeTries = 0
+    private var requestedSoundDevice: UUID?
     /// The computer the iPhone's own sound goes to when the person broadcasts to Nexus.
     @Published var soundTarget: UUID? {
         didSet {
+            requestedSoundDevice = nil
             UserDefaults.standard.set(soundTarget?.uuidString, forKey: "Nexus.soundTarget")
             updateSoundTarget()
         }
     }
-    private var soundSource: UUID?
+    @Published private(set) var soundSource: UUID?
     private var forwards: [AnyCancellable] = []
     private var presenceNow = PresenceState(state: .active)
 
@@ -146,13 +172,17 @@ final class FeatureHub: ObservableObject {
 
     func command(_ feature: String, _ action: String, _ value: Double?, to id: UUID? = nil) {
         guard let target = id ?? remoteSelection ?? computers(FeatureName.deviceControl).first?.id else { return }
-        remoteError = nil
+        remoteErrors[target] = nil
         send(ControlCommand(feature: feature, action: action, value: value), to: target)
     }
 
+    func remoteError(for id: UUID) -> String? { remoteErrors[id] }
+
     func refreshRemote() {
-        guard let target = remoteSelection ?? computers(FeatureName.deviceControl).first?.id else { return }
-        send(ControlStateRequest(), to: target)
+        let peers = computers(FeatureName.deviceControl)
+        guard let id = remoteSelection ?? peers.first?.id,
+              let target = peers.first(where: { $0.id == id }) else { return }
+        send(ControlStateRequest(), to: target.id)
     }
 
     func presenceChanged(_ state: PresenceKind) {
@@ -187,18 +217,41 @@ final class FeatureHub: ObservableObject {
 
     // MARK: The iPhone's sound on a computer
 
-    /// Tells the broadcast extension where to send: the chosen computer, or the first one that plays phone sound.
-    func updateSoundTarget() {
-        // The computer stays the same while the broadcast runs; it is chosen again once the broadcast stops.
-        guard !sendingSound else { return }
-        let candidates = devices().filter {
-            $0.trust == .trusted && $0.online && $0.platform != .ios && $0.platform != .android
-                && $0.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming))
-                && $0.lanService?.host != nil && $0.lanService?.port != nil
+    private func soundCandidates() -> [PhoneSoundShare.Target] {
+        devices().compactMap { device in
+            guard device.trust == .trusted, device.online, device.platform != .ios, device.platform != .android,
+                  device.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming)),
+                  let host = device.lanService?.host, !host.isEmpty,
+                  let port = device.lanService?.port, port != 0 else { return nil }
+            return PhoneSoundShare.Target(id: device.deviceId, name: device.deviceName, host: host, port: port)
         }
-        guard let device = candidates.first(where: { $0.deviceId == soundTarget }) ?? candidates.first,
-              let host = device.lanService?.host, let port = device.lanService?.port else { return }
-        let target = PhoneSoundShare.Target(id: device.deviceId, name: device.deviceName, host: host, port: port)
+    }
+
+    func soundPeers(including selected: UUID?) -> [FeaturePeer] {
+        let ids = Set(soundCandidates().map(\.id))
+        let ready = computers(FeatureName.mediaStreaming).filter { ids.contains($0.id) }
+        guard let selected, !ids.contains(selected),
+              let device = devices().first(where: { $0.deviceId == selected && $0.trust == .trusted }) else { return ready }
+        return [FeaturePeer(id: selected, name: device.deviceName, platform: device.platform, online: false)] + ready
+    }
+
+    func prepareSound(to id: UUID?) -> Bool {
+        guard !sendingSound else { return id == nil || id == PhoneSoundShare.target?.id }
+        requestedSoundDevice = id
+        updateSoundTarget()
+        return PhoneSoundShare.target != nil
+    }
+
+    /// Keep the card's target through the system broadcast picker, including if it goes offline there.
+    func updateSoundTarget() {
+        guard !sendingSound, !PhoneSoundShare.sendingNow() else { return }
+        let candidates = soundCandidates()
+        let target: PhoneSoundShare.Target?
+        if let requestedSoundDevice {
+            target = candidates.first { $0.id == requestedSoundDevice }
+        } else {
+            target = candidates.first { $0.id == soundTarget } ?? candidates.first
+        }
         if PhoneSoundShare.target != target {
             PhoneSoundShare.target = target
         }
@@ -243,10 +296,9 @@ final class FeatureHub: ObservableObject {
 
     // MARK: Sound from a computer
 
-    func soundOpened(sampleRate: UInt32, channels: UInt32) {
-        let source = devices().first { $0.trust == .trusted && $0.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming)) && $0.platform != .ios && $0.platform != .android }
-        soundSource = source?.deviceId
-        let name = source?.deviceName ?? String(localized: "Computer")
+    func soundOpened(from device: UUID?, sampleRate: UInt32, channels: UInt32) {
+        soundSource = device
+        let name = device.map(name(of:)) ?? String(localized: "Computer")
         sound.open(sampleRate: sampleRate, channels: channels, from: name)
         lockScreen.show(title: String(localized: "Sound from \(name)"), source: "Nexus")
     }
@@ -269,7 +321,7 @@ final class FeatureHub: ObservableObject {
         let kind = envelope?.kind ?? ""
         switch feature {
         case FeatureName.handoff:
-            guard let open = FeatureWire.decode(HandoffOpen.self, json) else { return }
+            guard allows(.links, from: id), let open = FeatureWire.decode(HandoffOpen.self, json) else { return }
             // The same links the iPhone sends: the web, mail, a number to call or text. Any other scheme would open
             // straight into another app, so such a "link" lands on the clipboard as text instead.
             let link = open.url.flatMap { HandoffOpen.link(from: $0) }
@@ -316,7 +368,7 @@ final class FeatureHub: ObservableObject {
             if kind == "state", let state = FeatureWire.decode(ControlState.self, json) {
                 remoteStates[id] = state
             } else if kind == "error", let error = FeatureWire.decode(FeatureError.self, json) {
-                remoteError = error.reason
+                remoteErrors[id] = error.reason
             } else if kind == "command" || kind == "state-request" {
                 send(FeatureError(feature: feature, requestId: nil, reason: String(localized: "An iPhone is the remote. It is not controlled from a computer.")), to: id)
             }

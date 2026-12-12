@@ -659,7 +659,8 @@ RU = {
     "The device has to be online to play a sound.": "Чтобы проиграть звук, устройство должно быть в сети.",
     "Remove forgets the confirmation: the device can ask again. Block keeps it off every tab until you unblock it.": "«Удалить» забывает подтверждение: устройство сможет попросить снова. «Заблокировать» убирает его со всех вкладок, пока вы его не разблокируете.",
     "It disappears from every tab and cannot connect again until you unblock it.": "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.",
-    "Tap a device for its details, Find device, Remove, and Block.": "Нажмите на устройство: там сведения о нём, «Найти устройство», «Удалить» и «Заблокировать».",
+    "Tap a device to see its details, actions, and permissions.": "Нажмите на устройство, чтобы увидеть сведения, действия и разрешения.",
+    "Receive links and text from this device": "Принимать ссылки и текст с этого устройства",
 
     # A phone as a second display of a computer (Media tab)
     "Second display": "Второй монитор",

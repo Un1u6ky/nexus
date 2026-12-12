@@ -92,7 +92,7 @@ fun RemoteScreen(
     showTrackpad: Boolean,
 ) {
     if (!showControls && !showTrackpad) return
-    val chosen = computers.firstOrNull { it.id == selection } ?: computers.firstOrNull()
+    val chosen = computers.firstOrNull { it.id == (selection ?: computers.firstOrNull()?.id) }
     LaunchedEffect(chosen?.id) { if (chosen != null) refresh() }
     var volume by remember { mutableFloatStateOf(0.5f) }
     var dragging by remember { mutableStateOf(false) }
@@ -140,13 +140,17 @@ fun RemoteScreen(
                 }
             }
         }
-        if (showTrackpad && chosen?.trackpad == true) item {
+        if (chosen == null) {
+            item { Note(L.t("Not connected.")) }
+            return@Page
+        }
+        if (showTrackpad && chosen.trackpad) item {
             FilledTonalButton(onClick = { openTrackpad(chosen.id) }, modifier = Modifier.fillMaxWidth()) {
                 Text(L.t("Trackpad"))
             }
         }
         if (!showControls) {
-            if (chosen?.trackpad != true) item { Note(L.t("Trackpad is unavailable on this computer.")) }
+            if (!chosen.trackpad) item { Note(L.t("Trackpad is unavailable on this computer.")) }
             return@Page
         }
         item { Banner(error, error = true) }

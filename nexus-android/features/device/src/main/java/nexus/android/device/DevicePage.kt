@@ -45,7 +45,7 @@ import nexus.android.ui.SectionTitle
 
 /**
  * A confirmed device's own page, opened from its row on Devices, as a tile opens on the Mac and Windows: what it
- * is, its battery, Find, and Remove and Block. The window passes the line under the name and the Find button.
+ * is, its battery, its actions and permissions, and Remove and Block.
  */
 @Composable
 fun DevicePage(
@@ -54,6 +54,8 @@ fun DevicePage(
     status: String,
     card: DeviceCard?,
     find: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    permissions: @Composable () -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit,
 ) {
@@ -83,6 +85,9 @@ fun DevicePage(
                 else L.t("The device has to be online to play a sound."),
             )
         }
+        item { actions() }
+        item { SectionTitle(L.t("Permissions")) }
+        item { permissions() }
         item { SectionTitle(L.t("About this device")) }
         item {
             when {

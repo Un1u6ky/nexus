@@ -160,13 +160,13 @@ public func networkMessage(_ lower: String) -> String? {
 }
 
 public enum NexusMediaEvent: Sendable {
-    case opened(video: Bool, audio: Bool, maxWidth: UInt32, maxHeight: UInt32, maxFps: UInt32)
+    case opened(device: UUID?, video: Bool, audio: Bool, maxWidth: UInt32, maxHeight: UInt32, maxFps: UInt32)
     case ready(width: UInt32, height: UInt32, fps: UInt32, sampleRate: UInt32, channels: UInt32)
     case video(timestampUs: UInt64, keyframe: Bool, bytes: Data)
     case audio(timestampUs: UInt64, bytes: Data)
     case stopped(reason: String)
     /// Media streaming: a computer started playing its sound here, then its PCM blocks, then the end.
-    case streamOpened(sampleRate: UInt32, channels: UInt32)
+    case streamOpened(device: UUID?, sampleRate: UInt32, channels: UInt32)
     case streamAudio(timestampUs: UInt64, bytes: Data)
     case streamStopped(reason: String)
     /// The core dropped stale video and needs a keyframe from the camera encoder.
@@ -697,11 +697,17 @@ public final class NexusClient: @unchecked Sendable {
         installed = retained
     }
 
+    private static func mediaDevice(from bytes: Data) -> UUID? {
+        guard bytes.count == MemoryLayout<uuid_t>.size else { return nil }
+        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
+
     private static func copyMedia(_ event: NexusMediaC) -> NexusMediaEvent {
         let bytes = event.len == 0 || event.bytes == nil ? Data() : Data(bytes: event.bytes, count: event.len)
         switch event.kind {
         case NEXUS_MEDIA_OPENED:
             return .opened(
+                device: mediaDevice(from: bytes),
                 video: event.flags & 1 != 0,
                 audio: event.flags & 2 != 0,
                 maxWidth: event.width,
@@ -721,7 +727,7 @@ public final class NexusClient: @unchecked Sendable {
         case NEXUS_MEDIA_AUDIO:
             return .audio(timestampUs: event.timestamp_us, bytes: bytes)
         case NEXUS_MEDIA_STREAM_OPENED:
-            return .streamOpened(sampleRate: event.sample_rate, channels: event.channels)
+            return .streamOpened(device: mediaDevice(from: bytes), sampleRate: event.sample_rate, channels: event.channels)
         case NEXUS_MEDIA_STREAM_AUDIO:
             return .streamAudio(timestampUs: event.timestamp_us, bytes: bytes)
         case NEXUS_MEDIA_STREAM_STOPPED:

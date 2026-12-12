@@ -80,6 +80,30 @@ class FeatureHub(
 
     private val prefs = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
 
+    enum class DevicePermission(val key: String) {
+        Clipboard("devicePermissions.clipboard"),
+        Links("devicePermissions.links"),
+    }
+
+    private var deniedPermissions by mutableStateOf(
+        DevicePermission.entries.associateWith { prefs.getStringSet(it.key, emptySet()).orEmpty() },
+    )
+
+    fun allows(kind: DevicePermission, id: UUID): Boolean =
+        id.toString() !in deniedPermissions.getValue(kind)
+
+    fun setPermission(kind: DevicePermission, id: UUID, allowed: Boolean) {
+        val denied = deniedPermissions.getValue(kind)
+        val next = if (allowed) denied - id.toString() else denied + id.toString()
+        if (next == denied) return
+        deniedPermissions = deniedPermissions + (kind to next)
+        prefs.edit().putStringSet(kind.key, next).apply()
+    }
+
+    fun resetPermissions(id: UUID) {
+        DevicePermission.entries.forEach { setPermission(it, id, allowed = true) }
+    }
+
     private val handoffFile = File(app.filesDir, "Nexus/handoff-history.json")
     var handoffHistory by mutableStateOf(HandoffHistory.load(handoffFile))
         private set
@@ -90,7 +114,7 @@ class FeatureHub(
     var remoteSelection by mutableStateOf<UUID?>(null)
     var remoteStates by mutableStateOf(mapOf<UUID, ControlState>())
         private set
-    var remoteError by mutableStateOf<String?>(null)
+    private var remoteErrors by mutableStateOf(mapOf<UUID, String>())
     private val presence = PresenceBook()
     var presenceTick by mutableIntStateOf(0)
         private set
@@ -125,7 +149,8 @@ class FeatureHub(
     var soundTarget by mutableStateOf(prefs.getString("soundTarget", null)?.let { runCatching { UUID.fromString(it) }.getOrNull() })
         private set
 
-    private var soundSourceId: UUID? = null
+    var soundSourceId by mutableStateOf<UUID?>(null)
+        private set
     private var presenceNow = PresenceState(PresenceKind.Active, FeatureWire.now())
     private val photos = PhotoSharing(app)
     private val contacts = ContactSharing(app)
@@ -311,18 +336,16 @@ class FeatureHub(
 
     fun command(feature: String, action: String, value: Double?, to: UUID? = null) {
         val target = to ?: remoteSelection ?: remotePeers().firstOrNull()?.id ?: return
-        remoteError = null
+        remoteErrors = remoteErrors - target
         deliver(Control.command(feature, action, value), target)
     }
 
-    fun refreshRemote() {
-        val target = remoteSelection ?: remotePeers().firstOrNull()?.id ?: return
-        deliver(Control.stateRequest(), target)
-    }
+    fun remoteError(id: UUID): String? = remoteErrors[id]
 
-    fun remoteState(): ControlState? {
-        val target = remoteSelection ?: remotePeers().firstOrNull()?.id ?: return null
-        return remoteStates[target]
+    fun refreshRemote() {
+        val peers = remotePeers()
+        val id = remoteSelection ?: peers.firstOrNull()?.id ?: return
+        if (peers.any { it.id == id }) deliver(Control.stateRequest(), id)
     }
 
     // Presence
@@ -460,10 +483,9 @@ class FeatureHub(
 
     // Sound from a computer
 
-    fun soundOpened(sampleRate: Int, channels: Int) {
-        val source = computers(FeatureName.MEDIA_STREAMING).firstOrNull()
-        soundSourceId = source?.id
-        val from = source?.name ?: L.t("Computer")
+    fun soundOpened(device: UUID?, sampleRate: Int, channels: Int) {
+        soundSourceId = device
+        val from = device?.let(::name) ?: L.t("Computer")
         if (!player.open(sampleRate, channels)) {
             soundDetail = "Android did not start the sound."
             client?.streamStop()
@@ -533,16 +555,18 @@ class FeatureHub(
     }
 
     /** The person allowed the capture. The foreground service with the projection type must already run. */
-    fun startPhoneSound(resultCode: Int, data: Intent) {
-        if (Build.VERSION.SDK_INT < 29) return
+    fun startPhoneSound(resultCode: Int, data: Intent, device: UUID? = null) {
+        if (Build.VERSION.SDK_INT < 29 || phoneSending) return
         val core = client ?: return
         val peers = computers(FeatureName.MEDIA_STREAMING).filter { it.host.isNotEmpty() && it.port != 0 }
-        val target = peers.firstOrNull { it.id == soundTarget } ?: peers.firstOrNull()
+        val target = if (device != null) peers.firstOrNull { it.id == device }
+            else peers.firstOrNull { it.id == soundTarget } ?: peers.firstOrNull()
         if (target == null) {
             report("No trusted computer that plays phone sound is nearby.")
             return
         }
         if (soundPlaying) stopSound()
+        soundTarget = target.id
         phoneSending = true
         NexusForeground.projection = true
         NexusForeground.show(app, camera = NexusForeground.camera, nearby = NexusForeground.nearby) { ok ->
@@ -564,7 +588,6 @@ class FeatureHub(
                         endPhoneSound("Android did not start the sound.")
                     } else {
                         phoneSound = share
-                        soundTarget = target.id
                         if (muteWhileSending) mutePhone()
                         report(L.f("Sending to %@.", target.name))
                     }
@@ -596,7 +619,7 @@ class FeatureHub(
         val sender = name(from)
         val kind = FeatureWire.envelope(json)?.kind.orEmpty()
         when (feature) {
-            FeatureName.HANDOFF -> when (val arrival = HandoffIncoming.decode(json)) {
+            FeatureName.HANDOFF -> when (val arrival = if (allows(DevicePermission.Links, from)) HandoffIncoming.decode(json) else null) {
                 is HandoffIncoming.Arrival.Link -> {
                     // A link is listed under Share › Links, not in the history of its device.
                     remember(HandoffRecord(sender, incoming = true, shown = arrival.url))
@@ -637,7 +660,9 @@ class FeatureHub(
             }
             FeatureName.DEVICE_CONTROL, FeatureName.MEDIA_CONTROL -> when (kind) {
                 "state" -> ControlState.decode(json)?.let { remoteStates = remoteStates + (from to it) }
-                "error" -> remoteError = FeatureWire.parse(json)?.optString("reason")?.takeIf { it.isNotBlank() }
+                "error" -> FeatureWire.parse(json)?.optString("reason")?.takeIf { it.isNotBlank() }?.let {
+                    remoteErrors = remoteErrors + (from to it)
+                }
                 "command", "state-request" -> deliver(FeatureWire.error(feature, null, "An Android phone is the remote. It is not controlled from a computer."), from)
             }
             FeatureName.PRESENCE -> if (presence.receive(json, from)) presenceTick++

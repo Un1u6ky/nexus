@@ -14,7 +14,10 @@ struct RemoteScreen: View {
     @State private var editing = false
     @State private var askShutDown = false
 
-    private var chosen: FeaturePeer? { computers.first { $0.id == selection } ?? computers.first }
+    private var chosen: FeaturePeer? {
+        guard let selection else { return computers.first }
+        return computers.first { $0.id == selection }
+    }
 
     private func can(_ action: String) -> Bool {
         state?.actions.contains(action) ?? true
@@ -32,6 +35,7 @@ struct RemoteScreen: View {
             } else {
                 Section {
                     Picker("Computer", selection: Binding(get: { chosen?.id }, set: { selection = $0; refresh() })) {
+                        if chosen == nil { Text("Not connected").tag(nil as UUID?) }
                         ForEach(computers) { Text($0.name).tag(Optional($0.id)) }
                     }
                     if let trackpad {
@@ -46,7 +50,7 @@ struct RemoteScreen: View {
                             .font(.subheadline)
                     }
                 }
-                if showsControls {
+                if showsControls && chosen != nil {
                     Section("Media") {
                         HStack(spacing: 0) {
                             bigButton("backward.fill", label: String(localized: "Previous")) { command(FeatureName.mediaControl, "previous", nil) }
@@ -120,7 +124,9 @@ struct RemoteScreen: View {
         }
         .listStyle(.insetGrouped)
         .refreshable { refresh() }
-        .onAppear(perform: refresh)
+        .task(id: chosen?.id) {
+            if chosen != nil { refresh() }
+        }
         .onChange(of: state?.volume) { _, value in
             if let value, !editing { volume = value }
         }

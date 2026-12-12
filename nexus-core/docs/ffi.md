@@ -107,7 +107,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 `nexus_media_open` открывает вторую TLS-сессию с уже доверенным устройством. Его зовут Mac, Windows и Linux. `video` и `audio` — `0` или `1`. `nexus_media_ready` и `nexus_media_send` зовут iPhone и Android: первое сообщает размер кадра и формат звука, второе отдаёт один кадр или один блок PCM. `video` в отправке — `1` для кадра и `0` для звука. `nexus_media_stop` закрывает сессию.
 
-`kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. В `OPENED` бит 0 поля `flags` — видео, бит 1 — звук. Перед `nexus_core_destroy` callback снимается тем же вызовом с `NULL`.
+`kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. В `OPENED` бит 0 поля `flags` — видео, бит 1 — звук, `bytes` — 16 байт UUID устройства, открывшего сессию. Перед `nexus_core_destroy` callback снимается тем же вызовом с `NULL`.
 
 ### Сообщения фич
 
@@ -127,7 +127,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 `nexus_forget_identity(data_dir)` при удалении из настроек забывает это устройство: удаляет ключ устройства (keychain на Mac и iPhone; на Windows ключ под DPAPI лежит в `identity.json`), `identity.json` и список доверия (`trust.json`, отложенные `trust-unreadable-*.json` и их `.tmp`) в `data_dir`. Остальные файлы папки остаются. Перед вызовом каждое ядро на этой папке должно быть уничтожено (`nexus_core_destroy`). Папка без этих файлов — не ошибка. Ключ, запечатанный хранилищем приложения (`nexus_set_key_store`), удаляет само приложение: Linux очищает элементы схемы `org.nexus.DeviceKey` в Secret Service.
 
-На принимающей стороне заметки приходят в тот же callback, что и у камеры: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`) и `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` — причина). На компьютере приходит только `STREAM_STOPPED`, когда поток закончился.
+На принимающей стороне заметки приходят в тот же callback, что и у камеры: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels` и 16 байт UUID отправителя в `bytes`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`) и `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` — причина). На компьютере приходит только `STREAM_STOPPED`, когда поток закончился.
 
 ### Обновление
 
@@ -244,7 +244,7 @@ The formula is checked with `cargo test -p nexus-ffi pointer::`.
 
 `nexus_media_open` opens the second TLS session with an already trusted device. The Mac, Windows, and Linux call it. `video` and `audio` are `0` or `1`. `nexus_media_ready` and `nexus_media_send` are called by the iPhone and Android: the first reports the frame size and the sound format, the second hands over one frame or one PCM block. `video` in a send is `1` for a frame and `0` for sound. `nexus_media_stop` closes the session.
 
-`kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. In `OPENED`, bit 0 of `flags` is video and bit 1 is sound. Before `nexus_core_destroy` the callback is removed with the same call and `NULL`.
+`kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. In `OPENED`, bit 0 of `flags` is video, bit 1 is sound, and `bytes` holds the 16 UUID bytes of the device that opened the session. Before `nexus_core_destroy` the callback is removed with the same call and `NULL`.
 
 ### Feature messages
 
@@ -264,7 +264,7 @@ The roles are not tied to the OS: whoever called `nexus_stream_open` sends, and 
 
 `nexus_forget_identity(data_dir)`, called when uninstalling from Settings, forgets this device: it removes the device key (the keychain on the Mac and the iPhone; on Windows the DPAPI-sealed key is inside `identity.json`), `identity.json`, and the trust list (`trust.json`, a set-aside `trust-unreadable-*.json`, and their `.tmp`) in `data_dir`. Other files in the folder stay. Every core on that folder must be destroyed first (`nexus_core_destroy`). A folder without these files is not an error. A key sealed by the app's own store (`nexus_set_key_store`) is the app's to remove: Linux clears the items of the `org.nexus.DeviceKey` schema in the Secret Service.
 
-On the receiving side the notices come into the same callback as for the camera: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`), and `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` is the reason). On the computer only `STREAM_STOPPED` comes, when the stream has ended.
+On the receiving side the notices come into the same callback as for the camera: `NEXUS_MEDIA_STREAM_OPENED` `7` (`sample_rate`, `channels`, and the sender’s 16 UUID bytes in `bytes`), `NEXUS_MEDIA_STREAM_AUDIO` `8` (`bytes`), and `NEXUS_MEDIA_STREAM_STOPPED` `9` (`bytes` is the reason). On the computer only `STREAM_STOPPED` comes, when the stream has ended.
 
 ### Update
 

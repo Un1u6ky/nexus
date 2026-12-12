@@ -120,6 +120,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var trusted by mutableStateOf(listOf<TrustedDevice>())
     var logs by mutableStateOf(listOf<LogLine>())
     var selectedId by mutableStateOf<UUID?>(null)
+    var mediaDevice by mutableStateOf<UUID?>(null)
     var transfers by mutableStateOf(mapOf<UUID, TransferRow>())
     /** Recent transfers, newest first: at most 25, kept between launches. */
     var recent by mutableStateOf(
@@ -182,6 +183,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var radioHeld = false
     private val radioGraceMs = 5 * 60 * 1000L
     private val releaseRadioTask = Runnable { releaseHeldRadio() }
+    var captureDevice by mutableStateOf<UUID?>(null)
+        private set
     private var expectVideo = false
     private var expectAudio = false
     private var pendingVideo: Triple<Int, Int, Int>? = null
@@ -254,7 +257,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return rows
         }
     val clipboardPeers: List<String>
-        get() = devices.filter { it.trust == TRUST_TRUSTED && it.online && it.host.isNotEmpty() && it.port != 0 }.map { it.name }
+        get() = clipboardDevices().map { it.name }
     val localFacts: DeviceFacts get() = phoneFacts(getApplication())
 
     fun start() {
@@ -476,8 +479,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun select(area: String) {
+    fun select(area: String, fromDevice: UUID? = null) {
         if (!pageVisibility.allows(area)) return
+        if (fromDevice != null) {
+            when (area) {
+                Section.Share.area -> selectedId = fromDevice
+                Section.Remote.area -> hub.remoteSelection = fromDevice
+            }
+        }
+        if (Section.of(area) == Section.Media && (fromDevice != null || Section.of(this.area) != Section.Media)) {
+            mediaDevice = fromDevice
+        }
         this.area = area
         if (area in detailAreas) requestDetails()
         if (area == "Device control") hub.refreshRemote()
@@ -620,6 +632,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun sendPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         val id = selectedId
         if (id == null) {
             status = "Choose a computer first."
@@ -677,13 +690,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun removeTrust(id: UUID) {
         log("Removed ${nameOf(id)}", LogTag.PAIRING)
-        runCatching { client?.removeTrust(id) }
+        client?.let { core -> runCatching { core.removeTrust(id) }.onSuccess { hub.resetPermissions(id) } }
         refresh()
     }
 
     fun block(id: UUID) {
         log("Blocked ${nameOf(id)}", LogTag.PAIRING)
-        runCatching { client?.block(id) }
+        client?.let { core -> runCatching { core.block(id) }.onSuccess { hub.resetPermissions(id) } }
         refresh()
     }
 
@@ -931,6 +944,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 log("Transfer cancelled: $stopped", LogTag.TRANSFER)
             }
             is NexusEvent.Clipboard -> {
+                if (!hub.allows(FeatureHub.DevicePermission.Clipboard, event.device)) return
                 log("Clipboard from ${nameOf(event.device)}", LogTag.FEATURE)
                 val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(ClipData.newPlainText("Nexus", event.text))
@@ -959,8 +973,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun applyMedia(event: NexusMedia) {
         when (event) {
-            is NexusMedia.Opened -> beginPhoneMedia(event.video, event.audio, event.maxWidth, event.maxHeight, event.maxFps)
+            is NexusMedia.Opened -> {
+                captureDevice = event.device
+                beginPhoneMedia(event.video, event.audio, event.maxWidth, event.maxHeight, event.maxFps)
+            }
             NexusMedia.Stopped -> {
+                captureDevice = null
                 releaseCaptures()
                 cameraOn = false
                 microphoneOn = false
@@ -970,7 +988,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (audioDetail == "Starting…" || audioDetail == "Connected.") audioDetail = "Not connected."
             }
             NexusMedia.KeyframeWanted -> camera?.requestKeyframe()
-            is NexusMedia.StreamOpened -> hub.soundOpened(event.sampleRate, event.channels)
+            is NexusMedia.StreamOpened -> hub.soundOpened(event.device, event.sampleRate, event.channels)
             is NexusMedia.StreamAudio -> Unit
             is NexusMedia.StreamStopped -> hub.soundStopped(event.reason)
             NexusMedia.Other -> Unit
@@ -986,8 +1004,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         expectVideo = video
         expectAudio = audioWanted
-        pendingVideo = null
-        pendingAudio = false
+        cameraOn = false
+        microphoneOn = false
+        cameraConnected = video
+        microphoneConnected = audioWanted
+        cameraDetail = if (video) "Starting…" else "Not connected."
+        audioDetail = if (audioWanted) "Starting…" else "Not connected."
         val core = client
         val run = ++mediaRun
         var cameraCapture: CameraCapture? = null
@@ -1008,9 +1030,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 failed = { message -> main.post { if (run == mediaRun) stopPhoneMedia(message) } },
             )
             camera = cameraCapture
-            cameraConnected = true
-            cameraOn = false
-            cameraDetail = "Starting…"
         }
         if (audioWanted) {
             audioCapture = AudioCapture(
@@ -1034,9 +1053,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 failed = { message -> main.post { if (run == mediaRun) stopPhoneMedia(message) } },
             )
             audio = audioCapture
-            microphoneConnected = true
-            microphoneOn = false
-            audioDetail = "Starting…"
         }
         updateSleep()
         if (!video && !audioWanted) {
@@ -1574,8 +1590,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun clipboardTargets(): List<UUID> =
-        devices.filter { it.trust == TRUST_TRUSTED && it.online && it.host.isNotEmpty() && it.port != 0 }.map { it.id }
+    private fun clipboardTargets(): List<UUID> = clipboardDevices().map { it.id }
+
+    private fun clipboardDevices() = devices.filter {
+        it.trust == TRUST_TRUSTED && it.online && it.host.isNotEmpty() && it.port != 0 &&
+            hub.allows(FeatureHub.DevicePermission.Clipboard, it.id)
+    }
 
     private fun clipboardUnavailable(): String {
         return if (devices.any { it.trust == TRUST_TRUSTED }) {
@@ -1609,6 +1629,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      */
     private fun rememberIncomingImage(device: UUID, path: String) {
         val file = File(path)
+        if (!hub.allows(FeatureHub.DevicePermission.Clipboard, device)) {
+            file.delete()
+            return
+        }
         if (!file.isFile) {
             status = "The photo could not be received."
             return

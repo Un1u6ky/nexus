@@ -619,8 +619,8 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
     let function = callback.function;
     let user_data = callback.user_data;
     let (kind, flags, timestamp_us, width, height, fps, sample_rate, channels, bytes) = match notice {
-        MediaNotice::Opened { video, audio, max_width, max_height, max_fps, .. } => {
-            (NEXUS_MEDIA_OPENED, u32::from(video) | (u32::from(audio) << 1), 0, max_width, max_height, max_fps, 0, 0, Vec::new())
+        MediaNotice::Opened { device_id, video, audio, max_width, max_height, max_fps } => {
+            (NEXUS_MEDIA_OPENED, u32::from(video) | (u32::from(audio) << 1), 0, max_width, max_height, max_fps, 0, 0, device_id.as_bytes().to_vec())
         }
         MediaNotice::Ready { width, height, fps, sample_rate, channels } => {
             (NEXUS_MEDIA_READY, 0, 0, width, height, fps, sample_rate, channels, Vec::new())
@@ -631,7 +631,9 @@ fn deliver_media(callback: &MediaCallback, notice: MediaNotice) {
         MediaNotice::Audio { timestamp_us, bytes } => (NEXUS_MEDIA_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
         MediaNotice::Stopped { reason } => (NEXUS_MEDIA_STOPPED, 0, 0, 0, 0, 0, 0, 0, reason.into_bytes()),
         MediaNotice::KeyframeWanted => (NEXUS_MEDIA_KEYFRAME, 0, 0, 0, 0, 0, 0, 0, Vec::new()),
-        MediaNotice::StreamOpened { sample_rate, channels, .. } => (NEXUS_MEDIA_STREAM_OPENED, 0, 0, 0, 0, 0, sample_rate, channels, Vec::new()),
+        MediaNotice::StreamOpened { device_id, sample_rate, channels } => {
+            (NEXUS_MEDIA_STREAM_OPENED, 0, 0, 0, 0, 0, sample_rate, channels, device_id.as_bytes().to_vec())
+        }
         MediaNotice::StreamAudio { timestamp_us, bytes } => (NEXUS_MEDIA_STREAM_AUDIO, 0, timestamp_us, 0, 0, 0, 0, 0, bytes),
         MediaNotice::StreamStopped { reason } => (NEXUS_MEDIA_STREAM_STOPPED, 0, 0, 0, 0, 0, 0, 0, reason.into_bytes()),
     };
@@ -1799,6 +1801,32 @@ pub unsafe extern "C" fn nexus_set_save_dir(core: *mut NexusCore, path: *const c
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn media_open_callbacks_include_the_initiating_device() {
+        unsafe extern "C" fn collect(event: *const NexusMediaC, output: *mut c_void) {
+            let event = &*event;
+            let events = &mut *output.cast::<Vec<(i32, Vec<u8>)>>();
+            events.push((event.kind, std::slice::from_raw_parts(event.bytes, event.len).to_vec()));
+        }
+
+        let camera = Uuid::from_u128(1);
+        let sound = Uuid::from_u128(2);
+        let mut events: Vec<(i32, Vec<u8>)> = Vec::new();
+        let callback = MediaCallback {
+            function: collect,
+            user_data: (&mut events as *mut Vec<(i32, Vec<u8>)>).cast(),
+        };
+        deliver_media(&callback, MediaNotice::Opened {
+            device_id: camera, video: true, audio: true, max_width: 1920, max_height: 1080, max_fps: 60,
+        });
+        deliver_media(&callback, MediaNotice::StreamOpened { device_id: sound, sample_rate: 48000, channels: 2 });
+
+        assert_eq!(events, [
+            (NEXUS_MEDIA_OPENED, camera.as_bytes().to_vec()),
+            (NEXUS_MEDIA_STREAM_OPENED, sound.as_bytes().to_vec()),
+        ]);
+    }
 
     #[test]
     fn c_layout_matches_the_csharp_wrapper() {

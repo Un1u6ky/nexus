@@ -7,7 +7,6 @@ struct FileTransferView: View {
     var devices: [NearbyDevice]
     @Binding var selectedID: UUID?
     var refresh: () -> Void
-    var setImporting: () -> Void
     @Binding var statusMessage: String?
     var send: ([URL]) -> Void
     var transfers: [TransferSnapshot]
@@ -16,6 +15,7 @@ struct FileTransferView: View {
     var recent: [TransferRecord]
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var choosingPhotos = false
+    @State private var importing = false
     @State private var showingAll = false
     /// What the warning about an unconfirmed device goes on to: the file importer or the photo picker.
     @State private var asking: Pick?
@@ -67,6 +67,9 @@ struct FileTransferView: View {
         .listSectionSpacing(.compact)
         .refreshable { refresh() }
         .photosPicker(isPresented: $choosingPhotos, selection: $photoItems, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { send(urls) }
+        }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             let chosen = items
@@ -122,7 +125,7 @@ struct FileTransferView: View {
 
     private func open(_ pick: Pick) {
         switch pick {
-        case .files: setImporting()
+        case .files: importing = true
         case .photos: choosingPhotos = true
         }
     }
@@ -136,22 +139,7 @@ struct FileTransferView: View {
             }
         } else if let device = chosen {
             Section {
-                Menu {
-                    Picker("Send to", selection: Binding(get: { device.deviceId }, set: { selectedID = $0 })) {
-                        ForEach(targets) { target in
-                            Label {
-                                Text(target.deviceName)
-                                Text(DeviceLink.summary(target))
-                            } icon: {
-                                Image(systemName: platformSymbol(target.platform) ?? "desktopcomputer")
-                            }
-                            .tag(target.deviceId)
-                        }
-                    }
-                } label: {
-                    ChosenDeviceCard(device: device)
-                }
-                .buttonStyle(.plain)
+                recipientMenu(device)
             } header: {
                 Text("Send to")
             }
@@ -167,6 +155,25 @@ struct FileTransferView: View {
                 Text("Send to")
             }
         }
+    }
+
+    private func recipientMenu(_ device: NearbyDevice) -> some View {
+        Menu {
+            Picker("Send to", selection: Binding(get: { device.deviceId }, set: { selectedID = $0 })) {
+                ForEach(targets) { target in
+                    Label {
+                        Text(target.deviceName)
+                        Text(DeviceLink.summary(target))
+                    } icon: {
+                        Image(systemName: platformSymbol(target.platform) ?? "desktopcomputer")
+                    }
+                    .tag(target.deviceId)
+                }
+            }
+        } label: {
+            ChosenDeviceCard(device: device)
+        }
+        .buttonStyle(.plain)
     }
 
     private func sendSection(_ device: NearbyDevice) -> some View {

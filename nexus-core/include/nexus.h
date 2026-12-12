@@ -142,6 +142,7 @@ typedef struct NexusMediaC {
     uint32_t fps;
     uint32_t sample_rate;
     uint32_t channels;
+    /* For OPENED and STREAM_OPENED, the 16 UUID bytes of the initiating device. */
     const uint8_t *bytes;
     size_t len;
 } NexusMediaC;

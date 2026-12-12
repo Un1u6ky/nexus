@@ -27,7 +27,7 @@ import nexus.android.core.L
 import nexus.android.ui.Card
 import nexus.android.ui.IconBadge
 
-data class SoundPeer(val id: UUID, val name: String)
+data class SoundPeer(val id: UUID, val name: String, val ready: Boolean = true)
 
 /** Sound a computer plays on this phone. The computer starts it; the phone can stop it. */
 @Composable
@@ -67,8 +67,10 @@ fun PhoneSoundCard(
     onMute: (Boolean) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    sendingElsewhere: Boolean = false,
+    exactTarget: Boolean = false,
 ) {
-    val chosen = computers.firstOrNull { it.id == target } ?: computers.firstOrNull()
+    val chosen = computers.firstOrNull { it.id == target } ?: computers.firstOrNull().takeUnless { exactTarget }
     Card {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBadge(Icons.Filled.CastConnected, active = sending, size = 48)
@@ -77,15 +79,16 @@ fun PhoneSoundCard(
                 when {
                     !supported -> L.t("Needs Android 10 or newer.")
                     computers.isEmpty() -> L.t("No trusted computer that plays phone sound is nearby.")
-                    sending && chosen != null -> L.f("Sending to %@", chosen.name)
+                    sending && !sendingElsewhere && chosen != null -> L.f("Sending to %@", chosen.name)
+                    exactTarget && chosen?.ready != true -> L.t("Not connected.")
                     else -> null
                 }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
             }
             if (supported && computers.isNotEmpty()) {
                 if (sending) {
-                    OutlinedButton(onClick = onStop) { Text(L.t("Stop")) }
+                    OutlinedButton(onClick = onStop, enabled = !sendingElsewhere) { Text(L.t("Stop")) }
                 } else {
-                    Button(onClick = onStart, enabled = chosen != null) { Text(L.t("Start")) }
+                    Button(onClick = onStart, enabled = chosen?.ready == true) { Text(L.t("Start")) }
                 }
             }
         }

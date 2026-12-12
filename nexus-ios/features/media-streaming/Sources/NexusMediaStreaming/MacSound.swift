@@ -118,24 +118,26 @@ final class MacSoundPlayer: ObservableObject {
 /// The card in the Media tab.
 struct MacSoundView: View {
     @ObservedObject var player: MacSoundPlayer
+    var matchesDevice = true
     var stop: () -> Void
 
     var body: some View {
+        let playing = matchesDevice && player.playing
         HStack(spacing: 14) {
-            Image(systemName: player.playing ? "hifispeaker.fill" : "hifispeaker")
+            Image(systemName: playing ? "hifispeaker.fill" : "hifispeaker")
                 .font(.title2)
                 .foregroundStyle(.white)
                 .frame(width: 48, height: 48)
-                .background((player.playing ? Color.pink : Color.gray).gradient, in: Circle())
-                .symbolEffect(.variableColor.iterative, isActive: player.playing)
+                .background((playing ? Color.pink : Color.gray).gradient, in: Circle())
+                .symbolEffect(.variableColor.iterative, isActive: playing)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Computer sound").fontWeight(.medium)
-                Text(player.detail)
+                Text(matchesDevice ? player.detail : String(localized: "Not playing."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if player.playing {
+            if playing {
                 Button("Stop", action: stop)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -188,11 +190,19 @@ struct PhoneSoundView: View {
 
     /// The computer the broadcast goes to while it runs: the one the extension was started with.
     var sendingTo: PhoneSoundShare.Target?
+    var device: UUID? = nil
+    var prepareStart: () -> Bool
     @StateObject private var trigger = BroadcastTrigger()
 
     private var chosen: FeaturePeer? {
+        if let device { return computers.first { $0.id == device } }
         if sending, let live = computers.first(where: { $0.id == sendingTo?.id }) { return live }
         return computers.first { $0.id == target } ?? computers.first
+    }
+
+    private var status: String {
+        if sending { return String(localized: "Sending to \(sendingTo?.name ?? chosen?.name ?? "the computer")") }
+        return chosen?.online == true ? String(localized: "Start sending") : String(localized: "Not connected.")
     }
 
     var body: some View {
@@ -207,17 +217,18 @@ struct PhoneSoundView: View {
                     .foregroundStyle(.secondary)
             } else {
                 Picker("Computer", selection: Binding(get: { chosen?.id }, set: { target = $0 })) {
+                    if chosen == nil { Text("Not connected").tag(nil as UUID?) }
                     ForEach(computers) { Text($0.name).tag(Optional($0.id)) }
                 }
                 // The computer is chosen before the broadcast starts. It can be changed once the broadcast stops.
                 .disabled(sending)
                 HStack(spacing: 12) {
-                    Text(sending ? String(localized: "Sending to \(sendingTo?.name ?? chosen?.name ?? "the computer")") : String(localized: "Start sending"))
+                    Text(status)
                         .fontWeight(.medium)
                     Spacer(minLength: 8)
                     // iOS starts and stops a broadcast only from its own picker: the button presses the hidden one.
                     Button {
-                        trigger.fire()
+                        if sending || prepareStart() { trigger.fire() }
                     } label: {
                         Text(sending ? LocalizedStringKey("Stop") : LocalizedStringKey("Start"))
                             .font(.subheadline.weight(.semibold))
@@ -225,6 +236,7 @@ struct PhoneSoundView: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .tint(sending ? .red : .accentColor)
+                    .disabled(sending ? device != nil && sendingTo?.id != device : chosen?.online != true)
                     .background {
                         BroadcastButton(trigger: trigger)
                             .frame(width: 1, height: 1)

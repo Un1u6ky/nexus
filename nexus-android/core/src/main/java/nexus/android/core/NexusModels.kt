@@ -70,11 +70,11 @@ sealed class NexusEvent {
 }
 
 sealed class NexusMedia {
-    data class Opened(val video: Boolean, val audio: Boolean, val maxWidth: Int, val maxHeight: Int, val maxFps: Int) : NexusMedia()
+    data class Opened(val device: UUID?, val video: Boolean, val audio: Boolean, val maxWidth: Int, val maxHeight: Int, val maxFps: Int) : NexusMedia()
     data object Stopped : NexusMedia()
     data object KeyframeWanted : NexusMedia()
     /** A computer starts playing its sound on this phone. */
-    data class StreamOpened(val sampleRate: Int, val channels: Int) : NexusMedia()
+    data class StreamOpened(val device: UUID?, val sampleRate: Int, val channels: Int) : NexusMedia()
     class StreamAudio(val timestampUs: Long, val bytes: ByteArray) : NexusMedia()
     data class StreamStopped(val reason: String) : NexusMedia()
     data object Other : NexusMedia()

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
@@ -66,13 +68,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.util.UUID
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import nexus.android.audio.AudioScreen
 import nexus.android.camera.CameraScreen
@@ -97,7 +104,6 @@ import nexus.android.files.RecentTransfers
 import nexus.android.files.LogLine
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.automirrored.filled.ListAlt
-import androidx.compose.foundation.layout.heightIn
 import nexus.android.ui.NavRow
 import nexus.android.ui.Card
 import nexus.android.ui.Empty
@@ -112,6 +118,7 @@ import nexus.android.remote.RemoteScreen
 import nexus.android.sound.ComputerSoundCard
 import nexus.android.sound.PhoneSoundCard
 import nexus.android.sound.PhoneSoundShare
+import nexus.android.sound.SoundPeer
 import nexus.android.ui.Group
 import nexus.android.ui.ItemRow
 import nexus.android.ui.Note
@@ -127,6 +134,12 @@ private val Section.icon: ImageVector
         Section.Remote -> Icons.Filled.SettingsRemote
     }
 
+private enum class DeviceAction(val section: Section, val label: String, val icon: ImageVector) {
+    Files(Section.Share, "Files", Icons.Filled.AttachFile),
+    Remote(Section.Remote, "Remote", Icons.Filled.SettingsRemote),
+    Media(Section.Media, "Media", Icons.Filled.Videocam),
+}
+
 /** Pages that open from Devices with a back arrow. The names stay English: they are keys. */
 private val devicePages = setOf("Add device", "Device", "Device info", "Find device", "Blocked devices")
 
@@ -134,24 +147,28 @@ private val devicePages = setOf("Add device", "Device", "Device info", "Find dev
 @Composable
 fun NexusApp(model: AppModel) {
     val context = LocalContext.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        model.sendPicked(uris)
-    }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        model.sendPicked(uris)
-    }
+    var soundRecipient by rememberSaveable { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::sendPicked)
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), model::sendPicked)
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) model.chooseSaveFolder(uri)
     }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) model.hub.startPhoneSound(result.resultCode, data)
+        val id = soundRecipient?.let(UUID::fromString)
+        soundRecipient = null
+        if (result.resultCode == Activity.RESULT_OK && data != null) model.hub.startPhoneSound(result.resultCode, data, id)
+    }
+    val startSound = {
+        soundRecipient = model.mediaDevice?.toString()
+        consent.launch(PhoneSoundShare.consent(context))
     }
     val tab = Section.of(model.area)
     val info = model.area in devicePages
+    val back = { model.select("Confirm devices") }
     var inboxOpen by remember { mutableStateOf(false) }
     var recentOpen by remember { mutableStateOf(false) }
-    BackHandler(enabled = info) { model.select("Confirm devices") }
+    BackHandler(enabled = info, onBack = back)
     NexusTheme {
         // The whole window draws again when the language changes in Settings.
         key(model.language) {
@@ -189,7 +206,7 @@ fun NexusApp(model: AppModel) {
                             },
                             navigationIcon = {
                                 if (info) {
-                                    IconButton(onClick = { model.select("Confirm devices") }) {
+                                    IconButton(onClick = back) {
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = L.t("Back"))
                                     }
                                 }
@@ -233,9 +250,11 @@ fun NexusApp(model: AppModel) {
                             label = "tab",
                         ) { shown ->
                             when (shown) {
-                                "Share" -> SharePage(model, onSend = { picker.launch(arrayOf("*/*")) }, onSendPhotos = {
-                                    photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                }, onAllRecent = { recentOpen = true })
+                                "Share" -> SharePage(
+                                    model, onSend = { picker.launch(arrayOf("*/*")) },
+                                    onSendPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                                    onAllRecent = { recentOpen = true },
+                                )
                                 "Confirm devices" -> nexus.android.files.DevicesScreen(
                                     devices = model.nearby,
                                     trusted = model.trusted,
@@ -260,19 +279,8 @@ fun NexusApp(model: AppModel) {
                                 )
                                 "Find device" -> FindPage(model.findPeers, model::playFind, model::stopRemoteFind)
                                 "Blocked devices" -> BlockedScreen(model.trusted, model::removeTrust)
-                                "Remote camera", "Remote audio" -> MediaPage(model, onPhoneSound = { consent.launch(PhoneSoundShare.consent(context)) })
-                                "Device control" -> RemoteScreen(
-                                    computers = model.hub.remotePeers(),
-                                    selection = model.hub.remoteSelection,
-                                    onSelect = { model.hub.remoteSelection = it; model.hub.refreshRemote() },
-                                    state = model.hub.remoteState(),
-                                    error = model.hub.remoteError,
-                                    command = { feature, action, value -> model.hub.command(feature, action, value) },
-                                    refresh = model.hub::refreshRemote,
-                                    openTrackpad = model.hub::openTrackpad,
-                                    showControls = model.pageVisibility.shows(WindowFeature.Controls),
-                                    showTrackpad = model.pageVisibility.shows(WindowFeature.Trackpad),
-                                )
+                                "Remote camera", "Remote audio" -> MediaPage(model, onPhoneSound = startSound)
+                                "Device control" -> RemotePage(model)
                                 "Device info" -> DeviceScreen(model.deviceName, model.localFacts, model.deviceCards)
                                 else -> Unit
                             }
@@ -296,7 +304,7 @@ fun NexusApp(model: AppModel) {
 
 /** Devices › a device: its own page, with Find going through this phone's Bluetooth and network. */
 @Composable
-private fun DeviceArea(model: AppModel, id: java.util.UUID) {
+private fun DeviceArea(model: AppModel, id: UUID) {
     val live = model.nearby.firstOrNull { it.id == id }
     val record = model.trusted.firstOrNull { it.id == id }
     val presence = model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label)
@@ -306,12 +314,44 @@ private fun DeviceArea(model: AppModel, id: java.util.UUID) {
         presence,
     ).joinToString(" · ")
     val card = model.deviceCard(id)
+    val computer = !platform.equals("ios", true) && !platform.equals("android", true)
+    val visibility = model.pageVisibility
+    val actions = buildList {
+        if (visibility.shows(WindowFeature.Files)) add(DeviceAction.Files)
+        if (computer && visibility.shows(Section.Remote)) add(DeviceAction.Remote)
+        if (computer && visibility.shows(Section.Media)) add(DeviceAction.Media)
+    }
     DevicePage(
         name = live?.name ?: record?.name.orEmpty(),
         platform = platform,
         status = status,
         card = card,
         find = { FindSoundButton(online = live?.online == true, ringing = id in model.findsOut, onPlay = { model.playFind(id) }, onStop = { model.stopRemoteFind(id) }) },
+        actions = {
+            if (actions.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    actions.forEach { action ->
+                        FilledTonalButton(
+                            onClick = { model.select(action.section.area, fromDevice = id) },
+                            modifier = Modifier.weight(1f).heightIn(min = 64.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(6.dp),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(action.icon, contentDescription = null)
+                                Text(L.t(action.label), textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        permissions = {
+            Group(if (computer) 2 else 1) { index ->
+                val kind = if (index == 0) FeatureHub.DevicePermission.Clipboard else FeatureHub.DevicePermission.Links
+                val title = if (index == 0) L.t("Shared clipboard") else L.t("Receive links and text from this device")
+                ToggleRow(title, null, model.hub.allows(kind, id)) { model.hub.setPermission(kind, id, it) }
+            }
+        },
         onRemove = {
             model.removeTrust(id)
             model.select("Confirm devices")
@@ -339,14 +379,13 @@ private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -
     val shown = pages.indexOfFirst { it.shareArea == area }
     val pager = rememberPagerState(initialPage = shown.coerceAtLeast(0)) { pages.size }
     val scope = rememberCoroutineScope()
-    // The outgoing page may still be composed if Share is opened again during the transition.
-    LaunchedEffect(shown) {
-        if (shown >= 0 && pager.settledPage != shown) pager.scrollToPage(shown)
-    }
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.collect { page ->
+    LaunchedEffect(pager, shown) {
+        if (shown < 0) return@LaunchedEffect
+        // Apply navigation from the device card before publishing page swipes back to the model.
+        if (pager.settledPage != shown) pager.scrollToPage(shown)
+        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
             if (Section.of(model.area) == Section.Share) {
-                pages.getOrNull(page)?.shareArea?.takeIf { it != model.area }?.let(model::select)
+                pages.getOrNull(page)?.shareArea?.takeIf { it != model.area }?.let { model.select(it) }
             }
         }
     }
@@ -392,59 +431,120 @@ private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -
                     onDelete = model.hub::deleteHandoff,
                     onClear = model.hub::clearHandoffHistory,
                 )
-                else -> FileTransferScreen(
-                    devices = model.nearby,
-                    selectedId = model.selectedId,
-                    onSelect = { model.selectedId = it },
-                    transfers = model.transfers.values.toList(),
-                    recent = model.recent,
-                    status = model.status,
-                    startupError = model.startupError,
-                    bluetoothNote = model.bluetoothNote,
-                    onSend = onSend,
-                    onSendPhotos = onSendPhotos,
-                    onCancel = model::cancel,
-                    onDismiss = model::dismiss,
-                    onOpen = model::openSaved,
-                    onAllRecent = onAllRecent,
-                )
+                else -> FilesPage(model, onSend, onSendPhotos, onAllRecent)
             }
         }
     }
 }
 
 @Composable
+private fun FilesPage(
+    model: AppModel,
+    onSend: () -> Unit,
+    onSendPhotos: () -> Unit,
+    onAllRecent: () -> Unit,
+) {
+    FileTransferScreen(
+        devices = model.nearby,
+        selectedId = model.selectedId,
+        onSelect = { model.selectedId = it },
+        transfers = model.transfers.values.toList(),
+        recent = model.recent,
+        status = model.status,
+        startupError = model.startupError,
+        bluetoothNote = model.bluetoothNote,
+        onSend = onSend,
+        onSendPhotos = onSendPhotos,
+        onCancel = model::cancel,
+        onDismiss = model::dismiss,
+        onOpen = model::openSaved,
+        onAllRecent = onAllRecent,
+    )
+}
+
+@Composable
+private fun RemotePage(model: AppModel) {
+    val hub = model.hub
+    val peers = hub.remotePeers()
+    val selected = hub.remoteSelection ?: peers.firstOrNull()?.id
+    RemoteScreen(
+        computers = peers,
+        selection = selected,
+        onSelect = { hub.remoteSelection = it },
+        state = selected?.let { hub.remoteStates[it] },
+        error = selected?.let(hub::remoteError),
+        command = { feature, action, value ->
+            selected?.takeIf { id -> hub.remotePeers().any { it.id == id } }?.let { hub.command(feature, action, value, it) }
+        },
+        refresh = hub::refreshRemote,
+        openTrackpad = hub::openTrackpad,
+        showControls = model.pageVisibility.shows(WindowFeature.Controls),
+        showTrackpad = model.pageVisibility.shows(WindowFeature.Trackpad),
+    )
+}
+
+@Composable
 private fun MediaPage(model: AppModel, onPhoneSound: () -> Unit) {
+    val device = model.mediaDevice
     val hub = model.hub
     val visibility = model.pageVisibility
     val camera = visibility.shows(WindowFeature.Camera)
     val microphone = visibility.shows(WindowFeature.Microphone)
+    val captureMatches = device == null || device == model.captureDevice
+    val soundMatches = device == null || device == hub.soundSourceId
+    val readySoundPeers = hub.soundPeers()
+    val soundPeers = if (device != null && readySoundPeers.none { it.id == device }) {
+        val target = model.nearby.firstOrNull { it.id == device && it.trust == TRUST_TRUSTED }
+        if (target == null) readySoundPeers else listOf(SoundPeer(target.id, target.name, ready = false)) + readySoundPeers
+    } else readySoundPeers
     Page {
         if (camera || microphone) item {
             SectionTitle(L.t(if (camera && microphone) "Camera and microphone" else if (camera) "Camera" else "Microphone"))
         }
-        if (camera) item { CameraScreen(model.cameraDetail, model.cameraOn, model.cameraConnected, model::stopCamera) }
-        if (microphone) item { AudioScreen(model.audioDetail, model.microphoneOn, model.microphoneConnected, model.micLevel, model::stopMicrophone) }
+        if (camera) item {
+            CameraScreen(
+                if (captureMatches) model.cameraDetail else "Not connected.",
+                captureMatches && model.cameraOn,
+                captureMatches && model.cameraConnected,
+            ) { if (device == null || device == model.captureDevice) model.stopCamera() }
+        }
+        if (microphone) item {
+            AudioScreen(
+                if (captureMatches) model.audioDetail else "Not connected.",
+                captureMatches && model.microphoneOn,
+                captureMatches && model.microphoneConnected,
+                model.micLevel,
+            ) { if (device == null || device == model.captureDevice) model.stopMicrophone() }
+        }
         if (visibility.shows(WindowFeature.Sound)) {
             item { SectionTitle(L.t("Sound")) }
-            item { ComputerSoundCard(hub.soundPlaying, hub.soundSource, hub.soundDetail, hub::stopSound) }
+            item {
+                ComputerSoundCard(soundMatches && hub.soundPlaying, hub.soundSource, hub.soundDetail.takeIf { soundMatches }) {
+                    if (device == null || device == hub.soundSourceId) hub.stopSound()
+                }
+            }
             item {
                 PhoneSoundCard(
                     supported = PhoneSoundShare.supported,
                     sending = hub.phoneSending,
-                    computers = hub.soundPeers(),
-                    target = hub.soundTarget,
-                    onTarget = hub::chooseSoundTarget,
+                    computers = soundPeers,
+                    target = device ?: hub.soundTarget,
+                    exactTarget = device != null,
+                    onTarget = {
+                        if (model.mediaDevice != null) model.mediaDevice = it
+                        hub.chooseSoundTarget(it)
+                    },
                     muteWhileSending = hub.muteWhileSending,
                     onMute = hub::changeMuteWhileSending,
                     onStart = onPhoneSound,
+                    sendingElsewhere = device != null && hub.phoneSending && hub.soundTarget != device,
                     onStop = hub::stopPhoneSound,
                 )
             }
         }
         if (visibility.shows(WindowFeature.Display)) {
             item { SectionTitle(L.t("Display")) }
-            item { DisplayCard(model.display) }
+            item { DisplayCard(model.display, device) }
         }
     }
 }

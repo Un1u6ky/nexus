@@ -572,7 +572,7 @@ fun DevicesScreen(
                     )
                 }
             }
-            item { Note(L.t("Tap a device for its details, Find device, Remove, and Block.")) }
+            item { Note(L.t("Tap a device to see its details, actions, and permissions.")) }
         }
         item { Box(Modifier.height(4.dp)) }
         item {

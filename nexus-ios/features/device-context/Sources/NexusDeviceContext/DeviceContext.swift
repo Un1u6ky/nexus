@@ -237,7 +237,7 @@ struct DeviceScreen: View {
 
 /// A confirmed device's own page, opened from its row on Devices: what it is, its battery, Find, and Remove and Block.
 /// The window passes the platform mark, the line under the name, and what each button does.
-struct DeviceDetailPage<Mark: View>: View {
+struct DeviceDetailPage<Mark: View, Actions: View, Permissions: View>: View {
     var name: String
     /// "Mac · LAN · BLE · Online", as in the row.
     var status: String
@@ -251,6 +251,8 @@ struct DeviceDetailPage<Mark: View>: View {
     var stopSound: () -> Void
     var remove: () -> Void
     var block: () -> Void
+    @ViewBuilder var actions: () -> Actions
+    @ViewBuilder var permissions: () -> Permissions
 
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingBlock = false
@@ -303,6 +305,12 @@ struct DeviceDetailPage<Mark: View>: View {
                 Text("Find device")
             } footer: {
                 Text(online ? LocalizedStringKey("Plays a sound on this device so you can find it.") : LocalizedStringKey("The device has to be online to play a sound."))
+            }
+
+            actions()
+
+            Section("Permissions") {
+                permissions()
             }
 
             Section {
