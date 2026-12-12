@@ -1,4 +1,4 @@
-//! Discovery providers. BLE is a platform concern: this crate only defines the slot and returns Unsupported.
+//! Device discovery over mDNS and UDP probes. Platform apps handle BLE scanning.
 // Wire bodies and C calls carry many plain fields, and each platform branch under `cfg` ends in its own `return`.
 #![allow(clippy::too_many_arguments, clippy::needless_return)]
 
@@ -21,10 +21,6 @@ const OVERLAY_PORT: u16 = 47622;
 
 #[derive(Debug, Error)]
 pub enum DiscoveryError {
-    #[error("not implemented")]
-    NotImplemented,
-    #[error("unsupported")]
-    Unsupported,
     #[error("{0}")]
     Io(String),
 }
@@ -54,24 +50,6 @@ pub trait DiscoveryProvider {
     fn start(&mut self) -> Result<(), DiscoveryError>;
     fn stop(&mut self) -> Result<(), DiscoveryError>;
     fn poll(&mut self) -> Result<Vec<DiscoveredPeer>, DiscoveryError>;
-}
-
-/// Platform Bluetooth stacks implement this later. The Rust core does not pretend to scan.
-pub struct BluetoothDiscovery;
-
-impl DiscoveryProvider for BluetoothDiscovery {
-    fn name(&self) -> &'static str {
-        "bluetooth"
-    }
-    fn start(&mut self) -> Result<(), DiscoveryError> {
-        Err(DiscoveryError::Unsupported)
-    }
-    fn stop(&mut self) -> Result<(), DiscoveryError> {
-        Ok(())
-    }
-    fn poll(&mut self) -> Result<Vec<DiscoveredPeer>, DiscoveryError> {
-        Err(DiscoveryError::Unsupported)
-    }
 }
 
 struct Advertisement {
@@ -1395,12 +1373,6 @@ mod tests {
         assert_eq!(broadcast_of(addr, mask), Some("192.168.1.255".parse().unwrap()));
         assert!(same_masked("192.168.1.20".parse().unwrap(), addr, mask));
         assert!(!same_masked("100.70.0.12".parse().unwrap(), addr, mask));
-    }
-
-    #[test]
-    fn bluetooth_provider_is_unsupported() {
-        let mut ble = BluetoothDiscovery;
-        assert!(matches!(ble.start(), Err(DiscoveryError::Unsupported)));
     }
 
     #[test]

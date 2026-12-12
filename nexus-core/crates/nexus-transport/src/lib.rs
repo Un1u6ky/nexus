@@ -1,5 +1,4 @@
-//! Transports. TCP with mutual TLS 1.3 is implemented. Bluetooth and P2P
-//! share the trait and return Unsupported.
+//! NXS1 transport over TCP with mutual TLS 1.3.
 // Wire bodies and C calls carry many plain fields, and each platform branch under `cfg` ends in its own `return`.
 #![allow(clippy::needless_return)]
 
@@ -7,7 +6,6 @@ mod tls;
 
 pub use tls::{fingerprint, TlsLink, TlsMaterial, TlsTransport, STALLED_WRITE, WRITE_TIMEOUT};
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use nexus_protocol::{Frame, ProtocolError};
@@ -15,56 +13,12 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum TransportError {
-    #[error("not implemented")]
-    NotImplemented,
-    #[error("unsupported")]
-    Unsupported,
     #[error("timeout")]
     Timeout,
     #[error("{0}")]
     Protocol(#[from] ProtocolError),
     #[error("{0}")]
     Io(String),
-}
-
-pub trait Transport {
-    fn name(&self) -> &'static str;
-    fn listen(&mut self, addr: SocketAddr) -> Result<u16, TransportError>;
-    fn connect(&mut self, addr: SocketAddr) -> Result<(), TransportError>;
-    fn close(&mut self) -> Result<(), TransportError>;
-}
-
-pub struct BluetoothTransport;
-pub struct P2pTransport;
-
-impl Transport for BluetoothTransport {
-    fn name(&self) -> &'static str {
-        "bluetooth"
-    }
-    fn listen(&mut self, _: SocketAddr) -> Result<u16, TransportError> {
-        Err(TransportError::Unsupported)
-    }
-    fn connect(&mut self, _: SocketAddr) -> Result<(), TransportError> {
-        Err(TransportError::Unsupported)
-    }
-    fn close(&mut self) -> Result<(), TransportError> {
-        Ok(())
-    }
-}
-
-impl Transport for P2pTransport {
-    fn name(&self) -> &'static str {
-        "p2p"
-    }
-    fn listen(&mut self, _: SocketAddr) -> Result<u16, TransportError> {
-        Err(TransportError::Unsupported)
-    }
-    fn connect(&mut self, _: SocketAddr) -> Result<(), TransportError> {
-        Err(TransportError::Unsupported)
-    }
-    fn close(&mut self) -> Result<(), TransportError> {
-        Ok(())
-    }
 }
 
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -80,17 +34,4 @@ pub async fn read_frame(link: &mut TlsLink) -> Result<Frame, TransportError> {
 
 pub async fn write_frame(link: &mut TlsLink, frame: Frame) -> Result<(), TransportError> {
     link.write_frame(frame).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::net::SocketAddr;
-
-    #[test]
-    fn unused_transports_are_unsupported() {
-        let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        assert!(matches!(BluetoothTransport.listen(addr), Err(TransportError::Unsupported)));
-        assert!(matches!(P2pTransport.connect(addr), Err(TransportError::Unsupported)));
-    }
 }
