@@ -33,6 +33,8 @@
 	<string>Nexus uses the microphone when a trusted Mac asks to listen to this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Nexus shows your photos on a trusted Mac when you turn on Photos under Share from this iPhone, and sends the ones you pick there.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Nexus adds photos you receive to your photo library.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Nexus shows your contacts on a trusted Mac when you turn on Contacts under Share from this iPhone.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

@@ -1,7 +1,29 @@
 import LocalAuthentication
+import UIKit
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    func testReceivedPhotosRecognizeImagesAndSkipOtherFiles() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+
+        let photo = directory.appendingPathComponent("Photo.PNG")
+        try UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }.write(to: photo)
+        let invalid = directory.appendingPathComponent("Not a photo.jpg")
+        try Data("plain text".utf8).write(to: invalid)
+        let folder = directory.appendingPathComponent("Folder.jpg")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+
+        XCTAssertTrue(ReceivedPhotos.isPhotoFile(photo))
+        XCTAssertFalse(ReceivedPhotos.isPhotoFile(invalid))
+        XCTAssertFalse(ReceivedPhotos.isPhotoFile(folder))
+        XCTAssertFalse(ReceivedPhotos.isPhotoFile(directory.appendingPathComponent("Missing.jpg")))
+    }
+
     func testSharedVideosOnlyImportPublishedBatchesAndKeepDuplicateNames() throws {
         let manager = FileManager.default
         let container = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -741,3 +741,7 @@ RU = {
     "Retry": "Повторить",
     "The Remote tab on a trusted iPhone or Android phone locks this Mac, puts it or its display to sleep, sets the volume, and plays, pauses, or skips in whatever app is playing. The phone can also control the mouse and type on this Mac.": "На вкладке «Пульт» доверенного iPhone или телефона на Android можно заблокировать Mac, перевести его или дисплей в режим сна, изменить громкость и управлять воспроизведением. Телефон также может управлять мышью и вводить текст на этом Mac.",
 }
+
+IOS_INFO_PLIST = {
+    "NSPhotoLibraryAddUsageDescription": "Nexus сохраняет полученные фотографии в приложении «Фото».",
+}

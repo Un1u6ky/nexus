@@ -380,6 +380,7 @@ final class AppModel: ObservableObject {
     /// The time iOS gives off screen to a file transfer that is still running, about half a minute. When it runs
     /// out, Nexus goes quiet the way it does with nothing running.
     private let transferHold = BackgroundHold()
+    private let receivedPhotos = ReceivedPhotos()
     /// The few seconds a Find device alarm gets after a Bluetooth write wakes the app.
     private let findHold = BackgroundHold()
     /// The seconds iOS gives to tell every computer that the phone locked. The lock comes after the app went to
@@ -444,6 +445,7 @@ final class AppModel: ObservableObject {
             // on screen, and the camera and microphone keep running there. Leaving the screen comes as .background.
             break
         case .active:
+            receivedPhotos.importWhenActive()
             if started { importSharedVideos() }
             if let pending = pendingBackground {
                 // Back before the grace ran out: nothing was stopped. The camera encoder may be gone, though.
@@ -1538,6 +1540,7 @@ final class AppModel: ObservableObject {
             if !paths.isEmpty {
                 transfers[id]?.direction = .incoming
                 transfers[id]?.savedPaths = paths
+                receivedPhotos.enqueue(paths)
             }
             let incoming = transfers[id]?.direction == .incoming
             update(id, phase: .completed, status: String(localized: "Completed"))

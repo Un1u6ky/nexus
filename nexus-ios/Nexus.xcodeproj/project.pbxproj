@@ -86,6 +86,9 @@
 		BD0000000000000000000016 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
 		BD0000000000000000000017 /* PhoneSoundShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* PhoneSoundShare.swift */; };
 		BE0000000000000000000003 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000001 /* Localizable.strings */; };
+		BE0000000000000000000006 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000004 /* InfoPlist.strings */; };
+		BE0000000000000000000008 /* ReceivedPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000007 /* ReceivedPhotos.swift */; };
+		BE0000000000000000000009 /* ReceivedPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000007 /* ReceivedPhotos.swift */; };
 		C10000000000000000000001 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* LaunchSplash.swift */; };
 		C10000000000000000000002 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* LaunchSplash.swift */; };
 		C20000000000000000000011 /* DisplayPacket.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* DisplayPacket.swift */; };
@@ -199,6 +202,8 @@
 		BD0000000000000000000011 /* Nexus.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nexus.entitlements; sourceTree = "<group>"; };
 		BD0000000000000000000012 /* PhoneSoundShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSoundShare.swift; sourceTree = "<group>"; };
 		BE0000000000000000000002 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
+		BE0000000000000000000005 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		BE0000000000000000000007 /* ReceivedPhotos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceivedPhotos.swift; sourceTree = "<group>"; };
 		BE00000000000000000000F1 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000003 /* LaunchSplash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchSplash.swift; sourceTree = "<group>"; };
 		C20000000000000000000001 /* DisplayPacket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayPacket.swift; sourceTree = "<group>"; };
@@ -314,6 +319,7 @@
 			isa = PBXGroup;
 			children = (
 				BE0000000000000000000001 /* Localizable.strings */,
+				BE0000000000000000000004 /* InfoPlist.strings */,
 				BD0000000000000000000011 /* Nexus.entitlements */,
 				BB0000000000000000000215 /* Assets.xcassets */,
 			);
@@ -425,6 +431,7 @@
 				BB0000000000000000000212 /* IncomingOffer.swift */,
 				BB0000000000000000000213 /* TransferStateMachine.swift */,
 				BB0000000000000000000299 /* SavedFiles.swift */,
+				BE0000000000000000000007 /* ReceivedPhotos.swift */,
 				BB0000000000000000000221 /* TransferChime.swift */,
 				C4000000000000000000000C /* SharedVideos.swift */,
 				BB0000000000000000000226 /* FileTransferScreen.swift */,
@@ -773,6 +780,7 @@
 			files = (
 				BB0000000000000000000115 /* Assets.xcassets in Resources */,
 				BE0000000000000000000003 /* Localizable.strings in Resources */,
+				BE0000000000000000000006 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -850,6 +858,7 @@
 				BB0000000000000000000112 /* IncomingOffer.swift in Sources */,
 				BB0000000000000000000113 /* TransferStateMachine.swift in Sources */,
 				BB0000000000000000000199 /* SavedFiles.swift in Sources */,
+				BE0000000000000000000008 /* ReceivedPhotos.swift in Sources */,
 				BB0000000000000000000114 /* ClipboardBoard.swift in Sources */,
 				BB0000000000000000000122 /* Battery.swift in Sources */,
 				BB0000000000000000000123 /* DeviceContext.swift in Sources */,
@@ -895,6 +904,7 @@
 				BB000000000000000000050B /* IncomingOffer.swift in Sources */,
 				BB000000000000000000050C /* TransferStateMachine.swift in Sources */,
 				BB000000000000000000059A /* SavedFiles.swift in Sources */,
+				BE0000000000000000000009 /* ReceivedPhotos.swift in Sources */,
 				BB000000000000000000050D /* ClipboardBoard.swift in Sources */,
 				BB000000000000000000050E /* CameraStatus.swift in Sources */,
 				BB00000000000000000005AA /* AudioStatus.swift in Sources */,
@@ -966,6 +976,14 @@
 				BE0000000000000000000002 /* ru */,
 			);
 			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		BE0000000000000000000004 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				BE0000000000000000000005 /* ru */,
+			);
+			name = InfoPlist.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
