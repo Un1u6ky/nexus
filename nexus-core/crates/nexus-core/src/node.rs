@@ -208,6 +208,7 @@ impl History {
 /// The rotating id this device announces over mDNS, the LAN probe, and Bluetooth instead of its device id.
 struct Announce {
     id: [u8; nexus_protocol::PRESENCE_ID_LEN],
+    next: [u8; nexus_protocol::PRESENCE_ID_LEN],
     born: Instant,
     addresses: String,
     checked: Instant,
@@ -218,6 +219,7 @@ impl Announce {
         let now = Instant::now();
         Self {
             id: nexus_protocol::presence_id(key, nexus_protocol::random_bytes()),
+            next: nexus_protocol::presence_id(key, nexus_protocol::random_bytes()),
             born: now,
             addresses,
             checked: now,
@@ -228,6 +230,10 @@ impl Announce {
 impl Inner {
     fn retry_revocation(self: &Arc<Self>, runtime: &tokio::runtime::Handle, id: Uuid, hosts: &[String], port: u16) {
         if port == 0 || hosts.is_empty() || !self.trust.lock().unwrap_or_else(PoisonError::into_inner).has_pending(id) {
+            return;
+        }
+        let announcement = self.presence_id();
+        if !self.trust.lock().unwrap_or_else(PoisonError::into_inner).needs_delivery(id, announcement) {
             return;
         }
         if !self.revoking.lock().unwrap_or_else(PoisonError::into_inner).insert(id) {
@@ -262,6 +268,10 @@ impl Inner {
     /// The id to announce now. A new one is drawn every 15 minutes and whenever the addresses change,
     /// so the same device cannot be followed from one network or one quarter hour to the next.
     fn presence_id(&self) -> Uuid {
+        self.presence_ids().0
+    }
+
+    fn presence_ids(&self) -> (Uuid, Uuid) {
         let mut announce = self.announce.lock().unwrap_or_else(PoisonError::into_inner);
         let mut rotate = announce.born.elapsed() >= Duration::from_secs(nexus_protocol::PRESENCE_ROTATE_SECS);
         if !rotate && announce.checked.elapsed() >= Duration::from_secs(5) {
@@ -273,9 +283,11 @@ impl Inner {
         }
         if rotate {
             let key = *self.presence_key.read().unwrap_or_else(PoisonError::into_inner);
+            let next = announce.next;
             *announce = Announce::new(&key, nexus_discovery::announced_addresses());
+            announce.id = next;
         }
-        Uuid::from_bytes(announce.id)
+        (Uuid::from_bytes(announce.id), Uuid::from_bytes(announce.next))
     }
 
     /// The device behind an announced id: a trusted device's own id, this device's id for one of its own
@@ -326,9 +338,11 @@ impl Inner {
 
     /// The other device asked this one to forget it, and the record is gone. The rest is what removing it here does:
     /// no session stays open, this device moves to a new presence key, and the app hears of it.
-    fn forgotten_by_peer(self: &Arc<Self>, device_id: Uuid) {
+    fn forgotten_by_peer(self: &Arc<Self>, device_id: Uuid, blocked: bool) {
         self.close_links(device_id);
-        let _ = self.rotate_presence_key();
+        if !blocked {
+            let _ = self.rotate_presence_key();
+        }
         self.emit(NexusEvent::TrustChanged { device_id, state: "removed".into() });
     }
 
@@ -347,7 +361,11 @@ impl Inner {
             emit: Arc::new(move |event| inner.emit(event)),
             revoked: {
                 let inner = Arc::clone(self);
-                Arc::new(move |device_id| inner.forgotten_by_peer(device_id))
+                Arc::new(move |device_id, blocked| inner.forgotten_by_peer(device_id, blocked))
+            },
+            presence_ids: {
+                let inner = Arc::clone(self);
+                Arc::new(move || inner.presence_ids())
             },
             pairing_wait: Arc::clone(&self.pairing_wait),
             presence_key: Arc::clone(&self.presence_key),
@@ -1206,10 +1224,6 @@ impl NexusNode {
         self.inner.rotate_presence_key()
     }
 
-    fn close_links(&self, device_id: Uuid) {
-        self.inner.close_links(device_id);
-    }
-
     pub fn block(&self, device_id: Uuid) -> Result<(), NexusError> {
         let (mut fingerprint, mut name, mut platform) = self
             .inner
@@ -1234,12 +1248,17 @@ impl NexusNode {
                 }
             }
         }
-        let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
-        trust.block(device_id, fingerprint, name, &platform);
-        trust.save(&self.inner.trust_path)?;
-        drop(trust);
-        self.close_links(device_id);
-        self.rotate_presence_key()?;
+        let request = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner)
+            .saved_change(&self.inner.trust_path, |store| store.block_locally(device_id, fingerprint, name, &platform))?;
+        let link = self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).remove(&device_id);
+        let rotated = self.rotate_presence_key();
+        if let Some(tx) = link {
+            let _ = tx.send(request.map_or(Command::Close, Command::Revoke));
+        }
+        rotated?;
+        if let Some((hosts, port)) = self.remembered_lan(device_id) {
+            self.inner.retry_revocation(self.runtime.handle(), device_id, &hosts, port);
+        }
         self.inner.emit(NexusEvent::TrustChanged {
             device_id,
             state: "blocked".into(),
@@ -1644,6 +1663,8 @@ impl NexusNode {
         }
         {
             let trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
+            found.retain(|peer| !trust.hidden(peer.device_id)
+                && (trust.stored(peer.device_id) != TrustDecision::Unknown || !trust.hidden_announcement(peer.device_id)));
             merge_unknown_twins(&mut found, &heard, |id| trust.stored(id) == TrustDecision::Unknown);
         }
         for peer in &mut found {
@@ -2839,6 +2860,85 @@ mod tests {
         assert!(!server.events().iter().any(|e| matches!(e, NexusEvent::Error { .. })));
         forget_node(&server);
         forget_node(&client);
+    }
+
+    #[test]
+    fn blocking_removes_the_pairing_and_hides_the_sender_on_the_other_device() {
+        let blocker = temp_node("blocker", true);
+        let port = blocker.start().unwrap();
+        let blocked = temp_node("blocked", true);
+        let blocked_port = blocked.start().unwrap();
+        let blocker_id = blocked.connect("127.0.0.1", port).unwrap();
+        let blocked_id = blocked.identity().device_id;
+        blocker.wait_for(Duration::from_secs(5), |event| matches!(event,
+            NexusEvent::PairingCompleted { device_id } if *device_id == blocked_id
+        )).unwrap();
+
+        let old_announcement = blocker.presence_id();
+        blocked.note_nearby(old_announcement, "blocker", "macos", "");
+        assert!(blocked.discover().unwrap().iter().any(|peer| peer.device_id == blocker_id));
+        blocker.note_observed(blocked.presence_id(), "blocked", "macos", "", "127.0.0.1", blocked_port, SightSource::Lan);
+        blocker.block(blocked_id).unwrap();
+
+        blocked.wait_for(Duration::from_secs(5), |event| matches!(event,
+            NexusEvent::TrustChanged { device_id, state } if *device_id == blocker_id && state == "removed"
+        )).unwrap();
+        assert!(blocked.trusted().is_empty());
+        assert_eq!(blocker.trusted()[0].state, crate::trust::TrustState::Blocked);
+        let announcement = blocker.presence_id();
+        blocked.note_nearby(announcement, "blocker", "macos", "");
+        let unrelated = Uuid::new_v4();
+        blocked.note_nearby(unrelated, "blocker", "macos", "");
+        let visible = blocked.discover().unwrap();
+        assert!(!visible.iter().any(|p| [blocker_id, old_announcement, announcement].contains(&p.device_id)));
+        assert!(visible.iter().any(|peer| peer.device_id == unrelated));
+        assert!(TrustStore::load(&blocked.inner.trust_path).unwrap().hidden_announcement(announcement));
+
+        blocker.inner.announce.lock().unwrap().born -= Duration::from_secs(nexus_protocol::PRESENCE_ROTATE_SECS);
+        let rotated = blocker.presence_id();
+        assert_ne!(rotated, announcement);
+        blocked.note_nearby(rotated, "blocker", "macos", "");
+        assert!(!blocked.discover().unwrap().iter().any(|peer| peer.device_id == rotated));
+
+        blocker.remove_trust(blocked_id).unwrap();
+        let start = Instant::now();
+        while blocked.inner.trust.lock().unwrap().hidden(blocker_id) {
+            blocker.note_observed(blocked.presence_id(), "blocked", "macos", "", "127.0.0.1", blocked_port, SightSource::Lan);
+            assert!(start.elapsed() < Duration::from_secs(10), "unblocking did not restore visibility");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(blocked.trusted().is_empty());
+        let released = blocker.presence_id();
+        blocked.note_observed(released, "blocker", "macos", "", "127.0.0.1", port, SightSource::Lan);
+        assert!(blocked.discover().unwrap().iter().any(|peer| peer.device_id == released));
+        for node in [&blocker, &blocked] { forget_node(node); }
+    }
+
+    #[test]
+    fn an_offline_blocked_device_hides_the_sender_when_it_returns() {
+        let blocker = temp_node("offline-blocker", true);
+        let port = blocker.start().unwrap();
+        let blocked = temp_node("offline-blocked", true);
+        let blocker_id = blocked.connect("127.0.0.1", port).unwrap();
+        let blocked_id = blocked.identity().device_id;
+        blocker.wait_for(Duration::from_secs(5), |event| matches!(event,
+            NexusEvent::PairingCompleted { device_id } if *device_id == blocked_id
+        )).unwrap();
+        let blocked_config = blocked.inner.config.clone();
+        let blocker_config = blocker.inner.config.clone();
+        drop(blocked);
+        blocker.block(blocked_id).unwrap();
+        drop(blocker);
+
+        let blocker = NexusNode::open(blocker_config).unwrap();
+        let port = blocker.start().unwrap();
+        let blocked = NexusNode::open(blocked_config).unwrap();
+        assert!(matches!(blocked.connect("127.0.0.1", port), Err(NexusError::Cancelled)));
+        assert!(blocked.trusted().is_empty());
+        let announcement = blocker.presence_id();
+        blocked.note_nearby(announcement, "offline-blocker", "macos", "");
+        assert!(!blocked.discover().unwrap().iter().any(|peer| peer.device_id == announcement || peer.device_id == blocker_id));
+        for node in [&blocker, &blocked] { forget_node(node); }
     }
 
     #[test]

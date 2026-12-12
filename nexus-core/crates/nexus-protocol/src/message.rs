@@ -17,6 +17,8 @@ fn from_json<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, ProtocolEr
 pub struct HelloBody {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revocation_sync: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub block_visibility: bool,
     pub device_id: Uuid,
     pub device_name: String,
     pub platform: String,
@@ -121,6 +123,15 @@ pub struct TrustRevokeBody {
     pub device_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<BlockVisibility>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum BlockVisibility {
+    Hidden { announcement: Uuid, next: Uuid },
+    Released,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

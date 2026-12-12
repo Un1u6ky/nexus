@@ -444,6 +444,7 @@ void Session::dispatch(const AppEvent& event) {
     case NEXUS_EVENT_TRUST_CHANGED:
         if (event.message == "removed") {
             permissions_.forget(event.deviceId.toStdString());
+            held_.erase(event.deviceId.toStdString());
             savePermissions();
         }
         refresh();

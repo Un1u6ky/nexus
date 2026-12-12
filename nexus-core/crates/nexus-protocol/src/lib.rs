@@ -21,7 +21,7 @@ pub use message::{
     decode_message, encode_message, CapabilitiesBody, ClipboardImageChunk, ClipboardTextBody, DeviceInfoBody, DeviceStatusBody,
     DeviceStatusRequestBody, ErrorBody, FileChunk, FileMetadataBody,
     FileTransferCompleteBody, FileTransferRequestBody, HelloBody, MEDIA_KEYFRAME, MAX_MEDIA_PARTS, MediaAssembler, MediaOpenBody, MediaReadyBody, MediaSample, MediaStopBody,
-    PairCodeBody, PairRequestBody, PairResponseBody, PresenceKeyBody, PingBody, ProtocolMessage, StreamOpenBody, TrustRevokeBody,
+    BlockVisibility, PairCodeBody, PairRequestBody, PairResponseBody, PresenceKeyBody, PingBody, ProtocolMessage, StreamOpenBody, TrustRevokeBody,
 };
 pub use presence::{
     pair_code, pair_commitment, presence_id, presence_key, presence_key_at, presence_matches, PRESENCE_ID_LEN, PRESENCE_KEY_LEN, PRESENCE_ROTATE_SECS,

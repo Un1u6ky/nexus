@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use nexus_protocol::BlockVisibility;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -47,6 +48,8 @@ struct TrustFile {
     records: Vec<TrustRecord>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pending: HashMap<Uuid, PendingRevocation>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    hidden: HashMap<Uuid, HiddenPeer>,
     /// The generation of this device's own presence key. It goes up each time a device is removed or blocked.
     #[serde(default, skip_serializing_if = "is_zero")]
     presence_generation: u32,
@@ -69,12 +72,22 @@ struct PendingRevocation {
     fingerprint: String,
     presence_key: String,
     request: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visibility: Option<BlockVisibility>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct HiddenPeer {
+    fingerprint: String,
+    presence_key: String,
+    announcements: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct TrustStore {
     records: HashMap<Uuid, TrustRecord>,
     pending: HashMap<Uuid, PendingRevocation>,
+    hidden: HashMap<Uuid, HiddenPeer>,
     /// Invalidates handshakes that started before this pairing was removed.
     revisions: HashMap<Uuid, u64>,
     pairing_approvals: HashMap<Uuid, (String, std::time::Instant)>,
@@ -104,13 +117,18 @@ impl TrustStore {
                 return Ok(Self::default());
             }
         };
+        let mut pending = file.pending;
         let mut records = HashMap::new();
         for record in file.records {
+            if record.state == TrustState::Blocked && !record.presence_key.is_empty() {
+                pending.entry(record.device_id).or_insert_with(|| PendingRevocation::block(&record));
+            }
             records.insert(record.device_id, record);
         }
         Ok(Self {
             records,
-            pending: file.pending,
+            pending,
+            hidden: file.hidden,
             revisions: HashMap::new(),
             pairing_approvals: HashMap::new(),
             seen_nonces: HashMap::new(),
@@ -126,6 +144,7 @@ impl TrustStore {
         }
         let file = TrustFile {
             pending: self.pending.clone(),
+            hidden: self.hidden.clone(),
             records: self.records.values().cloned().collect(),
             presence_generation: self.presence_generation,
         };
@@ -275,7 +294,9 @@ impl TrustStore {
     /// An id from anyone else stays unknown.
     pub fn resolve_presence(&self, id: &[u8; nexus_protocol::PRESENCE_ID_LEN]) -> Option<Uuid> {
         let saved = self.records.values().map(|record| (record.device_id, &record.presence_key));
-        saved.chain(self.pending.iter().map(|(id, entry)| (*id, &entry.presence_key))).chain(self.forgotten.iter().map(|(device, key)| (*device, key))).find_map(|(device, key)| {
+        saved.chain(self.pending.iter().map(|(id, entry)| (*id, &entry.presence_key)))
+            .chain(self.hidden.iter().map(|(id, entry)| (*id, &entry.presence_key)))
+            .chain(self.forgotten.iter().map(|(device, key)| (*device, key))).find_map(|(device, key)| {
             let key: [u8; nexus_protocol::PRESENCE_KEY_LEN] = hex::decode(key).ok()?.try_into().ok()?;
             nexus_protocol::presence_matches(&key, id).then_some(device)
         })
@@ -360,6 +381,78 @@ impl TrustStore {
         );
     }
 
+    /// A previously confirmed peer can authenticate a visibility update even while it is offline here.
+    pub fn block_locally(&mut self, device_id: Uuid, fingerprint: String, name: String, platform: &str) -> Option<Uuid> {
+        if let Some(record) = self.records.get(&device_id).filter(|r| r.state == TrustState::Trusted) {
+            self.pending.insert(device_id, PendingRevocation::block(record));
+        } else if let Some(pending) = self.pending.get_mut(&device_id).filter(|p| p.visibility == Some(BlockVisibility::Released)) {
+            pending.request = Uuid::new_v4();
+            pending.visibility = Some(unsent_block());
+        }
+        let record = self.records.get(&device_id);
+        let pending = self.pending.get(&device_id).filter(|p| matches!(p.visibility, Some(BlockVisibility::Hidden { .. })));
+        let fingerprint = record.map(|r| &r.public_key_fingerprint).or(pending.map(|p| &p.fingerprint))
+            .filter(|key| !key.is_empty()).cloned().unwrap_or(fingerprint);
+        let name = record.filter(|r| name.is_empty() && !r.name.is_empty()).map_or(name, |r| r.name.clone());
+        let request = pending.map(|p| p.request);
+        self.block(device_id, fingerprint, name, platform);
+        request
+    }
+
+    pub fn hidden(&self, id: Uuid) -> bool {
+        self.hidden.contains_key(&id)
+    }
+
+    pub fn hidden_announcement(&self, id: Uuid) -> bool {
+        self.hidden.values().any(|peer| peer.announcements.contains(&id))
+    }
+
+    pub fn visibility_changed(&self, device_id: Uuid, fingerprint: &str, visibility: BlockVisibility) -> bool {
+        if let Some(peer) = self.hidden.get(&device_id) {
+            return peer.fingerprint == fingerprint && match visibility {
+                BlockVisibility::Hidden { announcement, next } => !announcement.is_nil()
+                    && !next.is_nil() && !(peer.announcements.contains(&announcement) && peer.announcements.contains(&next)),
+                BlockVisibility::Released => true,
+            };
+        }
+        let paired = match self.evaluate(device_id, fingerprint) {
+            TrustDecision::Trusted => true,
+            TrustDecision::Blocked => self.records.get(&device_id).is_some_and(|record| !record.presence_key.is_empty()),
+            TrustDecision::Unknown => false,
+        };
+        paired
+            && matches!(visibility, BlockVisibility::Hidden { announcement, next } if !announcement.is_nil() && !next.is_nil())
+    }
+
+    pub fn apply_visibility(&mut self, device_id: Uuid, fingerprint: &str, visibility: BlockVisibility) -> bool {
+        let BlockVisibility::Hidden { announcement, next } = visibility else {
+            self.hidden.remove(&device_id);
+            return false;
+        };
+        if let Some(peer) = self.hidden.get_mut(&device_id) {
+            // Keep the latest announcements long enough for old LAN and Bluetooth sightings to expire.
+            for id in [announcement, next] {
+                if !peer.announcements.contains(&id) {
+                    peer.announcements.push(id);
+                }
+            }
+            let excess = peer.announcements.len().saturating_sub(16);
+            peer.announcements.drain(..excess);
+            return false;
+        }
+        let presence_key = self.records.get(&device_id).map(|r| r.presence_key.clone()).unwrap_or_default();
+        let removed = self.evaluate(device_id, fingerprint) == TrustDecision::Trusted;
+        if removed {
+            self.remove(device_id);
+        }
+        self.hidden.insert(device_id, HiddenPeer {
+            fingerprint: fingerprint.to_string(),
+            presence_key,
+            announcements: vec![announcement, next],
+        });
+        removed
+    }
+
     pub fn presence_generation(&self) -> u32 {
         self.presence_generation
     }
@@ -376,7 +469,11 @@ impl TrustStore {
                 fingerprint: record.public_key_fingerprint.clone(),
                 presence_key: record.presence_key.clone(),
                 request: Uuid::new_v4(),
+                visibility: None,
             });
+        } else if let Some(pending) = self.pending.get_mut(&device_id).filter(|p| matches!(p.visibility, Some(BlockVisibility::Hidden { .. }))) {
+            pending.request = Uuid::new_v4();
+            pending.visibility = Some(BlockVisibility::Released);
         }
         self.remove(device_id);
         self.pending.get(&device_id).map(|p| p.request)
@@ -394,16 +491,29 @@ impl TrustStore {
         self.pending.contains_key(&device_id)
     }
 
-    pub fn pending_for(&self, device_id: Uuid, fingerprint: &str) -> Option<Uuid> {
-        self.pending.get(&device_id).filter(|p| p.fingerprint == fingerprint).map(|p| p.request)
+    pub fn needs_delivery(&self, device_id: Uuid, announcement: Uuid) -> bool {
+        self.pending.get(&device_id).is_some_and(|p| !matches!(p.visibility,
+            Some(BlockVisibility::Hidden { announcement: sent, .. }) if sent == announcement))
     }
 
-    pub fn acknowledge(&mut self, device_id: Uuid, request: Uuid) -> bool {
-        if self.pending.get(&device_id).is_some_and(|p| p.request == request) {
-            self.pending.remove(&device_id);
-            return true;
+    pub fn pending_for(&self, device_id: Uuid, fingerprint: &str, (announcement, next): (Uuid, Uuid)) -> Option<(Uuid, Option<BlockVisibility>)> {
+        let pending = self.pending.get(&device_id).filter(|p| p.fingerprint == fingerprint)?;
+        let visibility = match pending.visibility {
+            Some(BlockVisibility::Hidden { announcement: last, .. }) if last == announcement => return None,
+            Some(BlockVisibility::Hidden { .. }) => Some(BlockVisibility::Hidden { announcement, next }),
+            other => other,
+        };
+        Some((pending.request, visibility))
+    }
+
+    pub fn acknowledge(&mut self, device_id: Uuid, request: Uuid, visibility: Option<BlockVisibility>) {
+        if let Some(pending) = self.pending.get_mut(&device_id).filter(|p| p.request == request) {
+            if matches!(visibility, Some(BlockVisibility::Hidden { .. })) {
+                pending.visibility = visibility;
+            } else {
+                self.pending.remove(&device_id);
+            }
         }
-        false
     }
 
     pub fn remove(&mut self, device_id: Uuid) {
@@ -421,6 +531,21 @@ impl TrustStore {
 
     pub fn list(&self) -> Vec<TrustRecord> {
         self.records.values().cloned().collect()
+    }
+}
+
+fn unsent_block() -> BlockVisibility {
+    BlockVisibility::Hidden { announcement: Uuid::nil(), next: Uuid::nil() }
+}
+
+impl PendingRevocation {
+    fn block(peer: &TrustRecord) -> Self {
+        Self {
+            fingerprint: peer.public_key_fingerprint.clone(),
+            presence_key: peer.presence_key.clone(),
+            request: Uuid::new_v4(),
+            visibility: Some(unsent_block()),
+        }
     }
 }
 
@@ -562,5 +687,24 @@ mod tests {
         let id = Uuid::new_v4();
         store.block(id, "aa".into(), "nope".into(), "windows");
         assert_eq!(store.evaluate(id, "aa"), TrustDecision::Blocked);
+    }
+
+    #[test]
+    fn a_legacy_paired_block_can_sync_after_an_upgrade() {
+        let path = std::env::temp_dir().join(format!("nexus-legacy-block-{}.json", Uuid::new_v4()));
+        let mut store = TrustStore::default();
+        let device = Uuid::new_v4();
+        store.trust(device, "aa".into(), "Phone".into(), "ios");
+        store.set_presence_key(device, "aa", &nexus_protocol::presence_key(b"phone"));
+        store.block(device, "aa".into(), "Phone".into(), "ios");
+        store.save(&path).unwrap();
+
+        let store = TrustStore::load(&path).unwrap();
+        let (announcement, next) = (Uuid::new_v4(), Uuid::new_v4());
+        let (_, visibility) = store.pending_for(device, "aa", (announcement, next)).unwrap();
+        assert_eq!(visibility, Some(BlockVisibility::Hidden { announcement, next }));
+        assert!(store.pending_for(device, "wrong key", (announcement, next)).is_none());
+        assert_eq!(store.stored(device), TrustDecision::Blocked);
+        fs::remove_file(&path).unwrap();
     }
 }
