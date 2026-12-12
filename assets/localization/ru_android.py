@@ -40,6 +40,7 @@ RU_ANDROID = {
     "Downloads did not accept the file": "Загрузки не приняли файл",
     "The file was received, but it could not be saved to %@.": "Файл получен, но сохранить его в %@ не удалось.",
     "The photo was received, but it could not be saved to Downloads/Nexus.": "Фото получено, но сохранить его в Загрузки/Nexus не удалось.",
+    "No app can open this link.": "Нет приложения, которое может открыть эту ссылку.",
     "No app here can open it. It is in %@.": "На телефоне нет приложения, которое это откроет. Файл лежит в %@.",
     "Nexus could not read this phone.": "Nexus не смог прочитать данные этого телефона.",
     "The Nexus core library is missing. Install Rust and the Android NDK, then rebuild.": "Нет библиотеки ядра Nexus. Установите Rust и Android NDK и соберите приложение заново.",

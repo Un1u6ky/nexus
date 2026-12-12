@@ -48,7 +48,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Возможность | macOS | Windows | iPhone | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | Передача файлов и папок | да | да | да | да | да |
-| Буфер обмена: текст и фото | да | да | да | да | да |
+| Буфер обмена: текст и фото, история с повторной отправкой | да | да | да | да | да |
 | Удалённый стол: экран и управление | да | да | — | — | да |
 | Виртуальный монитор: экран другого компьютера или телефона как второй монитор, 60 или 120 Гц | да | да, со своим драйвером Nexus Display | только монитор | только монитор | да, в GNOME на Wayland |
 | Общий курсор и клавиатура | да | да | — | — | да |
@@ -58,7 +58,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Найти устройство (звук) | да | да | да | да | да |
 | Сведения об устройстве: модель, система, батарея | да | да | да | да | да |
 | Подтверждение сопряжения биометрией | да | да | да | да | паролем |
-| Ссылка или текст на другом устройстве (handoff) | да | да | да | да | да |
+| Продолжение: ссылка или текст на другом устройстве, с историей | да | да | да | да | да |
 | Телефон как пульт: медиаклавиши, громкость, блокировка, сон, выключение | управляется | управляется | пульт | пульт | управляется |
 | Телефон как сенсорная панель и клавиатура для Mac, Windows и Linux, с масштабированием и переключением окон или рабочих столов | принимает ввод | принимает ввод | управляет | управляет | принимает ввод |
 | Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт | смотрит |
@@ -195,7 +195,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Feature | macOS | Windows | iPhone | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | Files and folders | yes | yes | yes | yes | yes |
-| Clipboard: text and photos | yes | yes | yes | yes | yes |
+| Clipboard: text and photos, with history and resending | yes | yes | yes | yes | yes |
 | Remote desktop: screen and control | yes | yes | — | — | yes |
 | Virtual display: another computer's or a phone's screen as a second monitor, 60 or 120 Hz | yes | yes, with its own Nexus Display driver | display only | display only | yes, in GNOME on Wayland |
 | Shared pointer and keyboard | yes | yes | — | — | yes |
@@ -205,7 +205,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Find device (a sound) | yes | yes | yes | yes | yes |
 | Device details: model, system, battery | yes | yes | yes | yes | yes |
 | Biometric pairing confirmation | yes | yes | yes | yes | password |
-| A link or text on another device (handoff) | yes | yes | yes | yes | yes |
+| Handoff: a link or text on another device, with history | yes | yes | yes | yes | yes |
 | A phone as a remote: media keys, volume, lock, sleep, shut down | controlled | controlled | remote | remote | controlled |
 | Phone as a trackpad and keyboard for Mac, Windows, and Linux, with pinch-to-zoom and window or desktop switching | receives input | receives input | controls | controls | receives input |
 | The phone's photos, contacts, and calendar on a computer | views | views | shares | shares | views |

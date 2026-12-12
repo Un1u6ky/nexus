@@ -30,14 +30,26 @@ class ClipboardHistoryTest {
     fun comesBackAfterNexusCloses() {
         val folder = Files.createTempDirectory("clip").toFile()
         try {
+            folder.resolve("0.txt").writeText("legacy")
+            assertEquals("legacy", ClipboardHistory.load(folder).single().text)
+            assertNull(ClipboardHistory.load(folder).single().source)
+
             ClipboardHistory.save(folder, listOf(text("old"), photo(9), text("stale")))
-            ClipboardHistory.save(folder, listOf(text("new\nline"), photo(7, 8)))
+            val incoming = ClipboardItem(UUID.randomUUID(), "new\nline", null, "iPhone", 1700L)
+            ClipboardHistory.save(folder, listOf(incoming, photo(7, 8)))
             val back = ClipboardHistory.load(folder)
             assertEquals(2, back.size)
             assertEquals("new\nline", back[0].text)
             assertNull(back[0].image)
             assertArrayEquals(byteArrayOf(7, 8), back[1].image)
-            assertEquals("nothing of the longer list is left behind", 2, folder.listFiles()!!.size)
+            assertEquals(incoming.source, back[0].source)
+            assertEquals(incoming.time, back[0].time)
+            assertEquals("one index and two content files", 3, folder.listFiles()!!.size)
+            ClipboardHistory.save(folder, back.drop(1))
+            assertArrayEquals(byteArrayOf(7, 8), ClipboardHistory.load(folder).single().image)
+            ClipboardHistory.save(folder, emptyList())
+            assertEquals(emptyList<ClipboardItem>(), ClipboardHistory.load(folder))
+            assertEquals(listOf("index.properties"), folder.list()!!.toList())
         } finally {
             folder.deleteRecursively()
         }

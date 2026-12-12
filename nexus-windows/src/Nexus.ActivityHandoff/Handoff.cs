@@ -131,6 +131,26 @@ public sealed class HandoffModel
         Changed?.Invoke();
     }
 
+    public void Delete(HandoffItem item)
+    {
+        var index = history.FindIndex(entry => ReferenceEquals(entry, item));
+        if (index < 0)
+        {
+            return;
+        }
+
+        history.RemoveAt(index);
+        Save();
+        Changed?.Invoke();
+    }
+
+    public void ClearHistory()
+    {
+        history.Clear();
+        Save();
+        Changed?.Invoke();
+    }
+
     void Remember(HandoffItem item)
     {
         history.Insert(0, item);
@@ -146,7 +166,9 @@ public sealed class HandoffModel
     {
         try
         {
-            File.WriteAllText(settingsFile, JsonSerializer.Serialize(new Saved { OpenLinks = openLinks, History = history.ToList() }));
+            var part = settingsFile + ".part";
+            File.WriteAllText(part, JsonSerializer.Serialize(new Saved { OpenLinks = openLinks, History = history.ToList() }));
+            File.Move(part, settingsFile, overwrite: true);
         }
         catch (Exception)
         {

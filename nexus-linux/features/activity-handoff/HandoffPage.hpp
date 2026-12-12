@@ -52,6 +52,7 @@ private:
     QWidget* detail_ = nullptr;
     QPlainTextEdit* draft_ = nullptr;
     QPushButton* sendButton_ = nullptr;
+    QPushButton* clearHistory_ = nullptr;
     QLabel* status_ = nullptr;
     QLabel* target_ = nullptr;
     Switch* openLinks_ = nullptr;

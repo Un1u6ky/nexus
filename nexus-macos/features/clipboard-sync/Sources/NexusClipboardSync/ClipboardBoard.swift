@@ -201,11 +201,16 @@ public struct ClipboardHistoryItem: Identifiable {
     public let image: Data?
     public let thumbnail: NSImage?
 
-    public init(id: UUID, text: String?, image: Data?, thumbnail: NSImage?) {
+    public let source: String?
+    public let time: Date?
+
+    public init(id: UUID, text: String?, image: Data?, thumbnail: NSImage?, source: String? = nil, time: Date? = nil) {
         self.id = id
         self.text = text
         self.image = image
         self.thumbnail = thumbnail
+        self.source = source
+        self.time = time
     }
 }
 

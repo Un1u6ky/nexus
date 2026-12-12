@@ -10,6 +10,8 @@ struct ClipItem {
     bool image = false;
     std::string text;
     std::string file;
+    std::string source = {};
+    std::int64_t time = 0;
 };
 
 // Recent copies, newest first, at most ten, as on Windows and Mac.
@@ -19,6 +21,8 @@ public:
 
     // Adds an item; a repeat of the newest item is skipped. Returns files that fell out.
     std::vector<std::string> add(const ClipItem& item);
+    std::vector<std::string> remove(std::size_t index);
+    std::vector<std::string> clear();
     const std::vector<ClipItem>& items() const { return items_; }
     void restore(std::vector<ClipItem> items);
 

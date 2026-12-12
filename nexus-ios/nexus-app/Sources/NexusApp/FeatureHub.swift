@@ -169,7 +169,19 @@ final class FeatureHub: ObservableObject {
     }
 
     private func remember(_ record: HandoffRecord) {
-        handoffHistory = HandoffHistory.adding(record, to: handoffHistory)
+        saveHandoffHistory(HandoffHistory.adding(record, to: handoffHistory))
+    }
+
+    func deleteHandoff(_ id: UUID) {
+        saveHandoffHistory(handoffHistory.filter { $0.id != id })
+    }
+
+    func clearHandoffHistory() {
+        saveHandoffHistory([])
+    }
+
+    private func saveHandoffHistory(_ next: [HandoffRecord]) {
+        handoffHistory = next
         UserDefaults.standard.set(HandoffHistory.encode(handoffHistory), forKey: HandoffHistory.key)
     }
 

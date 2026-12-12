@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window
     /// The history as the search box lets it show.
     private readonly ObservableCollection<ClipboardEntry> clipboardShown = new();
     private readonly object clipboardHistoryGate = new();
-    private (string? Text, byte[]? Png)[]? pendingClipboardHistory;
+    private ClipboardEntry[]? pendingClipboardHistory;
     private bool clipboardHistoryWriting;
     private readonly NexusTray? tray;
     public bool HasTray => tray is not null;
@@ -217,7 +217,7 @@ public sealed partial class MainWindow : Window
             }
 
             clipboard.Receive(text);
-            DispatcherQueue.TryEnqueue(() => ShowClipboardText(text));
+            DispatcherQueue.TryEnqueue(() => ShowClipboardText(text, ClipboardSource(sender)));
         };
         model.ClipboardImageArrived += (sender, path) =>
         {
@@ -244,7 +244,7 @@ public sealed partial class MainWindow : Window
 
             DispatcherQueue.TryEnqueue(() =>
             {
-                ShowPhoto(png);
+                ShowPhoto(png, ClipboardSource(sender));
                 clipboard.ReceiveImage(png);
             });
         };
@@ -1538,7 +1538,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ShowClipboardText(text);
+        ShowClipboardText(text, model.DeviceName);
         model.Refresh();
         SendToClipboardPeers(device => model.SendClipboard(device, text));
     }
@@ -1597,27 +1597,32 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ShowPhoto(png);
+        ShowPhoto(png, model.DeviceName);
         model.Refresh();
         SendToClipboardPeers(device => model.SendClipboardImage(device, png));
     }
 
-    private void ShowClipboardText(string text)
+    private string ClipboardSource(Guid sender) =>
+        model.Devices.FirstOrDefault(device => device.DeviceId == sender)?.DeviceName
+        ?? model.Trusted.FirstOrDefault(device => device.DeviceId == sender)?.DeviceName
+        ?? L.T("Device");
+
+    private void ShowClipboardText(string text, string source)
     {
         if (string.IsNullOrEmpty(text))
         {
             return;
         }
 
-        if (clipboardHistory.Count > 0 && clipboardHistory[0].Png is null && clipboardHistory[0].Text == text)
+        if (clipboardHistory.Count > 0 && clipboardHistory[0].Png is null && clipboardHistory[0].Text == text && clipboardHistory[0].Source == source)
         {
             return;
         }
 
-        InsertClipboardEntry(new ClipboardEntry(text, null));
+        InsertClipboardEntry(new ClipboardEntry(text, null, source, DateTimeOffset.Now));
     }
 
-    private void ShowPhoto(byte[] png)
+    private void ShowPhoto(byte[] png, string source)
     {
         if (png.Length == 0)
         {
@@ -1625,12 +1630,12 @@ public sealed partial class MainWindow : Window
         }
 
         var latest = clipboardHistory.Count > 0 ? clipboardHistory[0].Png : null;
-        if (latest is not null && latest.Length == png.Length && latest.AsSpan().SequenceEqual(png))
+        if (latest is not null && latest.Length == png.Length && latest.AsSpan().SequenceEqual(png) && clipboardHistory[0].Source == source)
         {
             return;
         }
 
-        var entry = new ClipboardEntry(null, png);
+        var entry = new ClipboardEntry(null, png, source, DateTimeOffset.Now);
         InsertClipboardEntry(entry);
         LoadClipboardPhoto(entry, png);
     }
@@ -1643,8 +1648,7 @@ public sealed partial class MainWindow : Window
             clipboardHistory.RemoveAt(clipboardHistory.Count - 1);
         }
 
-        ShowClipboardHistory();
-        SaveClipboardHistory();
+        UpdateClipboardHistory();
     }
 
     private async void LoadClipboardPhoto(ClipboardEntry entry, byte[] png)
@@ -1669,45 +1673,61 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private ClipboardEntry? ClipboardEntryFor(object sender) =>
+        sender is Button { Tag: string id } ? clipboardHistory.FirstOrDefault(entry => entry.Id == id) : null;
+
     private void CopyClipboardEntry(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string id })
+        if (ClipboardEntryFor(sender) is not { } entry)
         {
             return;
         }
 
-        var index = -1;
-        for (var item = 0; item < clipboardHistory.Count; item++)
+        var index = clipboardHistory.IndexOf(entry);
+        if (index > 0)
         {
-            if (clipboardHistory[item].Id == id)
-            {
-                index = item;
-                break;
-            }
-        }
-
-        if (index < 0)
-        {
-            return;
-        }
-
-        var entry = clipboardHistory[index];
-        if (index != 0)
-        {
-            clipboardHistory.RemoveAt(index);
-            clipboardHistory.Insert(0, entry);
-            ShowClipboardHistory();
-            SaveClipboardHistory();
+            clipboardHistory.Move(index, 0);
+            UpdateClipboardHistory();
         }
 
         if (entry.Png is { Length: > 0 } png)
         {
             clipboard.ReceiveImage(png);
+            if (ClipboardEnabled.IsOn)
+            {
+                model.Refresh();
+                SendToClipboardPeers(device => model.SendClipboardImage(device, png));
+            }
         }
-        else if (!string.IsNullOrEmpty(entry.Text))
+        else if (entry.Text is { Length: > 0 } text)
         {
-            clipboard.Receive(entry.Text);
+            clipboard.Receive(text);
+            if (ClipboardEnabled.IsOn)
+            {
+                model.Refresh();
+                SendToClipboardPeers(device => model.SendClipboard(device, text));
+            }
         }
+    }
+
+    private void DeleteClipboardEntry(object sender, RoutedEventArgs e)
+    {
+        if (ClipboardEntryFor(sender) is { } entry && clipboardHistory.Remove(entry))
+        {
+            UpdateClipboardHistory();
+        }
+    }
+
+    private void ClearClipboardEntries(object sender, RoutedEventArgs e)
+    {
+        clipboardHistory.Clear();
+        UpdateClipboardHistory();
+    }
+
+    private void UpdateClipboardHistory()
+    {
+        ShowClipboardHistory();
+        SaveClipboardHistory();
     }
 
     private void LoadClipboardHistory()
@@ -1749,7 +1769,7 @@ public sealed partial class MainWindow : Window
                         continue;
                     }
 
-                    var entry = new ClipboardEntry(null, png);
+                    var entry = new ClipboardEntry(null, png, record.Source, record.Time);
                     clipboardHistory.Add(entry);
                     LoadClipboardPhoto(entry, png);
                     continue;
@@ -1757,7 +1777,7 @@ public sealed partial class MainWindow : Window
 
                 if (!string.IsNullOrEmpty(record.Text))
                 {
-                    clipboardHistory.Add(new ClipboardEntry(record.Text, null));
+                    clipboardHistory.Add(new ClipboardEntry(record.Text, null, record.Source, record.Time));
                 }
             }
 
@@ -1770,10 +1790,7 @@ public sealed partial class MainWindow : Window
 
     private void SaveClipboardHistory()
     {
-        var snapshot = clipboardHistory
-            .Take(10)
-            .Select(entry => (entry.Text, entry.Png?.ToArray()))
-            .ToArray();
+        var snapshot = clipboardHistory.Take(10).ToArray();
         lock (clipboardHistoryGate)
         {
             pendingClipboardHistory = snapshot;
@@ -1792,7 +1809,7 @@ public sealed partial class MainWindow : Window
     {
         while (true)
         {
-            (string? Text, byte[]? Png)[] snapshot;
+            ClipboardEntry[] snapshot;
             lock (clipboardHistoryGate)
             {
                 if (pendingClipboardHistory is null)
@@ -1811,21 +1828,29 @@ public sealed partial class MainWindow : Window
                 Directory.CreateDirectory(directory);
                 var records = new List<ClipboardHistoryRecord>();
                 var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (var index = 0; index < snapshot.Length; index++)
+                foreach (var entry in snapshot)
                 {
-                    var (text, png) = snapshot[index];
-                    if (png is { Length: > 0 })
+                    if (entry.Png is { Length: > 0 } png)
                     {
-                        var name = index + ".png";
-                        File.WriteAllBytes(Path.Combine(directory, name), png);
-                        records.Add(new ClipboardHistoryRecord { Image = name });
+                        var name = entry.Id + ".png";
+                        var path = Path.Combine(directory, name);
+                        if (!File.Exists(path))
+                        {
+                            File.WriteAllBytes(path + ".part", png);
+                            File.Move(path + ".part", path, overwrite: true);
+                        }
+                        records.Add(new ClipboardHistoryRecord { Image = name, Source = entry.Source, Time = entry.Time });
                         keep.Add(name);
                     }
-                    else if (!string.IsNullOrEmpty(text))
+                    else if (entry.Text is { Length: > 0 } text)
                     {
-                        records.Add(new ClipboardHistoryRecord { Text = text });
+                        records.Add(new ClipboardHistoryRecord { Text = text, Source = entry.Source, Time = entry.Time });
                     }
                 }
+
+                var index = Path.Combine(directory, "index.json");
+                File.WriteAllText(index + ".part", JsonSerializer.Serialize(records));
+                File.Move(index + ".part", index, overwrite: true);
 
                 foreach (var file in Directory.EnumerateFiles(directory, "*.png"))
                 {
@@ -1835,7 +1860,6 @@ public sealed partial class MainWindow : Window
                     }
                 }
 
-                File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(records));
             }
             catch (Exception)
             {
@@ -2088,15 +2112,23 @@ public sealed class ClipboardHistoryRecord
 
     [JsonPropertyName("image")]
     public string? Image { get; set; }
+
+    [JsonPropertyName("source")]
+    public string? Source { get; set; }
+
+    [JsonPropertyName("time")]
+    public DateTimeOffset? Time { get; set; }
 }
 
 public sealed class ClipboardEntry : INotifyPropertyChanged
 {
-    public ClipboardEntry(string? text, byte[]? png)
+    public ClipboardEntry(string? text, byte[]? png, string? source, DateTimeOffset? time)
     {
         Text = text;
         Png = png;
-        Preview = text ?? "Photo";
+        Preview = text ?? L.T("Photo");
+        Source = source;
+        Time = time;
     }
 
     public string Id { get; } = Guid.NewGuid().ToString("N");
@@ -2106,6 +2138,15 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     public byte[]? Png { get; }
 
     public string Preview { get; }
+
+    public string? Source { get; }
+
+    public DateTimeOffset? Time { get; }
+
+    public string Metadata => string.Join(" · ", new[] { Source, Time?.ToLocalTime().ToString("g") }
+        .Where(value => !string.IsNullOrEmpty(value)));
+
+    public Visibility MetadataVisibility => Source is null && Time is null ? Visibility.Collapsed : Visibility.Visible;
 
     public Visibility PhotoVisibility => photo is null ? Visibility.Collapsed : Visibility.Visible;
 

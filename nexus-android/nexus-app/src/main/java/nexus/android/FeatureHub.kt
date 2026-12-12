@@ -228,6 +228,16 @@ class FeatureHub(
         report(L.f("Sent to %@.", name(id)))
     }
 
+    fun openHistoryLink(url: String) {
+        if (runCatching { app.startActivity(HandoffIncoming.open(url)) }.isFailure) {
+            report(L.t("No app can open this link."))
+        }
+    }
+
+    fun copyHandoffText(text: String) {
+        app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Nexus", text))
+    }
+
     fun pasteDraft() {
         val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return
         if (clip.itemCount == 0) return
@@ -236,7 +246,14 @@ class FeatureHub(
     }
 
     private fun remember(record: HandoffRecord) {
-        val next = HandoffHistory.add(handoffHistory, record)
+        saveHandoffHistory(HandoffHistory.add(handoffHistory, record))
+    }
+
+    fun deleteHandoff(id: UUID) = saveHandoffHistory(handoffHistory.filter { it.id != id })
+
+    fun clearHandoffHistory() = saveHandoffHistory(emptyList())
+
+    private fun saveHandoffHistory(next: List<HandoffRecord>) {
         handoffHistory = next
         io.execute { HandoffHistory.save(handoffFile, next) }
     }
@@ -590,7 +607,7 @@ class FeatureHub(
                 }
                 is HandoffIncoming.Arrival.Text -> {
                     remember(HandoffRecord(sender, incoming = true, shown = arrival.text))
-                    app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Nexus", arrival.text))
+                    copyHandoffText(arrival.text)
                     addInbox(InboxItem(sender, InboxKind.Text(arrival.text), peerId = from, done = true))
                     report(L.f("Text from %@ is on the clipboard.", sender))
                 }

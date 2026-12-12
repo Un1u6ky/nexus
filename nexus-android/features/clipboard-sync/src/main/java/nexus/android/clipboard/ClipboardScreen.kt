@@ -3,6 +3,8 @@ package nexus.android.clipboard
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.TextSnippet
@@ -23,9 +26,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
 import nexus.android.core.L
 import nexus.android.ui.Banner
@@ -36,7 +43,7 @@ import nexus.android.ui.Page
 import nexus.android.ui.SectionTitle
 import nexus.android.ui.ToggleRow
 
-class ClipboardItem(val id: UUID, val text: String?, val image: ByteArray?)
+
 
 @Composable
 fun ClipboardScreen(
@@ -48,6 +55,8 @@ fun ClipboardScreen(
     footer: String,
     onPaste: () -> Unit,
     onCopy: (UUID) -> Unit,
+    onDelete: (UUID) -> Unit,
+    onClear: () -> Unit,
 ) {
     Page {
         item {
@@ -61,7 +70,12 @@ fun ClipboardScreen(
         }
         item { Note(footer) }
         item { Banner(status) }
-        item { SectionTitle(L.t("Recent")) }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle(L.t("Recent"))
+                if (history.isNotEmpty()) TextButton(onClick = onClear) { Text(L.t("Clear all")) }
+            }
+        }
         if (history.isEmpty()) {
             item { Note(L.t("Nothing copied yet.")) }
         } else {
@@ -71,10 +85,16 @@ fun ClipboardScreen(
                     val image = entry.image
                     ItemRow(
                         title = entry.text?.lineSequence()?.take(3)?.joinToString("\n") ?: L.t("Photo"),
+                        detail = listOfNotNull(entry.source, entry.time?.let {
+                            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))
+                        }).joinToString(" · ").ifEmpty { null },
                         icon = if (image != null) Icons.Filled.Image else Icons.Outlined.TextSnippet,
                         leading = if (image != null) ({ Thumbnail(entry.id, image) }) else null,
                         trailing = {
-                            IconButton(onClick = { onCopy(entry.id) }) { Icon(Icons.Filled.ContentCopy, contentDescription = L.t("Copy")) }
+                            Row {
+                                IconButton(onClick = { onCopy(entry.id) }) { Icon(Icons.Filled.ContentCopy, contentDescription = L.t("Copy")) }
+                                IconButton(onClick = { onDelete(entry.id) }) { Icon(Icons.Filled.Delete, contentDescription = L.t("Delete")) }
+                            }
                         },
                     )
                 }

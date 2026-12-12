@@ -239,7 +239,10 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="History" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                            <AutoSuggestBox x:Name="ClipboardSearch" Grid.Column="1" Width="220" PlaceholderText="Search history" QueryIcon="Find" TextChanged="ClipboardSearchChanged" AutomationProperties.Name="Search history" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <AutoSuggestBox x:Name="ClipboardSearch" Width="220" PlaceholderText="Search history" QueryIcon="Find" TextChanged="ClipboardSearchChanged" AutomationProperties.Name="Search history" />
+                                <Button x:Name="ClipboardClear" Content="Clear all" Click="ClearClipboardEntries" IsEnabled="False" />
+                            </StackPanel>
                         </Grid>
                         <Grid Grid.Row="2">
                             <TextBlock x:Name="ClipboardHistoryNote" Text="Nothing copied yet." Style="{StaticResource RowCaption}" FontSize="14" />
@@ -268,8 +271,14 @@
                                                         Source="{x:Bind Photo, Mode=OneWay}"
                                                         Visibility="{x:Bind PhotoVisibility, Mode=OneWay}" />
                                                     <TextBlock Text="{x:Bind Preview}" TextWrapping="WrapWholeWords" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind Metadata}" Visibility="{x:Bind MetadataVisibility}" Style="{StaticResource RowCaption}" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
-                                                <Button Grid.Column="1" Content="Copy" VerticalAlignment="Center" Click="CopyClipboardEntry" Tag="{x:Bind Id}" />
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <Button Content="Copy" Click="CopyClipboardEntry" Tag="{x:Bind Id}" />
+                                                    <Button Click="DeleteClipboardEntry" Tag="{x:Bind Id}" ToolTipService.ToolTip="Delete" AutomationProperties.Name="Delete">
+                                                        <SymbolIcon Symbol="Delete" />
+                                                    </Button>
+                                                </StackPanel>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>

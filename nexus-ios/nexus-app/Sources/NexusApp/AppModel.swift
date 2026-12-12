@@ -7,6 +7,8 @@ struct ClipboardHistoryItem: Identifiable {
     let text: String?
     let image: Data?
     let thumbnail: UIImage?
+    let source: String?
+    let time: Date?
 }
 
 @MainActor
@@ -840,7 +842,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func sendClipboard(_ text: String) {
+    func sendClipboard(_ text: String, remember: Bool = true) {
         guard clipboardEnabled else { return }
         let targets = clipboardTargets()
         guard !targets.isEmpty else {
@@ -851,7 +853,7 @@ final class AppModel: ObservableObject {
             statusMessage = String(localized: "That text is too long to sync.")
             return
         }
-        rememberClipboardText(text)
+        if remember { rememberClipboardText(text) }
         statusMessage = nil
         for device in targets {
             let deviceId = device.deviceId
@@ -874,7 +876,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func sendClipboardImage(_ data: Data) {
+    func sendClipboardImage(_ data: Data, remember: Bool = true) {
         guard clipboardEnabled else { return }
         let targets = clipboardTargets()
         guard !targets.isEmpty else {
@@ -885,7 +887,7 @@ final class AppModel: ObservableObject {
             statusMessage = String(localized: "That photo is too large to sync.")
             return
         }
-        rememberClipboardImage(data)
+        if remember { rememberClipboardImage(data) }
         statusMessage = nil
         for device in targets {
             let deviceId = device.deviceId
@@ -919,12 +921,24 @@ final class AppModel: ObservableObject {
             clipboardHistory = next
             saveClipboardHistory()
         }
+        statusMessage = nil
         if let image = item.image, !image.isEmpty {
             PasteboardAccess.writeImage(image)
+            sendClipboardImage(image, remember: false)
         } else if let text = item.text, !text.isEmpty {
             PasteboardAccess.writeText(text)
+            sendClipboard(text, remember: false)
         }
-        statusMessage = nil
+    }
+
+    func deleteClipboardItem(_ id: UUID) {
+        clipboardHistory.removeAll { $0.id == id }
+        saveClipboardHistory()
+    }
+
+    func clearClipboardHistory() {
+        clipboardHistory.removeAll()
+        saveClipboardHistory()
     }
 
     func send(urls: [URL], importedVideos: Set<URL> = []) {
@@ -1300,30 +1314,44 @@ final class AppModel: ObservableObject {
         choosingShareTarget = true
     }
 
-    private func rememberClipboardText(_ text: String) {
-        if clipboardHistory.first?.image == nil, clipboardHistory.first?.text == text { return }
+    private func rememberClipboardText(_ text: String, from peer: UUID? = nil) {
+        let source = clipboardSource(peer)
+        if clipboardHistory.first?.image == nil, clipboardHistory.first?.text == text, clipboardHistory.first?.source == source { return }
         var next = clipboardHistory
-        next.insert(ClipboardHistoryItem(id: UUID(), text: text, image: nil, thumbnail: nil), at: 0)
+        next.insert(ClipboardHistoryItem(id: UUID(), text: text, image: nil, thumbnail: nil, source: source, time: Date()), at: 0)
         clipboardHistory = Self.trimmed(next)
         saveClipboardHistory()
     }
 
-    private func rememberClipboardImage(_ data: Data) {
-        if let latest = clipboardHistory.first?.image, latest == data { return }
+    private func rememberClipboardImage(_ data: Data, from peer: UUID? = nil) {
+        let source = clipboardSource(peer)
+        if let latest = clipboardHistory.first?.image, latest == data, clipboardHistory.first?.source == source { return }
         var next = clipboardHistory
-        next.insert(ClipboardHistoryItem(id: UUID(), text: nil, image: data, thumbnail: PasteboardAccess.thumbnail(data)), at: 0)
+        next.insert(ClipboardHistoryItem(id: UUID(), text: nil, image: data, thumbnail: PasteboardAccess.thumbnail(data), source: source, time: Date()), at: 0)
         clipboardHistory = Self.trimmed(next)
         saveClipboardHistory()
+    }
+
+    private func clipboardSource(_ peer: UUID?) -> String? {
+        guard let peer else { return deviceName.isEmpty ? String(localized: "This device") : deviceName }
+        return devices.first { $0.deviceId == peer }?.deviceName
+            ?? trusted.first { $0.deviceId == peer }?.deviceName
+            ?? String(localized: "Device")
     }
 
     private struct StoredClipboardItem: Codable {
         var text: String?
         var image: String?
+        var source: String?
+        var time: Date?
     }
 
     private struct StoredClipboardCopy: Sendable {
+        var id: UUID
         var text: String?
         var image: Data?
+        var source: String?
+        var time: Date?
     }
 
     private func loadClipboardHistory() {
@@ -1336,16 +1364,16 @@ final class AppModel: ObservableObject {
             if let name = record.image, name == (name as NSString).lastPathComponent {
                 let file = directory.appendingPathComponent(name)
                 guard let png = try? Data(contentsOf: file), !png.isEmpty else { continue }
-                items.append(ClipboardHistoryItem(id: UUID(), text: nil, image: png, thumbnail: PasteboardAccess.thumbnail(png)))
+                items.append(ClipboardHistoryItem(id: UUID(), text: nil, image: png, thumbnail: PasteboardAccess.thumbnail(png), source: record.source, time: record.time))
             } else if let text = record.text, !text.isEmpty {
-                items.append(ClipboardHistoryItem(id: UUID(), text: text, image: nil, thumbnail: nil))
+                items.append(ClipboardHistoryItem(id: UUID(), text: text, image: nil, thumbnail: nil, source: record.source, time: record.time))
             }
         }
         clipboardHistory = items
     }
 
     private func saveClipboardHistory() {
-        let copies = clipboardHistory.prefix(10).map { StoredClipboardCopy(text: $0.text, image: $0.image) }
+        let copies = clipboardHistory.prefix(10).map { StoredClipboardCopy(id: $0.id, text: $0.text, image: $0.image, source: $0.source, time: $0.time) }
         let directory = dataDirectory.appendingPathComponent("clipboard-history", isDirectory: true)
         clipboardHistoryQueue.async {
             Self.writeClipboardHistory(copies, to: directory)
@@ -1357,23 +1385,23 @@ final class AppModel: ObservableObject {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var records: [StoredClipboardItem] = []
             var keep = Set<String>()
-            for (index, copy) in copies.enumerated() {
+            for copy in copies {
                 if let image = copy.image, !image.isEmpty {
-                    let name = "\(index).png"
+                    let name = "\(copy.id.uuidString).png"
                     try image.write(to: directory.appendingPathComponent(name), options: .atomic)
-                    records.append(StoredClipboardItem(text: nil, image: name))
+                    records.append(StoredClipboardItem(text: nil, image: name, source: copy.source, time: copy.time))
                     keep.insert(name)
                 } else if let text = copy.text, !text.isEmpty {
-                    records.append(StoredClipboardItem(text: text, image: nil))
+                    records.append(StoredClipboardItem(text: text, image: nil, source: copy.source, time: copy.time))
                 }
             }
+            let data = try JSONEncoder().encode(records)
+            try data.write(to: directory.appendingPathComponent("index.json"), options: .atomic)
             if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
                 for file in files where file.pathExtension == "png" && !keep.contains(file.lastPathComponent) {
                     try? FileManager.default.removeItem(at: file)
                 }
             }
-            let data = try JSONEncoder().encode(records)
-            try data.write(to: directory.appendingPathComponent("index.json"), options: .atomic)
         } catch {
         }
     }
@@ -1577,15 +1605,15 @@ final class AppModel: ObservableObject {
             record("[FEATURE] clipboard from \(nameOf(id))")
             guard clipboardEnabled else { break }
             PasteboardAccess.writeText(text)
-            rememberClipboardText(text)
+            rememberClipboardText(text, from: id)
         case .find(_, let packet):
             receiveFind(packet)
-        case .clipboardImage(_, let path):
+        case .clipboardImage(let id, let path):
             guard clipboardEnabled else { break }
             let url = URL(fileURLWithPath: path)
             if let data = try? Data(contentsOf: url), !data.isEmpty {
                 PasteboardAccess.writeImage(data)
-                rememberClipboardImage(data)
+                rememberClipboardImage(data, from: id)
             }
             try? FileManager.default.removeItem(at: url)
         case .deviceStatusRequested(let id):

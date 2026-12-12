@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -67,7 +68,17 @@ HandoffPage::HandoffPage(Session* session, QWidget* parent) : Page(parent), sess
     openLinks_ = new Switch;
     column->addWidget(settingRow("Open links right away", "When this is off, a link that arrives is copied instead of opened.", openLinks_));
 
-    column->addWidget(sectionTitle("Recent"));
+    auto* recentHeader = new QHBoxLayout;
+    recentHeader->addWidget(sectionTitle("Recent"));
+    recentHeader->addStretch();
+    clearHistory_ = button("Clear all");
+    recentHeader->addWidget(clearHistory_);
+    column->addLayout(recentHeader);
+    connect(clearHistory_, &QPushButton::clicked, this, [this] {
+        items_.clear();
+        save();
+        fillHistory();
+    });
     auto* historyHost = new QWidget;
     history_ = new QVBoxLayout(historyHost);
     history_->setContentsMargins(0, 0, 0, 0);
@@ -183,32 +194,44 @@ void HandoffPage::save() const {
     for (const auto& item : items_) {
         history.append(QJsonObject{{"peer", item.peer}, {"incoming", item.incoming}, {"shown", item.shown}, {"link", item.link}, {"date", static_cast<double>(item.date.toSecsSinceEpoch())}});
     }
-    QFile file(file_);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        file.write(QJsonDocument(QJsonObject{{"openLinks", opens_}, {"history", history}}).toJson(QJsonDocument::Compact));
+    QSaveFile file(file_);
+    const auto data = QJsonDocument(QJsonObject{{"openLinks", opens_}, {"history", history}}).toJson(QJsonDocument::Compact);
+    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) {
+        file.commit();
     }
 }
 
 void HandoffPage::fillHistory() {
+    clearHistory_->setEnabled(!items_.empty());
     clearLayout(history_);
     if (items_.empty()) {
         history_->addWidget(noteLabel("Nothing sent or received yet."));
         return;
     }
-    for (const auto& item : items_) {
+    for (std::size_t index = 0; index < items_.size(); ++index) {
+        const auto& item = items_[index];
         const QString when = QLocale().toString(item.date, QLocale::ShortFormat);
         const QString caption = item.incoming ? L::f("From %@ · %@", item.peer, when) : L::f("To %@ · %@", item.peer, when);
         const QString shown = item.shown.size() > 140 ? item.shown.left(140) + "…" : item.shown;
         std::vector<QPushButton*> actions;
         const QString full = item.shown;
-        if (item.link) {
+        if (const auto link = handoffLink(full.toStdString())) {
             auto* open = button("Open");
-            connect(open, &QPushButton::clicked, this, [full] { QDesktopServices::openUrl(QUrl(full)); });
+            const QUrl url(QString::fromStdString(*link));
+            connect(open, &QPushButton::clicked, this, [url] { QDesktopServices::openUrl(url); });
             actions.push_back(open);
         }
         auto* copy = button("Copy");
         connect(copy, &QPushButton::clicked, this, [full] { SystemClipboard::instance()->setText(full); });
         actions.push_back(copy);
+        auto* remove = button("Delete");
+        connect(remove, &QPushButton::clicked, this, [this, index] {
+            if (index >= items_.size()) return;
+            items_.erase(items_.begin() + index);
+            save();
+            fillHistory();
+        });
+        actions.push_back(remove);
         history_->addWidget(card(shown, caption, actions));
     }
 }

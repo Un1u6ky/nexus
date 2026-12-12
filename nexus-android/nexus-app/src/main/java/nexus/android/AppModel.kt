@@ -734,7 +734,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         keepClipboard(listOf(item) + clipboardHistory.filter { it.id != id })
         status = null
+        if (!clipboardEnabled) return
+        if (clipboardTargets().isEmpty()) {
+            status = clipboardUnavailable()
+            return
+        }
+        if (image != null) sendClipboardImage(image, remember = false)
+        else if (!text.isNullOrEmpty()) sendClipboard(text, remember = false)
     }
+
+    fun deleteClipboardItem(id: UUID) = keepClipboard(clipboardHistory.filter { it.id != id })
+
+    fun clearClipboardHistory() = keepClipboard(emptyList())
 
     fun stopCamera() = stopCameraSide()
 
@@ -923,9 +934,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 log("Clipboard from ${nameOf(event.device)}", LogTag.FEATURE)
                 val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(ClipData.newPlainText("Nexus", event.text))
-                rememberText(event.text)
+                rememberText(event.text, knownName(event.device) ?: L.t("Device"))
             }
-            is NexusEvent.ClipboardImage -> rememberIncomingImage(event.path)
+            is NexusEvent.ClipboardImage -> rememberIncomingImage(event.device, event.path)
             is NexusEvent.Find -> {
                 log("Find device signal", LogTag.FEATURE)
                 receiveFind(event.packet)
@@ -1513,12 +1524,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun sendClipboard(text: String) {
+    private fun sendClipboard(text: String, remember: Boolean = true) {
         if (text.encodeToByteArray().size > 200 * 1024 * 1024) {
             status = "That text is too long to sync."
             return
         }
-        rememberText(text)
+        if (remember) rememberText(text)
         status = null
         val targets = clipboardTargets()
         val core = client ?: return
@@ -1538,12 +1549,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun sendClipboardImage(bytes: ByteArray) {
+    private fun sendClipboardImage(bytes: ByteArray, remember: Boolean = true) {
         if (bytes.isEmpty() || bytes.size > 200 * 1024 * 1024) {
             status = "That photo is too large to sync."
             return
         }
-        rememberImage(bytes)
+        if (remember) rememberImage(bytes)
         status = null
         val targets = clipboardTargets()
         val core = client ?: return
@@ -1574,12 +1585,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun rememberText(text: String) {
-        keepClipboard(ClipboardHistory.add(clipboardHistory, ClipboardItem(UUID.randomUUID(), text, null)))
+    private fun rememberText(text: String, source: String = deviceName) {
+        keepClipboard(ClipboardHistory.add(clipboardHistory, ClipboardItem(UUID.randomUUID(), text, null, source, System.currentTimeMillis())))
     }
 
-    private fun rememberImage(bytes: ByteArray) {
-        keepClipboard(ClipboardHistory.add(clipboardHistory, ClipboardItem(UUID.randomUUID(), null, bytes)))
+    private fun rememberImage(bytes: ByteArray, source: String = deviceName) {
+        keepClipboard(ClipboardHistory.add(clipboardHistory, ClipboardItem(UUID.randomUUID(), null, bytes, source, System.currentTimeMillis())))
     }
 
     private fun clipboardFolder(): File = File(getApplication<Application>().filesDir, "Nexus/clipboard-history")
@@ -1596,7 +1607,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * A photo from a computer's clipboard. It goes on this phone's clipboard from the app's temporary folder
      * (cache/clipboard), not into Downloads: Android may clear that folder when it needs the space.
      */
-    private fun rememberIncomingImage(path: String) {
+    private fun rememberIncomingImage(device: UUID, path: String) {
         val file = File(path)
         if (!file.isFile) {
             status = "The photo could not be received."
@@ -1610,7 +1621,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         writeImage(bytes)
-        rememberImage(bytes)
+        rememberImage(bytes, knownName(device) ?: L.t("Device"))
     }
 
     private fun writeImage(bytes: ByteArray) {

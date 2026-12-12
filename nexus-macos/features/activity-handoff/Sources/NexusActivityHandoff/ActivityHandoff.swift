@@ -93,11 +93,15 @@ public final class HandoffModel: ObservableObject {
         case .open(let url):
             NSWorkspace.shared.open(url)
         case .copy(let text):
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            Self.copy(text)
         case .ignore:
             break
         }
+    }
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     public func sent(_ message: HandoffOpen, to name: String) {
@@ -105,7 +109,19 @@ public final class HandoffModel: ObservableObject {
     }
 
     private func remember(_ item: HandoffItem) {
-        history = HandoffHistory.adding(item, to: history)
+        saveHistory(HandoffHistory.adding(item, to: history))
+    }
+
+    public func delete(_ id: UUID) {
+        saveHistory(history.filter { $0.id != id })
+    }
+
+    public func clearHistory() {
+        saveHistory([])
+    }
+
+    private func saveHistory(_ next: [HandoffItem]) {
+        history = next
         UserDefaults.standard.set(HandoffHistory.encode(history), forKey: HandoffHistory.key)
     }
 
@@ -197,7 +213,7 @@ public struct HandoffScreen: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Section("Recent") {
+            Section {
                 if model.history.isEmpty {
                     Text("Nothing sent or received yet.")
                         .foregroundStyle(.secondary)
@@ -215,9 +231,25 @@ public struct HandoffScreen: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if let raw = item.url, let url = URL(string: raw) {
+                        if let url = HandoffOpen.link(from: item.shown) {
                             Button("Open") { NSWorkspace.shared.open(url) }
+                                .buttonStyle(.borderless)
                         }
+                        Button("Copy") { HandoffModel.copy(item.shown) }
+                            .buttonStyle(.borderless)
+                        Button(role: .destructive) { model.delete(item.id) } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Recent")
+                    Spacer()
+                    if !model.history.isEmpty {
+                        Button("Clear all", role: .destructive, action: model.clearHistory)
                     }
                 }
             }

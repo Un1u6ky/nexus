@@ -49,6 +49,8 @@ RU = {
     # Common words and buttons
     "Accept": "Принять", "Decline": "Отклонить", "Allow": "Разрешить", "Allow…": "Разрешить…",
     "Reject": "Отклонить", "Cancel": "Отменить", "Done": "Готово", "Clear": "Очистить",
+    "From %@": "От %@", "To %@": "На %@",
+    "Clear all": "Очистить всё", "This device": "Это устройство",
     "Copy": "Копировать", "Copy again": "Скопировать снова", "Delete": "Удалить", "Remove": "Убрать",
     "Block": "Заблокировать", "Unblock": "Разблокировать", "Blocked": "Заблокированные",
     "Confirm": "Подтвердить", "Confirmed": "Подтверждённые", "Waiting": "Ожидают",

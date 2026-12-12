@@ -8,6 +8,7 @@
 
 class QLineEdit;
 class QLabel;
+class QPushButton;
 class QStackedWidget;
 class QVBoxLayout;
 
@@ -34,12 +35,15 @@ private:
     void copied();
     void poll();
     void sendText(const QString& text);
+    void deliverText(const QString& text);
+    void deliverImage(const QByteArray& png);
     void sendImage(const QImage& image);
     void receivedText(const QString& peer, const QString& text);
     void receivedImage(const QString& peer, const QString& path);
     void remember(const ClipItem& item);
     void putBack(const ClipItem& item);
-    void saveHistory();
+    void saveHistory(const std::vector<std::string>& dropped);
+    std::string sourceName(const QString& peerId = {}) const;
     std::vector<std::string> targets() const;
     QString historyDir() const;
     bool enabled() const;
@@ -48,6 +52,7 @@ private:
     QWidget* detail_ = nullptr;
     Switch* toggle_ = nullptr;
     QLineEdit* search_ = nullptr;
+    QPushButton* clear_ = nullptr;
     QLabel* note_ = nullptr;
     QLabel* header_ = nullptr;
     QLabel* error_ = nullptr;

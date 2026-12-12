@@ -233,7 +233,12 @@ struct RootView: View {
         case .clipboard:
             clipboardPage
         case .links:
-            LinksView(computers: model.features.computers(FeatureName.handoff), history: model.features.handoffHistory) { message, peer in
+            LinksView(
+                computers: model.features.computers(FeatureName.handoff),
+                history: model.features.handoffHistory,
+                delete: model.features.deleteHandoff,
+                clear: model.features.clearHandoffHistory
+            ) { message, peer in
                 model.features.sendHandoff(message, to: peer)
             }
         }
@@ -281,7 +286,9 @@ struct RootView: View {
             status: model.statusMessage,
             history: model.clipboardHistory,
             paste: model.pasteClipboard,
-            copy: model.copyClipboardItem
+            copy: model.copyClipboardItem,
+            delete: model.deleteClipboardItem,
+            clear: model.clearClipboardHistory
         )
     }
 

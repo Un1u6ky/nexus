@@ -3,6 +3,7 @@ package nexus.android.handoff
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.horizontalScroll
@@ -13,10 +14,16 @@ import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -80,7 +88,9 @@ object HandoffHistory {
     fun save(file: File, history: List<HandoffRecord>) {
         runCatching {
             file.parentFile?.mkdirs()
-            file.writeText(encode(history))
+            val part = File(file.path + ".part")
+            part.writeText(encode(history))
+            check(part.renameTo(file))
         }
     }
 }
@@ -128,10 +138,14 @@ fun HandoffScreen(
     status: String?,
     onPaste: () -> Unit,
     onSend: (String, UUID) -> Unit,
+    onOpen: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onDelete: (UUID) -> Unit,
+    onClear: () -> Unit,
 ) {
     var target by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = computers.firstOrNull { it.id.toString() == target } ?: computers.firstOrNull()
-    val format = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val format = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
     Page {
         item { Banner(status) }
         if (computers.isEmpty()) {
@@ -166,21 +180,76 @@ fun HandoffScreen(
             }
             item { Note(L.t("A link opens in the computer's browser. Other text lands on its clipboard. Share text or a link to Nexus from any app to do the same.")) }
         }
-        item { SectionTitle(L.t("Recent")) }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle(L.t("Recent"))
+                if (history.isNotEmpty()) TextButton(onClick = onClear) { Text(L.t("Clear all")) }
+            }
+        }
         if (history.isEmpty()) {
             item { Note(L.t("Nothing sent or received yet.")) }
         } else {
             item {
                 Group(history.size) { index ->
                     val record = history[index]
-                    val time = format.format(Date(record.time))
-                    ItemRow(
-                        title = record.shown,
-                        detail = if (record.incoming) L.f("From %@ · %@", record.peer, time) else L.f("To %@ · %@", record.peer, time),
-                        icon = if (record.incoming) Icons.AutoMirrored.Filled.CallReceived else Icons.AutoMirrored.Filled.CallMade,
-                    )
+                    val peer = if (record.incoming) L.f("From %@", record.peer) else L.f("To %@", record.peer)
+                    HandoffHistoryRow(record, peer, format.format(Date(record.time)), onOpen, onCopy, onDelete)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HandoffHistoryRow(
+    record: HandoffRecord,
+    peer: String,
+    date: String,
+    onOpen: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onDelete: (UUID) -> Unit,
+) {
+    var menuOpen by remember(record.id) { mutableStateOf(false) }
+    val link = remember(record.shown) { Handoff.link(record.shown) }
+    ItemRow(
+        title = record.shown,
+        detail = "$peer\n$date",
+        icon = if (record.incoming) Icons.AutoMirrored.Filled.CallReceived else Icons.AutoMirrored.Filled.CallMade,
+        onLongClick = { menuOpen = true },
+        trailing = {
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = L.t("More"))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (link != null) {
+                        DropdownMenuItem(
+                            text = { Text(L.t("Open")) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onOpen(link)
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(L.t("Copy")) },
+                        leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onCopy(record.shown)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(L.t("Delete")) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onDelete(record.id)
+                        },
+                    )
+                }
+            }
+        },
+    )
 }

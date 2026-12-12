@@ -333,7 +333,8 @@ public sealed partial class MainWindow
         readonly ToggleSwitch openLinks = new();
         readonly StackPanel recent = new() { Spacing = 8 };
         readonly Button sendButton = Accent("Open on Device");
-        string recentShown = "-";
+        readonly Button clearHistory = new() { Content = "Clear all" };
+        HandoffItem[]? recentShown;
 
         public HandoffPage(MainWindow window) : base(window)
         {
@@ -371,7 +372,14 @@ public sealed partial class MainWindow
             openLinks.IsOn = Hub.Handoff.OpenLinks;
             openLinks.Toggled += (_, _) => Hub.Handoff.OpenLinks = openLinks.IsOn;
             content.Children.Add(ToggleCard("Open links right away", "When this is off, a link from another device goes to the clipboard instead.", openLinks));
-            content.Children.Add(Strong("Recent"));
+            var historyHeader = new Grid { ColumnSpacing = 12 };
+            historyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            historyHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            historyHeader.Children.Add(Strong("Recent"));
+            clearHistory.Click += (_, _) => Hub.Handoff.ClearHistory();
+            Grid.SetColumn(clearHistory, 1);
+            historyHeader.Children.Add(clearHistory);
+            content.Children.Add(historyHeader);
             content.Children.Add(recent);
         }
 
@@ -407,13 +415,13 @@ public sealed partial class MainWindow
             status.Visibility = string.IsNullOrEmpty(Hub.Handoff.Status) ? Visibility.Collapsed : Visibility.Visible;
             openLinks.IsOn = Hub.Handoff.OpenLinks;
             var history = Hub.Handoff.History;
-            var key = history.Count == 0 ? "" : $"{history.Count}{history[0].Date.Ticks}";
-            if (key == recentShown)
+            clearHistory.IsEnabled = history.Count > 0;
+            if (recentShown is not null && history.SequenceEqual(recentShown))
             {
                 return;
             }
 
-            recentShown = key;
+            recentShown = history.ToArray();
             recent.Children.Clear();
             if (history.Count == 0)
             {
@@ -429,14 +437,22 @@ public sealed partial class MainWindow
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.Children.Add(text);
-                if (item.Url is string url)
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(actions, 1);
+                row.Children.Add(actions);
+                if (HandoffOpen.Link(item.Shown) is { } url)
                 {
                     var open = new Button { Content = "Open", VerticalAlignment = VerticalAlignment.Center };
-                    open.Click += (_, _) => FeatureHub.Launch(url);
-                    Grid.SetColumn(open, 1);
-                    row.Children.Add(open);
+                    open.Click += (_, _) => FeatureHub.Launch(url.OriginalString);
+                    actions.Children.Add(open);
                 }
 
+                var copy = new Button { Content = L.T("Copy") };
+                copy.Click += (_, _) => Hub.Handoff.CopyText?.Invoke(item.Shown);
+                actions.Children.Add(copy);
+                var delete = new Button { Content = L.T("Delete") };
+                delete.Click += (_, _) => Hub.Handoff.Delete(item);
+                actions.Children.Add(delete);
                 recent.Children.Add(Box(row));
             }
         }

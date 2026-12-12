@@ -376,6 +376,8 @@ private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -
                     footer = clipboardFooter(model),
                     onPaste = model::pasteClipboard,
                     onCopy = model::copyHistory,
+                    onDelete = model::deleteClipboardItem,
+                    onClear = model::clearClipboardHistory,
                 )
                 "Activity handoff" -> HandoffScreen(
                     computers = model.hub.handoffPeers(),
@@ -385,6 +387,10 @@ private fun SharePager(model: AppModel, pages: List<WindowFeature>, onSend: () -
                     status = model.status,
                     onPaste = model.hub::pasteDraft,
                     onSend = model.hub::sendHandoff,
+                    onOpen = model.hub::openHistoryLink,
+                    onCopy = model.hub::copyHandoffText,
+                    onDelete = model.hub::deleteHandoff,
+                    onClear = model.hub::clearHandoffHistory,
                 )
                 else -> FileTransferScreen(
                     devices = model.nearby,

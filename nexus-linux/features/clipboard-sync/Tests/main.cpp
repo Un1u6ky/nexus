@@ -33,11 +33,19 @@ int main() {
     expect(dropped.size() == 1 && dropped[0] == "/tmp/0.png", "an image that falls out gives back its file");
 
     nexus::ClipHistory saved;
-    saved.add({false, "line\twith\ttabs\nand a line", {}});
+    saved.add({false, "line\twith\ttabs\nand a line", {}, "Mac\tStudio", 1700});
     saved.add({true, {}, "/data/1.png"});
     const auto back = nexus::ClipHistory::read(saved.write());
     expect(back.size() == 2 && back[0].image && back[0].file == "/data/1.png", "image round trip");
     expect(back[1].text == "line\twith\ttabs\nand a line", "text round trip");
+
+    expect(back[1].source == "Mac\tStudio" && back[1].time == 1700, "source and time round trip");
+    const auto old = nexus::ClipHistory::read("text\told\\ncopy\n");
+    expect(old.size() == 1 && old[0].text == "old\ncopy" && old[0].source.empty() && old[0].time == 0, "old history remains readable");
+    expect(saved.remove(0) == std::vector<std::string>{"/data/1.png"}, "deleting a photo returns its file");
+    expect(saved.items().size() == 1 && !saved.items()[0].image, "deleting a photo keeps the other entry");
+    saved.add({true, {}, "/data/2.png"});
+    expect(saved.clear() == std::vector<std::string>{"/data/2.png"} && saved.items().empty(), "clearing returns the remaining files");
 
     nexus::EchoGuard guard;
     guard.receivedText("from the Mac");

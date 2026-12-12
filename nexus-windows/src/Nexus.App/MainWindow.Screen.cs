@@ -396,6 +396,7 @@ public sealed partial class MainWindow
             }
         }
 
+        ClipboardClear.IsEnabled = clipboardHistory.Count > 0;
         ClipboardHistoryNote.Text = L.T(clipboardHistory.Count == 0 ? "Nothing copied yet." : "Nothing matches the search.");
         ClipboardHistoryNote.Visibility = clipboardShown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }

@@ -20,6 +20,8 @@ public struct ClipboardSyncView: View {
     var history: [ClipboardHistoryItem]
     var status: String?
     var copy: (UUID) -> Void
+    var delete: (UUID) -> Void
+    var clear: () -> Void
     var appear: () -> Void
     @State private var query = ""
 
@@ -29,6 +31,8 @@ public struct ClipboardSyncView: View {
         history: [ClipboardHistoryItem],
         status: String?,
         copy: @escaping (UUID) -> Void,
+        delete: @escaping (UUID) -> Void,
+        clear: @escaping () -> Void,
         appear: @escaping () -> Void
     ) {
         self.peers = peers
@@ -36,6 +40,8 @@ public struct ClipboardSyncView: View {
         self.history = history
         self.status = status
         self.copy = copy
+        self.delete = delete
+        self.clear = clear
         self.appear = appear
     }
 
@@ -84,13 +90,28 @@ public struct ClipboardSyncView: View {
                                     .foregroundStyle(.secondary)
                                     .frame(width: 24)
                             }
-                            Text(item.text ?? String(localized: "Photo"))
-                                .lineLimit(3)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.text ?? String(localized: "Photo"))
+                                    .lineLimit(3)
+                                HStack(spacing: 6) {
+                                    if let source = item.source { Text(source).lineLimit(1) }
+                                    if let time = item.time {
+                                        Text(time.formatted(date: .abbreviated, time: .shortened))
+                                    }
+                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Button("Copy", systemImage: "doc.on.doc") { copy(item.id) }
                                 .labelStyle(.iconOnly)
                                 .buttonStyle(.borderless)
                                 .help("Copy again")
+                            Button(role: .destructive) { delete(item.id) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
                         }
                         .padding(.vertical, 2)
                     }
@@ -101,6 +122,8 @@ public struct ClipboardSyncView: View {
                 HStack(spacing: 12) {
                     Text("History")
                     Spacer()
+                    Button("Clear all", role: .destructive, action: clear)
+                        .disabled(history.isEmpty)
                     HStack(spacing: 4) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)

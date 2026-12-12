@@ -47,6 +47,8 @@ enum HandoffDraft {
 struct LinksView: View {
     var computers: [FeaturePeer]
     var history: [HandoffRecord]
+    var delete: (UUID) -> Void
+    var clear: () -> Void
     var send: (HandoffOpen, FeaturePeer) -> Void
     @State private var draft = ""
     @State private var target: UUID?
@@ -87,7 +89,7 @@ struct LinksView: View {
             } footer: {
                 Text("A link opens in the computer's browser. Other text lands on its clipboard. In Shortcuts, the Open on Computer action does the same from the Share sheet.")
             }
-            Section("Recent") {
+            Section {
                 if history.isEmpty {
                     Text("Nothing sent or received yet.").foregroundStyle(.secondary)
                 }
@@ -97,16 +99,37 @@ struct LinksView: View {
                             .foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.shown).lineLimit(2)
-                            Text("\(item.incoming ? "From" : "To") \(item.peerName) · \(item.date.formatted(date: .omitted, time: .shortened))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Group {
+                                if item.incoming {
+                                    Text("From \(item.peerName)")
+                                } else {
+                                    Text("To \(item.peerName)")
+                                }
+                                Text(item.date.formatted(date: .abbreviated, time: .shortened))
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
+                    }
+                    .swipeActions {
+                        Button("Delete", role: .destructive) { delete(item.id) }
                     }
                     .contextMenu {
                         if let link = HandoffOpen.link(from: item.shown) {
                             Button("Open", systemImage: "safari") { UIApplication.shared.open(link) }
                         }
                         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.shown }
+                        Button(role: .destructive) { delete(item.id) } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Recent")
+                    Spacer()
+                    if !history.isEmpty {
+                        Button("Clear all", role: .destructive, action: clear)
                     }
                 }
             }

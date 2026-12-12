@@ -606,6 +606,8 @@ struct ContentView: View {
                     history: model.clipboardHistory,
                     status: model.statusMessage,
                     copy: model.copyClipboardItem,
+                    delete: model.deleteClipboardItem,
+                    clear: model.clearClipboardHistory,
                     appear: model.syncClipboardWatch
                 )
             case .settings:

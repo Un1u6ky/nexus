@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <sstream>
 
 namespace nexus {
@@ -37,7 +38,7 @@ std::vector<std::string> ClipHistory::add(const ClipItem& item) {
     std::vector<std::string> dropped;
     if (!items_.empty()) {
         const auto& top = items_.front();
-        if (top.image == item.image && !item.image && top.text == item.text) {
+        if (top.image == item.image && !item.image && top.text == item.text && top.source == item.source) {
             return dropped;
         }
     }
@@ -51,6 +52,23 @@ std::vector<std::string> ClipHistory::add(const ClipItem& item) {
     return dropped;
 }
 
+std::vector<std::string> ClipHistory::remove(std::size_t index) {
+    if (index >= items_.size()) return {};
+    auto entry = items_.begin() + index;
+    auto file = std::move(entry->file);
+    items_.erase(entry);
+    return file.empty() ? std::vector<std::string>{} : std::vector<std::string>{std::move(file)};
+}
+
+std::vector<std::string> ClipHistory::clear() {
+    std::vector<std::string> files;
+    for (auto& item : items_) {
+        if (!item.file.empty()) files.push_back(std::move(item.file));
+    }
+    items_.clear();
+    return files;
+}
+
 void ClipHistory::restore(std::vector<ClipItem> items) {
     items_ = std::move(items);
     if (items_.size() > kLimit) {
@@ -61,7 +79,7 @@ void ClipHistory::restore(std::vector<ClipItem> items) {
 std::string ClipHistory::write() const {
     std::string text;
     for (const auto& item : items_) {
-        text += (item.image ? "image\t" + escape(item.file) : "text\t" + escape(item.text)) + "\n";
+        text += (item.image ? "image\t" + escape(item.file) : "text\t" + escape(item.text)) + "\t" + escape(item.source) + "\t" + std::to_string(item.time) + "\n";
     }
     return text;
 }
@@ -76,9 +94,19 @@ std::vector<ClipItem> ClipHistory::read(const std::string& text) {
             continue;
         }
         const std::string kind = line.substr(0, tab);
-        const std::string value = unescape(line.substr(tab + 1));
-        if (kind == "text") items.push_back({false, value, {}});
-        else if (kind == "image") items.push_back({true, {}, value});
+        const auto sourceTab = line.find('\t', tab + 1);
+        const std::string value = unescape(line.substr(tab + 1, sourceTab == std::string::npos ? sourceTab : sourceTab - tab - 1));
+        std::string source;
+        std::int64_t time = 0;
+        if (sourceTab != std::string::npos) {
+            const auto timeTab = line.find('\t', sourceTab + 1);
+            if (timeTab != std::string::npos) {
+                source = unescape(line.substr(sourceTab + 1, timeTab - sourceTab - 1));
+                std::from_chars(line.data() + timeTab + 1, line.data() + line.size(), time);
+            }
+        }
+        if (kind == "text") items.push_back({false, value, {}, source, time});
+        else if (kind == "image") items.push_back({true, {}, value, source, time});
     }
     return items;
 }

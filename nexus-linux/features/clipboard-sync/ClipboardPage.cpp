@@ -10,13 +10,17 @@
 #include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMimeData>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTimer>
@@ -85,7 +89,13 @@ ClipboardPage::ClipboardPage(Session* session, QWidget* parent) : Page(parent), 
     search_->setPlaceholderText(L::t("Search history"));
     search_->setClearButtonEnabled(true);
     search_->setMaximumWidth(420);
-    column->addWidget(search_);
+    clear_ = button("Clear all", host);
+    auto* historyActions = new QHBoxLayout();
+    historyActions->addWidget(search_);
+    historyActions->addStretch();
+    historyActions->addWidget(clear_);
+    column->addLayout(historyActions);
+    connect(clear_, &QPushButton::clicked, this, [this] { saveHistory(history_.clear()); });
     connect(search_, &QLineEdit::textChanged, this, [this] {
         shownKey_.clear();
         render();
@@ -236,9 +246,15 @@ void ClipboardPage::sendText(const QString& text) {
     }
     lastSentText_ = text;
     lastSentImage_ = 0;
-    remember({false, text.toStdString(), {}});
+    remember({false, text.toStdString(), {}, sourceName(), QDateTime::currentMSecsSinceEpoch()});
+    deliverText(text);
+}
+
+void ClipboardPage::deliverText(const QString& text) {
+    if (!enabled() || !sendableText(text.toStdString())) return;
     // Each thread holds the core, so quitting while one waits for a slow device never frees it under the thread.
     std::shared_ptr<Core> core = session_->sharedCore();
+    if (!core) return;
     const std::string body = text.toStdString();
     for (const auto& id : targets()) {
         std::thread([core, id, body] {
@@ -275,8 +291,14 @@ void ClipboardPage::sendImage(const QImage& image) {
     if (out.open(QIODevice::WriteOnly)) {
         out.write(png);
     }
-    remember({true, {}, file.toStdString()});
+    remember({true, {}, file.toStdString(), sourceName(), QDateTime::currentMSecsSinceEpoch()});
+    deliverImage(png);
+}
+
+void ClipboardPage::deliverImage(const QByteArray& png) {
+    if (!enabled() || png.isEmpty() || png.size() > 200 * 1024 * 1024) return;
     std::shared_ptr<Core> core = session_->sharedCore();
+    if (!core) return;
     const std::string bytes = png.toStdString();
     for (const auto& id : targets()) {
         std::thread([core, id, bytes] {
@@ -307,7 +329,7 @@ void ClipboardPage::receivedText(const QString& peerId, const QString& text) {
     writing_ = true;
     SystemClipboard::instance()->setText(text);
     writing_ = false;
-    remember({false, text.toStdString(), {}});
+    remember({false, text.toStdString(), {}, sourceName(peerId), QDateTime::currentMSecsSinceEpoch()});
 }
 
 void ClipboardPage::receivedImage(const QString& peerId, const QString& path) {
@@ -335,34 +357,55 @@ void ClipboardPage::receivedImage(const QString& peerId, const QString& path) {
     QDir().mkpath(historyDir());
     const QString kept = historyDir() + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".png";
     image.save(kept, "PNG");
-    remember({true, {}, kept.toStdString()});
+    remember({true, {}, kept.toStdString(), sourceName(peerId), QDateTime::currentMSecsSinceEpoch()});
+}
+
+std::string ClipboardPage::sourceName(const QString& peerId) const {
+    if (peerId.isEmpty()) return session_->deviceName().toStdString();
+    if (const auto* device = session_->device(peerId); device && !device->name.empty()) return device->name;
+    if (const auto* record = session_->trustedRecord(peerId); record && !record->name.empty()) return record->name;
+    return L::t("Device").toStdString();
 }
 
 void ClipboardPage::remember(const ClipItem& item) {
-    for (const auto& gone : history_.add(item)) {
-        QFile::remove(QString::fromStdString(gone));
-    }
-    saveHistory();
-    shownKey_.clear();
-    render();
+    saveHistory(history_.add(item));
 }
 
 void ClipboardPage::putBack(const ClipItem& item) {
-    writing_ = true;
     if (item.image) {
-        SystemClipboard::instance()->setImage(QImage(QString::fromStdString(item.file)));
+        QFile file(QString::fromStdString(item.file));
+        if (!file.open(QIODevice::ReadOnly)) return;
+        const QByteArray png = file.readAll();
+        const QImage image = QImage::fromData(png);
+        if (image.isNull()) return;
+        echo_.receivedImage(imageHash(image));
+        writing_ = true;
+        SystemClipboard::instance()->setImage(image);
+        writing_ = false;
+        deliverImage(png);
     } else {
-        SystemClipboard::instance()->setText(QString::fromStdString(item.text));
+        echo_.receivedText(item.text);
+        const auto text = QString::fromStdString(item.text);
+        writing_ = true;
+        SystemClipboard::instance()->setText(text);
+        writing_ = false;
+        deliverText(text);
     }
-    writing_ = false;
 }
 
-void ClipboardPage::saveHistory() {
+void ClipboardPage::saveHistory(const std::vector<std::string>& dropped) {
     QDir().mkpath(historyDir());
-    QFile file(historyDir() + "/index.txt");
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        file.write(QByteArray::fromStdString(history_.write()));
+    QSaveFile file(historyDir() + "/index.txt");
+    const auto index = QByteArray::fromStdString(history_.write());
+    if (file.open(QIODevice::WriteOnly) && file.write(index) == index.size() && file.commit()) {
+        const QDir folder(historyDir());
+        for (const auto& gone : dropped) {
+            const QFileInfo info(QString::fromStdString(gone));
+            if (info.absolutePath() == folder.absolutePath()) QFile::remove(info.absoluteFilePath());
+        }
     }
+    shownKey_.clear();
+    render();
 }
 
 void ClipboardPage::render() {
@@ -379,6 +422,7 @@ void ClipboardPage::render() {
         }
     }
 
+    clear_->setEnabled(!history_.items().empty());
     QStringList names;
     for (const auto& record : session_->trusted()) {
         if (record.trust != 1 || QString::fromStdString(record.id) == session_->localId()
@@ -422,13 +466,16 @@ void ClipboardPage::render() {
         return;
     }
     int shown = 0;
-    for (const auto& item : history_.items()) {
+    for (std::size_t index = 0; index < history_.items().size(); ++index) {
+        const auto& item = history_.items()[index];
         if (!query.isEmpty() && (item.image || !QString::fromStdString(item.text).contains(query, Qt::CaseInsensitive))) {
             continue;
         }
         ++shown;
         auto* copy = button("Copy");
-        connect(copy, &QPushButton::clicked, this, [this, item] { putBack(item); });
+        connect(copy, &QPushButton::clicked, this, [this, index] { putBack(history_.items().at(index)); });
+        auto* remove = button("Delete");
+        connect(remove, &QPushButton::clicked, this, [this, index] { saveHistory(history_.remove(index)); });
         auto* frame = new QFrame(host);
         frame->setObjectName("card");
         auto* row = new QHBoxLayout(frame);
@@ -452,9 +499,20 @@ void ClipboardPage::render() {
             content->setWordWrap(true);
             content->setTextFormat(Qt::PlainText);
         }
-        row->addWidget(content, 1);
-        copy->setParent(frame);
+        auto* details = new QVBoxLayout;
+        details->addWidget(content);
+        QStringList metadata;
+        if (!item.source.empty()) metadata << QString::fromStdString(item.source);
+        if (item.time > 0) metadata << QLocale().toString(QDateTime::fromMSecsSinceEpoch(item.time), QLocale::ShortFormat);
+        if (!metadata.isEmpty()) {
+            auto* caption = noteLabel("", frame);
+            caption->setTextFormat(Qt::PlainText);
+            caption->setText(metadata.join(" · "));
+            details->addWidget(caption);
+        }
+        row->addLayout(details, 1);
         row->addWidget(copy, 0, Qt::AlignTop);
+        row->addWidget(remove, 0, Qt::AlignTop);
         list_->addWidget(frame);
     }
     if (shown == 0) {

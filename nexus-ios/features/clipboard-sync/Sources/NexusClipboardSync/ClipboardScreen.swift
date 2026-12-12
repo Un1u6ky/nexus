@@ -7,6 +7,8 @@ struct ClipboardSyncView: View {
     var history: [ClipboardHistoryItem]
     var paste: () -> Void
     var copy: (UUID) -> Void
+    var delete: (UUID) -> Void
+    var clear: () -> Void
 
     var body: some View {
         List {
@@ -39,7 +41,7 @@ struct ClipboardSyncView: View {
                         .foregroundStyle(.red)
                 }
             }
-            Section("Recent") {
+            Section {
                 if history.isEmpty {
                     HStack(spacing: 12) {
                         Image(systemName: "doc.on.clipboard")
@@ -63,9 +65,19 @@ struct ClipboardSyncView: View {
                                     .foregroundStyle(.secondary)
                                     .frame(width: 28)
                             }
-                            Text(item.text ?? String(localized: "Photo"))
-                                .lineLimit(3)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.text ?? String(localized: "Photo"))
+                                    .lineLimit(3)
+                                Group {
+                                    if let source = item.source { Text(source).lineLimit(1) }
+                                    if let time = item.time {
+                                        Text(time.formatted(date: .abbreviated, time: .shortened))
+                                    }
+                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Button {
                                 copy(item.id)
                             } label: {
@@ -73,8 +85,21 @@ struct ClipboardSyncView: View {
                             }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("Copy")
+                            Button(role: .destructive) { delete(item.id) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
                         }
                         .padding(.vertical, 2)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Recent")
+                    Spacer()
+                    if !history.isEmpty {
+                        Button("Clear all", role: .destructive, action: clear)
                     }
                 }
             }
