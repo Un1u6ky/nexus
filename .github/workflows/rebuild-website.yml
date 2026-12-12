@@ -1,0 +1,111 @@
+name: Rebuild Nexus website
+
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "23 */12 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if this release is already live
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-website-release
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    if: >-
+      ${{ github.repository == 'Un1u6ky/nexus' &&
+          (github.event_name == 'release'
+            && !github.event.release.prerelease
+            && !github.event.release.draft
+            || github.event_name != 'release' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Check published release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_URL: ${{ vars.NEXUS_WEBSITE_URL }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          site_url="${SITE_URL%/}"
+          if [[ ! "$site_url" =~ ^https://[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]; then
+            echo "Set NEXUS_WEBSITE_URL to the production HTTPS origin."
+            exit 1
+          fi
+
+          latest="$(gh api repos/Un1u6ky/nexus/releases/latest)"
+          release_id="$(jq -er '
+            select(.draft == false and .prerelease == false)
+            | select(.id > 0 and (.tag_name | test("^v?[0-9]+(\\.[0-9]+){1,2}$")))
+            | .id' <<< "$latest")"
+
+          if ! jq -e '
+            [.assets[] | select(.state == "uploaded") | .name] as $names
+            | (["latest.json", "latest.json.sig", "SHA256SUMS"] - $names | length == 0)
+              and all(["dmg", "exe", "ipa", "apk", "appimage"][];
+                    . as $extension | any($names[]; test("\\." + $extension + "$"; "i")))' \
+            <<< "$latest" > /dev/null; then
+            echo "The stable release is waiting for installers or release metadata."
+            exit 0
+          fi
+
+          live_id="$(curl --fail --silent --max-time 10 "$site_url/release.json" \
+            | jq -r '.id | numbers | select(. > 0 and . == floor)' || true)"
+          if [[ "$live_id" == "$release_id" && "$FORCE" != true ]]; then
+            echo "The stable release is already live."
+            exit 0
+          fi
+
+          echo "id=$release_id" >> "$GITHUB_OUTPUT"
+          echo "previous_id=$live_id" >> "$GITHUB_OUTPUT"
+
+      - name: Request Cloudflare Pages build
+        if: steps.release.outputs.id != ''
+        env:
+          DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_PAGES_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$DEPLOY_HOOK" =~ ^https://api\.cloudflare\.com/client/v4/pages/webhooks/deploy_hooks/[a-zA-Z0-9_-]+$ ]]; then
+            echo "Configure CLOUDFLARE_PAGES_DEPLOY_HOOK in GitHub Actions Secrets."
+            exit 1
+          fi
+
+          if ! printf 'url = "%s"\n' "$DEPLOY_HOOK" | curl --config - \
+            --request POST --fail --silent --max-time 20 | jq -e '.success == true' > /dev/null; then
+            echo "Cloudflare did not confirm the build request. Check Pages Deployments."
+            exit 1
+          fi
+          echo "Cloudflare accepted the build request."
+
+      - name: Verify the stable release is live
+        if: steps.release.outputs.id != '' && steps.release.outputs.id != steps.release.outputs.previous_id
+        env:
+          SITE_URL: ${{ vars.NEXUS_WEBSITE_URL }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        run: |
+          set -euo pipefail
+
+          for ((attempt = 0; attempt < 30; attempt++)); do
+            if curl --fail --silent --max-time 8 "${SITE_URL%/}/release.json" \
+              | jq -e --argjson expected "$RELEASE_ID" '.id == $expected' > /dev/null; then
+              echo "The stable release is live."
+              exit 0
+            fi
+            sleep 20
+          done
+
+          echo "The stable release did not appear in production. Check Pages Deployments."
+          exit 1
