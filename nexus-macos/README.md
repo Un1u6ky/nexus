@@ -42,29 +42,16 @@
 
 ### Сборка
 
-Сначала библиотека ядра, из корня репозитория:
+Установите обе цели Rust один раз, затем соберите универсальное приложение из `nexus-macos`:
 
 ```bash
-cargo build -p nexus-ffi --release
-```
-
-Потом приложение, из `nexus-macos`:
-
-```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./Scripts/package-app.sh
 ```
 
-Скрипт собирает release, кладёт бандл в `App/Nexus.app`, подписывает его и ставит плагин OBS, если OBS уже есть. Подпись берётся по порядку: `NEXUS_SIGN_IDENTITY`, сертификат «Nexus Release», сертификат Apple Development, иначе ad-hoc. Сертификат «Nexus Release» создаёт один раз `./Scripts/make-signing-identity.sh`: он самоподписанный и лежит только в вашей связке ключей. macOS привязывает к подписи разрешения (универсальный доступ, запись экрана, микрофон). Ad-hoc подпись новая у каждой сборки, и после обновления их пришлось бы выдавать заново; с одним сертификатом они сохраняются. Связка ключей всё равно один раз спросит пароль Mac после каждого обновления: у самоподписанного приложения нет Team ID, и она запоминает доступ для каждой сборки отдельно. Скрипт сохраняет копию сертификата в `~/Documents`: храните её отдельно, иначе следующий релиз будет подписан другим сертификатом. Перед заменой он закрывает запущенный Nexus. Подписанный драйвер Nexus Microphone лежит в бандле (`Contents/Resources/NexusMicrophone.driver`). На этот Mac скрипт ставит его сам, только когда изменился его код или подпись, потому что переустановка перезапускает звук системы. Переставить его принудительно: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`; не трогать, чтобы поставить его со страницы, как на чужом Mac: `NEXUS_MIC_INSTALL=0 ./Scripts/package-app.sh`. Rust-ядро (`target/release/libnexus_ffi.a`) входит в бинарник целиком: бандл не ссылается на папку `target`, и его можно скопировать на другой Mac с macOS 14 и новее. Под macOS 14 ядро собирается через `.cargo/config.toml` в корне репозитория.
+Скрипт собирает приложение, ядро и плагины для arm64 и x86_64, кладёт бандл в `App/Nexus.app`, подписывает его и ставит плагин OBS, если OBS уже есть. Подпись берётся по порядку: `NEXUS_SIGN_IDENTITY`, сертификат «Nexus Release», сертификат Apple Development, иначе ad-hoc. Сертификат «Nexus Release» создаёт один раз `./Scripts/make-signing-identity.sh`: он самоподписанный и лежит только в вашей связке ключей. macOS привязывает к подписи разрешения (универсальный доступ, запись экрана, микрофон). Ad-hoc подпись новая у каждой сборки, и после обновления их пришлось бы выдавать заново; с одним сертификатом они сохраняются. Связка ключей всё равно один раз спросит пароль Mac после каждого обновления: у самоподписанного приложения нет Team ID, и она запоминает доступ для каждой сборки отдельно. Скрипт сохраняет копию сертификата в `~/Documents`: храните её отдельно, иначе следующий релиз будет подписан другим сертификатом. Перед заменой он закрывает запущенный Nexus. Подписанный драйвер Nexus Microphone лежит в бандле (`Contents/Resources/NexusMicrophone.driver`). На этот Mac скрипт ставит его сам, только когда изменился его код или подпись, потому что переустановка перезапускает звук системы. Переставить его принудительно: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`; не трогать, чтобы поставить его со страницы, как на чужом Mac: `NEXUS_MIC_INSTALL=0 ./Scripts/package-app.sh`. Rust-ядро статически включено в обе архитектуры приложения: бандл не ссылается на папку `target`, и его можно скопировать на другой Mac с macOS 14 и новее. Под macOS 14 ядро собирается через `.cargo/config.toml` в корне репозитория.
 
-Для Mac на Intel — отдельная сборка, тоже с этого Mac (Apple silicon). Один раз: `rustup target add x86_64-apple-darwin`. Потом из `nexus-macos`:
-
-```bash
-NEXUS_ARCH=x86_64 ./Scripts/package-app.sh
-NEXUS_ARCH=x86_64 ./Scripts/build-dmg.sh
-NEXUS_ARCH=x86_64 ./Scripts/build-pkg.sh
-```
-
-Скрипт сам собирает ядро под `x86_64-apple-darwin`, кладёт бандл в `App/Intel/Nexus.app` и подписывает его тем же сертификатом. Запущенный Nexus, драйвер микрофона на этом Mac и OBS он не трогает. Получаются `build/Nexus-<версия>-Intel.dmg` и `build/Nexus-<версия>-Intel.pkg`. Каждый `.pkg` ставится только на Mac своего типа, а «Обновить» в Settings › About качает образ своей сборки. На Apple silicon Intel-сборку можно проверить через Rosetta; аппаратное кодирование HEVC для удалённого стола на Intel зависит от видеокарты Mac (надёжно — с чипом T2).
+Образ `Nexus-<версия>.dmg` и пакет `Nexus-<версия>.pkg` подходят для обеих архитектур. При переходе с отдельной сборки на универсальную установите её вручную поверх предыдущей версии. Последующие обновления на обоих типах Mac используют один образ. Аппаратное кодирование HEVC для удалённого стола на Intel зависит от видеокарты Mac (надёжно — с чипом T2).
 
 ### Установка и запуск
 
@@ -83,7 +70,7 @@ open ./App/Nexus.app
 
 Портативная версия — это сам `Nexus.app`: он запускается из любой папки, хоть с флешки, и ничего не ставит. Раздавать его удобно образом диска: `./Scripts/build-dmg.sh` (тоже после `./Scripts/package-app.sh`) кладёт `build/Nexus-<версия>.dmg` с `Nexus.app` и ссылкой на «Программы», куда его перетаскивают. Образ тоже не подписан и не заверен Apple, поэтому первый запуск — через «Всё равно открыть» или `xattr -dr com.apple.quarantine` на скопированный `Nexus.app`. Запущенный прямо из «Загрузок» или из образа без этого, Nexus работает из временной копии (App Translocation), и автозапуск с пунктом в Finder могут не держаться, поэтому лучше сначала положить его на постоянное место. Драйвер Nexus Microphone и плагин OBS ставятся со своих страниц, как обычно. Удалить: Settings › Uninstall Nexus или перетащить `Nexus.app` в Корзину.
 
-Для разработки окно можно запустить без бандла: `swift run Nexus`. `./Scripts/package-app.sh` собирает плагин OBS в бандл (`Contents/Resources/nexus-camera.plugin`) и, если OBS уже есть, сразу ставит его. Если OBS поставили позже, плагин ставит «Настройки › Драйверы и плагины › Установить» или `./Scripts/install-obs-plugin.sh`.
+Для разработки соберите ядро командой `cargo build -p nexus-ffi --release` из корня репозитория, затем запустите `swift run Nexus` из `nexus-macos`. `./Scripts/package-app.sh` собирает плагин OBS в бандл (`Contents/Resources/nexus-camera.plugin`) и, если OBS уже есть, сразу ставит его. Если OBS поставили позже, плагин ставит «Настройки › Драйверы и плагины › Установить» или `./Scripts/install-obs-plugin.sh`.
 
 Камера в OBS:
 
@@ -174,29 +161,16 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 
 ### Build
 
-First the core library, from the repository root:
+Install both Rust targets once, then build the universal app from `nexus-macos`:
 
 ```bash
-cargo build -p nexus-ffi --release
-```
-
-Then the app, from `nexus-macos`:
-
-```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./Scripts/package-app.sh
 ```
 
-The script builds release, writes the bundle to `App/Nexus.app`, signs it, and installs the OBS plugin when OBS is present. The signature is, in order: `NEXUS_SIGN_IDENTITY`, the "Nexus Release" certificate, an Apple Development certificate, otherwise ad hoc. `./Scripts/make-signing-identity.sh` makes "Nexus Release" once: it is self-signed and stays in your keychain only. macOS ties permissions (Accessibility, Screen Recording, Microphone) to the signature. An ad-hoc signature is new with every build, so they would have to be granted again after each update; with one certificate they stay. The keychain still asks for the Mac password once after each update: a self-signed app has no Team ID, so the keychain remembers access per build. The script saves a copy of the certificate in `~/Documents`: keep it elsewhere, or the next release will be signed with another certificate. It quits a running Nexus before replacing it. The signed Nexus Microphone driver sits inside the bundle (`Contents/Resources/NexusMicrophone.driver`). The script installs it on this Mac itself, only when its code or signature changed, because a reinstall restarts the system audio. To force it: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`; to leave it alone and install it from the page, as on another Mac: `NEXUS_MIC_INSTALL=0 ./Scripts/package-app.sh`. The Rust core (`target/release/libnexus_ffi.a`) is linked into the binary: the bundle does not point at the `target` folder and can be copied to another Mac with macOS 14 or later. `.cargo/config.toml` at the repository root builds the core for macOS 14.
+The script builds the app, core, and plug-ins for arm64 and x86_64, writes the bundle to `App/Nexus.app`, signs it, and installs the OBS plugin when OBS is present. The signature is, in order: `NEXUS_SIGN_IDENTITY`, the "Nexus Release" certificate, an Apple Development certificate, otherwise ad hoc. `./Scripts/make-signing-identity.sh` makes "Nexus Release" once: it is self-signed and stays in your keychain only. macOS ties permissions (Accessibility, Screen Recording, Microphone) to the signature. An ad-hoc signature is new with every build, so they would have to be granted again after each update; with one certificate they stay. The keychain still asks for the Mac password once after each update: a self-signed app has no Team ID, so the keychain remembers access per build. The script saves a copy of the certificate in `~/Documents`: keep it elsewhere, or the next release will be signed with another certificate. It quits a running Nexus before replacing it. The signed Nexus Microphone driver sits inside the bundle (`Contents/Resources/NexusMicrophone.driver`). The script installs it on this Mac itself, only when its code or signature changed, because a reinstall restarts the system audio. To force it: `NEXUS_MIC_REINSTALL=1 ./Scripts/package-app.sh`; to leave it alone and install it from the page, as on another Mac: `NEXUS_MIC_INSTALL=0 ./Scripts/package-app.sh`. The Rust core is statically linked into both architectures: the bundle does not point at the `target` folder and can be copied to another Mac with macOS 14 or later. `.cargo/config.toml` at the repository root builds the core for macOS 14.
 
-Intel Macs get a separate build, also made on this (Apple silicon) Mac. Once: `rustup target add x86_64-apple-darwin`. Then, from `nexus-macos`:
-
-```bash
-NEXUS_ARCH=x86_64 ./Scripts/package-app.sh
-NEXUS_ARCH=x86_64 ./Scripts/build-dmg.sh
-NEXUS_ARCH=x86_64 ./Scripts/build-pkg.sh
-```
-
-The script builds the core for `x86_64-apple-darwin` itself, writes the bundle to `App/Intel/Nexus.app`, and signs it with the same certificate. It leaves the running Nexus, this Mac's microphone driver, and OBS alone. The results are `build/Nexus-<version>-Intel.dmg` and `build/Nexus-<version>-Intel.pkg`. Each `.pkg` installs only on its own kind of Mac, and Update in Settings › About downloads the image of its own build. On Apple silicon the Intel build can be tried under Rosetta; hardware HEVC encoding for remote desktop on Intel depends on the Mac's graphics (reliable with a T2 chip).
+Both the `Nexus-<version>.dmg` image and the `Nexus-<version>.pkg` installer support both architectures. To switch from a single-architecture build, install the universal version over it by hand. Subsequent updates on both types of Mac use the same disk image. Hardware HEVC encoding for remote desktop on Intel depends on the Mac's graphics (reliable with a T2 chip).
 
 ### Install and run
 
@@ -215,7 +189,7 @@ A build from source (`./Scripts/package-app.sh`) needs neither: it was not downl
 
 The portable form is `Nexus.app` itself: it runs from any folder, even a USB stick, and installs nothing. A disk image is the easy way to hand it out: `./Scripts/build-dmg.sh` (also after `./Scripts/package-app.sh`) writes `build/Nexus-<version>.dmg` with `Nexus.app` and a link to Applications to drag it onto. The image is not signed or notarized either, so it is opened the first time with Open Anyway or `xattr -dr com.apple.quarantine` on the copied `Nexus.app`. Started straight from Downloads or from the image without that, Nexus runs from a temporary copy (App Translocation), and launch at login and the Finder entry may not stick, so put it where it will stay first. The Nexus Microphone driver and the OBS plug-in are installed from their pages, as usual. To remove: Settings › Uninstall Nexus, or drag `Nexus.app` to the Trash.
 
-During development the window can run without a bundle: `swift run Nexus`. `./Scripts/package-app.sh` builds the OBS plug-in into the bundle (`Contents/Resources/nexus-camera.plugin`) and installs it at once when OBS is there. When OBS came later, Settings › Drivers and plug-ins › Install or `./Scripts/install-obs-plugin.sh` installs it.
+For development, build the core with `cargo build -p nexus-ffi --release` from the repository root, then run `swift run Nexus` from `nexus-macos`. `./Scripts/package-app.sh` builds the OBS plug-in into the bundle (`Contents/Resources/nexus-camera.plugin`) and installs it at once when OBS is there. When OBS came later, Settings › Drivers and plug-ins › Install or `./Scripts/install-obs-plugin.sh` installs it.
 
 The camera in OBS:
 

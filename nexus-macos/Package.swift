@@ -2,12 +2,11 @@
 import Foundation
 import PackageDescription
 
-// The Intel build (NEXUS_ARCH=x86_64 ./Scripts/package-app.sh) links the core from target/x86_64-apple-darwin/release.
-let nexusLibrary = URL(fileURLWithPath: #filePath)
+// Packaging links the universal archive. Development builds use the native Cargo output.
+let nexusLibrary = ProcessInfo.processInfo.environment["NEXUS_FFI_ARCHIVE"] ?? URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
     .deletingLastPathComponent()
-    .appendingPathComponent(ProcessInfo.processInfo.environment["NEXUS_ARCH"] == "x86_64"
-        ? "target/x86_64-apple-darwin/release" : "target/release")
+    .appendingPathComponent("target/release/libnexus_ffi.a")
     .path
 
 // The static archive by its path: with `-lnexus_ffi` the linker takes libnexus_ffi.dylib from the same
@@ -16,7 +15,7 @@ let linkNexus: [LinkerSetting] = [
     .linkedLibrary("iconv"),
     .linkedFramework("Security"),
     .linkedFramework("CoreFoundation"),
-    .unsafeFlags([nexusLibrary + "/libnexus_ffi.a"]),
+    .unsafeFlags([nexusLibrary]),
 ]
 
 let settings: [SwiftSetting] = [

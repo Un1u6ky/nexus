@@ -4,20 +4,15 @@
 # Run ./Scripts/package-app.sh first: this script packs the bundle as it is and does not build or sign it.
 # The image is not signed or notarized, so on another Mac Gatekeeper asks once, as it does for the app.
 # The Nexus Microphone driver stays inside the app; the Phone microphone page installs it, as before.
-# Output: nexus-macos/build/Nexus-<version>.dmg, or Nexus-<version>-Intel.dmg with NEXUS_ARCH=x86_64
+# Output: nexus-macos/build/Nexus-<version>.dmg for both Mac architectures.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# NEXUS_ARCH=x86_64 packs the Intel Mac app from App/Intel/Nexus.app into a file named ...-Intel.
-case "${NEXUS_ARCH:-arm64}" in
-    arm64) APP="App/Nexus.app"; SUFFIX="" ;;
-    x86_64) APP="App/Intel/Nexus.app"; SUFFIX="-Intel" ;;
-    *) echo "NEXUS_ARCH is arm64 or x86_64." >&2; exit 1 ;;
+APP="App/Nexus.app"
+case "$(lipo -archs "$APP/Contents/MacOS/Nexus")" in
+    "arm64 x86_64"|"x86_64 arm64") ;;
+    *) echo "Build a universal $APP first with ./Scripts/package-app.sh." >&2; exit 1 ;;
 esac
-if [ ! -d "$APP" ]; then
-    echo "$APP is missing. Build it first with ./Scripts/package-app.sh." >&2
-    exit 1
-fi
 codesign --verify --deep --strict "$APP"
 
 STAGE="build/dmg/Nexus"
@@ -32,7 +27,7 @@ codesign --verify --deep --strict "$STAGE/Nexus.app"
 ln -s /Applications "$STAGE/Applications"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-DMG="build/Nexus-$VERSION$SUFFIX.dmg"
+DMG="build/Nexus-$VERSION.dmg"
 rm -f "$DMG"
 # HFS+ and LZFSE: opens on every macOS that runs Nexus (14 and later).
 hdiutil create -quiet -volname Nexus -srcfolder "$STAGE" -fs HFS+ -format ULFO "$DMG"

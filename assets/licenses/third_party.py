@@ -25,7 +25,7 @@ EXTRA = pathlib.Path(__file__).resolve().parent / "extra"
 
 # Output name, the targets the core is built for there, the extra notice folders, and what it covers.
 LISTS = [
-    ("macos", ["aarch64-apple-darwin", "x86_64-apple-darwin"], ["macos"], "Nexus for macOS (Nexus-<version>.dmg, Nexus-<version>.pkg, and the Intel Nexus-<version>-Intel.dmg, Nexus-<version>-Intel.pkg)"),
+    ("macos", ["aarch64-apple-darwin", "x86_64-apple-darwin"], ["macos"], "Nexus for macOS (universal Nexus-<version>.dmg and Nexus-<version>.pkg)"),
     ("ios", ["aarch64-apple-ios"], [], "Nexus for iPhone (Nexus-<version>.ipa)"),
     ("windows", ["x86_64-pc-windows-msvc"], ["windows"], "Nexus for Windows (Nexus-<version>-Setup.exe, Nexus-<version>-Portable.exe)"),
     ("android", ["aarch64-linux-android", "x86_64-linux-android"], ["android"], "Nexus for Android (Nexus-<version>.apk)"),

@@ -47,12 +47,8 @@ public struct UpdateError: Error, Equatable, Sendable {
 /// Trash, puts the new one in its place, and opens it. An app that only an administrator can replace (installed
 /// from the .pkg) asks for the password once.
 public final class AppUpdater: @unchecked Sendable {
-    /// The Intel build updates from Nexus-<version>-Intel.dmg, the Apple silicon one from Nexus-<version>.dmg.
-    #if arch(x86_64)
-    public static let kind = "macos-dmg-intel"
-    #else
+    /// Both architectures update from Nexus-<version>.dmg.
     public static let kind = "macos-dmg"
-    #endif
 
     private let appURL: URL
     private let currentVersion: String
@@ -177,7 +173,7 @@ public final class AppUpdater: @unchecked Sendable {
         return signer
     }
 
-    private static func signingIdentity(of code: SecStaticCode, requireSingleArchitecture: Bool = false) -> Signer? {
+    private static func signingIdentity(of code: SecStaticCode) -> Signer? {
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let values = info as? [String: Any],
@@ -185,13 +181,6 @@ public final class AppUpdater: @unchecked Sendable {
               let certificates = values[kSecCodeInfoCertificates as String] as? [SecCertificate],
               let leaf = certificates.first
         else { return nil }
-        // Signing information describes one slice. Nexus ships separate arm64 and x86_64 bundles.
-        if requireSingleArchitecture {
-            guard let executable = values[kSecCodeInfoMainExecutable as String] as? URL,
-                  let architectures = CFBundleCopyExecutableArchitecturesForURL(executable as CFURL),
-                  CFArrayGetCount(architectures) == 1
-            else { return nil }
-        }
         return Signer(identifier: identifier, leafCertificate: SecCertificateCopyData(leaf) as Data)
     }
 
@@ -200,9 +189,20 @@ public final class AppUpdater: @unchecked Sendable {
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code
         else { throw UpdateError.otherSigner }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
-        guard SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess,
-              signingIdentity(of: code, requireSingleArchitecture: true) == expectedSigner
+        guard let architectures = Bundle(url: app)?.executableArchitectures,
+              architectures.count == 2,
+              Set(architectures.map(\.int32Value)) == Set([CPU_TYPE_ARM64, CPU_TYPE_X86_64]),
+              SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess
         else { throw UpdateError.otherSigner }
+
+        // Valid code signatures may belong to different signers. Compare both slices with the running app.
+        for architecture in ["arm64", "x86_64"] {
+            var slice: SecStaticCode?
+            let attributes = [kSecCodeAttributeArchitecture as String: architecture] as CFDictionary
+            guard SecStaticCodeCreateWithPathAndAttributes(app as CFURL, [], attributes, &slice) == errSecSuccess,
+                  let slice, signingIdentity(of: slice) == expectedSigner
+            else { throw UpdateError.otherSigner }
+        }
     }
 
     private static func attach(_ dmg: URL) throws -> URL {

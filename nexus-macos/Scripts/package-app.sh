@@ -5,26 +5,31 @@ cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
 ICONS="$ROOT/assets/macos"
 
-# NEXUS_ARCH=x86_64 builds the separate Intel Mac app into App/Intel/Nexus.app. That build only fills the bundle:
-# it leaves the running Nexus, this Mac's Nexus Microphone, and OBS alone.
-ARCH="${NEXUS_ARCH:-arm64}"
-case "$ARCH" in
-    arm64) OUT="App" ;;
-    x86_64)
-        OUT="App/Intel"
-        cargo build --manifest-path "$ROOT/Cargo.toml" -p nexus-ffi --release --target x86_64-apple-darwin
-        ;;
-    *) echo "NEXUS_ARCH is arm64 or x86_64." >&2; exit 1 ;;
-esac
-export NEXUS_ARCH="$ARCH"
+OUT="App"
+UNIVERSAL="$(pwd)/build/universal"
+mkdir -p "$UNIVERSAL"
+export NEXUS_FFI_ARCHIVE="$UNIVERSAL/libnexus_ffi.a"
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    cargo build --manifest-path "$ROOT/Cargo.toml" -p nexus-ffi --release --target "$target"
+done
+lipo -create "$ROOT/target/aarch64-apple-darwin/release/libnexus_ffi.a" \
+    "$ROOT/target/x86_64-apple-darwin/release/libnexus_ffi.a" -output "$NEXUS_FFI_ARCHIVE"
 
 # Only the app: the test programs use @testable and build in debug (swift run).
-swift build -c release --arch "$ARCH" --product Nexus
-BIN_DIR="$(swift build -c release --arch "$ARCH" --show-bin-path)"
+APP_SLICES=()
+for arch in arm64 x86_64; do
+    # Some SwiftPM versions use the same product path for every architecture.
+    build_args=(--scratch-path ".build/universal/$arch" -c release --arch "$arch")
+    bin_dir="$(swift build "${build_args[@]}" --show-bin-path)"
+    # SwiftPM does not track the archive passed as a linker flag.
+    rm -f "$bin_dir/Nexus"
+    swift build "${build_args[@]}" --product Nexus
+    APP_SLICES+=("$bin_dir/Nexus")
+done
 APP="$OUT/Nexus.app"
 # A running Nexus keeps the old binary open; replacing the bundle under it leaves the old window running.
 # It quits first, and the new bundle is opened by hand afterwards.
-if [ "$ARCH" = "arm64" ] && pgrep -x Nexus >/dev/null 2>&1; then
+if pgrep -x Nexus >/dev/null 2>&1; then
     osascript -e 'tell application id "local.nexus.macos" to quit' >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
         pgrep -x Nexus >/dev/null 2>&1 || break
@@ -35,10 +40,10 @@ if [ "$ARCH" = "arm64" ] && pgrep -x Nexus >/dev/null 2>&1; then
 fi
 # The app installs an agent that removes Nexus Microphone once the bundle is gone. Deleting the bundle
 # below would start it in the middle of this install, so it stays off until the new app starts it again.
-[ "$ARCH" = "arm64" ] && { launchctl bootout "gui/$(id -u)/local.nexus.macos.remove-microphone" >/dev/null 2>&1 || true; }
+launchctl bootout "gui/$(id -u)/local.nexus.macos.remove-microphone" >/dev/null 2>&1 || true
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/Nexus" "$APP/Contents/MacOS/Nexus"
+lipo -create "${APP_SLICES[@]}" -output "$APP/Contents/MacOS/Nexus"
 cp App/Info.plist "$APP/Contents/Info.plist"
 cp "$ICONS/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ICONS/MenuBarIcon.png" "$APP/Contents/Resources/MenuBarIcon.png"
@@ -50,6 +55,15 @@ chmod +x "$APP/Contents/MacOS/Nexus"
 SYNC="$APP/Contents/PlugIns/NexusFinderSync.appex/Contents"
 mkdir -p "$SYNC/MacOS"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
+build_swift_extension() {
+    local name="$1" output="$2" arch
+    shift 2
+    for arch in arm64 x86_64; do
+        swiftc -parse-as-library -module-name "$name" -O -swift-version 5 \
+            -sdk "$SDK" -target "$arch-apple-macosx14.0" -o "$UNIVERSAL/$name-$arch" "$@"
+    done
+    lipo -create "$UNIVERSAL/$name-arm64" "$UNIVERSAL/$name-x86_64" -output "$output"
+}
 # The signature macOS ties permissions to. In order: NEXUS_SIGN_IDENTITY, the "Nexus Release" identity from
 # Scripts/make-signing-identity.sh (the same in every release, so an update keeps Accessibility and Screen Recording;
 # the keychain still asks once for the device key), an Apple Development identity, and ad-hoc as the last resort.
@@ -66,22 +80,18 @@ if [ -z "$SIGN" ]; then
     echo "Signing ad-hoc: each build is a new app to macOS. Run Scripts/make-signing-identity.sh once to keep one signature." >&2
 fi
 echo "Signing with: $SIGN"
-swiftc -parse-as-library -module-name NexusFinderSync -O -swift-version 5 \
-    -sdk "$SDK" -target "$ARCH-apple-macosx14.0" \
+build_swift_extension NexusFinderSync "$SYNC/MacOS/NexusFinderSync" \
     -framework AppKit -framework FinderSync \
     -Xlinker -bundle \
-    -o "$SYNC/MacOS/NexusFinderSync" \
     features/file-transfer/finder-sync/FinderSync.swift
 cp features/file-transfer/finder-sync/Info.plist "$SYNC/Info.plist"
 codesign --force --sign "$SIGN" --entitlements App/FinderSync.entitlements "$APP/Contents/PlugIns/NexusFinderSync.appex"
 
 CAM="$APP/Contents/Library/SystemExtensions/NexusCamera.appex/Contents"
 mkdir -p "$CAM/MacOS"
-swiftc -parse-as-library -module-name NexusCamera -O -swift-version 5 \
-    -sdk "$SDK" -target "$ARCH-apple-macosx14.0" \
+build_swift_extension NexusCamera "$CAM/MacOS/NexusCamera" \
     -framework Foundation -framework CoreMedia -framework CoreMediaIO -framework CoreVideo \
     -Xlinker -e -Xlinker _NSExtensionMain \
-    -o "$CAM/MacOS/NexusCamera" \
     features/remote-camera/camera-extension/CameraExtension.swift
 cp features/remote-camera/camera-extension/Info.plist "$CAM/Info.plist"
 codesign --force --sign "$SIGN" --entitlements App/CameraExtension.entitlements "$APP/Contents/Library/SystemExtensions/NexusCamera.appex"
@@ -105,7 +115,7 @@ MIC_HASH="$(microphone_hash "" "")"
 MIC_BUNDLED="$APP/Contents/Resources/NexusMicrophone.driver"
 MIC="$MIC_BUNDLED/Contents"
 mkdir -p "$MIC/MacOS" "$MIC/Resources"
-clang -bundle -O2 -arch "$ARCH" -framework CoreAudio -framework CoreFoundation \
+clang -bundle -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -framework CoreAudio -framework CoreFoundation \
     -o "$MIC/MacOS/NexusMicrophone" \
     "$MIC_SOURCE/NexusMicrophone.c"
 cp "$MIC_SOURCE/Info.plist" "$MIC/Info.plist"
@@ -134,9 +144,7 @@ else
     MIC_INSTALLED="$MIC_HOME"
 fi
 MIC_CURRENT="$(cat "$MIC_INSTALLED/Contents/Resources/source-hash" 2>/dev/null || true)"
-if [ "$ARCH" != "arm64" ]; then
-    echo "Intel build: left Nexus Microphone on this Mac as it is."
-elif [ "${NEXUS_MIC_INSTALL:-1}" = "0" ]; then
+if [ "${NEXUS_MIC_INSTALL:-1}" = "0" ]; then
     echo "NEXUS_MIC_INSTALL=0: left Nexus Microphone in $MIC_INSTALLED as it is. The Remote audio page installs the one in the app."
 elif [ "${NEXUS_MIC_REINSTALL:-0}" != "1" ] && [ -x "$MIC_INSTALLED/Contents/MacOS/NexusMicrophone" ] &&
     { [ "$MIC_CURRENT" = "$MIC_HASH" ] || grep -Fxq -- "$MIC_CURRENT" "$MIC/Resources/compatible-source-hashes"; }; then
@@ -187,7 +195,8 @@ fi
 
 DAL="$OUT/NexusCamera.plugin/Contents"
 mkdir -p "$DAL/MacOS"
-clang -bundle -O2 -arch "$ARCH" -Wno-deprecated-declarations -framework CoreMedia -framework CoreMediaIO -framework CoreVideo -framework CoreFoundation \
+clang -bundle -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -Wno-deprecated-declarations \
+    -framework CoreMedia -framework CoreMediaIO -framework CoreVideo -framework CoreFoundation \
     -o "$DAL/MacOS/NexusCamera" \
     features/remote-camera/camera-plugin/NexusCameraPlugin.c
 cp features/remote-camera/camera-plugin/Info.plist "$DAL/Info.plist"
@@ -197,8 +206,7 @@ codesign --force --sign "$SIGN" "$OUT/NexusCamera.plugin"
 NEXUS_SIGN="$SIGN" ./Scripts/install-obs-plugin.sh --bundle "$APP/Contents/Resources" \
     || echo "The OBS plug-in was not built into the bundle: Settings will say so."
 codesign --force --sign "$SIGN" --entitlements App/Nexus.entitlements "$APP"
-echo "Built $APP ($ARCH)"
-[ "$ARCH" = "arm64" ] || exit 0
+echo "Built $APP (arm64 and x86_64)"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R "$APP" || true
 OBS_PLUGIN="${HOME}/Library/Application Support/obs-studio/plugins/nexus-camera.plugin"
 if [ -d "/Applications/OBS.app" ] && [ -d "$APP/Contents/Resources/nexus-camera.plugin" ]; then

@@ -172,7 +172,7 @@ Out of scope unless a request says otherwise: more than one display at a time fo
 
 ## Working on the code
 
-Change only what the request needs. Leave the Mac and Windows windows in place. Do not rename production namespaces or rename `features/file-transfer`. Do not add CPU architectures. The Mac has two: Apple silicon (arm64), and a separate Intel build (x86_64) made with `NEXUS_ARCH=x86_64`, released as `Nexus-<version>-Intel.dmg` and `.pkg`; it is not a universal binary.
+Change only what the request needs. Leave the Mac and Windows windows in place. Do not rename production namespaces or rename `features/file-transfer`. The macOS release is universal (arm64 and x86_64). Distribute one `Nexus-<version>.dmg` and one `Nexus-<version>.pkg`.
 
 Match the surrounding file. UI strings are English. Do not add a second file protocol.
 
@@ -185,7 +185,7 @@ cargo build -p nexus-ffi --release
 cargo build -p nexus-cli --release
 ```
 
-The Mac app links `target/release/libnexus_ffi.a`. Package it from `nexus-macos` with `./Scripts/package-app.sh`. Always put the Apple silicon app in the existing `nexus-macos/App/Nexus.app`, including builds for testing a specific feature. Quit a running Nexus before opening the new bundle.
+Native macOS development builds link `target/release/libnexus_ffi.a`. Package the universal app from `nexus-macos` with `./Scripts/package-app.sh`, which builds the Rust archive for both targets and writes `nexus-macos/App/Nexus.app`. Quit a running Nexus before opening the new bundle.
 
 This Mac checkout has no .NET SDK and no Windows toolchain. Change Windows sources here, then say that `nexus-windows/Nexus.sln` has to be rebuilt on Windows. Do not claim the Windows app was run here.
 

@@ -56,7 +56,7 @@ fi
 rm -rf "$DEST"
 mkdir -p "$DEST/Contents/MacOS"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
-clang -bundle -undefined dynamic_lookup -O2 ${NEXUS_ARCH:+-arch "$NEXUS_ARCH"} \
+clang -bundle -undefined dynamic_lookup -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 \
     -isysroot "$SDK" \
     -I"$SRC/libobs" \
     -I"$SIMDE" \

@@ -73,4 +73,16 @@ do {
 // Quoting for the administrator path.
 check(AppUpdater.shellQuotedForTests("it's") == "'it'\\''s'", "single quotes are quoted for sh")
 
+// Optionally exercise preparation with the release-signed universal app and its packaged disk image.
+// swift run nexus-update-tests App/Nexus.app build/Nexus-<version>.dmg
+let arguments = CommandLine.arguments
+if arguments.count == 3 {
+    let installed = URL(fileURLWithPath: arguments[1], isDirectory: true)
+    let image = root.appendingPathComponent("update.dmg")
+    try fm.copyItem(at: URL(fileURLWithPath: arguments[2]), to: image)
+    let updater = AppUpdater(appURL: installed, currentVersion: "1.0", workFolder: root)
+    let prepared = try updater.prepare(dmg: image)
+    check(fm.fileExists(atPath: prepared.path), "the signed universal app is ready to install")
+}
+
 print("update tests passed")
