@@ -19,6 +19,8 @@ nexus/
 
 Nexus связывает свои устройства: Mac, ПК на Windows, iPhone, телефон на Android и Linux. Он передаёт файлы, синхронизирует буфер обмена, показывает экран одного компьютера на другом, ведёт один курсор на два компьютера и превращает телефон в камеру и микрофон для компьютера. Аккаунт, облако и сервер не нужны: устройства находят друг друга в локальной сети, запоминают друг друга по ключу и говорят напрямую.
 
+[Сайт Nexus](https://nexus-devices.pages.dev/) · [Релизы на GitHub](https://github.com/Un1u6ky/nexus/releases)
+
 ### Как выглядит
 
 <p>
@@ -167,6 +169,8 @@ Nexus распространяется по лицензии GNU General Public 
 ### What it is
 
 Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phone, and Linux. It sends files, syncs the clipboard, shows one computer's screen on another, drives two computers with one pointer, and turns a phone into a camera and microphone for a computer. No account, cloud, or server is needed: devices find each other on the local network, remember each other by key, and talk directly.
+
+[Nexus website](https://nexus-devices.pages.dev/) · [GitHub Releases](https://github.com/Un1u6ky/nexus/releases)
 
 ### What it looks like
 
