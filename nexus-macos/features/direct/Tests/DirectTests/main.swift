@@ -3,7 +3,8 @@ import Foundation
 import NexusDirect
 import NexusFFI
 
-if CommandLine.arguments.dropFirst() == ["--write-batches"] {
+let arguments = CommandLine.arguments.dropFirst()
+if arguments.isEmpty || arguments == ["--write-batches"] {
     let packet = Data((0..<129).map(UInt8.init))
     let fragments: [DirectWrite.Fragment?] = stride(from: 0, to: packet.count, by: 18).map { offset in
         (offset, Data(packet.dropFirst(offset).prefix(18)))
@@ -19,7 +20,7 @@ if CommandLine.arguments.dropFirst() == ["--write-batches"] {
 }
 
 // Opt-in hardware test. Never associate with a network or print credentials.
-guard CommandLine.arguments.dropFirst() == ["--radio"] else { exit(2) }
+guard arguments == ["--radio"] else { exit(2) }
 let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Nexus")
 guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("identity.json").path) else { exit(2) }
 guard let core = try? NexusClient(dataDirectory: folder, deviceName: "Nexus", saveDirectory: folder.appendingPathComponent("incoming"), loopbackOnly: true),

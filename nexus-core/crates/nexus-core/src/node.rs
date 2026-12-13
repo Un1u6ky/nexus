@@ -3694,11 +3694,15 @@ mod tests {
         let client = temp_node("feature-stranger-c", true);
         client.set_capabilities(caps);
         let id = client.connect("127.0.0.1", port).unwrap();
+        // Auto-accept is only for the initial setup. A retry is allowed to
+        // reconnect, but it must not silently pair the two nodes again.
+        server.set_auto_accept_pairing(false);
+        client.set_auto_accept_pairing(false);
         server.remove_trust(client.identity().device_id).unwrap();
         // Removing trust closes the session, so the send may already find it gone; either way nothing may arrive.
         let _ = client.send_feature(id, r#"{"feature":"device-control","kind":"command","action":"lock"}"#);
         let err = server.wait_for(Duration::from_millis(500), |event| matches!(event, NexusEvent::FeatureReceived { .. }));
-        assert!(matches!(err, Err(NexusError::Timeout)));
+        assert!(matches!(err, Err(NexusError::Timeout)), "{err:?}");
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
     }
