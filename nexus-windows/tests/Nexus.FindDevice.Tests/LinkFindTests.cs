@@ -25,6 +25,39 @@ public class LinkFindTests
     }
 
     [Fact]
+    public void MacWithMinimumMtuDeliversSignedPacket()
+    {
+        var link = new LinkFind();
+        var parts = Ring().Chunk(17).ToArray();
+        Assert.Equal(10, parts.Length);
+        for (byte i = 0; i < 9; i++) Assert.Null(link.Add(Piece(i, 10, parts[i])));
+        Assert.Equal(Ring(), link.Add(Piece(9, 10, parts[9])));
+    }
+
+    [Fact]
+    public void StopReplacesUnfinishedRing()
+    {
+        var link = new LinkFind();
+        var stop = Ring().Reverse().ToArray();
+        Assert.Null(link.Add(Piece(0, 2, Ring()[..100])));
+        Assert.Equal(stop, link.Add(Piece(0, 1, stop)));
+        Assert.Null(link.Add(Piece(1, 2, Ring()[100..])));
+    }
+
+    [Fact]
+    public void InvalidSequenceCannotFinishWithBytesFromAnotherPacket()
+    {
+        var link = new LinkFind();
+        Assert.Null(link.Add(Piece(0, 1, Ring()[..100])));
+        Assert.Null(link.Add(Piece(0, 3, Ring()[..50])));
+        Assert.Null(link.Add(Piece(2, 3, Ring()[100..])));
+        Assert.Null(link.Add(Piece(1, 3, Ring()[50..100])));
+        Assert.Null(link.Add(Piece(0, 2, Ring()[..100])));
+        Assert.Null(link.Add(Piece(1, 2, Ring()[99..])));
+        Assert.Equal(Ring(), link.Add(Piece(0, 1, Ring())));
+    }
+
+    [Fact]
     public void BadPiecesAreDropped()
     {
         var link = new LinkFind();

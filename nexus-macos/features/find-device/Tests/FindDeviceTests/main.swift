@@ -43,4 +43,36 @@ check(RadioTiming.ringLooksAgain(pending: true, connected: false), "a ring still
 check(!RadioTiming.ringLooksAgain(pending: true, connected: true), "a linked ring is left to finish")
 check(!RadioTiming.ringLooksAgain(pending: false, connected: false), "a delivered ring does not scan again")
 
+var link = LinkFind()
+let pc = UUID(), central = UUID(), other = UUID(), now = Date()
+let packet = Data((0..<155).map(UInt8.init))
+link.note(central: central, device: pc, now: now)
+check(link.central(for: pc, now: now) == central, "route only to the PC that wrote its presence")
+check(link.central(for: other) == nil, "another PC has no route")
+check(link.central(for: pc, now: now.addingTimeInterval(45)) == nil, "stale presence expires")
+check(!link.enqueue(packet, for: other, limit: 20), "unknown subscribers cannot receive a ring")
+check(link.enqueue(packet, for: central, limit: 20), "minimum BLE payload")
+var pieces: [Data] = []
+link.drain(central) { piece in
+    guard pieces.count < 2 else { return false }
+    pieces.append(piece)
+    return true
+}
+link.note(central: central, device: pc)
+link.drain(central) { pieces.append($0); return true }
+check(pieces.count == 10, "backpressure resumes from the first unsent notification")
+for (index, piece) in pieces.enumerated() {
+    check(piece.count <= 20 && piece.prefix(3) == Data([0x46, UInt8(index), 10]), "Windows link framing")
+}
+check(Data(pieces.flatMap { $0.dropFirst(3) }) == packet, "all signed bytes survive")
+let stop = Data(repeating: 7, count: 155)
+check(link.enqueue(packet, for: central, limit: 20) && link.enqueue(stop, for: central, limit: 182), "stop replaces a waiting ring")
+pieces = []
+link.drain(central) { pieces.append($0); return true }
+check(pieces == [Data([0x46, 0, 1]) + stop], "stop fits in one notification")
+link.note(central: other, device: pc)
+check(!link.enqueue(packet, for: central, limit: 20), "reconnected PC releases old route")
+link.forget(other)
+check(link.central(for: pc) == nil, "unsubscribe removes route")
+
 print("find device tests passed")
