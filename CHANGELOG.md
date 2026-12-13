@@ -6,6 +6,16 @@
 
 Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
 
+### 1.3
+
+- **Одна сборка для всех Mac.** DMG и PKG подходят для Mac с Apple Silicon и Intel. Обновление приложения переустанавливает Nexus Microphone только при изменении драйвера или его подписи.
+- **История буфера обмена и ссылок.** В истории буфера видны устройство-источник и время. Записи можно отправлять повторно, удалять по одной или очищать всю историю. Эти же действия доступны для ссылок в «Продолжении».
+- **Настройка разделов.** На всех пяти платформах в настройках можно скрывать разделы приложения. На iPhone и Android кнопки на карточке устройства открывают «Файлы» или «Медиа» с этим устройством.
+- **Фото и видео на iPhone.** Видео можно отправлять через системное меню «Поделиться». При наличии разрешения полученные фотографии сохраняются также в медиатеку «Фото».
+- **Блокировка устройств.** При блокировке ранее сопряжённого устройства Nexus отзывает доверие с обеих сторон. Заблокированное устройство перестаёт видеть то, которое его заблокировало.
+- **Обнаружение по Bluetooth.** Исправлено обнаружение между macOS и Linux.
+- **Windows.** Требуется Windows 11 x64, сборка 22000 или новее.
+
 ### 1.2 — 7 декабря 2026
 
 - **Телефон как тачпад и клавиатура.** На iPhone и Android откройте «Пульт», выберите доверенный Mac, Windows или Linux и нажмите «Сенсорная панель». Поддерживаются движение указателя, три кнопки мыши, прокрутка, щипок и ввод текста.
@@ -50,6 +60,16 @@
 ## English
 
 This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
+
+### 1.3
+
+- **One build for every Mac.** The DMG and PKG support both Apple silicon and Intel Macs. App updates reinstall Nexus Microphone only when the driver or its signature changes.
+- **Clipboard and link history.** Clipboard history shows the source device and time for each item. Resend or delete individual items, or clear the history. The same actions are available for links in Handoff.
+- **Customize app sections.** Settings let you hide app sections on all five platforms. On iPhone and Android, shortcuts on a device card open Files or Media with that device selected.
+- **Photos and videos on iPhone.** Send videos from the system share sheet. With permission, received photos are also saved to the Photos library.
+- **Block devices.** Blocking a previously paired device revokes trust on both sides. The blocked device stops seeing the device that blocked it.
+- **Bluetooth discovery.** Fixed discovery between macOS and Linux.
+- **Windows.** Nexus requires Windows 11 x64, build 22000 or later.
 
 ### 1.2 — December 7, 2026
 
