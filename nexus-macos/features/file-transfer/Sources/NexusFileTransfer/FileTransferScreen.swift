@@ -4,10 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public enum DeviceLink {
-    public static func line(lan: Bool, online: Bool = true) -> String {
+    public static func line(lan: Bool, direct: Bool = false, online: Bool = true) -> String {
         if !online {
             return String(localized: "Offline")
         }
+        if direct { return "Nexus Direct" }
         if lan {
             return String(localized: "On the local network")
         }
@@ -17,14 +18,14 @@ public enum DeviceLink {
     /// The links a device is reached over right now: "LAN", "BLE", both, or none. Wire names, not translated.
     public static func links(_ transports: Set<TransportKind>) -> [String] {
         var parts: [String] = []
-        if transports.contains(.localNetwork) { parts.append("LAN") }
+        if transports.contains(.localNetwork) { parts.append(transports.contains(.direct) ? "Nexus Direct" : "LAN") }
         if transports.contains(.bluetooth) { parts.append("BLE") }
         return parts
     }
 
-    public static func summary(platform: String, lan: Bool, bluetooth: Bool, online: Bool, capabilities: [String], trust: TrustState) -> String {
+    public static func summary(platform: String, lan: Bool, direct: Bool = false, bluetooth: Bool, online: Bool, capabilities: [String], trust: TrustState) -> String {
         var parts = [platform]
-        if lan { parts.append("LAN") }
+        if lan { parts.append(direct ? "Nexus Direct" : "LAN") }
         if bluetooth { parts.append("BLE") }
         parts.append(online ? String(localized: "Online") : String(localized: "Offline"))
         if !capabilities.isEmpty {
@@ -159,6 +160,7 @@ public struct DeviceRow: View {
                 Text(DeviceLink.summary(
                     platform: device.platform.label,
                     lan: device.transports.contains(.localNetwork),
+                    direct: device.transports.contains(.direct),
                     bluetooth: device.transports.contains(.bluetooth),
                     online: device.online,
                     capabilities: device.capabilities.map(\.rawValue),
@@ -238,6 +240,7 @@ public struct DeviceDetailView: View {
                         StatusDot(online: device.online)
                         Text(DeviceLink.line(
                             lan: device.transports.contains(.localNetwork),
+                            direct: device.transports.contains(.direct),
                             online: device.online
                         ))
                     }

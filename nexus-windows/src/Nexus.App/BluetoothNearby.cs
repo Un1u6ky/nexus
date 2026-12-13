@@ -16,7 +16,7 @@ sealed class BluetoothNearby : IDisposable
     public static readonly Guid ServiceId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757301");
     public static readonly Guid InfoId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757302");
     public static readonly Guid FindId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757303");
-    /// On an iPhone this PC is linked to: this PC writes its info there, and the phone rings it with notifications.
+    /// Send presence and receive Find notifications over the same Mac or iPhone connection.
     public static readonly Guid LinkId = Guid.Parse("E7584E58-5553-426C-4500-4E6578757304");
     const ushort CompanyId = 0x4E58;
     const byte Platform = 2;
@@ -32,6 +32,8 @@ sealed class BluetoothNearby : IDisposable
     readonly FindWrites findWrites = new();
     readonly HashSet<string> findSessions = new();
     readonly Dictionary<ulong, ConnectedRadio> links = new();
+    // Borrowed from ReadAsync. That loop owns the service and its lifetime.
+    readonly Dictionary<ulong, GattCharacteristic> macFind = new();
     readonly SemaphoreSlim writeGate = new(1, 1);
     BluetoothLEAdvertisementWatcher? watcher;
     GattServiceProvider? provider;
@@ -68,12 +70,28 @@ sealed class BluetoothNearby : IDisposable
             }
         }
 
-        _ = WriteFind(radio, packet);
+        _ = WriteFind(radio, packet, id);
     }
 
     public BluetoothNearby(NexusClient client)
     {
         this.client = client;
+    }
+
+    public async Task<Nexus.Direct.DirectHotspot> PrepareDirectAsync(Guid id, bool manual, CancellationToken cancel, Action accepted)
+    {
+        Radio radio;
+        lock (radiosGate)
+        {
+            if (!radios.TryGetValue(id, out radio)) throw new InvalidOperationException();
+        }
+        // Use the address from the ordinary scan. A second watcher keeps this
+        // adapter from answering the Mac, especially during the pairing prompt.
+        using var quiet = Quiet();
+        using var device = await BluetoothLEDevice.FromBluetoothAddressAsync(radio.Address, radio.Type).AsTask(cancel);
+        if (device == null) throw new InvalidOperationException();
+        return await Nexus.Direct.DirectGattHost.ConnectAsync(client, id, device, cancel, manual, accepted)
+            ?? throw new InvalidOperationException();
     }
 
     public void Start(Guid id, string name)
@@ -83,9 +101,9 @@ sealed class BluetoothNearby : IDisposable
         watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
         watcher.Received += OnReceived;
         scanCancel = new CancellationTokenSource();
+        // Give a nearby Mac time to finish registering GATT on simultaneous launch.
+        Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
         _ = ScanCycle(scanCancel.Token);
-
-        _ = PublishAsync();
     }
 
     // While this PC scans, its Bluetooth service does not answer: a Mac or a phone that connects to ring it
@@ -99,10 +117,15 @@ sealed class BluetoothNearby : IDisposable
     static readonly TimeSpan AdvertiseEvery = TimeSpan.FromSeconds(30);
     CancellationTokenSource? scanCancel;
     int busy;
+    int pauseAdvertising;
     long scanUntil;
 
     async Task ScanCycle(CancellationToken stop)
     {
+        // A Mac needs to learn the peripheral id of this PC before the PC
+        // opens its own link. Windows may use different addresses in each role.
+        await PublishAsync(stop);
+        await Delay(ScanOn, stop);
         var lastScan = long.MinValue / 2;
         var lastAdvertise = Environment.TickCount64;
         while (!stop.IsCancellationRequested)
@@ -117,7 +140,9 @@ sealed class BluetoothNearby : IDisposable
                 if (now - lastAdvertise >= (long)AdvertiseEvery.TotalMilliseconds)
                 {
                     lastAdvertise = now;
-                    Advertise(true);
+                    bool linked;
+                    lock (radiosGate) linked = macFind.Count != 0;
+                    if (!linked && Volatile.Read(ref pauseAdvertising) == 0) Advertise(true);
                 }
 
                 if (searching || now - lastScan >= (long)ScanEvery.TotalMilliseconds)
@@ -126,6 +151,7 @@ sealed class BluetoothNearby : IDisposable
                     SetScanning(true);
                     await Delay(ScanOn, stop);
                     SetScanning(false);
+                    if (stop.IsCancellationRequested) return;
                     ReadKnownAgain();
                     continue;
                 }
@@ -172,9 +198,13 @@ sealed class BluetoothNearby : IDisposable
     }
 
     /// Stops the scan while a read or write of our own runs. The cycle starts it again afterwards.
-    IDisposable Quiet()
+    IDisposable Quiet(bool pauseService = true)
     {
-        if (Interlocked.Increment(ref busy) == 1)
+        Interlocked.Increment(ref busy);
+        // Keep the address stable for the whole Mac link, including Direct
+        // negotiation and reads from other nearby devices.
+        lock (radiosGate) pauseService &= macFind.Count == 0;
+        if (pauseService && Interlocked.Increment(ref pauseAdvertising) == 1)
         {
             Advertise(false);
         }
@@ -182,7 +212,8 @@ sealed class BluetoothNearby : IDisposable
         SetScanning(false);
         return new Release(() =>
         {
-            if (Interlocked.Decrement(ref busy) == 0)
+            Interlocked.Decrement(ref busy);
+            if (pauseService && Interlocked.Decrement(ref pauseAdvertising) == 0 && scanCancel?.IsCancellationRequested == false)
             {
                 Advertise(true);
             }
@@ -202,7 +233,11 @@ sealed class BluetoothNearby : IDisposable
             if (on)
             {
                 // Throws when the service already advertises. AdvertisementStatus does not always say so.
-                current.StartAdvertising(new GattServiceProviderAdvertisingParameters { IsConnectable = true, IsDiscoverable = true });
+                current.StartAdvertising(new GattServiceProviderAdvertisingParameters
+                {
+                    IsConnectable = true,
+                    IsDiscoverable = true,
+                });
             }
             else
             {
@@ -240,7 +275,7 @@ sealed class BluetoothNearby : IDisposable
     {
         scanCancel?.Cancel();
         watcher?.Stop();
-        provider?.StopAdvertising();
+        Advertise(false);
         if (infoCharacteristic is not null)
         {
             infoCharacteristic.ReadRequested -= OnInfoRead;
@@ -291,7 +326,7 @@ sealed class BluetoothNearby : IDisposable
         OnDiagnostic?.Invoke(message);
     }
 
-    async Task PublishAsync()
+    async Task PublishAsync(CancellationToken stop)
     {
         if (provider is not null)
         {
@@ -319,12 +354,9 @@ sealed class BluetoothNearby : IDisposable
             var written = await created.ServiceProvider.Service.CreateCharacteristicAsync(FindId, find);
             written.Characteristic.WriteRequested += OnFindWrite;
             findCharacteristic = written.Characteristic;
-            created.ServiceProvider.StartAdvertising(new GattServiceProviderAdvertisingParameters
-            {
-                IsConnectable = true,
-                IsDiscoverable = true,
-            });
+            if (stop.IsCancellationRequested) return;
             provider = created.ServiceProvider;
+            if (Volatile.Read(ref pauseAdvertising) == 0) Advertise(true);
         }
         catch (Exception exception)
         {
@@ -428,45 +460,73 @@ sealed class BluetoothNearby : IDisposable
         session.SessionStatusChanged += Closed;
     }
 
-    async Task WriteFind(Radio radio, byte[] packet)
+    async Task WriteFind(Radio radio, byte[] packet, Guid? target = null)
     {
         await writeGate.WaitAsync();
         using var quiet = Quiet();
         try
         {
-            ConnectedRadio? link = null;
-            lock (radiosGate)
+            if (target is Guid id)
             {
-                links.TryGetValue(radio.Address, out link);
-            }
-
-            if (link is not null && link.Device.ConnectionStatus == BluetoothConnectionStatus.Connected)
-            {
-                if (await SendFind(link.Characteristic, packet))
+                lock (radiosGate)
                 {
-                    return;
+                    if (pendingFind.GetValueOrDefault(id) != packet) return;
                 }
-
-                ForgetLink(radio.Address);
             }
 
-            for (var attempt = 0; attempt < 3; attempt++)
+            var sent = await TryWriteFind(radio, packet);
+            if (sent && target is Guid peer)
             {
-                if (await WriteFindOnce(radio, packet))
+                lock (radiosGate)
                 {
-                    return;
+                    if (pendingFind.GetValueOrDefault(peer) == packet) pendingFind.Remove(peer);
                 }
-
-                await Task.Delay(400);
             }
-
-            // Phones and Macs change their address now and then. Search for the device again.
-            Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
+            if (!sent)
+            {
+                // Phones and Macs change their address now and then. Search for the device again.
+                Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
+            }
         }
         finally
         {
             writeGate.Release();
         }
+    }
+
+    async Task<bool> TryWriteFind(Radio radio, byte[] packet)
+    {
+        GattCharacteristic? mac;
+        ConnectedRadio? link;
+        lock (radiosGate)
+        {
+            macFind.TryGetValue(radio.Address, out mac);
+            links.TryGetValue(radio.Address, out link);
+        }
+
+        if (mac != null && await SendFind(mac, packet)) return true;
+
+        if (link is not null && link.Device.ConnectionStatus == BluetoothConnectionStatus.Connected)
+        {
+            if (await SendFind(link.Characteristic, packet))
+            {
+                return true;
+            }
+
+            ForgetLink(radio.Address);
+        }
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (await WriteFindOnce(radio, packet))
+            {
+                return true;
+            }
+
+            await Task.Delay(400);
+        }
+
+        return false;
     }
 
     async Task<bool> WriteFindOnce(Radio radio, byte[] packet)
@@ -671,7 +731,7 @@ sealed class BluetoothNearby : IDisposable
         // the ones iOS sends while Nexus is in the background. Without this an iPhone was never "heard".
         ReportSignal(args);
 
-        if (!AdvertisesService(args))
+        if (!Nexus.Direct.DirectGattHost.AdvertisesNexus(args.Advertisement))
         {
             return;
         }
@@ -710,11 +770,14 @@ sealed class BluetoothNearby : IDisposable
         BluetoothLEDevice? device = null;
         IReadOnlyList<GattDeviceService>? opened = null;
         byte[]? pending = null;
-        using var quiet = Quiet();
+        // Restarting the Windows advertisement can rotate its address. The Mac
+        // then sees a second unknown peripheral and tries to connect back.
+        var quiet = Quiet(pauseService: false);
+        var stop = scanCancel?.Token ?? new CancellationToken(true);
         try
         {
             var limit = TimeSpan.FromSeconds(10);
-            device = await BluetoothLEDevice.FromBluetoothAddressAsync(address, addressType).AsTask().WaitAsync(limit);
+            device = await BluetoothLEDevice.FromBluetoothAddressAsync(address, addressType).AsTask(stop).WaitAsync(limit, stop);
             if (device is null)
             {
                 return;
@@ -751,12 +814,81 @@ sealed class BluetoothNearby : IDisposable
             }
 
             CryptographicBuffer.CopyToByteArray(value.Value, out byte[] data);
-            if (TryNote(data, localName, address, addressType, out pending))
+            if (!stop.IsCancellationRequested && TryNote(data, localName, address, addressType, out pending))
             {
                 NoteHeard(address);
                 lock (readKnown)
                 {
                     readKnown[address] = (addressType, localName, data);
+                }
+                if (PlatformCode(data) == 1)
+                {
+                    // A Windows peripheral is not visible on every adapter.
+                    // Send the rotating id back on this live link even on LAN.
+                    // Refresh the properties once per connection. Windows can still cache the
+                    // write-only Link from a previous Mac build after Nexus is upgraded.
+                    var table = await services.Services[0].GetCharacteristicsAsync(BluetoothCacheMode.Uncached).AsTask(stop).WaitAsync(limit, stop);
+                    if (table.Status == GattCommunicationStatus.Success &&
+                        table.Characteristics.FirstOrDefault(c => c.Uuid == LinkId) is { } link)
+                    {
+                        // Keep this service alive between polls. Releasing it on
+                        // each read forces Windows to rediscover the peripheral,
+                        // which can take longer than a sighting lives.
+                        var info = table.Characteristics.FirstOrDefault(c => c.Uuid == InfoId) ?? characteristics.Characteristics[0];
+                        var find = table.Characteristics.FirstOrDefault(c => c.Uuid == FindId);
+                        var pieces = new LinkFind();
+                        void Notified(GattCharacteristic _, GattValueChangedEventArgs args) => OnLinkNotified(pieces, args);
+                        bool notify = link.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify);
+                        using var session = services.Services[0].Session;
+                        if (session.CanMaintainConnection) session.MaintainConnection = true;
+                        try
+                        {
+                            if (find != null) lock (radiosGate) macFind[address] = find;
+                            if (notify) link.ValueChanged += Notified;
+                            bool subscribed = false;
+                            while (!stop.IsCancellationRequested)
+                            {
+                                if (notify && !subscribed)
+                                {
+                                    try
+                                    {
+                                        var result = await link.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
+                                            GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask(stop).WaitAsync(limit, stop);
+                                        subscribed = result.Status == GattCommunicationStatus.Success;
+                                    }
+                                    catch (Exception) when (!stop.IsCancellationRequested)
+                                    {
+                                        // Keep sending presence even if this adapter cannot subscribe.
+                                    }
+                                }
+                                var reply = await link.WriteValueWithResultAsync(Bytes(Payload()),
+                                    GattWriteOption.WriteWithResponse).AsTask(stop).WaitAsync(limit, stop);
+                                if (reply.Status != GattCommunicationStatus.Success) break;
+                                quiet.Dispose();
+                                if (pending != null)
+                                {
+                                    _ = WriteFind(new Radio(address, addressType), pending);
+                                    pending = null;
+                                }
+                                await Task.Delay(TimeSpan.FromSeconds(12), stop);
+                                quiet = Quiet(pauseService: false);
+                                var fresh = await info.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(stop).WaitAsync(limit, stop);
+                                if (fresh.Status != GattCommunicationStatus.Success) break;
+                                CryptographicBuffer.CopyToByteArray(fresh.Value, out var next);
+                                if (PlatformCode(next) != 1 || !TryNote(next, localName, address, addressType, out pending)) break;
+                                NoteHeard(address);
+                                lock (readKnown) readKnown[address] = (addressType, localName, next);
+                            }
+                        }
+                        finally
+                        {
+                            lock (radiosGate) macFind.Remove(address);
+                            if (notify) link.ValueChanged -= Notified;
+                            if (session.CanMaintainConnection) session.MaintainConnection = false;
+                            if (!stop.IsCancellationRequested)
+                                Interlocked.Exchange(ref scanUntil, Environment.TickCount64 + (long)SearchFor.TotalMilliseconds);
+                        }
+                    }
                 }
             }
         }
@@ -765,6 +897,7 @@ sealed class BluetoothNearby : IDisposable
         }
         finally
         {
+            quiet.Dispose();
             // A service left to the GC stays open, and the link to a phone could not open it.
             foreach (var service in opened ?? [])
             {
@@ -814,7 +947,7 @@ sealed class BluetoothNearby : IDisposable
 
     readonly Dictionary<Guid, string> names = new();
     readonly Dictionary<ulong, DateTimeOffset> heard = new();
-    // A Mac or an iPhone advertises only the service, and its details come from a Bluetooth read. It is read
+    // An iPhone advertises only the service, and its details come from a Bluetooth read. It is read
     // again once this is over, so with a burst every 20 seconds a read lands within 40 seconds, inside the
     // core's 45. Android puts the details into the advertisement itself and is never read.
     static readonly TimeSpan HeardFor = TimeSpan.FromSeconds(30);
@@ -849,10 +982,28 @@ sealed class BluetoothNearby : IDisposable
 
         foreach (var (address, type, name, data) in due)
         {
-            _ = NoteIfLinked(address, type, name, data);
+            if (PlatformCode(data) == 1)
+            {
+                // A cache hit cannot renew a Mac sighting. Read its current id
+                // and send ours again, including when a scan missed the Mac.
+                if (!HeardWithin(address, TimeSpan.FromSeconds(90)))
+                {
+                    lock (readKnown) readKnown.Remove(address);
+                    continue;
+                }
+                lock (reading)
+                {
+                    if (!reading.Add(address)) continue;
+                }
+                _ = ReadAsync(address, type, name);
+            }
+            else
+            {
+                _ = NoteIfLinked(address, type, name, data);
+            }
         }
 
-        // Only an iPhone has the link. An Android phone was asked every 20 seconds and never answered: this PC
+        // Only an iPhone needs the persistent notification link. An Android phone was asked every 20 seconds and never answered: this PC
         // stayed quiet for up to 10 seconds each time, and the phone took a minute to read it over Bluetooth.
         List<(ulong Address, BluetoothAddressType Type)> phones;
         lock (readKnown)
@@ -956,7 +1107,7 @@ sealed class BluetoothNearby : IDisposable
                 }
 
                 var created = new LinkedPhone(device, link);
-                link.ValueChanged += (_, args) => OnLinkNotified(created, args);
+                link.ValueChanged += (_, args) => OnLinkNotified(created.Pieces, args);
                 device.ConnectionStatusChanged += (_, _) =>
                 {
                     try
@@ -1065,14 +1216,14 @@ sealed class BluetoothNearby : IDisposable
         phone.Dispose();
     }
 
-    /// A Find packet from the phone, in pieces: "F", the piece, the count, then the bytes.
-    void OnLinkNotified(LinkedPhone phone, GattValueChangedEventArgs args)
+    /// A Find packet from this Mac or iPhone subscription, in pieces.
+    void OnLinkNotified(LinkFind pieces, GattValueChangedEventArgs args)
     {
         CryptographicBuffer.CopyToByteArray(args.CharacteristicValue, out byte[] piece);
         byte[]? packet;
-        lock (phone)
+        lock (pieces)
         {
-            packet = phone.Pieces.Add(piece);
+            packet = pieces.Add(piece);
         }
 
         if (packet is not null)
@@ -1129,10 +1280,14 @@ sealed class BluetoothNearby : IDisposable
 
     bool RecentlyHeard(ulong address)
     {
-        lock (heard)
+        // Leave one missed scan of margin within the 45-second BLE lifetime.
+        // A Mac needs the reply on every normal 20-second scan.
+        lock (readKnown)
         {
-            return heard.TryGetValue(address, out var at) && DateTimeOffset.UtcNow - at < HeardFor;
+            if (readKnown.TryGetValue(address, out var known) && PlatformCode(known.Data) == 1)
+                return HeardWithin(address, TimeSpan.FromSeconds(15));
         }
+        return HeardWithin(address, HeardFor);
     }
 
     /// A phone with Nexus in the background sends the short scan response, and its name does not fit.
@@ -1452,33 +1607,6 @@ sealed class BluetoothNearby : IDisposable
     static bool OrdinaryNic(string name)
     {
         return !JunkInterface(name) && !AnonymousTunnel(name) && !MeshName(name) && !ExitVpn(name);
-    }
-
-    static bool AdvertisesService(BluetoothLEAdvertisementReceivedEventArgs args)
-    {
-        if (args.Advertisement.ServiceUuids.Contains(ServiceId))
-        {
-            return true;
-        }
-
-        foreach (var section in args.Advertisement.DataSections)
-        {
-            if (section.DataType is not (0x06 or 0x07))
-            {
-                continue;
-            }
-
-            CryptographicBuffer.CopyToByteArray(section.Data, out byte[] bytes);
-            for (var index = 0; index + 16 <= bytes.Length; index += 16)
-            {
-                if (new Guid(bytes.AsSpan(index, 16)) == ServiceId)
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     static BluetoothAddressType AddressType(BluetoothLEAdvertisementReceivedEventArgs args)

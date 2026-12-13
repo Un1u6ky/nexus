@@ -71,6 +71,7 @@
 "Allow Nexus in Accessibility on your Mac to use the trackpad." = "Чтобы пользоваться сенсорной панелью, разрешите Nexus управлять Mac в разделе «Универсальный доступ».";
 "Allow Nexus in Accessibility settings so the pointer can leave this screen." = "Разрешите Nexus в настройках Универсального доступа, чтобы курсор мог уходить с этого экрана.";
 "Allow Nexus in System Settings, General, Login Items." = "Разрешите Nexus в Системных настройках › Основные › Объекты входа.";
+"Allow location access to identify your Wi-Fi network, then try again." = "Разрешите доступ к геопозиции, чтобы определить сеть Wi-Fi, и повторите попытку.";
 "Allow this computer only if you recognize it. Trust is tied to its key, not its name. Allow asks for Touch ID or your password." = "Разрешайте, только если узнаёте этот компьютер. Доверие привязано к его ключу, а не к имени. «Разрешить» спросит Touch ID или пароль.";
 "Allow this device only if you recognize it. Trust is tied to its key, not its name. Allow asks for Face ID, Touch ID, or your passcode." = "Разрешайте, только если узнаёте это устройство. Доверие привязано к его ключу, а не к имени. «Разрешить» спросит Face ID, Touch ID или код-пароль.";
 "Allow this only if you recognize the computer. It will see the main screen and control the pointer." = "Разрешайте, только если узнаёте компьютер. Он увидит основной экран и будет управлять курсором.";
@@ -115,6 +116,8 @@
 "Camera permission is missing." = "Нет разрешения на камеру.";
 "Cancel" = "Отменить";
 "Cancelled" = "Отменено";
+"Change Wi-Fi" = "Сменить сеть Wi-Fi";
+"Change Wi-Fi for Nexus Direct?" = "Сменить сеть Wi-Fi для Nexus Direct?";
 "Charging" = "Заряжается";
 "Check for updates" = "Проверить обновления";
 "Check that %@ shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place." = "Проверьте, что %@ показывает тот же код, и разрешите сопряжение там. Если коды разные, отклоните его там: вместо этого устройства отвечает другое.";
@@ -181,6 +184,7 @@
 "Copy text or a photo with Command+C. Paste on %@ with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на %@ обычной вставкой. Недавнее остаётся здесь.";
 "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на доверенном компьютере обычной вставкой. Недавнее остаётся здесь.";
 "Could not reach GitHub. Check the internet connection and try again." = "Не удалось связаться с GitHub. Проверьте подключение к интернету и попробуйте снова.";
+"Could not restore the previous Wi-Fi network." = "Не удалось восстановить подключение к прежней сети Wi-Fi.";
 "Couldn't open the page. The link is %@" = "Не удалось открыть страницу. Ссылка: %@";
 "Cursor speed" = "Скорость курсора";
 "Customize Nexus" = "Настроить Nexus";
@@ -221,6 +225,7 @@
 "Find" = "Найти";
 "Find device" = "Найти устройство";
 "Find out myself" = "Определять самому";
+"Finish the active session before changing Wi-Fi." = "Перед сменой сети Wi-Fi завершите активный сеанс.";
 "Folder" = "Папка";
 "Found a bug or have an idea? Write to us. Say which devices you use and what happened." = "Нашли ошибку или есть идея? Напишите нам. Укажите, какие у вас устройства и что произошло.";
 "Frame rate" = "Частота кадров";
@@ -298,6 +303,8 @@
 "Nearby devices" = "Устройства рядом";
 "Nearby via Bluetooth" = "Рядом по Bluetooth";
 "Next" = "Дальше";
+"Nexus Direct" = "Nexus Direct";
+"Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices." = "Не удалось подключиться через Nexus Direct. Проверьте Bluetooth и Wi-Fi на обоих устройствах.";
 "Nexus Microphone could not be installed." = "Не удалось установить Nexus Microphone.";
 "Nexus Microphone is not installed." = "Nexus Microphone не установлен.";
 "Nexus Microphone is not installed. Other apps cannot pick the phone until it is." = "Nexus Microphone не установлен. Пока его нет, другие программы не могут выбрать телефон.";
@@ -305,6 +312,7 @@
 "Nexus asks for the password again a minute after it is gone, to remove Nexus Microphone." = "Через минуту после удаления Nexus снова спросит пароль, чтобы убрать Nexus Microphone.";
 "Nexus can run in the background. If you quit it on the phone, this Mac treats the phone as away." = "Nexus может работать в фоне. Если закрыть приложение на телефоне, Mac посчитает, что телефон ушёл.";
 "Nexus can see this computer over Bluetooth, but it has not shared an address yet." = "Nexus видит этот компьютер по Bluetooth, но адреса он ещё не прислал.";
+"Nexus cannot identify the current Wi-Fi network to restore it." = "Nexus не удалось определить текущую сеть Wi-Fi для последующего восстановления подключения.";
 "Nexus could not complete that." = "Nexus не смог это сделать.";
 "Nexus could not import the shared files." = "Не удалось загрузить файлы в Nexus.";
 "Nexus could not open its data." = "Nexus не смог открыть свои данные.";
@@ -325,6 +333,7 @@
 "Nexus is still starting." = "Nexus ещё запускается.";
 "Nexus needs Accessibility to lock this Mac." = "Чтобы блокировать этот Mac, Nexus нужен Универсальный доступ.";
 "Nexus needs Accessibility to press the media keys." = "Чтобы нажимать медиаклавиши, Nexus нужен Универсальный доступ.";
+"Nexus needs the current Wi-Fi name to reconnect after a Nexus Direct session." = "Чтобы вернуться в прежнюю сеть после сеанса Nexus Direct, приложению нужно узнать название текущей сети Wi-Fi.";
 "Nexus opens in the menu bar when you sign in to this Mac." = "Nexus открывается в строке меню, когда вы входите в этот Mac.";
 "Nexus restarts to update. Transfers, screen sharing, and the phone camera and microphone stop." = "Для обновления Nexus перезапустится. Передачи, демонстрация экрана, камера и микрофон телефона остановятся.";
 "Nexus wants to install Nexus Microphone, so other apps can use the phone microphone." = "Nexus хочет установить Nexus Microphone, чтобы другие программы могли брать микрофон телефона.";
@@ -698,6 +707,7 @@
 "Title" = "Заголовок";
 "To" = "Кому";
 "To %@" = "На %@";
+"To connect to %@, this Mac will leave its current Wi-Fi network. Internet access may stop. Nexus will try to restore the network afterwards." = "Для подключения к устройству «%@» Mac отключится от текущей сети Wi-Fi. Интернет может стать недоступен. После сеанса Nexus попробует восстановить подключение к прежней сети.";
 "Trackpad" = "Сенсорная панель";
 "Trackpad unavailable. Unlock the computer and enable Remote control in Nexus." = "Сенсорная панель недоступна. Разблокируйте компьютер и разрешите управление с этого телефона в настройках пульта Nexus.";
 "Transfers" = "Передачи";

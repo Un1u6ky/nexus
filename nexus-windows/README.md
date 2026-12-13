@@ -10,7 +10,7 @@
 
 ### Что умеет
 
-- **Устройства.** Поиск через mDNS `_nexus._tcp` в ядре и по Bluetooth LE. Раздел «Устройства»: этот ПК, свои устройства карточками (в сети или нет, LAN/BLE, заряд), «Добавить устройство» с живым поиском и кнопкой «Подтвердить» и «Заблокированные». У каждого устройства своя страница: плитки Найти, Файлы, Камера и Микрофон (у телефона) или Экран и Курсор (у компьютера), «Разрешения» (общий буфер; у телефона пульт и уведомления на этом ПК; у компьютера общий курсор и открытие ссылок — выключенное право ПК проверяет сам), «Убрать» и «Заблокировать». Файлы, удалённый стол и курсор работают только с подтверждёнными. Новое сопряжение подтверждается Windows Hello: PIN, отпечатком или лицом. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали. Блокировка подтверждённого устройства разрывает сопряжение и скрывает вас из его списков после доставки по сети. Для этого Nexus должен быть обновлён на обоих устройствах.
+- **Устройства.** Поиск через mDNS `_nexus._tcp` в ядре и по Bluetooth LE. Раздел «Устройства»: этот ПК, свои устройства карточками (в сети или нет, LAN/Nexus Direct/BLE, заряд), «Добавить устройство» с живым поиском и кнопкой «Подтвердить» и «Заблокированные». У каждого устройства своя страница: плитки Найти, Файлы, Камера и Микрофон (у телефона) или Экран и Курсор (у компьютера), «Разрешения» (общий буфер; у телефона пульт и уведомления на этом ПК; у компьютера общий курсор и открытие ссылок — выключенное право ПК проверяет сам), «Убрать» и «Заблокировать». Файлы, удалённый стол и курсор работают только с подтверждёнными. Новое сопряжение подтверждается Windows Hello: PIN, отпечатком или лицом. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали. Блокировка подтверждённого устройства разрывает сопряжение и скрывает вас из его списков после доставки по сети. Для этого Nexus должен быть обновлён на обоих устройствах.
 - **Отвязка устройств.** При удалении подтверждённого устройства Nexus разрывает сопряжение на обоих устройствах. Если второе устройство выключено или Nexus закрыт, отзыв сохраняется до следующей встречи в сети. Для повторного сопряжения снова подтвердите устройства. На Windows удаление с любой стороны сбрасывает индивидуальные разрешения этого устройства.
 - **Файлы.** Отправка кнопкой, перетаскиванием в окно, через Ctrl+V и через пункт Nexus в контекстном меню Проводника. Приём в обе стороны с прогрессом, проверкой SHA-256 и отменой. У полученного файла кнопка «Показать в Проводнике» открывает Проводник с ним. Вкладка Обмен › Файлы отправляет на устройство из меню раздела; кнопка «Вставить» отправляет файлы, скопированные в Проводнике.
 - **Буфер обмена** с Mac, Linux, iPhone и Android: текст и фото. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через Обмен › Файлы. Копия уходит только на подтверждённые устройства, которые сейчас в сети и которым буфер не выключен на их странице; под переключателем одна строка «Синхронизируется с …», ниже история с поиском. В истории видны устройство-источник и время. Записи можно удалить по одной или очистить весь список. Кнопка «Копировать» кладёт запись в местный буфер и при включённой синхронизации отправляет её доступным доверенным устройствам.
@@ -34,6 +34,7 @@
 - **Обратная связь.** Настройки › О программе › Обратная связь: адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». Версия приложения — в Настройки › О программе. Лог находится в «О программе › Обслуживание»: «Показать лог» открывает его отдельным окном с переключателем «Подробно».
 - **Поддержать Nexus.** Настройки › О программе: кнопки Boosty и Tribute открывают страницы донатов в браузере.
 - **Обновление.** Настройки › О программе › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». Установленная версия скачивает `Nexus-<v>-Setup.exe`, проверяет подпись списка и SHA-256 и запускает установщик тихо: он закрывает Nexus и возвращает его в трей, права администратора не нужны. Portable-версия скачивает новый exe рядом с собой, меняется с ним местами и перезапускается; старый файл (`.old`) удаляется при следующем запуске. Папка portable-версии должна быть доступна на запись.
+- **Nexus Direct (экспериментально).** Если общей сети с Mac нет, нажмите «Подтвердить» у нового устройства или нажмите «Nexus Direct» в карточке доверенного Mac, найденного по Bluetooth. При доступной LAN и во время прямого соединения кнопка скрыта. Доверенные устройства могут подключиться автоматически, если Wi-Fi свободен с обеих сторон. ПК создаёт временную точку доступа Wi-Fi Direct, к которой подключается Mac, и закрывает её после сеанса.
 
 ### Что нужно
 
@@ -45,6 +46,7 @@
 - Для сопряжения: Windows Hello с ПИН-кодом (Параметры › Учётные записи › Варианты входа). Без него Nexus скажет, что Hello не настроен, и новое устройство не подтвердит.
 - Для установщика: [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`).
 - Для сборки драйвера виртуального монитора: Visual Studio с C++ (v143) и [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Без WDK сборка идёт дальше с предупреждением, а у Nexus нет драйвера монитора.
+- Для Nexus Direct нужны Bluetooth LE на обоих компьютерах и свободный адаптер с поддержкой точки доступа Wi-Fi Direct на ПК.
 
 ### Сборка
 
@@ -98,11 +100,13 @@ dotnet test Nexus.sln
 
 Тесты каждой возможности лежат в `tests\Nexus.<Name>.Tests`.
 
+Для проверки Direct на сопряжённой паре запустите `dotnet run --project tests\Nexus.Direct.Tests -- --radio` одновременно с [тестом на втором компьютере](../nexus-macos/README.md#тесты). Тест требует по одному доверенному компьютеру другой платформы, проверяет BLE и временную точку на ПК. Mac остаётся в своей сети.
+
 ### Первый запуск
 
 - Брандмауэр Windows не выключайте. При первом входящем подключении Windows сама спросит разрешение: разрешите Nexus. mDNS (UDP 5353) обычно уже разрешён.
 - Права администратора не нужны: в `app.manifest` указан `asInvoker`. Исключение — установка драйвера Nexus Display для виртуального монитора: Windows один раз спросит администратора. Установка подписывает драйвер прямо на этом ПК: создаёт свой самоподписанный сертификат «Nexus Display Driver (this PC)», подписывает им драйвер, добавляет только открытую часть сертификата в доверенные (`Root` и `TrustedPublisher` компьютера) и сразу удаляет закрытый ключ. Подписать этим сертификатом что-то ещё после установки нельзя — ни вам, ни тому, кто собрал Nexus. Сертификат сборочного компьютера, который ставили прежние версии, установка убирает. Антивирус может предупредить о новом доверенном сертификате. Удалить: `NexusDisplay\NexusDisplaySetup.exe uninstall <папка NexusDisplay>` от администратора — уберёт устройство, все пакеты драйвера Nexus Display и сертификат.
-- Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`.
+- Nexus слушает случайный TCP-порт и публикует его в записи `_nexus._tcp`, поле `port`. Для Nexus Direct временно открывается TCP-порт 47629 на адресе группы.
 - Пульт, звонки, фото, контакты, календарь и звук не просят у Windows разрешений. На телефоне нужен работающий Nexus и включённые разделы в Settings › Share from this iPhone (на Android — Share from this phone).
 - Чтобы номер или ссылка `sms:` в других программах открывали Телефон › Звонки, выберите Nexus для `tel:` и `sms:` в «Параметры › Приложения › Приложения по умолчанию».
 - Уведомления iPhone: на вкладке Телефон › Уведомления включите «Показывать уведомления iPhone» и выберите iPhone. Если его нет в списке, откройте Nexus на iPhone и не уходите с его экрана, нажмите Search, затем Pair и подтвердите сопряжение на iPhone. iPhone один раз спросит, давать ли уведомления этому ПК: разрешите. Если не спросил, на iPhone в «Настройки › Bluetooth» нажмите ⓘ у ПК и включите Share System Notifications.
@@ -120,7 +124,7 @@ dotnet test Nexus.sln
   ```
 
   Без окна сопряжение и файлы принимаются сами. Сверьте отпечаток ключа в журнале.
-- Bluetooth на ПК сканирует коротко, 4 с раз в 20 с. Пока он сканирует, его служба Bluetooth не отвечает, поэтому звук «найти устройство» с телефона и Mac доходит примерно за секунду, а не сразу во время сканирования.
+- Bluetooth на ПК сканирует коротко, 4 с раз в 20 с. После обнаружения Mac ПК сохраняет соединение BLE и каждые 12 секунд запрашивает свежие данные и сообщает о себе, даже если его собственное объявление не видно. Если Nexus обновлён на обоих компьютерах, «Найти устройство» и «Остановить» работают в обе стороны по этому же соединению, даже когда Mac не видит объявление ПК.
 - iPhone, сопряжённый с ПК для уведомлений, остаётся в списке и заблокированным, и звонок «найти устройство» до него доходит, пока связь открыта. По этой же связи ПК пишет iPhone свои данные, поэтому iPhone видит ПК по BLE и звонит ему без Wi-Fi.
 - Перетаскиваемые курсором файлы ждут в `%LOCALAPPDATA%\Nexus\pointer-drop` и удаляются через час.
 - Приватные ключи в журнал не пишутся.
@@ -139,7 +143,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 
 ### What it does
 
-- **Devices.** Discovery over mDNS `_nexus._tcp` in the core and over Bluetooth LE. The Devices section: this PC, your devices as cards (online or not, LAN/BLE, battery), Add device with the live search and Confirm, and Blocked. Each device has its own page: the Find, Files, and Camera and Microphone (a phone) or Screen and Pointer (a computer) tiles, Permissions (the shared clipboard; the remote and notifications on this PC for a phone; the shared pointer and opening links for a computer — the PC checks a permission that is off itself), Remove, and Block. Files, remote desktop, and the pointer work only with confirmed devices. A new pairing is confirmed with Windows Hello: a PIN, fingerprint, or face. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match. Blocking a confirmed device ends the pairing and hides you from its lists once the block is delivered over the network. This requires an updated Nexus on both devices.
+- **Devices.** Discovery over mDNS `_nexus._tcp` in the core and over Bluetooth LE. The Devices section: this PC, your devices as cards (online or not, LAN/Nexus Direct/BLE, battery), Add device with the live search and Confirm, and Blocked. Each device has its own page: the Find, Files, and Camera and Microphone (a phone) or Screen and Pointer (a computer) tiles, Permissions (the shared clipboard; the remote and notifications on this PC for a phone; the shared pointer and opening links for a computer — the PC checks a permission that is off itself), Remove, and Block. Files, remote desktop, and the pointer work only with confirmed devices. A new pairing is confirmed with Windows Hello: a PIN, fingerprint, or face. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match. Blocking a confirmed device ends the pairing and hides you from its lists once the block is delivered over the network. This requires an updated Nexus on both devices.
 - **Unpairing devices.** Removing a confirmed device unpairs the two devices. If the other device is offline or Nexus is closed, Nexus keeps the revocation and delivers it when the two apps can reach each other again. To pair again, confirm the devices again. On Windows, removing the pairing from either device resets the permissions saved for that peer.
 - **Files.** Send with a button, by dropping onto the window, with Ctrl+V, and from the Nexus item in the Explorer context menu. Both ways, with progress, SHA-256 checks, and cancel. A received file has Show in Explorer, which opens Explorer on it. Share › Files sends to the device in the section's menu; Paste sends the files copied in Explorer.
 - **Clipboard** with a Mac, Linux, an iPhone, and an Android phone: text and photos. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through Share › Files. A copy goes only to confirmed devices that are on the network now and whose clipboard is not turned off on their page; under the switch one line says "Syncs with …", then the history with a search. The history shows the source device and time. Delete an entry or clear the whole list. Copy puts an entry on the local clipboard and, while sync is on, sends it to reachable trusted devices.
@@ -163,6 +167,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Feedback.** Settings › About › Feedback: the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is in Settings › About. The log is in About › Maintenance: Show Log opens it in a window of its own with the Verbose switch.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
 - **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. An installed copy downloads `Nexus-<v>-Setup.exe`, checks the list's signature and the SHA-256, and runs the installer silently: it closes Nexus and brings it back into the tray, with no administrator rights. The portable exe downloads the new exe next to itself, swaps places with it, and restarts; the old file (`.old`) is deleted at the next start. The portable exe's folder must be writable.
+- **Nexus Direct (experimental).** Without a shared network, choose Confirm for a new Mac or select Nexus Direct on the card of a trusted Mac detected over Bluetooth. The button is hidden when LAN is available or a direct connection is active. Trusted devices can connect automatically when Wi-Fi is free at both ends. The PC creates a temporary Wi-Fi Direct access point that the Mac joins and closes it after the session.
 
 ### Requirements
 
@@ -174,6 +179,7 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - For pairing: Windows Hello with a PIN (Settings › Accounts › Sign-in options). Without it Nexus says Hello is not set up and does not confirm a new device.
 - For the installer: [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`).
 - To build the virtual display driver: Visual Studio with C++ (v143) and the [Windows Driver Kit](https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk). Without the WDK the build goes on with a warning, and Nexus has no display driver.
+- Nexus Direct needs Bluetooth LE on both computers and a free Wi-Fi Direct adapter that can host a group on the PC.
 
 ### Build
 
@@ -227,11 +233,13 @@ dotnet test Nexus.sln
 
 Each feature's tests live in `tests\Nexus.<Name>.Tests`.
 
+To check Direct on a paired Mac and PC, run `dotnet run --project tests\Nexus.Direct.Tests -- --radio` alongside the [other computer’s test](../nexus-macos/README.md#tests). Each computer needs exactly one trusted peer of the other platform. This checks BLE and the temporary group on the PC. The Mac stays on its network.
+
 ### First launch
 
 - Keep Windows Firewall on. On the first inbound connection Windows asks on its own: allow Nexus. mDNS (UDP 5353) is usually allowed already.
 - Administrator rights are not needed: `app.manifest` requests `asInvoker`. The one exception is installing the Nexus Display driver for the virtual display: Windows asks for an administrator once. The install signs the driver on this PC itself: it makes its own self-signed certificate "Nexus Display Driver (this PC)", signs the driver with it, trusts only the public half (the machine's `Root` and `TrustedPublisher` stores), and deletes the private key at once. Nothing else can be signed with that certificate afterwards, not by you and not by whoever built Nexus. The build computer's certificate that older versions trusted is removed. An antivirus may warn about the new trusted certificate. To remove it, run `NexusDisplay\NexusDisplaySetup.exe uninstall <NexusDisplay folder>` as an administrator: it removes the device, every Nexus Display driver package, and the certificate.
-- Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`.
+- Nexus listens on a random TCP port and publishes it in the `_nexus._tcp` record, field `port`. Nexus Direct temporarily listens on TCP port 47629 at the group address.
 - Remote control, calls, photos, contacts, calendar, and sound ask Windows for no permission. The phone needs Nexus running and the matching switches on under Settings › Share from this iPhone (Share from this phone on Android).
 - For numbers and `sms:` links in other apps to open Phone › Calls, pick Nexus for `tel:` and `sms:` in Settings › Apps › Default apps.
 - iPhone notifications: on Phone › Notifications turn on Show iPhone notifications and pick the iPhone. If it is not listed, open Nexus on the iPhone and keep it on screen, press Search, then Pair, and confirm pairing on the iPhone. The iPhone asks once whether to share notifications with this PC: allow it. If it did not ask, tap ⓘ next to the PC in Settings › Bluetooth on the iPhone and turn on Share System Notifications.
@@ -249,7 +257,7 @@ Each feature's tests live in `tests\Nexus.<Name>.Tests`.
   ```
 
   Without the window, pairing and files are accepted on their own. Check the key fingerprint in the log.
-- Bluetooth on the PC scans briefly, 4 s every 20 s. While it scans, its Bluetooth service does not answer, so a Find device sound from a phone or a Mac arrives in about a second rather than instantly during a scan.
+- Bluetooth on the PC scans briefly, 4 s every 20 s. After finding a Mac, the PC keeps the BLE connection open, reads fresh details every 12 seconds and replies even if its own advertisement is invisible. With Nexus updated on both computers, Find and Stop work both ways over this connection even when the Mac cannot see the PC’s advertisement.
 - An iPhone paired with the PC for its notifications stays on the list while locked, and a Find device ring reaches it while that link is up. Over the same link the PC writes its details to the iPhone, so the iPhone sees the PC over BLE and rings it without Wi-Fi.
 - Files dragged with the pointer wait in `%LOCALAPPDATA%\Nexus\pointer-drop` and are removed after an hour.
 - Private keys are never written to the log.

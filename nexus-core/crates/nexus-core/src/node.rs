@@ -1,3 +1,6 @@
+mod direct;
+mod radio;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -134,6 +137,9 @@ pub struct IdentityInfo {
 }
 
 struct Inner {
+    radio: Mutex<Option<radio::Pairing>>,
+    active_direct: Mutex<Option<direct::Active>>,
+    direct: Mutex<Option<direct::Attempt>>,
     config: NodeConfig,
     identity: Arc<Identity>,
     trust: Arc<Mutex<TrustStore>>,
@@ -424,6 +430,9 @@ impl NexusNode {
         Ok(Self {
             runtime,
             inner: Arc::new(Inner {
+                radio: Mutex::new(None),
+                active_direct: Mutex::new(None),
+                direct: Mutex::new(None),
                 advertised: Arc::new(Mutex::new(identity.capabilities.clone())),
                 media: Arc::new(Mutex::new(None)),
                 media_hook: Mutex::new(None),
@@ -588,6 +597,8 @@ impl NexusNode {
     }
 
     pub fn stop(&self) {
+        self.inner.radio.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.inner.direct.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(handle) = self.inner.accept.lock().unwrap_or_else(PoisonError::into_inner).take() {
             handle.abort();
         }
@@ -652,6 +663,7 @@ impl NexusNode {
     }
 
     pub fn connect_device(&self, id: Uuid) -> Result<Uuid, NexusError> {
+        if self.direct_active(id) { return Ok(id); }
         let peer = self.discover()?.into_iter().find(|peer| peer.device_id == id);
         let (endpoints, port) = if let Some(peer) = peer {
             let mut endpoints = peer.endpoints.clone();
@@ -737,6 +749,7 @@ impl NexusNode {
     }
 
     fn send_paths(&self, peer: Uuid, paths: Vec<PathBuf>, drag: Option<Uuid>) -> Result<String, NexusError> {
+        if self.direct_active(peer) { return self.send_on_link(peer, paths, drag); }
         let Some((hosts, port)) = self.lan_endpoints(peer) else {
             return self.send_on_link(peer, paths, drag);
         };
@@ -1062,6 +1075,8 @@ impl NexusNode {
 
     /// Cancels the transfers running now. Transfers started afterwards run as usual.
     pub fn cancel(&self) {
+        self.inner.radio.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.inner.direct.lock().unwrap_or_else(PoisonError::into_inner).take();
         self.inner.cancel.fetch_add(1, Ordering::Relaxed);
         self.inner.cancel_wake.notify_waiters();
     }
@@ -1331,6 +1346,7 @@ impl NexusNode {
         let material = material_of(&self.inner.identity);
         let inner = Arc::clone(&self.inner);
         let host = host.to_string();
+        let source = self.direct_source(addr);
         let generation = self.inner.media_generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.runtime.spawn(async move {
             let transport = TlsTransport::new(material);
@@ -1343,7 +1359,7 @@ impl NexusNode {
                 max_height,
                 max_fps,
             };
-            let connected = tokio::time::timeout(Duration::from_secs(5), transport.connect(addr)).await;
+            let connected = tokio::time::timeout(Duration::from_secs(5), async { match source { Some(local) => transport.connect_bound(local, addr).await, None => transport.connect(addr).await } }).await;
             match connected {
                 Ok(Ok((link, fp))) => {
                     session::media_client_session(link, fp, shared, host, port, open, generation).await;
@@ -1403,6 +1419,7 @@ impl NexusNode {
         if !self.inner.advertised.lock().unwrap_or_else(PoisonError::into_inner).contains(&Capability::MediaStreaming) {
             return Err(NexusError::InvalidArgument("this device does not announce media-streaming".into()));
         }
+        let source = self.direct_source(addr);
         let generation = self.inner.stream_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let shared = self.inner.shared();
         let (tx, rx) = mpsc::unbounded_channel();
@@ -1412,7 +1429,7 @@ impl NexusNode {
         let host = host.to_string();
         self.runtime.spawn(async move {
             let transport = TlsTransport::new(material);
-            match tokio::time::timeout(Duration::from_secs(5), transport.connect(addr)).await {
+            match tokio::time::timeout(Duration::from_secs(5), async { match source { Some(local) => transport.connect_bound(local, addr).await, None => transport.connect(addr).await } }).await {
                 Ok(Ok((link, fp))) => session::stream_client_session(link, fp, shared, host, port, open, generation, tx, rx, backlog).await,
                 failed => {
                     let mut slot = shared.stream.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1674,7 +1691,8 @@ impl NexusNode {
                 peer.endpoints.clear();
             }
         }
-        found.retain(|peer| peer.device_id != myself && (peer.lan || peer.bluetooth));
+        self.apply_direct_route(&mut found);
+        found.retain(|peer| peer.device_id != myself && (peer.lan || peer.bluetooth || self.direct_active(peer.device_id)));
         let mut trust = self.inner.trust.lock().unwrap_or_else(PoisonError::into_inner);
         // A device blocked before it was confirmed comes back under a new rotating id: it stays off the list.
         found.retain(|peer| trust.stored(peer.device_id) != TrustDecision::Unknown || trust.blocked_unconfirmed(&peer.name, &peer.platform).is_none());

@@ -53,7 +53,18 @@ public class DeviceRowTests
         Assert.Equal(2, DeviceRows.Keep(new[] { Sample(own, "192.168.1.10") }, held, now.AddSeconds(3)).Length);
     }
 
-    static NearbyDevice Sample(Guid id, string host, TrustState trust = TrustState.Trusted, string name = "Mac") => new()
+    [Fact]
+    public void BluetoothNeedsConfirmationBeforeDirectFileTransfer()
+    {
+        var pending = Sample(Guid.NewGuid(), null, TrustState.Unknown);
+        Assert.True(pending.CanTryDirect);
+        Assert.False(pending.CanSendFiles);
+        Assert.True(Sample(Guid.NewGuid(), null).CanSendFiles);
+        Assert.False(Sample(Guid.NewGuid(), null, TrustState.Blocked).CanTryDirect);
+        Assert.False(Sample(Guid.NewGuid(), "192.168.1.1").CanTryDirect);
+    }
+
+    static NearbyDevice Sample(Guid id, string? host, TrustState trust = TrustState.Trusted, string name = "Mac") => new()
     {
         DeviceId = id,
         DeviceName = name,
@@ -61,8 +72,8 @@ public class DeviceRowTests
         ProtocolVersion = 1,
         PublicKeyX963 = Array.Empty<byte>(),
         Capabilities = new[] { Capability.FileTransfer },
-        Transports = new HashSet<TransportKind> { TransportKind.LocalNetwork },
-        Lan = new LanService
+        Transports = new HashSet<TransportKind> { host == null ? TransportKind.Bluetooth : TransportKind.LocalNetwork },
+        Lan = host == null ? null : new LanService
         {
             Name = "Mac",
             Type = "_nexus._tcp",

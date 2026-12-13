@@ -67,7 +67,7 @@ public sealed class NearbyDevice
             var parts = new List<string> { Platform.ToWire() };
             if (Transports.Contains(TransportKind.LocalNetwork))
             {
-                parts.Add("LAN");
+                parts.Add(Transports.Contains(TransportKind.Direct) ? "Nexus Direct" : "LAN");
             }
 
             if (Transports.Contains(TransportKind.Bluetooth))
@@ -95,6 +95,9 @@ public sealed class NearbyDevice
         }
     }
 
+    public bool CanTryDirect => Online && Platform == DevicePlatform.Macos && Trust != TrustState.Blocked &&
+        Transports.Contains(TransportKind.Bluetooth) && Lan is null;
+
     public bool CanSendFiles
     {
         get
@@ -103,6 +106,8 @@ public sealed class NearbyDevice
             {
                 return false;
             }
+
+            if (CanTryDirect && Trust == TrustState.Trusted) return true;
 
             if (!Capabilities.Contains(Capability.FileTransfer))
             {

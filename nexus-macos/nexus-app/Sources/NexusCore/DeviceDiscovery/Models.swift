@@ -31,10 +31,14 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     public var lastSeen: Date
     public var online: Bool
 
+    public var canTryDirect: Bool {
+        online && platform == .windows && trust != .blocked && transports.contains(.bluetooth) && lanService == nil
+    }
+
     public var canSendFiles: Bool {
         let files = capabilities.isEmpty || capabilities.contains(.fileTransfer)
         let lan = transports.contains(.localNetwork) && lanService?.host?.isEmpty == false && (lanService?.port ?? 0) != 0
-        return trust != .blocked && online && files && lan
+        return trust != .blocked && online && files && (lan || (canTryDirect && trust == .trusted))
     }
 
     public init(

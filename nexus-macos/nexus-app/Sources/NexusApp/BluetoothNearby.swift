@@ -1,8 +1,10 @@
 import CoreBluetooth
 import Darwin
 import Foundation
+import OSLog
 import NexusCore
 import NexusFindDevice
+import NexusDirect
 
 struct NearbyAdvertisement {
     var id: UUID
@@ -40,8 +42,9 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     /// id to a trusted device. Without them the advertisement carries a random id for this launch.
     var presence: (() -> UUID?)?
     var resolve: ((UUID) -> UUID)?
-    private var advertisedId = UUID()
-    private var rotation: DispatchSourceTimer?
+    private let fallbackPresence = UUID()
+    private var linkCharacteristic: CBMutableCharacteristic?
+    private var linked = LinkFind()
     private var rescan: DispatchSourceTimer?
     private var deviceName = "Nexus"
     private var listenPort: UInt16 = 0
@@ -53,12 +56,14 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     private var connectingSince: [UUID: Date] = [:]
     /// The read under way for each peripheral, so a read that hung can be given up.
     private var reading: [UUID: UUID] = [:]
-    private var advertisedFallback = false
+    weak var direct: DirectClient?
+    private let bluetoothLog = Logger(subsystem: "local.nexus.macos", category: "Bluetooth")
     private var infoAt: [UUID: Date] = [:]
     private var infoFailed: [UUID: Date] = [:]
 
     func ring(device: UUID, packet: Data) {
         pending[device] = packet
+        if ringLinked(device) { return }
         if let peripheral = peripheralOf[device], peripheral.state == .connecting {
             // A connect to an old address never times out. After a few seconds drop it and look for the device again.
             guard let started = connectingSince[device], Date().timeIntervalSince(started) > 5 else { return }
@@ -128,22 +133,33 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
     }
 
-    /// The core draws a new id every 15 minutes and on another network. Advertise it once it changes.
-    private func watchRotation() {
-        guard rotation == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
-        timer.schedule(deadline: .now() + 30, repeating: 30)
-        timer.setEventHandler { [weak self] in
-            guard let self, let next = self.presence?(), next != self.advertisedId else { return }
-            self.publish()
+    private func ringLinked(_ device: UUID) -> Bool {
+        guard let packet = pending[device], let manager = peripheralManager, manager.state == .poweredOn,
+              let link = linkCharacteristic, let id = linked.central(for: device),
+              let central = link.subscribedCentrals?.first(where: { $0.identifier == id }),
+              linked.enqueue(packet, for: id, limit: central.maximumUpdateValueLength) else { return false }
+        pending[device] = nil
+        flush(manager, link, central)
+        return true
+    }
+
+    private func flush(_ manager: CBPeripheralManager, _ link: CBMutableCharacteristic, _ central: CBCentral) {
+        linked.drain(central.identifier) { piece in
+            manager.updateValue(piece, for: link, onSubscribedCentrals: [central])
         }
-        timer.resume()
-        rotation = timer
+    }
+
+    func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {
+        guard let link = linkCharacteristic else { return }
+        for central in link.subscribedCentrals ?? [] { flush(peripheral, link, central) }
+    }
+
+    func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
+        if characteristic.uuid == Self.link { linked.forget(central.identifier) }
     }
 
     func rename(_ name: String) {
         deviceName = name
-        publish()
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -152,6 +168,8 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     }
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
+        linked = LinkFind()
+        linkCharacteristic = nil
         guard peripheral.state == .poweredOn else { return }
         publish()
     }
@@ -192,7 +210,8 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         guard seen[peripheral.identifier] == nil else { return }
         // A Windows PC advertises only the service. Reading its info on every advertisement kept a link to it
         // open nearly all the time, and the PC stopped answering both this Mac and its own reads.
-        if let known = nexusOf[peripheral.identifier], pending[known] == nil, !infoDue(known) {
+        if let known = nexusOf[peripheral.identifier], pending[known] == nil,
+           linked.central(for: known) != nil || !infoDue(known) {
             return
         }
         read(peripheral, central)
@@ -292,10 +311,25 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         // macOS takes one answer for the whole batch, given with its first request.
         guard let first = requests.first else { return }
+        if first.characteristic.uuid == DirectClient.exchange, let direct {
+            direct.peripheralManager(peripheral, didReceiveWrite: requests)
+            return
+        }
         if first.characteristic.uuid == Self.link {
             let sighting = linkSighting(requests)
             peripheral.respond(to: first, withResult: sighting == nil ? .invalidAttributeValueLength : .success)
             if let sighting {
+                bluetoothLog.info("Received desktop presence over GATT")
+                if sighting.platform == "windows",
+                   linkCharacteristic?.subscribedCentrals?.contains(where: { $0.identifier == first.central.identifier }) == true {
+                    // This PC already sent the info we would connect back to read.
+                    // On dual-role adapters a second connection can stall both directions.
+                    nexusOf[first.central.identifier] = sighting.id
+                    infoAt[sighting.id] = Date()
+                    infoFailed[sighting.id] = nil
+                    linked.note(central: first.central.identifier, device: sighting.id)
+                    _ = ringLinked(sighting.id)
+                }
                 onNearby?(sighting)
             }
             return
@@ -329,7 +363,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
                   let value = request.value, value.count <= 512 - data.count else { return nil }
             data.append(value)
         }
-        guard data.count >= 21, data[0] == 2, data[1] == 3 else { return nil }
+        guard data.count >= 21, data[0] == 2, data[1] == 2 || data[1] == 3 else { return nil }
         return resolvedSighting(from: data, fallbackName: nil)
     }
 
@@ -347,40 +381,49 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
 
     private func publish() {
         guard let peripheralManager, peripheralManager.state == .poweredOn else { return }
-        advertisedFallback = false
         peripheralManager.stopAdvertising()
         peripheralManager.removeAllServices()
-        if let next = presence?() {
-            advertisedId = next
-        }
-        watchRotation()
-        let payload = presencePayload()
-        let characteristic = CBMutableCharacteristic(type: Self.info, properties: [.read], value: payload, permissions: [.readable])
+        // A rotating ID or rename must not tear down Find subscriptions or an in-flight Direct handshake.
+        let characteristic = CBMutableCharacteristic(type: Self.info, properties: [.read], value: nil, permissions: [.readable])
         let find = CBMutableCharacteristic(type: Self.find, properties: [.write], value: nil, permissions: [.writeable])
-        let link = CBMutableCharacteristic(type: Self.link, properties: [.write], value: nil, permissions: [.writeable])
+        let link = CBMutableCharacteristic(type: Self.link, properties: [.write, .notify], value: nil, permissions: [.writeable])
+        linkCharacteristic = link
         let service = CBMutableService(type: Self.service, primary: true)
         service.characteristics = [characteristic, find, link]
         peripheralManager.add(service)
-        var manufacturer = Data([0x58, 0x4E])
-        manufacturer.append(payload)
-        peripheralManager.startAdvertising([
-            CBAdvertisementDataManufacturerDataKey: manufacturer,
-            CBAdvertisementDataServiceUUIDsKey: [Self.service],
-        ])
+    }
+
+    // CoreBluetooth has one advertisement per app. Keep the standard service
+    // visible to every client, and expose Direct on that same GATT server.
+    func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
+        if error != nil { bluetoothLog.error("Could not add Nexus GATT service") }
+        if service.uuid == Self.service, let direct {
+            direct.addService(to: peripheral)
+            return
+        }
+        peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.service]])
     }
 
     func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
-        guard error != nil, !advertisedFallback else { return }
-        advertisedFallback = true
-        guard let peripheralManager else { return }
-        peripheralManager.stopAdvertising()
-        peripheralManager.startAdvertising([
-            CBAdvertisementDataServiceUUIDsKey: [Self.service],
-            CBAdvertisementDataLocalNameKey: deviceName,
-        ])
+        if error == nil { bluetoothLog.info("Advertising Nexus presence") }
+        else { bluetoothLog.error("Could not advertise Nexus presence") }
+    }
+
+    func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+        if request.characteristic.uuid == Self.info {
+            let payload = presencePayload()
+            guard request.offset <= payload.count else { return peripheral.respond(to: request, withResult: .invalidOffset) }
+            request.value = Data(payload.dropFirst(request.offset))
+            return peripheral.respond(to: request, withResult: .success)
+        }
+        guard let direct, request.characteristic.uuid == DirectClient.exchange else {
+            return peripheral.respond(to: request, withResult: .requestNotSupported)
+        }
+        direct.peripheralManager(peripheral, didReceiveRead: request)
     }
 
     private func presencePayload() -> Data {
+        let advertisedId = presence?() ?? fallbackPresence
         let addresses = Self.ipv4Addresses()
         var payload = Data([2, 1])
         payload.append(contentsOf: withUnsafeBytes(of: advertisedId.uuid) { Array($0) })
