@@ -50,6 +50,7 @@ public static class DevicePlatforms
 public enum TransportKind
 {
     LocalNetwork,
+    Direct,
     Bluetooth,
     Internet,
 }

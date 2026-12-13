@@ -20,6 +20,7 @@ public sealed class SessionModel : IDisposable
     readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> peerNames = new();
     NexusClient? client;
     BluetoothNearby? radio;
+    Nexus.Direct.DirectService? direct;
     DeviceDetailStore? details;
     NearbyDevice? selected;
     bool disposed;
@@ -312,6 +313,7 @@ public sealed class SessionModel : IDisposable
             DeviceName = identity.Name;
             LocalId = identity.Id;
             radio = new BluetoothNearby(core);
+            direct = new Nexus.Direct.DirectService(core, radio.PrepareDirectAsync);
             radio.OnDiagnostic = Note;
             radio.OnFind = ReceiveFind;
             radio.OnSignal = (id, rssi) => Signal?.Invoke(id, rssi);
@@ -542,8 +544,15 @@ public sealed class SessionModel : IDisposable
         }
     }
 
-    static Guid ConnectForSend(NexusClient core, NearbyDevice device)
+    Guid ConnectForSend(NexusClient core, NearbyDevice device)
     {
+        if (core.DirectActive(device.DeviceId)) return device.DeviceId;
+        if (device.CanTryDirect && direct != null)
+        {
+            var connected = direct.Request(device.DeviceId).GetAwaiter().GetResult();
+            if (connected == Guid.Empty) throw new InvalidOperationException();
+            return connected;
+        }
         if (device.Online && device.Lan?.Host is { Length: > 0 } host && device.Lan.Port is int port and > 0)
         {
             try
@@ -634,6 +643,14 @@ public sealed class SessionModel : IDisposable
 
     public Guid? Trusting { get; private set; }
 
+    public void ConnectDirect(Guid deviceId)
+    {
+        if (Devices.Any(device => device.DeviceId == deviceId && device.Trust == TrustState.Trusted && device.CanTryDirect))
+        {
+            TrustDevice(deviceId);
+        }
+    }
+
     /// Connecting asks the other device to allow this PC. Once it allows, both sides keep the key.
     public void TrustDevice(Guid deviceId)
     {
@@ -657,7 +674,8 @@ public sealed class SessionModel : IDisposable
             }
             catch (Exception exception)
             {
-                message = exception is NexusException nexus ? nexus.UserMessage : "The device could not be confirmed.";
+                message = device.CanTryDirect ? "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices."
+                    : exception is NexusException nexus ? nexus.UserMessage : "The device could not be confirmed.";
                 Note(message);
             }
 
@@ -708,8 +726,13 @@ public sealed class SessionModel : IDisposable
 
         disposed = true;
         FindTone.Stop();
-        radio?.Dispose();
-        client?.Dispose();
+        if (client is { } core && direct is { } service)
+            _ = service.StopAsync().ContinueWith(_ => { radio?.Dispose(); core.Dispose(); }, TaskScheduler.Default);
+        else
+        {
+            radio?.Dispose();
+            client?.Dispose();
+        }
         client = null;
     }
 
@@ -992,6 +1015,7 @@ public sealed class SessionModel : IDisposable
         {
             var selectedId = selected?.DeviceId;
             var live = client.Devices().Select(Map).OrderBy(device => device.DeviceId).ToArray();
+            direct?.Poll(live.Where(d => d.CanTryDirect).Select(d => d.DeviceId).ToArray());
             var trusted = client.Trusted().OrderBy(record => record.Id).ToArray();
             var found = DeviceRows.Keep(WithOffline(live, trusted), keptDevices, DateTimeOffset.UtcNow);
             Track(found);
@@ -1114,7 +1138,9 @@ public sealed class SessionModel : IDisposable
     NearbyDevice Map(NexusDevice device)
     {
         var transports = new HashSet<TransportKind>();
-        if (device.Lan && device.Host.Length > 0 && device.Port > 0)
+        var viaDirect = client?.DirectActive(device.Id) == true;
+        if (viaDirect) transports.Add(TransportKind.Direct);
+        if ((viaDirect || device.Lan) && device.Host.Length > 0 && device.Port > 0)
         {
             transports.Add(TransportKind.LocalNetwork);
         }
@@ -1161,7 +1187,7 @@ public sealed class SessionModel : IDisposable
             PublicKeyX963 = Array.Empty<byte>(),
             Capabilities = names.Select(item => new Capability(item)).ToArray(),
             Transports = transports,
-            Lan = device.Lan && device.Host.Length > 0 ? new LanService
+            Lan = (viaDirect || device.Lan) && device.Host.Length > 0 ? new LanService
             {
                 Name = name,
                 Type = "_nexus._tcp",

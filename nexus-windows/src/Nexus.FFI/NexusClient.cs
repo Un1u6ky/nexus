@@ -328,6 +328,80 @@ public sealed class NexusClient : IDisposable
         return secret;
     }
 
+    public Guid BeginDirectPair(Guid id, bool outgoing)
+    {
+        var seen = NexusNative.WriteUuid(id);
+        Check(NexusNative.DirectPairBegin(Handle, ref seen, outgoing ? 1 : 0, out var attempt));
+        return NexusNative.ReadUuid(attempt);
+    }
+
+    public (byte[] Packet, Guid Peer) PairDirect(Guid id, byte[] input)
+    {
+        var attempt = NexusNative.WriteUuid(id);
+        var output = new byte[128];
+        Check(NexusNative.DirectPairIo(Handle, ref attempt, input, (nuint)input.Length, output, out var count, out var peer));
+        return (output[..checked((int)count)], NexusNative.ReadUuid(peer));
+    }
+
+    public Guid OpenDirect(Guid id, byte[] address)
+    {
+        if (address.Length != 4) throw new ArgumentException(nameof(address));
+        var attempt = NexusNative.WriteUuid(id);
+        Check(NexusNative.DirectOpen(Handle, ref attempt, address, address, out var peer));
+        return NexusNative.ReadUuid(peer);
+    }
+
+    public bool DirectActive(Guid id)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        return NexusNative.DirectActive(Handle, ref peer) == 1;
+    }
+
+    public void CloseDirect(Guid id)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        NexusNative.DirectClose(Handle, ref peer);
+    }
+
+    public (Guid Attempt, byte[] Offer) BeginDirectHost(Guid id)
+    {
+        var peer = NexusNative.WriteUuid(id);
+        var offer = new byte[17];
+        Check(NexusNative.DirectBegin(Handle, ref peer, 1, out var attempt, offer));
+        return (NexusNative.ReadUuid(attempt), offer);
+    }
+
+    public byte[] DirectStep(Guid id, byte[] packet)
+    {
+        var attempt = NexusNative.WriteUuid(id);
+        var reply = new byte[17];
+        Check(NexusNative.DirectStep(Handle, ref attempt, packet, (nuint)packet.Length, reply));
+        return reply;
+    }
+
+    public (string Ssid, string Password) DirectCredentials(Guid id)
+    {
+        var attempt = NexusNative.WriteUuid(id);
+        var ssid = new byte[33];
+        var password = new byte[33];
+        try
+        {
+            Check(NexusNative.DirectCredentials(Handle, ref attempt, ssid, password));
+            return (System.Text.Encoding.ASCII.GetString(ssid).TrimEnd('\0'), System.Text.Encoding.ASCII.GetString(password, 0, 32));
+        }
+        finally
+        {
+            Array.Clear(ssid);
+            Array.Clear(password);
+        }
+    }
+
+    public void CancelDirect(Guid id)
+    {
+        var attempt = NexusNative.WriteUuid(id);
+        NexusNative.DirectCancel(Handle, ref attempt);
+    }
+
     public Guid ConnectDevice(Guid id)
     {
         var device = NexusNative.WriteUuid(id);
@@ -856,6 +930,33 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_udp_key")]
     public static extern Result UdpKey(IntPtr core, ref Uuid device, byte[] context, UIntPtr contextLen, byte[] key);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_pair_begin")]
+    public static extern Result DirectPairBegin(IntPtr core, ref Uuid seen, int outgoing, out Uuid attempt);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_pair_io")]
+    public static extern Result DirectPairIo(IntPtr core, ref Uuid attempt, byte[] input, nuint length, [Out] byte[] output, out nuint count, out Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_open")]
+    public static extern Result DirectOpen(IntPtr core, ref Uuid attempt, byte[] local, byte[] host, out Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_active")]
+    public static extern int DirectActive(IntPtr core, ref Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_close")]
+    public static extern void DirectClose(IntPtr core, ref Uuid peer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_begin")]
+    public static extern Result DirectBegin(IntPtr core, ref Uuid peer, int host, out Uuid attempt, [Out] byte[] offer);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_step")]
+    public static extern Result DirectStep(IntPtr core, ref Uuid attempt, byte[] packet, nuint length, [Out] byte[] reply);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_credentials")]
+    public static extern Result DirectCredentials(IntPtr core, ref Uuid attempt, [Out] byte[] ssid, [Out] byte[] password);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_direct_cancel")]
+    public static extern void DirectCancel(IntPtr core, ref Uuid attempt);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_presence_id")]
     public static extern Result PresenceId(IntPtr core, ref Uuid id);

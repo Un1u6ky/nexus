@@ -1256,7 +1256,7 @@ public sealed partial class MainWindow : Window
             return parts;
         }
 
-        if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add("LAN");
+        if (device.Transports.Contains(TransportKind.LocalNetwork)) parts.Add(device.Transports.Contains(TransportKind.Direct) ? "Nexus Direct" : "LAN");
         if (device.Transports.Contains(TransportKind.Bluetooth)) parts.Add("BLE");
         return parts;
     }

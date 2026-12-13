@@ -466,6 +466,77 @@ public final class NexusClient: @unchecked Sendable {
         return UUID(uuid: out.bytes)
     }
 
+    public func beginDirectPair(_ id: UUID, outgoing: Bool) throws -> UUID {
+        var seen = NexusUuid(bytes: id.uuid)
+        var attempt = NexusUuid()
+        try check(nexus_direct_pair_begin(core, &seen, outgoing ? 1 : 0, &attempt))
+        return UUID(uuid: attempt.bytes)
+    }
+
+    public func pairDirect(_ id: UUID, input: Data) throws -> (Data, UUID?) {
+        var attempt = NexusUuid(bytes: id.uuid)
+        var peer = NexusUuid()
+        var output = [UInt8](repeating: 0, count: 128)
+        var count = 0
+        try input.withUnsafeBytes {
+            try check(nexus_direct_pair_io(core, &attempt, $0.bindMemory(to: UInt8.self).baseAddress, input.count, &output, &count, &peer))
+        }
+        let done = UUID(uuid: peer.bytes)
+        return (Data(output.prefix(count)), done == UUID(uuid: NexusUuid().bytes) ? nil : done)
+    }
+
+    public func openDirect(_ id: UUID, local: [UInt8], host: [UInt8]) throws -> UUID {
+        guard local.count == 4, host.count == 4 else { throw URLError(.badURL) }
+        var attempt = NexusUuid(bytes: id.uuid)
+        var peer = NexusUuid()
+        try check(nexus_direct_open(core, &attempt, local, host, &peer))
+        return UUID(uuid: peer.bytes)
+    }
+
+    public func directActive(_ id: UUID) -> Bool {
+        var peer = NexusUuid(bytes: id.uuid)
+        return nexus_direct_active(core, &peer) == 1
+    }
+
+    public func closeDirect(_ id: UUID) {
+        var peer = NexusUuid(bytes: id.uuid)
+        nexus_direct_close(core, &peer)
+    }
+
+    public func beginDirectClient(_ id: UUID) throws -> UUID {
+        var peer = NexusUuid(bytes: id.uuid)
+        var attempt = NexusUuid()
+        var packet = [UInt8](repeating: 0, count: 17)
+        try check(nexus_direct_begin(core, &peer, 0, &attempt, &packet))
+        return UUID(uuid: attempt.bytes)
+    }
+
+    public func directStep(_ id: UUID, packet: Data) throws -> Data {
+        var attempt = NexusUuid(bytes: id.uuid)
+        var reply = [UInt8](repeating: 0, count: 17)
+        try packet.withUnsafeBytes {
+            try check(nexus_direct_step(core, &attempt, $0.bindMemory(to: UInt8.self).baseAddress, packet.count, &reply))
+        }
+        return reply[0] == 0 ? Data() : Data(reply)
+    }
+
+    public func directCredentials(_ id: UUID) throws -> (ssid: String, password: String) {
+        var attempt = NexusUuid(bytes: id.uuid)
+        var ssid = [UInt8](repeating: 0, count: 33)
+        var password = [UInt8](repeating: 0, count: 33)
+        defer {
+            ssid.withUnsafeMutableBytes { _ = memset_s($0.baseAddress!, $0.count, 0, $0.count) }
+            password.withUnsafeMutableBytes { _ = memset_s($0.baseAddress!, $0.count, 0, $0.count) }
+        }
+        try check(nexus_direct_credentials(core, &attempt, &ssid, &password))
+        return (String(decoding: ssid.prefix { $0 != 0 }, as: UTF8.self), String(decoding: password.prefix(32), as: UTF8.self))
+    }
+
+    public func cancelDirect(_ id: UUID) {
+        var attempt = NexusUuid(bytes: id.uuid)
+        nexus_direct_cancel(core, &attempt)
+    }
+
     public func connectDevice(_ id: UUID) throws -> UUID {
         var device = NexusUuid(bytes: id.uuid)
         var peer = NexusUuid(bytes: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))

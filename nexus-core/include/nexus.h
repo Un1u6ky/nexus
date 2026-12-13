@@ -190,6 +190,20 @@ NexusResult nexus_connect_device(NexusCore *core, const NexusUuid *device, Nexus
 NexusResult nexus_presence_id(NexusCore *core, NexusUuid *out_id);
 /* Turns an announced id into the trusted device that sent it. Any other id is copied back unchanged. */
 NexusResult nexus_resolve_presence(NexusCore *core, const NexusUuid *seen, NexusUuid *out_id);
+/* Trusted Nexus Direct BLE exchange. host=1 for the group owner. Keep the attempt UUID local.
+   Send only nonzero packets, exactly 17 bytes. Publish the host's final reply only once Wi-Fi is up.
+   Credentials are single-use, NUL-terminated ASCII. Wipe both buffers after use. */
+NexusResult nexus_direct_begin(NexusCore *core, const NexusUuid *peer, int32_t host, NexusUuid *out_attempt, uint8_t out_packet[17]);
+NexusResult nexus_direct_step(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t out_packet[17]);
+NexusResult nexus_direct_credentials(NexusCore *core, const NexusUuid *attempt, uint8_t out_ssid[33], uint8_t out_password[33]);
+/* Pairing uses the normal prompt. Pump 0..128 bytes until out_peer is nonzero.
+   Open blocks on a worker thread. IPv4 addresses are in network byte order. */
+NexusResult nexus_direct_pair_begin(NexusCore *core, const NexusUuid *seen, int32_t outgoing, NexusUuid *attempt);
+NexusResult nexus_direct_pair_io(NexusCore *core, const NexusUuid *attempt, const uint8_t *input, size_t len, uint8_t output[128], size_t *count, NexusUuid *out_peer);
+NexusResult nexus_direct_open(NexusCore *core, const NexusUuid *attempt, const uint8_t local[4], const uint8_t host[4], NexusUuid *peer);
+int32_t nexus_direct_active(NexusCore *core, const NexusUuid *peer);
+void nexus_direct_close(NexusCore *core, const NexusUuid *peer);
+void nexus_direct_cancel(NexusCore *core, const NexusUuid *attempt);
 /* source: 1 local network, 2 Bluetooth. A Bluetooth report does not supply the address. */
 NexusResult nexus_note_nearby_at(NexusCore *core, const NexusUuid *device, const char *name, const char *platform, const char *fingerprint, const char *hosts, uint16_t listen_port, int32_t source);
 void nexus_cancel_transfer(NexusCore *core, const NexusUuid *transfer);

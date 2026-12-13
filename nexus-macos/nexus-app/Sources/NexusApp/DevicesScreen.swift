@@ -139,7 +139,7 @@ struct DevicesScreen: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if device.canSendFiles {
+                                if device.canSendFiles || device.canTryDirect {
                                     Button(trusting == device.deviceId ? String(localized: "Waiting…") : String(localized: "Confirm")) {
                                         trust(device.deviceId)
                                     }
@@ -198,6 +198,9 @@ struct DeviceDetailScreen: View {
     var play: () -> Void
     var stopSound: () -> Void
     var sendFiles: () -> Void
+    var connectDirect: () -> Void
+    var connecting: UUID?
+    var statusMessage: String?
     var openArea: (AppArea) -> Void
     var remove: () -> Void
     var block: () -> Void
@@ -227,6 +230,23 @@ struct DeviceDetailScreen: View {
                     }
                     Spacer(minLength: 8)
                     DeviceBattery(details: details, platform: record.platform)
+                }
+
+                if device?.canTryDirect == true {
+                    HStack(spacing: 10) {
+                        Button(action: connectDirect) {
+                            Label("Nexus Direct", systemImage: "wifi")
+                        }
+                        .disabled(connecting != nil)
+                        if connecting == id {
+                            ProgressView().controlSize(.small)
+                        }
+                        if let statusMessage, connecting == nil || connecting == id {
+                            Text(statusMessage)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 HStack(spacing: 10) {

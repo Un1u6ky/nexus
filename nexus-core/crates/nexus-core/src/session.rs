@@ -221,12 +221,12 @@ pub enum Command {
     Close,
 }
 
-struct VerifiedPeer {
+pub(crate) struct VerifiedPeer {
     revocation_sync: bool,
     block_visibility: bool,
     trust_revision: u64,
     was_trusted: bool,
-    info: PeerInfo,
+    pub(crate) info: PeerInfo,
     public_key: PublicKeyBytes,
     /// On an incoming connection: what the device announced before it, to put back if this one turns out to be
     /// a camera or sound connection from a helper that announces less.
@@ -1553,9 +1553,58 @@ fn check_expected(shared: &Shared, remote: &VerifiedPeer, expected: Uuid) -> Res
 
 /// `files_only` is for a client that only sends files: to a device it does not trust it asks for no pairing.
 async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>, files_only: bool) -> Result<VerifiedPeer, NexusError> {
+    bound_handshake(link, tls_fp, shared, client, expect, files_only, None).await
+}
+
+/// The two signed HELLO nonces come from the TLS exporter on Direct. A radio
+/// pairing uses the advertised ids, Wi-Fi uses a secret from that BLE exchange.
+pub(crate) async fn direct_handshake(
+    link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, trusted: Option<Uuid>, context: &[u8],
+) -> Result<VerifiedPeer, NexusError> {
+    let binding = link.direct_exporter(context).map_err(|_| NexusError::Rejected)?;
+    let mut first = [0; 16];
+    let mut second = [0; 16];
+    first.copy_from_slice(&binding[..16]);
+    second.copy_from_slice(&binding[16..]);
+    let nonces = if client { (first, second) } else { (second, first) };
+    let peer = bound_handshake(link, tls_fp, shared, client, trusted, false, Some(nonces)).await?;
+    if peer.guest || !peer_trusted(shared, &peer) {
+        return Err(NexusError::Rejected);
+    }
+    Ok(peer)
+}
+
+pub(crate) async fn run_direct(
+    mut link: TlsLink, shared: Arc<Shared>, peer: VerifiedPeer, mut commands: mpsc::UnboundedReceiver<Command>,
+) {
+    let id = peer.info.device_id;
+    remember(&shared, &peer, "incoming", 0);
+    retain(&shared, id);
+    run_session(&mut link, &shared, &peer, &mut commands, true, true).await;
+    release(&shared, id);
+}
+
+async fn bound_handshake(
+    link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client: bool, expect: Option<Uuid>,
+    files_only: bool, binding: Option<([u8; 16], [u8; 16])>,
+) -> Result<VerifiedPeer, NexusError> {
+    let check = |peer: &VerifiedPeer| -> Result<(), NexusError> {
+        if binding.is_some() {
+            let trust = shared.trust.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(id) = expect {
+                if id != peer.info.device_id || trust.evaluate(id, &peer.info.fingerprint) != TrustDecision::Trusted {
+                    return Err(NexusError::Rejected);
+                }
+            } else if trust.stored(peer.info.device_id) != TrustDecision::Unknown || trust.hidden(peer.info.device_id) {
+                return Err(NexusError::Rejected);
+            }
+        }
+        Ok(())
+    };
     let peer = if client {
-        send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
-        let remote = expect_hello(link, tls_fp, shared).await?;
+        send_msg(link, ProtocolMessage::Hello(hello(shared, binding.map(|b| b.0))?)).await?;
+        let remote = expect_hello(link, tls_fp, shared, binding.map(|b| b.1)).await?;
+        check(&remote)?;
         if let Some(expected) = expect {
             check_expected(shared, &remote, expected)?;
         }
@@ -1567,8 +1616,9 @@ async fn handshake(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, client
         let remote_caps = expect_capabilities(link, shared, &remote).await?;
         finish_peer(shared, remote, remote_caps)
     } else {
-        let remote = expect_hello(link, tls_fp, shared).await?;
-        send_msg(link, ProtocolMessage::Hello(hello(shared)?)).await?;
+        let remote = expect_hello(link, tls_fp, shared, binding.map(|b| b.1)).await?;
+        check(&remote)?;
+        send_msg(link, ProtocolMessage::Hello(hello(shared, binding.map(|b| b.0))?)).await?;
         let remote_caps = expect_capabilities(link, shared, &remote).await?;
         if let Some((request, _)) = pending_revocation(shared, &remote) {
             deliver_revocation(link, shared, &remote, request).await?;
@@ -2037,9 +2087,9 @@ fn store_trust(shared: &Shared, peer: &VerifiedPeer) -> Result<(), NexusError> {
     Ok(())
 }
 
-fn hello(shared: &Shared) -> Result<HelloBody, NexusError> {
+fn hello(shared: &Shared, nonce: Option<[u8; 16]>) -> Result<HelloBody, NexusError> {
     let identity = &shared.identity;
-    let nonce: [u8; 16] = random_bytes();
+    let nonce = nonce.unwrap_or_else(random_bytes);
     let names = capability_names(&shared.advertised.lock().unwrap_or_else(PoisonError::into_inner));
     let bits = signed_bits_of_names(&names);
     let display_name = shared.display_name.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -2078,7 +2128,7 @@ fn capabilities(shared: &Shared) -> CapabilitiesBody {
     }
 }
 
-async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared) -> Result<VerifiedPeer, NexusError> {
+async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared, expected_nonce: Option<[u8; 16]>) -> Result<VerifiedPeer, NexusError> {
     let ProtocolMessage::Hello(body) = recv_handshake(link).await? else {
         return Err(NexusError::Protocol("expected hello".into()));
     };
@@ -2088,6 +2138,7 @@ async fn expect_hello(link: &mut TlsLink, tls_fp: [u8; 32], shared: &Shared) -> 
     let public_key = decode_array::<65>(&body.public_key)?;
     let nonce = decode_array::<16>(&body.nonce)?;
     let signature = decode_array::<64>(&body.signature)?;
+    if expected_nonce.is_some_and(|expected| expected != nonce) { return Err(NexusError::Rejected); }
     let cert_fp = decode_hex32(&body.certificate_fingerprint)?;
     if cert_fp != tls_fp {
         return Err(NexusError::Protocol("certificate fingerprint mismatch".into()));
@@ -2202,8 +2253,8 @@ async fn deliver_revocation(link: &mut TlsLink, shared: &Shared, peer: &Verified
 
 /// A delivery connection can only revoke the pairing pinned to the discovered device.
 pub async fn revoke_session(mut link: TlsLink, fp: [u8; 32], shared: &Shared, device: Uuid) -> Result<(), NexusError> {
-    send_msg(&mut link, ProtocolMessage::Hello(hello(shared)?)).await?;
-    let peer = expect_hello(&mut link, fp, shared).await?;
+    send_msg(&mut link, ProtocolMessage::Hello(hello(shared, None)?)).await?;
+    let peer = expect_hello(&mut link, fp, shared, None).await?;
     if peer.info.device_id != device {
         return Err(NexusError::Rejected);
     }

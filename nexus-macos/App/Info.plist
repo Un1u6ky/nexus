@@ -31,6 +31,10 @@
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocationUsageDescription</key>
+	<string>Nexus needs the current Wi-Fi name to reconnect after a Nexus Direct session.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Nexus needs the current Wi-Fi name to reconnect after a Nexus Direct session.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Nexus finds computers on your local network to send files and view a shared screen.</string>
 	<key>NSScreenCaptureUsageDescription</key>

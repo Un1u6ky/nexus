@@ -386,6 +386,7 @@ pub struct TlsMaterial {
 }
 
 enum Role {
+    Radio(tokio_rustls::TlsStream<tokio::io::DuplexStream>),
     Client(tokio_rustls::client::TlsStream<TcpStream>),
     Server(tokio_rustls::server::TlsStream<TcpStream>),
 }
@@ -409,6 +410,18 @@ impl TlsLink {
         }
     }
 
+    /// Bind signed Direct HELLO nonces to this exact TLS connection.
+    pub fn direct_exporter(&self, context: &[u8]) -> Result<[u8; 32], TransportError> {
+        let label = b"EXPORTER-Nexus-Direct-v1";
+        let result = match &self.role {
+            Role::Client(stream) => stream.get_ref().1.export_keying_material([0; 32], label, Some(context)),
+            Role::Server(stream) => stream.get_ref().1.export_keying_material([0; 32], label, Some(context)),
+            Role::Radio(tokio_rustls::TlsStream::Client(stream)) => stream.get_ref().1.export_keying_material([0; 32], label, Some(context)),
+            Role::Radio(tokio_rustls::TlsStream::Server(stream)) => stream.get_ref().1.export_keying_material([0; 32], label, Some(context)),
+        };
+        result.map_err(|e| TransportError::Io(e.to_string()))
+    }
+
     /// How long one write may wait for the other side to read. Tests shorten it.
     pub fn set_write_timeout(&mut self, timeout: Duration) {
         self.write_timeout = timeout;
@@ -422,6 +435,7 @@ impl TlsLink {
         let stream = match &self.role {
             Role::Client(stream) => stream.get_ref().0,
             Role::Server(stream) => stream.get_ref().0,
+            Role::Radio(_) => return 0,
         };
         let _ = stream.set_nodelay(true);
         #[cfg(windows)]
@@ -485,6 +499,7 @@ impl TlsLink {
             let poll = match &mut self.role {
                 Role::Client(stream) => Pin::new(stream).poll_read(cx, &mut read_buf),
                 Role::Server(stream) => Pin::new(stream).poll_read(cx, &mut read_buf),
+                Role::Radio(stream) => Pin::new(stream).poll_read(cx, &mut read_buf),
             };
             match poll {
                 Poll::Pending => Poll::Ready(Ok(None)),
@@ -517,10 +532,12 @@ impl TlsLink {
         match &mut self.role {
             Role::Client(stream) => stream.write_all(bytes).await.map_err(|e| TransportError::Io(e.to_string()))?,
             Role::Server(stream) => stream.write_all(bytes).await.map_err(|e| TransportError::Io(e.to_string()))?,
+            Role::Radio(stream) => stream.write_all(bytes).await.map_err(|e| TransportError::Io(e.to_string()))?,
         }
         match &mut self.role {
             Role::Client(stream) => stream.flush().await.map_err(|e| TransportError::Io(e.to_string())),
             Role::Server(stream) => stream.flush().await.map_err(|e| TransportError::Io(e.to_string())),
+            Role::Radio(stream) => stream.flush().await.map_err(|e| TransportError::Io(e.to_string())),
         }
     }
 
@@ -530,6 +547,7 @@ impl TlsLink {
         let stream = match &self.role {
             Role::Client(stream) => stream.get_ref().0,
             Role::Server(stream) => stream.get_ref().0,
+            Role::Radio(_) => return false,
         };
         let mut value: i32 = 0;
         let mut len = std::mem::size_of::<i32>() as libc::socklen_t;
@@ -543,6 +561,7 @@ impl TlsLink {
         match role {
             Role::Client(stream) => stream.read(buf).await.map_err(|e| TransportError::Io(e.to_string())),
             Role::Server(stream) => stream.read(buf).await.map_err(|e| TransportError::Io(e.to_string())),
+            Role::Radio(stream) => stream.read(buf).await.map_err(|e| TransportError::Io(e.to_string())),
         }
     }
 }
@@ -671,6 +690,38 @@ impl TlsTransport {
 
     pub async fn connect(&self, addr: SocketAddr) -> Result<(TlsLink, [u8; 32]), TransportError> {
         let stream = connect_within(addr).await?;
+        self.connect_stream(stream).await
+    }
+
+    /// A bounded duplex pipe lets the platform drive a pairing handshake over GATT.
+    pub async fn pair_over_radio(&self, pipe: tokio::io::DuplexStream, outgoing: bool) -> Result<(TlsLink, [u8; 32]), TransportError> {
+        let (client, server) = configs(&self.material, Arc::new(Mutex::new(None)))?;
+        let stream = if outgoing {
+            let name = ServerName::try_from("nexus").map_err(|e| TransportError::Io(e.to_string()))?;
+            tokio_rustls::TlsStream::Client(tokio_rustls::TlsConnector::from(Arc::new(client))
+                .connect(name, pipe).await.map_err(|e| TransportError::Io(e.to_string()))?)
+        } else {
+            tokio_rustls::TlsStream::Server(tokio_rustls::TlsAcceptor::from(Arc::new(server))
+                .accept(pipe).await.map_err(|e| TransportError::Io(e.to_string()))?)
+        };
+        let fp = cert_fingerprint(stream.get_ref().1.peer_certificates())?;
+        Ok((TlsLink::new(Role::Radio(stream)), fp))
+    }
+
+    /// A Direct connection must not fall back to a VPN or another interface.
+    pub async fn connect_bound(&self, local: std::net::Ipv4Addr, addr: SocketAddr) -> Result<(TlsLink, [u8; 32]), TransportError> {
+        let io = |e: std::io::Error| TransportError::Io(e.to_string());
+        let socket = tokio::net::TcpSocket::new_v4().map_err(io)?;
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+        if !local.is_loopback() {
+            let interface = if_addrs::get_if_addrs().map_err(io)?.into_iter().find(|nic| nic.ip() == local)
+                .ok_or_else(|| TransportError::Io("network interface unavailable".into()))?;
+            pin_to_interface(&socket, &interface.name, interface.index).map_err(io)?;
+        }
+        socket.bind(SocketAddr::new(local.into(), 0)).map_err(io)?;
+        let stream = tokio::time::timeout(Duration::from_secs(3), socket.connect(addr)).await
+            .map_err(|_| TransportError::Timeout)?.map_err(io)?;
+        widen(&stream);
         self.connect_stream(stream).await
     }
 

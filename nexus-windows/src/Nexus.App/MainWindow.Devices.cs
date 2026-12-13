@@ -520,7 +520,7 @@ public sealed partial class MainWindow
                 {
                     Content = model.Trusting == item.DeviceId ? "Waiting" : "Confirm",
                     Style = (Style)Application.Current.Resources["AccentButtonStyle"],
-                    IsEnabled = item.CanSendFiles && model.Trusting is null,
+                    IsEnabled = (item.CanSendFiles || item.CanTryDirect) && model.Trusting is null,
                 };
                 var id = item.DeviceId;
                 confirm.Click += (_, _) => model.TrustDevice(id);
@@ -632,7 +632,9 @@ public sealed partial class MainWindow
         }
 
         var detail = model.DetailOf(id);
-        var key = $"{id}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}";
+        var showDirect = device.Trust == TrustState.Trusted && device.CanTryDirect;
+        var directEnabled = showDirect && model.Trusting is null;
+        var key = $"{id}{device.DeviceName}{device.Online}{string.Join(",", Reach(device))}{hub.Presence.Label(id)}{detail?.Model}{detail?.SystemName}{detail?.Percent}{detail?.State}{wideDevices}{showDirect}{directEnabled}";
         if (key == devicePageShown)
         {
             UpdateFindTile(device);
@@ -659,6 +661,18 @@ public sealed partial class MainWindow
         Grid.SetColumn(battery, 2);
         header.Children.Add(battery);
         DevicePagePanel.Children.Add(header);
+
+        if (showDirect)
+        {
+            var connectDirect = new Button
+            {
+                Content = L.T("Nexus Direct"),
+                IsEnabled = directEnabled,
+                Margin = new Thickness(0, 0, 0, 12),
+            };
+            connectDirect.Click += (_, _) => model.ConnectDirect(id);
+            DevicePagePanel.Children.Add(connectDirect);
+        }
 
         // Four tiles of the same size; they wait while the device is offline.
         // Find is filled in by UpdateFindTile below, and again in place when it rings or stops.

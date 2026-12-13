@@ -87,6 +87,8 @@ check(TransferProgressText.eta(3660) == "1 h 1 min left", "a long transfer is sh
 check(DeviceLink.line(lan: true) == "On the local network", "a computer on the local network shows no address")
 check(DeviceLink.line(lan: false) == "Nearby via Bluetooth", "a computer without a network address is nearby")
 check(DeviceLink.line(lan: true, online: false) == "Offline", "a device that left the network is offline")
+check(DeviceLink.links([.direct, .localNetwork, .bluetooth]) == ["Nexus Direct", "BLE"], "a verified direct route replaces the LAN badge")
+check(DeviceLink.links([.bluetooth]) == ["BLE"], "a sighting alone is not a direct route")
 check(DeviceLink.summary(platform: "Mac", lan: true, bluetooth: false, online: true, capabilities: ["file-transfer"], trust: .trusted) == "Mac · LAN · Online · file-transfer · Trusted", "a device row lists how it was found")
 
 let knock = TransferCue.samples(.sending)

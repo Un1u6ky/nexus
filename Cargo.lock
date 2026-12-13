@@ -633,6 +633,7 @@ version = "1.3.0"
 dependencies = [
  "base64",
  "hex",
+ "hmac",
  "nexus-discovery",
  "nexus-protocol",
  "nexus-transfer",

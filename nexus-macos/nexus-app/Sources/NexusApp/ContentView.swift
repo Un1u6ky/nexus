@@ -60,6 +60,9 @@ struct ContentView: View {
         .environment(\.dismissStatus, model.clearStatus)
         .onAppear {
             if !MainWindow.takeSplash() { splashing = false }
+            model.desktopBusy = { [desktop, virtualDisplay] in
+                desktop.sharing || desktop.viewing || virtualDisplay.desktop.sharing || virtualDisplay.desktop.viewing
+            }
             model.bindDesktop { key, agree in
                 desktop.setIdentity(publicKey: key, agree: agree)
                 virtualDisplay.desktop.setIdentity(publicKey: key, agree: agree)
@@ -510,6 +513,9 @@ struct ContentView: View {
                         play: { model.playFind(id) },
                         stopSound: { model.stopRemoteFind(id) },
                         sendFiles: { model.sendFiles(to: id) },
+                        connectDirect: { model.connectDirect(id) },
+                        connecting: model.trusting,
+                        statusMessage: model.statusMessage,
                         openArea: { area in
                             switch area {
                             case .remoteCamera: model.cameraSelection = id

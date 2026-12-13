@@ -3,6 +3,16 @@
 # Scripts/localize.py turns this table into ru.lproj/Localizable.strings for both apps.
 
 RU = {
+    "Allow location access to identify your Wi-Fi network, then try again.": "Разрешите доступ к геопозиции, чтобы определить сеть Wi-Fi, и повторите попытку.",
+    "Nexus needs the current Wi-Fi name to reconnect after a Nexus Direct session.": "Чтобы вернуться в прежнюю сеть после сеанса Nexus Direct, приложению нужно узнать название текущей сети Wi-Fi.",
+    "Nexus Direct": "Nexus Direct",
+    "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.": "Не удалось подключиться через Nexus Direct. Проверьте Bluetooth и Wi-Fi на обоих устройствах.",
+    "Finish the active session before changing Wi-Fi.": "Перед сменой сети Wi-Fi завершите активный сеанс.",
+    "Change Wi-Fi for Nexus Direct?": "Сменить сеть Wi-Fi для Nexus Direct?",
+    "Change Wi-Fi": "Сменить сеть Wi-Fi",
+    "To connect to %@, this Mac will leave its current Wi-Fi network. Internet access may stop. Nexus will try to restore the network afterwards.": "Для подключения к устройству «%@» Mac отключится от текущей сети Wi-Fi. Интернет может стать недоступен. После сеанса Nexus попробует восстановить подключение к прежней сети.",
+    "Nexus cannot identify the current Wi-Fi network to restore it.": "Nexus не удалось определить текущую сеть Wi-Fi для последующего восстановления подключения.",
+    "Could not restore the previous Wi-Fi network.": "Не удалось восстановить подключение к прежней сети Wi-Fi.",
     # Sidebar, tabs, pages
     "Confirm devices": "Подтверждение устройств",
     "Device info": "Об устройствах",

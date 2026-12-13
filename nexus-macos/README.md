@@ -10,7 +10,7 @@
 
 ### Что умеет
 
-- **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Раздел Devices: этот Mac, свои устройства карточками с батареей, Add device (устройства, которые ждут подтверждения в этой сети) и Blocked. Карточка открывает страницу устройства: модель, система, батарея, в сети ли оно и как (LAN, BLE), плитки Find, Files, камера и микрофон телефона или экран и курсор компьютера, разрешения (общий буфер, пульт, уведомления с Android, у компьютера общий курсор и открытие ссылок — для каждого устройства отдельно), Remove и Block. Новое сопряжение подтверждается Touch ID или паролем Mac. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали. Блокировка подтверждённого устройства разрывает сопряжение и скрывает вас из его списков после доставки по сети. Для этого Nexus должен быть обновлён на обоих устройствах.
+- **Устройства.** Список приходит из ядра (mDNS `_nexus._tcp`) и по Bluetooth. Раздел Devices: этот Mac, свои устройства карточками с батареей, Add device (устройства, которые ждут подтверждения в сети или рядом) и Blocked. Карточка открывает страницу устройства: модель, система, батарея, в сети ли оно и как (LAN, Nexus Direct, BLE), плитки Find, Files, камера и микрофон телефона или экран и курсор компьютера, разрешения (общий буфер, пульт, уведомления с Android, у компьютера общий курсор и открытие ссылок — для каждого устройства отдельно), Remove и Block. Новое сопряжение подтверждается Touch ID или паролем Mac. Подтверждение спрашивают оба устройства, и оба показывают один и тот же шестизначный код сопряжения; разрешайте на обоих, только если коды совпали. Блокировка подтверждённого устройства разрывает сопряжение и скрывает вас из его списков после доставки по сети. Для этого Nexus должен быть обновлён на обоих устройствах.
 - **Отвязка устройств.** При удалении подтверждённого устройства Nexus разрывает сопряжение на обоих устройствах. Если второе устройство выключено или Nexus закрыт, отзыв сохраняется до следующей встречи в сети. Для повторного сопряжения снова подтвердите устройства.
 - **Файлы.** Один или несколько файлов и папка, в обе стороны. Приём в «Загрузки» или в выбранную папку. Проверка размера и SHA-256, отмена, защита от имён вроде `../../file`. У полученного файла кнопка Show in Finder открывает Finder с ним.
 - **Буфер обмена** с доверенным компьютером, iPhone и Android: текст и фото. Скопированный файл как фото не уходит: только один файл-картинка отправляется как фото, остальные файлы идут через File transfer. В истории видны устройство-источник и время. Записи можно удалить по одной или очистить весь список. Кнопка «Копировать» кладёт запись в местный буфер и при включённой синхронизации отправляет её доступным доверенным устройствам.
@@ -32,6 +32,7 @@
 - **Обратная связь.** Settings › Feedback (в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 - **Поддержать Nexus.** Settings › About: кнопки Boosty и Tribute открывают страницы донатов в браузере.
 - **Обновление.** Settings › About › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». «Обновить» скачивает `.dmg`, проверяет подпись списка ключом выпусков и SHA-256 файла, проверяет подпись нового `Nexus.app`, совпадение идентификатора подписи и сертификата «Nexus Release» (иначе пропали бы разрешения Универсального доступа и Записи экрана), после выхода Nexus переносит старое приложение в Корзину и открывает новое. Если Nexus стоит из `.pkg` в `/Applications` от root, один раз спрашивается пароль администратора. Сборка без сертификата «Nexus Release» сама не обновляется.
+- **Nexus Direct (экспериментально).** Когда общей сети с ПК на Windows нет, нажмите «Подтвердить» у нового устройства или нажмите «Nexus Direct» в карточке доверенного ПК, найденного по Bluetooth. При доступной LAN и во время прямого соединения кнопка скрыта. Windows создаёт временную точку доступа Wi-Fi Direct, к которой подключается Mac. Если Wi-Fi свободен с обеих сторон, доверенные устройства пробуют подключиться сами. Перед сменой сети Mac спросит разрешение. После сеанса он попробует вернуться в прежнюю сеть.
 
 ### Что нужно
 
@@ -39,6 +40,7 @@
 - Swift из Command Line Tools (`xcode-select --install`). Полный Xcode не обязателен.
 - Rust ([rustup](https://rustup.rs)).
 - Для камеры: [OBS](https://obsproject.com) в `/Applications`.
+- Для Nexus Direct нужны Bluetooth LE на обоих компьютерах и свободный адаптер с поддержкой точки доступа Wi-Fi Direct на ПК.
 
 ### Сборка
 
@@ -99,10 +101,12 @@ swift run nexus-handoff-tests   # и так же notifications, calls, messages,
 
 Все цели тестов перечислены в `Package.swift`: `nexus-*-tests`.
 
+Для проверки Direct на сопряжённой паре запустите `swift run nexus-direct-tests --radio` одновременно с [тестом на втором компьютере](../nexus-windows/README.md#тесты). Тест требует по одному доверенному компьютеру другой платформы, проверяет BLE и временную точку на ПК. Mac остаётся в своей сети.
+
 ### Первый запуск
 
-- macOS спросит доступ к локальной сети и Bluetooth.
-- В списке устройств отметка BLE у Linux обновляется и тогда, когда Linux сам передаёт Mac свои данные присутствия по Bluetooth.
+- macOS спросит доступ к локальной сети и Bluetooth. При смене сети для Nexus Direct доступ к геопозиции может понадобиться, чтобы узнать имя прежней сети Wi-Fi. Если имя недоступно, Nexus оставит подключение без изменений.
+- В списке устройств отметка BLE для Windows и Linux обновляется и тогда, когда ПК сам передаёт Mac свои данные присутствия по Bluetooth.
 - Связка ключей «Вход» может спросить пароль Mac: приложение читает свой ключ устройства. «Разрешать всегда» запоминает выбор до следующего обновления Nexus; после обновления связка спросит ещё раз. Универсальный доступ и запись экрана обновление не сбрасывает.
 - Удалённый стол, виртуальный монитор и Sound on phone требуют «Запись экрана и системного звука», управление этим Mac, общий курсор, сенсорная панель телефона и медиаклавиши с пульта требуют «Универсальный доступ».
 - Микрофон телефона: страница «Микрофон телефона» предлагает «Установить Nexus Microphone» (или «Обновить», если в новой версии Nexus драйвер новее). macOS один раз спросит пароль администратора: драйвер копируется в `/Library/Audio/Plug-Ins/HAL`, звук системы на мгновение перезапускается.
@@ -129,7 +133,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 
 ### What it does
 
-- **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Devices section shows this Mac, your devices as cards with their battery, Add device (the devices waiting to be confirmed on this network), and Blocked. A card opens the device's page: model, system, battery, whether and how it is online (LAN, BLE), the Find and Files tiles, the phone's camera and microphone or the computer's screen and pointer, permissions (shared clipboard, the remote, notifications from Android, and for a computer the shared pointer and opening links — for each device on its own), Remove, and Block. A new pairing is confirmed with Touch ID or the Mac password. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match. Blocking a confirmed device ends the pairing and hides you from its lists once the block is delivered over the network. This requires an updated Nexus on both devices.
+- **Devices.** The list comes from the core (mDNS `_nexus._tcp`) and from Bluetooth. The Devices section shows this Mac, your devices as cards with their battery, Add device (the devices waiting to be confirmed on this network or nearby), and Blocked. A card opens the device's page: model, system, battery, whether and how it is online (LAN, Nexus Direct, BLE), the Find and Files tiles, the phone's camera and microphone or the computer's screen and pointer, permissions (shared clipboard, the remote, notifications from Android, and for a computer the shared pointer and opening links — for each device on its own), Remove, and Block. A new pairing is confirmed with Touch ID or the Mac password. Both devices ask for the confirmation and show the same six-digit pairing code; allow on both only if the codes match. Blocking a confirmed device ends the pairing and hides you from its lists once the block is delivered over the network. This requires an updated Nexus on both devices.
 - **Unpairing devices.** Removing a confirmed device unpairs the two devices. If the other device is offline or Nexus is closed, Nexus keeps the revocation and delivers it when the two apps can reach each other again. To pair again, confirm the devices again.
 - **Files.** One or more files and a folder, both ways. Saves to Downloads or a chosen folder. Size and SHA-256 checks, cancel, and rejection of names such as `../../file`. A received file has Show in Finder, which opens Finder on it.
 - **Clipboard** with a trusted computer, an iPhone, and an Android phone: text and photos. A copied file is not sent as a photo: only a single picture file goes as a photo, and other files go through File transfer. The history shows the source device and time. Delete an entry or clear the whole list. Copy puts an entry on the local clipboard and, while sync is on, sends it to reachable trusted devices.
@@ -151,6 +155,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - **Feedback.** Settings › Feedback (in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
 - **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. Update downloads the `.dmg`, checks the list's signature with the release key and the file's SHA-256, validates the new `Nexus.app` signature and checks that the signing identifier and "Nexus Release" certificate match (otherwise the Accessibility and Screen Recording permissions would be lost), and after Nexus quits moves the old app to the Trash and opens the new one. When Nexus was installed from the `.pkg` into `/Applications` as root, the administrator password is asked once. A build without the "Nexus Release" certificate does not update itself.
+- **Nexus Direct (experimental).** Without a shared network, choose Confirm for a new Windows PC or select Nexus Direct on the card of a trusted PC detected over Bluetooth. The button is hidden when LAN is available or a direct connection is active. Windows creates a temporary Wi-Fi Direct access point that the Mac joins. Trusted devices try to connect automatically when Wi-Fi is free at both ends. The Mac asks before changing networks and tries to rejoin the previous one afterwards.
 
 ### Requirements
 
@@ -158,6 +163,7 @@ The Nexus app for Mac: a SwiftUI window and a menu-bar icon. The network, trust,
 - Swift from the Command Line Tools (`xcode-select --install`). Full Xcode is optional.
 - Rust ([rustup](https://rustup.rs)).
 - For the camera: [OBS](https://obsproject.com) in `/Applications`.
+- Nexus Direct needs Bluetooth LE on both computers and a free Wi-Fi Direct adapter that can host a group on the PC.
 
 ### Build
 
@@ -218,10 +224,12 @@ swift run nexus-handoff-tests   # and likewise notifications, calls, messages, d
 
 `Package.swift` lists every test target: `nexus-*-tests`.
 
+To check Direct on a paired Mac and PC, run `swift run nexus-direct-tests --radio` alongside the [other computer’s test](../nexus-windows/README.md#tests). Each computer needs exactly one trusted peer of the other platform. This checks BLE and the temporary group on the PC. The Mac stays on its network.
+
 ### First launch
 
-- macOS asks for Local Network and Bluetooth.
-- The BLE badge for a Linux computer also updates when Linux sends its presence directly to the Mac over Bluetooth.
+- macOS asks for Local Network and Bluetooth. Changing networks for Nexus Direct may need Location access to read the current Wi-Fi name. If the name is unavailable, Nexus leaves the connection alone.
+- The BLE badge for a Windows or Linux computer also updates when the PC sends its presence directly to the Mac over Bluetooth.
 - The login keychain may ask for the Mac password, because the app reads its own device key. "Always Allow" remembers the choice until the next Nexus update; after an update the keychain asks once more. An update does not reset Accessibility or Screen Recording.
 - Remote desktop, the virtual display, and Sound on phone need Screen & System Audio Recording; controlling this Mac, the shared pointer, the phone trackpad, and remote media keys need Accessibility.
 - Phone microphone: the Phone microphone page offers Install Nexus Microphone (or Update, when a newer Nexus carries a newer driver). macOS asks for an administrator password once: the driver is copied into `/Library/Audio/Plug-Ins/HAL`, and the system audio restarts for a moment.

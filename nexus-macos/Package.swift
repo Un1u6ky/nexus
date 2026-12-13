@@ -39,6 +39,7 @@ let package = Package(
         .executable(name: "nexus-battery-tests", targets: ["nexus-battery-tests"]),
         .executable(name: "nexus-device-context-tests", targets: ["nexus-device-context-tests"]),
         .executable(name: "nexus-approval-tests", targets: ["nexus-approval-tests"]),
+        .executable(name: "nexus-direct-tests", targets: ["nexus-direct-tests"]),
         .executable(name: "nexus-find-tests", targets: ["nexus-find-tests"]),
         .executable(name: "nexus-vd-tests", targets: ["nexus-vd-tests"]),
         .executable(name: "nexus-handoff-tests", targets: ["nexus-handoff-tests"]),
@@ -167,6 +168,18 @@ let package = Package(
         .target(name: "NexusCalendar", dependencies: ["NexusCore"], path: "features/calendar/Sources/NexusCalendar", swiftSettings: settings),
         .target(name: "NexusMediaControl", dependencies: ["NexusCore"], path: "features/media-control/Sources/NexusMediaControl", swiftSettings: settings, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices")]),
         .target(
+            name: "NexusDirect",
+            dependencies: ["NexusFFI"],
+            path: "features/direct/Sources/NexusDirect",
+            swiftSettings: settings
+        ),
+        .executableTarget(
+            name: "nexus-direct-tests",
+            dependencies: ["NexusDirect", "NexusFFI"],
+            path: "features/direct/Tests/DirectTests",
+            swiftSettings: settings
+        ),
+        .target(
             name: "NexusFindDevice",
             dependencies: ["NexusCore"],
             path: "features/find-device/Sources/NexusFindDevice",
@@ -210,7 +223,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Nexus",
-            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall", "NexusRemoteInput"],
+            dependencies: ["NexusCore", "NexusBattery", "NexusFFI", "NexusDirect", "NexusFileTransfer", "NexusRemoteDesktop", "NexusClipboardSync", "NexusSharedPointer", "NexusFeatureMenu", "NexusRemoteCamera", "NexusRemoteAudio", "NexusFindDevice", "NexusDeviceContext", "NexusSecureApproval", "NexusVirtualDisplay", "NexusActivityHandoff", "NexusMediaStreaming", "NexusNotifications", "NexusCalls", "NexusMessages", "NexusDeviceControl", "NexusPresence", "NexusPhotoLibrary", "NexusContacts", "NexusCalendar", "NexusMediaControl", "NexusAppUpdate", "NexusUninstall", "NexusRemoteInput"],
             path: "nexus-app/Sources/NexusApp",
             swiftSettings: settings,
             linkerSettings: linkNexus + [

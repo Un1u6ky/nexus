@@ -6,6 +6,7 @@ import NexusDeviceContext
 import NexusSecureApproval
 import NexusSharedPointer
 import NexusFFI
+import NexusDirect
 import NexusFeatureMenu
 import NexusFileTransfer
 import NexusFindDevice
@@ -181,6 +182,8 @@ final class AppModel: ObservableObject {
     private let pointer = SharedPointerEngine()
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
+    private var direct: DirectSession?
+    var desktopBusy: () -> Bool = { false }
     private var radio: BluetoothNearby?
     private var selfId = UUID()
     private let findAlarm = FindAlarm()
@@ -400,8 +403,19 @@ final class AppModel: ObservableObject {
             pointer.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
             radio.presence = { [weak client] in client?.presenceID() }
             radio.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+            let direct = DirectSession(core: client)
+            radio.direct = direct.radio
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
+            direct.busy = { [weak self] in
+                guard let self else { return true }
+                return self.updateWouldInterrupt || self.desktopBusy() || self.pointerAway ||
+                    self.sharedPointerEnabled && !self.pointerNeighbors.isEmpty ||
+                    self.features.streaming.playing != nil || self.features.streaming.hearing != nil ||
+                    !self.pendingFileNames.isEmpty || self.incomingOffer != nil
+            }
+            direct.status = { [weak self] message in self?.statusMessage = message }
+            self.direct = direct
             refresh()
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in
@@ -648,6 +662,8 @@ final class AppModel: ObservableObject {
         stopRemoteAudio()
         stopLocalFind()
         SystemMicrophone.release()
+        direct?.stop()
+        direct = nil
         client?.shutdown()
         client = nil
         return dataDirectory
@@ -831,6 +847,11 @@ final class AppModel: ObservableObject {
     func openDevice(_ id: UUID) {
         selectArea(.devices)
         deviceDetail = id
+    }
+
+    func connectDirect(_ id: UUID) {
+        guard devices.contains(where: { $0.deviceId == id && $0.trust == .trusted && $0.canTryDirect }) else { return }
+        requestDirect(id)
     }
 
     /// Opens File transfer with this device chosen.
@@ -1264,6 +1285,10 @@ final class AppModel: ObservableObject {
         guard !urls.isEmpty else { return }
         guard let device = devices.first(where: { $0.deviceId == id }) else { return }
         guard device.canSendFiles else { return }
+        if device.canTryDirect {
+            requestDirect(id) { [weak self] peer in self?.send(urls: urls, to: peer) }
+            return
+        }
         statusMessage = nil
         TransferChime.sending()
         let deviceId = device.deviceId
@@ -1359,7 +1384,29 @@ final class AppModel: ObservableObject {
         record("[TRANSFER] cancelled")
     }
 
+    private func requestDirect(_ id: UUID, then action: ((UUID) -> Void)? = nil) {
+        guard trusting == nil, let direct else { return }
+        trusting = id
+        statusMessage = String(localized: "Waiting for the other device to allow this connection.")
+        direct.request(id) { [weak self] peer in
+            guard let self else { return }
+            self.trusting = nil
+            self.refresh()
+            if let peer, self.client?.directActive(peer) == true {
+                self.statusMessage = nil
+                self.selectedID = peer
+                action?(peer)
+            } else {
+                self.statusMessage = String(localized: "Nexus Direct could not connect. Check Bluetooth and Wi-Fi on both devices.")
+            }
+        }
+    }
+
     func trustDevice(_ id: UUID) {
+        if devices.contains(where: { $0.deviceId == id && $0.canTryDirect }) {
+            requestDirect(id)
+            return
+        }
         guard trusting == nil else { return }
         trusting = id
         statusMessage = String(localized: "Waiting for the other device to allow this connection.")
@@ -1497,6 +1544,7 @@ final class AppModel: ObservableObject {
 
     func refresh() {
         guard let client else { return }
+        direct?.poll()
         // The poll runs every second. Publishing a list that did not change redraws the open page each time,
         // and on the Clipboard page every such redraw leaves a tracking record behind in SwiftUI.
         if let found = try? client.devices() {
@@ -1837,7 +1885,9 @@ final class AppModel: ObservableObject {
 
     private func nearbyDevice(_ device: NexusDevice) -> NearbyDevice {
         var transports = Set<TransportKind>()
-        if device.lan, !device.host.isEmpty, device.port != 0 {
+        let viaDirect = client?.directActive(device.id) == true
+        if viaDirect { transports.insert(.direct) }
+        if device.lan || viaDirect, !device.host.isEmpty, device.port != 0 {
             transports.insert(.localNetwork)
         }
         if device.bluetooth {
@@ -1851,7 +1901,7 @@ final class AppModel: ObservableObject {
             publicKeyX963: Data(device.fingerprint.utf8),
             capabilities: device.capabilities.map { Capability(rawValue: $0) },
             transports: transports,
-            lanService: device.lan && !device.host.isEmpty ? LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port) : nil,
+            lanService: (device.lan || viaDirect) && !device.host.isEmpty ? LANService(name: device.name, type: "_nexus._tcp", domain: "local.", host: device.host, port: device.port) : nil,
             trust: TrustState(rawValue: device.trust.rawValue) ?? .unknown,
             online: device.online
         )
