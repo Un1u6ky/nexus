@@ -88,7 +88,7 @@ final class AppModel: ObservableObject {
     }
     /// The device open on the Devices page, or nil for the list of devices.
     @Published var deviceDetail: UUID?
-    /// The device each section works with, picked in the toolbar ("share", "screen", "phone"). Kept across launches.
+    /// The device each section works with, picked in the toolbar ("Share", "Screen", "Phone", "Media"). Kept across launches.
     @Published var sectionTargets: [String: UUID] = AppModel.storedTargets() {
         didSet { UserDefaults.standard.set(sectionTargets.mapValues(\.uuidString), forKey: "Nexus.sectionTargets") }
     }
@@ -157,7 +157,7 @@ final class AppModel: ObservableObject {
     private var lastVideo = Date.distantPast
     private var cameraSilence: DispatchWorkItem?
     @Published var cameraState = String(localized: "Off")
-    /// Why the camera or the microphone did not start, shown under its row on Camera and sound.
+    /// Why the camera or the microphone did not start, shown under its row on its Media tab.
     @Published var cameraError: String?
     @Published var microphoneError: String?
     @Published var microphoneState = String(localized: "Off")

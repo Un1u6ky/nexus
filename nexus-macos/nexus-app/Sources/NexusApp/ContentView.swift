@@ -388,7 +388,7 @@ struct ContentView: View {
         }
     }
 
-    /// The tab inside a tab (Camera, Microphone, Sound), each one's last choice.
+    /// The tab inside a tab (Photos, Contacts, Calendar), each one's last choice.
     @State private var lastInner: [String: AppArea] = [:]
 
     @ViewBuilder
@@ -454,7 +454,7 @@ struct ContentView: View {
         case .share: return onlineChoices
         // A phone can be a display of this Mac, so the Display page lists phones as well.
         case .screen: return model.area == .virtualDisplay ? onlineChoices : onlineChoices.filter { !isPhone($0.platform) }
-        case .phone: return onlineChoices.filter { isPhone($0.platform) }
+        case .phone, .media: return onlineChoices.filter { isPhone($0.platform) }
         case .devices, .settings: return nil
         }
     }
@@ -520,6 +520,7 @@ struct ContentView: View {
                             switch area {
                             case .remoteCamera: model.cameraSelection = id
                             case .remoteAudio: model.audioSelection = id
+                            case .mediaStreaming: if hub.streaming.playing == nil { hub.streaming.phone = id }
                             case .sharedPointer: model.selectPointer(id)
                             default: break
                             }
@@ -556,9 +557,10 @@ struct ContentView: View {
                     hub.send(message, to: peer.id)
                 }
             case .remoteCamera, .remoteAudio, .mediaStreaming:
-                CameraSoundPage(
+                MediaPage(
                     model: model,
                     streaming: hub.streaming,
+                    area: model.area,
                     pageVisibility: model.pageVisibility,
                     phone: target.flatMap { device in model.trusted.first { $0.deviceId == device.deviceId } },
                     phoneTakesSound: !only(hub.peers(FeatureName.mediaStreaming, phonesOnly: true)).isEmpty
@@ -686,6 +688,7 @@ private extension AppSection {
         case .share: return "arrow.left.arrow.right"
         case .screen: return "rectangle.on.rectangle"
         case .phone: return "iphone.gen3.radiowaves.left.and.right"
+        case .media: return "play.rectangle.fill"
         case .settings: return "gearshape.fill"
         }
     }
@@ -696,6 +699,7 @@ private extension AppSection {
         case .share: return .green
         case .screen: return .indigo
         case .phone: return .orange
+        case .media: return .purple
         case .settings: return .gray
         }
     }

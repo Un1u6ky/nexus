@@ -21,12 +21,13 @@ public enum AppArea: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
-/// The five parts of the window. Each one but Devices and Settings has its pages as tabs in the toolbar.
+/// The six parts of the window. Each one but Devices and Settings has its pages as tabs in the toolbar.
 public enum AppSection: String, CaseIterable, Hashable {
     case devices = "Devices"
     case share = "Share"
     case screen = "Screen"
     case phone = "Phone"
+    case media = "Media"
     case settings = "Settings"
 
     public struct Tab {
@@ -53,8 +54,12 @@ public enum AppSection: String, CaseIterable, Hashable {
         case .phone: return [
             Tab(title: "Notifications", areas: [.notifications]),
             Tab(title: "Calls", areas: [.callsMessages]),
-            Tab(title: "Camera and sound", areas: [.remoteCamera, .remoteAudio, .mediaStreaming], inner: false),
             Tab(title: "Phone data", areas: [.photos, .contacts, .calendar]),
+        ]
+        case .media: return [
+            Tab(title: "Sound", areas: [.mediaStreaming]),
+            Tab(title: "Camera", areas: [.remoteCamera]),
+            Tab(title: "Microphone", areas: [.remoteAudio]),
         ]
         case .settings: return [Tab(title: "Settings", areas: [.settings])]
         }

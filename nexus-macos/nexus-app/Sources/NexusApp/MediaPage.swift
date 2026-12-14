@@ -5,11 +5,13 @@ import NexusRemoteAudio
 import NexusRemoteCamera
 import SwiftUI
 
-/// Phone › Camera and sound: the phone's camera and microphone, this Mac's sound on the phone, and the phone's
-/// sound here, in one list for the phone picked in the toolbar.
-struct CameraSoundPage: View {
+/// Media: one tab at a time — this Mac's sound on the phone and the phone's sound here, the phone's camera,
+/// or the phone's microphone into Nexus Microphone — for the phone picked in the toolbar.
+struct MediaPage: View {
     @ObservedObject var model: AppModel
     @ObservedObject var streaming: MediaStreamingModel
+    /// The tab on screen: sound, camera, or microphone.
+    let area: AppArea
     let pageVisibility: PageVisibility
     /// The phone from the toolbar, nil when no trusted phone is known.
     var phone: TrustedDeviceRecord?
@@ -20,20 +22,28 @@ struct CameraSoundPage: View {
 
     var body: some View {
         Form {
-            Section {
-                if pageVisibility.shows(.remoteCamera) { cameraRow }
-                if pageVisibility.shows(.remoteAudio) { microphoneRow }
-                if pageVisibility.shows(.mediaStreaming) {
+            switch area {
+            case .remoteCamera:
+                Section {
+                    cameraRow
+                } footer: {
+                    sharedSessionNote
+                }
+            case .remoteAudio:
+                Section {
+                    microphoneRow
+                } footer: {
+                    sharedSessionNote
+                }
+            case .mediaStreaming:
+                Section {
                     soundRow
                     hearingRow
                 }
-            } footer: {
-                if pageVisibility.shows(.remoteCamera), pageVisibility.shows(.remoteAudio) {
-                    Text("Camera and microphone share one session: stopping one leaves the other running.")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            default:
+                EmptyView()
             }
-            if pageVisibility.shows(.remoteCamera), preview, model.canStopCamera {
+            if area == .remoteCamera, preview, model.canStopCamera {
                 Section("Preview") {
                     CameraPreview(playback: model.cameraPlayback)
                         .aspectRatio(16 / 9, contentMode: .fit)
@@ -45,6 +55,16 @@ struct CameraSoundPage: View {
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
         .onAppear { model.microphoneDriver = MicrophoneDriver.currentStatus() }
+    }
+
+    /// Camera and microphone are one more tab away, but they still share one session with this one.
+    @ViewBuilder
+    private var sharedSessionNote: some View {
+        let other: AppArea = area == .remoteCamera ? .remoteAudio : .remoteCamera
+        if pageVisibility.shows(other) {
+            Text("Camera and microphone share one session: stopping one leaves the other running.")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var cameraRow: some View {

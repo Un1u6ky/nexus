@@ -257,6 +257,9 @@ struct DeviceDetailScreen: View {
                         ActionTile(title: String(localized: "Files"), symbol: "square.and.arrow.up", enabled: device?.canSendFiles ?? false, action: sendFiles)
                     }
                     if phone {
+                        if pageVisibility.shows(.mediaStreaming) {
+                            ActionTile(title: String(localized: "Sound"), symbol: "speaker.wave.2.fill", enabled: online) { openArea(.mediaStreaming) }
+                        }
                         if pageVisibility.shows(.remoteCamera) {
                             ActionTile(title: String(localized: "Camera"), symbol: "camera", enabled: online) { openArea(.remoteCamera) }
                         }
