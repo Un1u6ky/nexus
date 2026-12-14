@@ -366,16 +366,18 @@ impl NexusNode {
                 });
             }
             tokio::spawn(async move {
-                session::run_direct(link, shared, verified, rx).await;
-                let mut active = inner
-                    .active_direct
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let mut links = inner.links.lock().unwrap_or_else(PoisonError::into_inner);
-                if links.get(&peer).is_some_and(|other| tx.same_channel(other)) {
-                    links.remove(&peer);
-                }
-                active.take();
+                session::run_direct(link, shared, verified, rx, move || {
+                    let mut active = inner
+                        .active_direct
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let mut links = inner.links.lock().unwrap_or_else(PoisonError::into_inner);
+                    if links.get(&peer).is_some_and(|other| tx.same_channel(other)) {
+                        links.remove(&peer);
+                    }
+                    active.take_if(|a| a.peer == peer);
+                })
+                .await;
             });
             Ok(peer)
         })
@@ -701,9 +703,12 @@ mod tests {
             .unwrap();
         }
         pair.host.direct_close(pair.client.identity().device_id);
-        for node in [&pair.host, &pair.client] {
+        for (node, peer) in [
+            (&pair.host, pair.client.identity().device_id),
+            (&pair.client, pair.host.identity().device_id),
+        ] {
             node.wait_for(Duration::from_secs(2), |e| {
-                matches!(e, NexusEvent::DeviceLost { .. })
+                matches!(e, NexusEvent::DeviceLost { device_id } if *device_id == peer)
             })
             .unwrap();
             assert!(!node.direct_busy());

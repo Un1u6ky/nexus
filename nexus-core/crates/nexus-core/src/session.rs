@@ -1576,11 +1576,15 @@ pub(crate) async fn direct_handshake(
 
 pub(crate) async fn run_direct(
     mut link: TlsLink, shared: Arc<Shared>, peer: VerifiedPeer, mut commands: mpsc::UnboundedReceiver<Command>,
+    cleanup: impl FnOnce(),
 ) {
     let id = peer.info.device_id;
     remember(&shared, &peer, "incoming", 0);
     retain(&shared, id);
     run_session(&mut link, &shared, &peer, &mut commands, true, true).await;
+    // Unpublish the direct route before release reports the device lost, so whoever
+    // hears of the loss already sees no direct session.
+    cleanup();
     release(&shared, id);
 }
 
