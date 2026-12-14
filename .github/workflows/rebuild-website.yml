@@ -2,7 +2,7 @@ name: Rebuild Nexus website
 
 on:
   release:
-    types: [published]
+    types: [published, edited]
   schedule:
     - cron: "23 */12 * * *"
   workflow_dispatch:
@@ -50,6 +50,7 @@ jobs:
             select(.draft == false and .prerelease == false)
             | select(.id > 0 and (.tag_name | test("^v?[0-9]+(\\.[0-9]+){1,2}$")))
             | .id' <<< "$latest")"
+          release_updated_at="$(jq -er '.updated_at' <<< "$latest")"
 
           if ! jq -e '
             [.assets[] | select(.state == "uploaded") | .name] as $names
@@ -61,15 +62,20 @@ jobs:
             exit 0
           fi
 
-          live_id="$(curl --fail --silent --max-time 10 "$site_url/release.json" \
-            | jq -r '.id | numbers | select(. > 0 and . == floor)' || true)"
-          if [[ "$live_id" == "$release_id" && "$FORCE" != true ]]; then
+          # The release id alone cannot see a later edit of this same release
+          # (new asset or notes), which also bumps its updated_at. Compare both.
+          live="$(curl --fail --silent --max-time 10 "$site_url/release.json" || true)"
+          live_id="$(jq -r '.id | numbers | select(. > 0 and . == floor)' <<< "$live" 2>/dev/null || true)"
+          live_updated_at="$(jq -r '.updated_at // "" | strings' <<< "$live" 2>/dev/null || true)"
+          if [[ "$live_id" == "$release_id" && "$live_updated_at" == "$release_updated_at" && "$FORCE" != true ]]; then
             echo "The stable release is already live."
             exit 0
           fi
 
           echo "id=$release_id" >> "$GITHUB_OUTPUT"
+          echo "updated_at=$release_updated_at" >> "$GITHUB_OUTPUT"
           echo "previous_id=$live_id" >> "$GITHUB_OUTPUT"
+          echo "previous_updated_at=$live_updated_at" >> "$GITHUB_OUTPUT"
 
       - name: Request Cloudflare Pages build
         if: steps.release.outputs.id != ''
@@ -91,16 +97,18 @@ jobs:
           echo "Cloudflare accepted the build request."
 
       - name: Verify the stable release is live
-        if: steps.release.outputs.id != '' && steps.release.outputs.id != steps.release.outputs.previous_id
+        if: steps.release.outputs.id != ''
         env:
           SITE_URL: ${{ vars.NEXUS_WEBSITE_URL }}
           RELEASE_ID: ${{ steps.release.outputs.id }}
+          RELEASE_UPDATED_AT: ${{ steps.release.outputs.updated_at }}
         run: |
           set -euo pipefail
 
           for ((attempt = 0; attempt < 30; attempt++)); do
             if curl --fail --silent --max-time 8 "${SITE_URL%/}/release.json" \
-              | jq -e --argjson expected "$RELEASE_ID" '.id == $expected' > /dev/null; then
+              | jq -e --argjson expected "$RELEASE_ID" --arg updated "$RELEASE_UPDATED_AT" \
+                '.id == $expected and .updated_at == $updated' > /dev/null; then
               echo "The stable release is live."
               exit 0
             fi
