@@ -6,12 +6,9 @@
 
 Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
 
-### Не выпущено
-
-- **Обновления через SideStore.** В релиз рядом с `latest.json` кладётся `sidestore.json` — source для SideStore и AltStore. Nexus, установленный на iPhone из этого source, обновляется через SideStore: он замечает новую версию и показывает обновление, когда его проверяет.
-
 ### 1.3
 
+- **Обновления через SideStore.** В релиз рядом с `latest.json` кладётся `sidestore.json` — source для SideStore и AltStore. Nexus, установленный на iPhone из этого source, обновляется через SideStore: он замечает новую версию и показывает обновление, когда его проверяет.
 - **Одна сборка для всех Mac.** DMG и PKG подходят для Mac с Apple Silicon и Intel. Обновление приложения переустанавливает Nexus Microphone только при изменении драйвера или его подписи.
 - **История буфера обмена и ссылок.** В истории буфера видны устройство-источник и время. Записи можно отправлять повторно, удалять по одной или очищать всю историю. Эти же действия доступны для ссылок в «Продолжении».
 - **Настройка разделов.** На всех пяти платформах в настройках можно скрывать разделы приложения. На iPhone и Android кнопки на карточке устройства открывают «Файлы» или «Медиа» с этим устройством.
@@ -65,12 +62,9 @@
 
 This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
 
-### Unreleased
-
-- **Updates through SideStore.** Each release now also carries `sidestore.json`, a source for SideStore and AltStore. A Nexus installed on an iPhone from that source updates through SideStore: it notices a new version and shows the update when it checks the source.
-
 ### 1.3
 
+- **Updates through SideStore.** Each release now also carries `sidestore.json`, a source for SideStore and AltStore. A Nexus installed on an iPhone from that source updates through SideStore: it notices a new version and shows the update when it checks the source.
 - **One build for every Mac.** The DMG and PKG support both Apple silicon and Intel Macs. App updates reinstall Nexus Microphone only when the driver or its signature changes.
 - **Clipboard and link history.** Clipboard history shows the source device and time for each item. Resend or delete individual items, or clear the history. The same actions are available for links in Handoff.
 - **Customize app sections.** Settings let you hide app sections on all five platforms. On iPhone and Android, shortcuts on a device card open Files or Media with that device selected.
