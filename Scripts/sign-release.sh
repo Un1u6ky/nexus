@@ -22,3 +22,8 @@ set -- "$dir" --key "$key" --version "$version" --date "$(date -u +%Y-%m-%d)"
 # The same check the apps make, with the keys built into this checkout.
 "$nexus" release-verify "$dir" > /dev/null
 echo "latest.json and latest.json.sig written to $dir"
+# SideStore/AltStore source, when the folder has the .ipa: SideStore polls
+# releases/latest/download/sidestore.json and offers a newer .ipa from there.
+if ls "$dir"/*.ipa > /dev/null 2>&1; then
+    python3 "$root/Scripts/make-sidestore-source.py" "$dir"
+fi

@@ -6,6 +6,10 @@
 
 Здесь записано, что меняется от версии к версии. Новые записи — сверху. Номера версий: `основная.дополнительная`, например 1.0, 1.1, 2.0.
 
+### Не выпущено
+
+- **Обновления через SideStore.** В релиз рядом с `latest.json` кладётся `sidestore.json` — source для SideStore и AltStore. Nexus, установленный на iPhone из этого source, обновляется через SideStore: он замечает новую версию и показывает обновление, когда его проверяет.
+
 ### 1.3
 
 - **Одна сборка для всех Mac.** DMG и PKG подходят для Mac с Apple Silicon и Intel. Обновление приложения переустанавливает Nexus Microphone только при изменении драйвера или его подписи.
@@ -60,6 +64,10 @@
 ## English
 
 This file records what changes from version to version. New entries go on top. Version numbers are `major.minor`, for example 1.0, 1.1, 2.0.
+
+### Unreleased
+
+- **Updates through SideStore.** Each release now also carries `sidestore.json`, a source for SideStore and AltStore. A Nexus installed on an iPhone from that source updates through SideStore: it notices a new version and shows the update when it checks the source.
 
 ### 1.3
 

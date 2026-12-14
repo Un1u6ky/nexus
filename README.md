@@ -72,7 +72,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | да |
 | Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | да | да | да | да | да |
 | Поддержать Nexus: Boosty и Tribute в Settings › About | да | да | да | да | да |
-| Обновление по кнопке в Settings (About или карточка под ним), с проверкой подписи | да | да | только сообщает о новой версии | да | да |
+| Обновление по кнопке в Settings (About или карточка под ним), с проверкой подписи | да | да | только сообщает о новой версии; установленную из source в SideStore обновляет сам SideStore | да | да |
 | Удаление из настроек: драйверы, данные, ключ устройства и само приложение | да | да | — (удаляется системой) | — (удаляется системой) | да |
 | Nexus Direct без общей сети (экспериментально) | подключается к точке доступа Windows | создаёт точку доступа для Mac | — | — | — |
 
@@ -109,7 +109,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 
 Рядом со сборками в каждом [релизе](https://github.com/Un1u6ky/nexus/releases) лежат `SHA256SUMS` (проверка: `shasum -a 256 -c SHA256SUMS --ignore-missing` на Mac, `sha256sum -c SHA256SUMS --ignore-missing` на Linux) и `THIRD-PARTY-LICENSES-<система>.txt` — список чужого кода в сборке этой системы и его лицензии. Списки пишет `python3 assets/licenses/third_party.py <папка> --appimage <распакованный AppImage>`: крейты Rust он берёт из `Cargo.lock`, остальное — из `assets/licenses/extra`.
 
-Для обновления из настроек релиз содержит `latest.json` и `latest.json.sig`: список файлов с их SHA-256, подписанный ключом выпусков Ed25519, который хранится офлайн у мейнтейнера. По кнопке «Проверить обновления» в Settings › About Nexus скачивает список с GitHub и проверяет подпись и версию. На Mac, Windows, Linux и Android кнопка «Обновить» скачивает файл и проверяет его хеш перед установкой. На iPhone Nexus показывает новую версию и ссылку на релиз. Подробно — в [features.md](nexus-core/docs/features.md) и [security.md](nexus-core/docs/security.md).
+Для обновления из настроек релиз содержит `latest.json` и `latest.json.sig`: список файлов с их SHA-256, подписанный ключом выпусков Ed25519, который хранится офлайн у мейнтейнера. По кнопке «Проверить обновления» в Settings › About Nexus скачивает список с GitHub и проверяет подпись и версию. На Mac, Windows, Linux и Android кнопка «Обновить» скачивает файл и проверяет его хеш перед установкой. На iPhone Nexus показывает новую версию и ссылку на релиз; а если Nexus установлен из Nexus source в SideStore, обновление предлагает уже SideStore. Релиз рядом с `latest.json` несёт ещё и `sidestore.json` — source для SideStore (тот же адрес работает и в AltStore): SideStore смотрит его при проверке source и показывает обновление, когда выходит новая версия. Подробно — в [features.md](nexus-core/docs/features.md) и [security.md](nexus-core/docs/security.md).
 
 ### Ядро и CLI
 
@@ -224,7 +224,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | yes |
 | Feedback: a mail to nexus_app_feedback@proton.me from Settings | yes | yes | yes | yes | yes |
 | Support Nexus: Boosty and Tribute in Settings › About | yes | yes | yes | yes | yes |
-| Update from a button in Settings (About, or the card under it), with a signature check | yes | yes | only tells about a new version | yes | yes |
+| Update from a button in Settings (About, or the card under it), with a signature check | yes | yes | only tells about a new version; SideStore itself updates a copy installed from its source | yes | yes |
 | Uninstall from Settings: drivers, data, the device key, and the app itself | yes | yes | — (the system removes it) | — (the system removes it) | yes |
 | Nexus Direct without a shared network (experimental) | joins the Windows access point | hosts an access point for Mac | — | — | — |
 
@@ -261,7 +261,7 @@ One Mac builds three apps: macOS, iPhone, and Android. Windows builds the Window
 
 Next to the builds, each [release](https://github.com/Un1u6ky/nexus/releases) carries `SHA256SUMS` (check with `shasum -a 256 -c SHA256SUMS --ignore-missing` on a Mac, `sha256sum -c SHA256SUMS --ignore-missing` on Linux) and `THIRD-PARTY-LICENSES-<system>.txt`: the code of others in that system's build, with its licenses. `python3 assets/licenses/third_party.py <folder> --appimage <extracted AppImage>` writes them: the Rust crates from `Cargo.lock`, the rest from `assets/licenses/extra`.
 
-Updates from Settings use the release assets `latest.json` and `latest.json.sig`: the list of files with their SHA-256, signed with the Ed25519 release key that the maintainer keeps offline. Check for updates in Settings › About fetches the list from GitHub and verifies the signature and version. On Mac, Windows, Linux, and Android, Update downloads the file and verifies its hash before installation. On iPhone, Nexus shows the new version and links to the release. More in [features.md](nexus-core/docs/features.md) and [security.md](nexus-core/docs/security.md).
+Updates from Settings use the release assets `latest.json` and `latest.json.sig`: the list of files with their SHA-256, signed with the Ed25519 release key that the maintainer keeps offline. Check for updates in Settings › About fetches the list from GitHub and verifies the signature and version. On Mac, Windows, Linux, and Android, Update downloads the file and verifies its hash before installation. On iPhone, Nexus shows the new version and links to the release; and when Nexus was installed from the Nexus source in SideStore, SideStore is the one to offer the update. Each release also carries `sidestore.json` next to `latest.json`: a source for SideStore (the same address works in AltStore). SideStore reads it when it checks the source and shows an update when a new version is out. More in [features.md](nexus-core/docs/features.md) and [security.md](nexus-core/docs/security.md).
 
 ### Core and CLI
 

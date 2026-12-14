@@ -31,7 +31,7 @@
 - **Лог.** Settings › Log, в самом низу настроек: подключения, подтверждения, передачи, решения о входящих файлах и ошибки; Copy log копирует его для письма.
 - **Обратная связь.** Settings › Feedback (отдельная страница в Settings): адрес `nexus_app_feedback@proton.me`, кнопки «Написать письмо» (открывает почту с темой и версией Nexus) и «Скопировать адрес». В самом низу настроек написана версия приложения.
 - **Поддержать Nexus.** Settings › About (отдельная страница рядом с Feedback): кнопки Boosty и Tribute открывают страницы донатов в браузере. Сборка для App Store прячет страницу флагом `NEXUS_STORE_BUILD`: App Store принимает чаевые только через In-App Purchase.
-- **Проверка обновлений.** Settings, отдельная карточка под About, с номером версии: «Проверить обновления» показывает «Вышла версия X» и ссылку на страницу выпуска; Nexus выходит в интернет (на `github.com`) только по этой кнопке. Поставить `.ipa` изнутри приложения iOS не даёт: новую версию ставьте так же, как эту.
+- **Проверка обновлений.** Settings, отдельная карточка под About, с номером версии: «Проверить обновления» показывает «Вышла версия X» и ссылку на страницу выпуска; Nexus выходит в интернет (на `github.com`) только по этой кнопке. Поставить `.ipa` изнутри приложения iOS не даёт: новую версию ставьте так же, как эту. Если Nexus установлен из source в SideStore, обновление предлагает уже SideStore (см. «Готовый .ipa без Xcode»).
 
 ### Что нужно
 
@@ -71,6 +71,8 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 3. На iPhone: «Настройки → Основные → VPN и управление устройством» → доверить своей Apple ID. На iOS 16 и новее ещё включите «Настройки → Конфиденциальность и безопасность → Режим разработчика».
 
 Если хотите обновлять подпись прямо на iPhone, установите [SideStore](https://docs.sidestore.io/docs/installation/prerequisites.html) и импортируйте в него IPA Nexus. SideStore может обновлять подпись в фоне, когда iOS это позволяет. Для обновления нужны Wi-Fi и активный LocalDevVPN.
+
+**Обновления через SideStore source.** У Nexus есть свой source: `https://github.com/Un1u6ky/nexus/releases/latest/download/sidestore.json` (тот же адрес добавляется и в AltStore). В SideStore откройте Sources → + и вставьте адрес: Nexus появится в списке этого source. Нажмите Get у Nexus — так он установится из source, а не ручным импортом .ipa, и дальше SideStore сам заметит новую версию при проверке source и покажет обновление в My Apps; останется нажать Update там. Nexus, импортированный в SideStore вручную отдельным .ipa, с source не связывается: чтобы получать обновления, поставьте его заново из source. Обновление подписи бесплатной Apple ID (7 дней) SideStore по-прежнему делает сам при refresh — это отдельно от версии приложения.
 
 С бесплатной Apple ID подпись живёт 7 дней: AltStore продлевает её сам, пока компьютер с AltStore в той же сети; в Sideloadly поставьте .ipa заново. Программа переподписывает и App Group, обычно под новым именем вместе с новым идентификатором приложения (например `group.local.nexus.ios.<команда>`). Nexus берёт имя группы из профиля подписи, поэтому звук iPhone на компьютер работает, если она её выдала.
 
@@ -130,7 +132,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **Log.** Settings › Log, at the very bottom of Settings: connections, pairings, transfers, answers to incoming files, and errors; Copy log copies it for an email.
 - **Feedback.** Settings › Feedback (its own page in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About (its own page next to Feedback): Boosty and Tribute open the donation pages in the browser. An App Store build hides the page with the `NEXUS_STORE_BUILD` flag: the App Store takes tips only through In-App Purchase.
-- **Check for updates.** Settings, its own card under About, with the version: Check for updates shows "Version X is out." and a link to the release page; Nexus goes to the internet (to `github.com`) only from this button. iOS does not let an app install an `.ipa`: install a new version the way you installed this one.
+- **Check for updates.** Settings, its own card under About, with the version: Check for updates shows "Version X is out." and a link to the release page; Nexus goes to the internet (to `github.com`) only from this button. iOS does not let an app install an `.ipa`: install a new version the way you installed this one. When Nexus was installed from the SideStore source, SideStore is the one to offer the update (see "A ready .ipa without Xcode").
 
 ### Requirements
 
@@ -170,6 +172,8 @@ Download `Nexus-<version>.ipa` from the artifacts of a manually triggered GitHub
 3. On the iPhone: Settings → General → VPN & Device Management → trust your Apple ID. On iOS 16 and later also turn on Settings → Privacy & Security → Developer Mode.
 
 To refresh the signature on your iPhone, install [SideStore](https://docs.sidestore.io/docs/installation/prerequisites.html) and import the Nexus IPA into it. SideStore can refresh in the background when iOS allows it. Refreshing requires Wi-Fi and an active LocalDevVPN connection.
+
+**Updates through a SideStore source.** Nexus has its own source: `https://github.com/Un1u6ky/nexus/releases/latest/download/sidestore.json` (the same address can be added to AltStore too). In SideStore open Sources → + and paste the address: Nexus appears in that source's list. Tap Get on Nexus — that installs it from the source instead of by importing an .ipa by hand, and from then on SideStore notices a new version when it checks the source and shows the update in My Apps; you tap Update there. A Nexus imported into SideStore by hand as a separate .ipa is not linked to the source: install it again from the source to receive updates. Refreshing the free Apple ID signature (7 days) is still SideStore's own job on refresh — that is separate from the app version.
 
 With a free Apple ID the signature lasts 7 days: AltStore renews it on its own while the computer running AltStore is on the same network; with Sideloadly install the .ipa again. The program signs the app group again too, usually under a new name that follows the new bundle id (for example `group.local.nexus.ios.<team>`). Nexus reads the group name from the signing profile, so the iPhone's sound reaches a computer when it grants one.
 

@@ -53,7 +53,7 @@ jobs:
 
           if ! jq -e '
             [.assets[] | select(.state == "uploaded") | .name] as $names
-            | (["latest.json", "latest.json.sig", "SHA256SUMS"] - $names | length == 0)
+            | (["latest.json", "latest.json.sig", "SHA256SUMS", "sidestore.json"] - $names | length == 0)
               and all(["dmg", "exe", "ipa", "apk", "appimage"][];
                     . as $extension | any($names[]; test("\\." + $extension + "$"; "i")))' \
             <<< "$latest" > /dev/null; then
