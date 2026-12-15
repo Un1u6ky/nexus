@@ -674,8 +674,9 @@ public sealed partial class MainWindow
             DevicePagePanel.Children.Add(connectDirect);
         }
 
-        // Four tiles of the same size; they wait while the device is offline.
-        // Find is filled in by UpdateFindTile below, and again in place when it rings or stops.
+        // Tiles of the same size, all in one row in a wide window (two per row when narrow);
+        // they wait while the device is offline. Find is filled in by UpdateFindTile below,
+        // and again in place when it rings or stops.
         var tiles = new List<(string Glyph, string Name, Action Act, bool Ready)>
         {
             ("", "Find", () => ToggleFind(id), FindReady(device)),
@@ -701,7 +702,7 @@ public sealed partial class MainWindow
             }
         }
 
-        var columns = Math.Min(wideDevices ? 4 : 2, tiles.Count);
+        var columns = wideDevices ? tiles.Count : Math.Min(2, tiles.Count);
         var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
         for (var column = 0; column < columns; column++)
         {
