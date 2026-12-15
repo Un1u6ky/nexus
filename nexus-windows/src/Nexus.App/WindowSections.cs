@@ -14,8 +14,13 @@ internal sealed class WindowSections
         [
             Single("notifications", "Notifications"),
             Single("calls", "Calls"),
-            new("media", "Camera and sound", [new("camera", "Camera"), new("microphone", "Microphone"), new("sound", "Sound")]),
             new("data", "Phone data", [new("photos", "Photos"), new("contacts", "Contacts"), new("calendar", "Calendar")]),
+        ],
+        ["media"] =
+        [
+            Single("sound", "Sound"),
+            Single("camera", "Camera"),
+            Single("microphone", "Microphone"),
         ],
     };
 

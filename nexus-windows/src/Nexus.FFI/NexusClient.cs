@@ -108,13 +108,17 @@ public sealed class NexusException : Exception
 
 public abstract record NexusMedia
 {
-    public sealed record Opened(bool HasVideo, bool HasAudio) : NexusMedia;
+    /// Another device opened a camera/microphone session to this PC; `Device` is who opened it, when the
+    /// core named it. Width/height/fps are in the Ready-shaped fields the core sends with Opened.
+    public sealed record Opened(bool HasVideo, bool HasAudio, Guid? Device = null, uint MaxWidth = 0, uint MaxHeight = 0, uint MaxFps = 0) : NexusMedia;
     public sealed record Ready(uint Width, uint Height, uint Fps, uint SampleRate, uint Channels) : NexusMedia;
     public sealed record Video(ulong TimestampUs, bool Keyframe, byte[] Bytes) : NexusMedia;
     public sealed record Audio(ulong TimestampUs, byte[] Bytes) : NexusMedia;
     public sealed record Stopped : NexusMedia;
+    /// The viewer dropped stale video and wants the next frame to be a keyframe.
+    public sealed record KeyframeWanted : NexusMedia;
     /// Another device opened a sound stream to this PC (its computer sound or a phone's broadcast).
-    public sealed record StreamOpened(uint SampleRate, uint Channels) : NexusMedia;
+    public sealed record StreamOpened(uint SampleRate, uint Channels, Guid? Device = null) : NexusMedia;
     /// Int16 little-endian interleaved PCM of the sound stream.
     public sealed record StreamAudio(ulong TimestampUs, byte[] Bytes) : NexusMedia;
     /// The sound stream ended. Reason "stop" is a normal stop.
@@ -543,6 +547,14 @@ public sealed class NexusClient : IDisposable
         }
     }
 
+    /// Reports this PC's camera size and microphone format to the device that opened the session.
+    public void MediaReady(ushort width, ushort height, ushort fps, uint sampleRate, ushort channels) =>
+        Check(NexusNative.MediaReady(Handle, width, height, fps, sampleRate, channels));
+
+    /// Sends one H.264 access unit (`video`) or one PCM block to the device that opened the session.
+    public void MediaSend(bool video, ushort flags, ulong timestampUs, byte[] bytes) =>
+        Check(NexusNative.MediaSend(Handle, video ? 1 : 0, flags, timestampUs, bytes, (nuint)bytes.Length));
+
     /// Sends one feature message. The core checks the JSON against the schema and both sides' capabilities.
     public void SendFeature(Guid peer, string json)
     {
@@ -672,14 +684,17 @@ public sealed class NexusClient : IDisposable
             Marshal.Copy(native.bytes, bytes, 0, bytes.Length);
         }
 
+        static Guid? DeviceOf(byte[] bytes) => bytes.Length == 16 ? Guid.ParseExact(Convert.ToHexString(bytes), "N") : null;
+
         NexusMedia? managed = native.kind switch
         {
-            1 => new NexusMedia.Opened((native.flags & 1) != 0, (native.flags & 2) != 0),
+            1 => new NexusMedia.Opened((native.flags & 1) != 0, (native.flags & 2) != 0, DeviceOf(bytes), native.width, native.height, native.fps),
             2 => new NexusMedia.Ready(native.width, native.height, native.fps, native.sample_rate, native.channels),
             3 => new NexusMedia.Video(native.timestamp_us, (native.flags & 1) != 0, bytes),
             4 => new NexusMedia.Audio(native.timestamp_us, bytes),
             5 => new NexusMedia.Stopped(),
-            7 => new NexusMedia.StreamOpened(native.sample_rate, native.channels),
+            6 => new NexusMedia.KeyframeWanted(),
+            7 => new NexusMedia.StreamOpened(native.sample_rate, native.channels, DeviceOf(bytes)),
             8 => new NexusMedia.StreamAudio(native.timestamp_us, bytes),
             9 => new NexusMedia.StreamStopped(System.Text.Encoding.UTF8.GetString(bytes)),
             _ => null,
@@ -909,6 +924,12 @@ static class NexusNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_stop")]
     public static extern void MediaStop(IntPtr core);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_ready")]
+    public static extern Result MediaReady(IntPtr core, ushort width, ushort height, ushort fps, uint sampleRate, ushort channels);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_media_send")]
+    public static extern Result MediaSend(IntPtr core, int video, ushort flags, ulong timestampUs, byte[] bytes, nuint length);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "nexus_string_free")]
     public static extern void FreeString(IntPtr value);

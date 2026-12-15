@@ -52,6 +52,10 @@
 	<string>Nexus uses Bluetooth to announce this Mac to nearby computers.</string>
 	<key>NSSystemExtensionUsageDescription</key>
 	<string>Nexus installs a camera named Nexus Camera so other apps, including OBS, can use the phone camera.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Nexus sends this Mac's camera to a computer you approved when it asks, so you can use this camera there.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Nexus sends this Mac's microphone to a computer you approved when it asks, so you can use this microphone there.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

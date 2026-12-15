@@ -292,6 +292,31 @@ public sealed class SessionModel : IDisposable
 
     public void StopMedia() => client?.StopMedia();
 
+    /// Tells the device that opened a camera/microphone session this PC's frame size and sound format.
+    public void MediaReady(int width, int height, int fps, uint sampleRate, int channels)
+    {
+        try
+        {
+            client?.MediaReady((ushort)Math.Clamp(width, 0, ushort.MaxValue), (ushort)Math.Clamp(height, 0, ushort.MaxValue),
+                (ushort)Math.Clamp(fps, 0, ushort.MaxValue), sampleRate, (ushort)Math.Clamp(channels, 0, ushort.MaxValue));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// Sends one encoded camera frame or one microphone PCM block to the device that opened the session.
+    public void MediaSend(bool video, bool keyframe, ulong timestampUs, byte[] bytes)
+    {
+        try
+        {
+            client?.MediaSend(video, (ushort)(keyframe ? 1 : 0), timestampUs, bytes);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
     public Task StartAsync()
     {
         DeviceName = Environment.MachineName;
@@ -304,7 +329,9 @@ public sealed class SessionModel : IDisposable
             dataDirectory = data;
             var core = new NexusClient(data, Environment.MachineName, save, false, false, false);
             details = new DeviceDetailStore(data);
-            core.SetCapabilities("file-transfer,clipboard,device-context,battery,find-device," + string.Join(",", FeatureName.All));
+            // "camera" and "microphone": this PC can send its own camera and microphone to a trusted computer,
+            // which is how the Media pages of the other computer tell this PC apart from one that cannot.
+            core.SetCapabilities("file-transfer,clipboard,device-context,battery,find-device,camera,microphone," + string.Join(",", FeatureName.All));
             core.Event += OnEvent;
             core.Media += notice => Media?.Invoke(notice);
             core.Start();

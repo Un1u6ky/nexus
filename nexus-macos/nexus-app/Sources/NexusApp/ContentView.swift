@@ -454,7 +454,14 @@ struct ContentView: View {
         case .share: return onlineChoices
         // A phone can be a display of this Mac, so the Display page lists phones as well.
         case .screen: return model.area == .virtualDisplay ? onlineChoices : onlineChoices.filter { !isPhone($0.platform) }
-        case .phone, .media: return onlineChoices.filter { isPhone($0.platform) }
+        case .phone: return onlineChoices.filter { isPhone($0.platform) }
+        // Media takes phones and the computers that announced they can send their own camera, microphone, or sound.
+        case .media: return onlineChoices.filter {
+            isPhone($0.platform)
+                || $0.capabilities.contains(Capability(rawValue: "camera"))
+                || $0.capabilities.contains(Capability(rawValue: "microphone"))
+                || $0.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming))
+        }
         case .devices, .settings: return nil
         }
     }
@@ -563,7 +570,7 @@ struct ContentView: View {
                     area: model.area,
                     pageVisibility: model.pageVisibility,
                     phone: target.flatMap { device in model.trusted.first { $0.deviceId == device.deviceId } },
-                    phoneTakesSound: !only(hub.peers(FeatureName.mediaStreaming, phonesOnly: true)).isEmpty
+                    peerTakesSound: !only(hub.peers(FeatureName.mediaStreaming, phonesOnly: false)).isEmpty
                 )
             case .photos:
                 PhotoBrowserScreen(phones: only(hub.peers(FeatureName.photos, phonesOnly: true)), model: hub.photos)

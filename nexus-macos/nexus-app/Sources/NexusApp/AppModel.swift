@@ -171,6 +171,27 @@ final class AppModel: ObservableObject {
     private var audioWanted = false
     private var mediaHost: String?
     private var mediaPort: UInt16 = 0
+    /// This Mac is sending its own camera/microphone to the device that opened the session.
+    @Published var sendingCamera = false
+    @Published var sendingMicrophone = false
+    @Published var sendingTo: UUID?
+    /// Why this Mac's own camera or microphone did not start, shown under its row on its Media tab.
+    @Published var cameraSendingError: String?
+    @Published var microphoneSendingError: String?
+    private var localCameraCapture: LocalCameraCapture?
+    private var localMicrophoneCapture: LocalMicrophoneCapture?
+    private var expectVideo = false
+    private var expectAudio = false
+    private var pendingVideo: (UInt16, UInt16, UInt16)?
+    private var pendingAudio = false
+
+    /// The name of the device this Mac sends its camera or microphone to.
+    var sendingPeerName: String {
+        if let sendingTo, let device = devices.first(where: { $0.deviceId == sendingTo }) {
+            return device.deviceName
+        }
+        return String(localized: "the other device")
+    }
     @Published var launchAtLogin = true
     @Published var launchAtLoginNote: String?
     @Published var choosingFolder = false
@@ -361,7 +382,9 @@ final class AppModel: ObservableObject {
                 autoAcceptFiles: false,
                 loopbackOnly: false
             )
-            try client.setCapabilities((["file-transfer", "clipboard", "device-context", "battery", "find-device"] + FeatureHub.capabilities).joined(separator: ","))
+            // "camera" and "microphone": this Mac can send its own camera and microphone to a trusted
+            // computer, which is how the other computer's Media pages tell it apart from one that cannot.
+            try client.setCapabilities((["file-transfer", "clipboard", "device-context", "battery", "find-device", "camera", "microphone"] + FeatureHub.capabilities).joined(separator: ","))
             client.deliverOnMain = true
             client.onEvent = { [weak self] event in
                 Task { @MainActor in
@@ -529,16 +552,43 @@ final class AppModel: ObservableObject {
         audioConnection != String(localized: "Not connected")
     }
 
+    /// Devices whose camera or microphone this Mac can take: phones always, and computers that announced
+    /// they can send their own (`camera` / `microphone` / `media-streaming`), as a Mac or a PC does.
+    private var mediaTargets: [NearbyDevice] {
+        devices.filter { device in
+            device.trust == .trusted
+                && device.online
+                && device.lanService?.host?.isEmpty == false
+                && (device.lanService?.port ?? 0) > 0
+                && Self.isPhonePlatform(device.platform)
+        } + devices.filter { device in
+            device.trust == .trusted
+                && !Self.isPhonePlatform(device.platform)
+                && device.online
+                && device.lanService?.host?.isEmpty == false
+                && (device.lanService?.port ?? 0) > 0
+                && (device.capabilities.contains(Capability(rawValue: "camera"))
+                    || device.capabilities.contains(Capability(rawValue: "microphone"))
+                    || device.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming)))
+        }
+    }
+
+    private static func isPhonePlatform(_ platform: DevicePlatform) -> Bool {
+        platform == .ios || platform == .android
+    }
+
     private var cameraTarget: NearbyDevice? {
-        phone(selected: cameraSelection)
+        if let cameraSelection, let target = mediaTargets.first(where: { $0.deviceId == cameraSelection }) {
+            return target
+        }
+        return mediaTargets.count == 1 ? mediaTargets[0] : nil
     }
 
     private var audioTarget: NearbyDevice? {
-        let phones = reachableMedia([.ios, .android])
-        if let audioSelection, let phone = phones.first(where: { $0.deviceId == audioSelection }) {
-            return phone
+        if let audioSelection, let target = mediaTargets.first(where: { $0.deviceId == audioSelection }) {
+            return target
         }
-        return phones.count == 1 ? phones[0] : nil
+        return mediaTargets.count == 1 ? mediaTargets[0] : nil
     }
 
     private func reachableMedia(_ platforms: Set<DevicePlatform>) -> [NearbyDevice] {
@@ -549,13 +599,6 @@ final class AppModel: ObservableObject {
                 && device.lanService?.host?.isEmpty == false
                 && (device.lanService?.port ?? 0) > 0
         }
-    }
-
-    private func phone(selected: UUID?) -> NearbyDevice? {
-        if let selected, let phone = trustedPhones.first(where: { $0.deviceId == selected }) {
-            return phone
-        }
-        return trustedPhones.count == 1 ? trustedPhones[0] : nil
     }
 
     private func watchCameraSilence() {
@@ -580,22 +623,33 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.mediaAttempt == attempt else { return }
                 if self.audioWanted, self.audioConnection == String(localized: "Connecting") {
-                    self.microphoneError = String(localized: "The phone did not start the microphone.")
+                    self.microphoneError = String(localized: "The other device did not start the microphone.")
                     self.stopRemoteAudio()
                 }
                 if self.cameraWanted, self.cameraConnection == String(localized: "Connecting") {
-                    self.cameraError = String(localized: "The phone did not start the camera.")
+                    self.cameraError = String(localized: "The other device did not start the camera.")
                     self.stopRemoteCamera()
                 }
             }
         }
     }
 
+    /// Why a camera or microphone start cannot reach its device, named as the device is.
+    private func awayMessage(_ id: UUID?) -> String {
+        if let id, let device = devices.first(where: { $0.deviceId == id }) {
+            return Self.isPhonePlatform(device.platform)
+                ? String(localized: "The phone is not on this network.")
+                : String(localized: "\(device.deviceName) is not on this network.")
+        }
+        return String(localized: "The other device is not on this network.")
+    }
+
     func startRemoteCamera() {
         guard let phone = cameraTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else {
-            cameraError = String(localized: "The phone is not on this network.")
+            cameraError = awayMessage(cameraSelection)
             return
         }
+        stopLocalMedia()
         cameraError = nil
         cameraSelection = phone.deviceId
         if audioWanted { audioSelection = phone.deviceId }
@@ -619,9 +673,10 @@ final class AppModel: ObservableObject {
 
     func startRemoteAudio() {
         guard let phone = audioTarget, let host = phone.lanService?.host, let port = phone.lanService?.port, port > 0 else {
-            microphoneError = String(localized: "The phone is not on this network.")
+            microphoneError = awayMessage(audioSelection)
             return
         }
+        stopLocalMedia()
         microphoneError = nil
         audioSelection = phone.deviceId
         if cameraWanted { cameraSelection = phone.deviceId }
@@ -658,6 +713,7 @@ final class AppModel: ObservableObject {
     /// Settings › Uninstall Nexus: stops the camera, the microphone, a ring, and closes the core, so the device
     /// key and the data folder can go. Returns the data folder. Nexus quits or starts again afterwards.
     func stopForUninstall() -> URL {
+        stopLocalMedia()
         stopRemoteCamera()
         stopRemoteAudio()
         stopLocalFind()
@@ -709,7 +765,7 @@ final class AppModel: ObservableObject {
                 maxFps: cameraWanted ? 60 : 0
             )
         } catch {
-            let message = (error as? NexusError)?.userMessage ?? String(localized: "The phone media could not start.")
+            let message = (error as? NexusError)?.userMessage ?? String(localized: "The other device's media could not start.")
             if cameraConnection == String(localized: "Connecting") {
                 cameraWanted = false
                 cameraConnection = String(localized: "Not connected")
@@ -726,24 +782,28 @@ final class AppModel: ObservableObject {
     func applyMedia(_ event: NexusMediaEvent) {
         switch event {
         case .ready(let width, let height, let fps, let sampleRate, let channels):
-            if width > 0, height > 0 {
+            if cameraWanted, width > 0, height > 0 {
+                let wasConnected = cameraConnection == String(localized: "Connected")
                 cameraConnection = String(localized: "Connected")
                 cameraState = String(localized: "On · \(Int(width))×\(Int(height)) · \(Int(fps)) fps")
                 cameraError = nil
-                lastVideo = Date()
-                cameraPlayback.arm()
-                watchCameraSilence()
+                if !wasConnected {
+                    lastVideo = Date()
+                    cameraPlayback.arm()
+                    watchCameraSilence()
+                }
             } else if cameraWanted {
                 cameraWanted = false
                 cameraPlayback.reset()
                 cameraConnection = String(localized: "Not connected")
                 cameraState = String(localized: "Off")
             }
-            if sampleRate > 0, channels > 0 {
+            if audioWanted, sampleRate > 0, channels > 0 {
+                let wasConnected = audioConnection == String(localized: "Connected")
                 audioConnection = String(localized: "Connected")
                 microphoneState = String(localized: "On · \(Int(sampleRate)) Hz")
                 microphoneError = nil
-                SystemMicrophone.claim()
+                if !wasConnected { SystemMicrophone.claim() }
             } else if audioWanted {
                 audioWanted = false
                 audioPlayback.reset()
@@ -755,10 +815,11 @@ final class AppModel: ObservableObject {
                 mediaAttempt += 1
             }
         case .video(let timestampUs, let keyframe, let bytes):
-            guard cameraWanted else { return }
+            guard cameraWanted, !sendingCamera else { return }
             lastVideo = Date()
             cameraPlayback.decode(bytes: bytes, timestampUs: timestampUs, keyframe: keyframe)
         case .audio(_, let bytes):
+            guard audioWanted, !sendingMicrophone else { return }
             audioPlayback.push(bytes)
         case .stopped(let reason):
             mediaAttempt += 1
@@ -767,6 +828,7 @@ final class AppModel: ObservableObject {
             cameraWanted = false
             audioWanted = false
             mediaHost = nil
+            stopLocalMedia()
             cameraPlayback.reset()
             audioPlayback.reset()
             cameraConnection = String(localized: "Not connected")
@@ -779,21 +841,152 @@ final class AppModel: ObservableObject {
                 // The phone says why in English; the table has its words.
                 statusMessage = String(localized: String.LocalizationValue(text))
             }
-        case .opened:
-            break
+        case .opened(let device, let video, let audio, let maxWidth, let maxHeight, let maxFps):
+            beginLocalMedia(device: device, video: video, audio: audio, maxWidth: Int(maxWidth), maxHeight: Int(maxHeight), maxFps: Int(maxFps))
+        case .keyframeWanted:
+            localCameraCapture?.requestKeyframe()
         case .streamStopped(let reason):
             if features.streaming.hearing != nil {
                 features.streaming.phoneStopped(reason)
             } else {
                 features.streaming.ended(reason)
             }
-        case .streamOpened(let sampleRate, let channels):
-            // Only a phone opens a sound stream to this Mac: its screen broadcast.
-            let phone = features.peers(FeatureName.mediaStreaming, phonesOnly: true).first?.name ?? "the phone"
-            features.streaming.phoneOpened(sampleRate: sampleRate, channels: channels, from: phone)
+        case .streamOpened(let device, let sampleRate, let channels):
+            // A phone's screen broadcast or another computer's sound opens a stream to this Mac.
+            let from = device.flatMap { id in devices.first { $0.deviceId == id }?.deviceName }
+                ?? features.peers(FeatureName.mediaStreaming, phonesOnly: false).first?.name
+                ?? String(localized: "the other device")
+            features.streaming.phoneOpened(sampleRate: sampleRate, channels: channels, from: from)
         case .streamAudio(_, let bytes):
             features.streaming.phoneSamples(bytes)
         }
+    }
+
+    /// Another trusted device opened a camera/microphone session to this Mac: take this Mac's own camera
+    /// and microphone, as a phone does, and tell the asker their size once both sides are ready.
+    private func beginLocalMedia(device: UUID?, video: Bool, audio: Bool, maxWidth: Int, maxHeight: Int, maxFps: Int) {
+        stopLocalMedia()
+        sendingTo = device
+        expectVideo = video
+        expectAudio = audio
+        pendingVideo = nil
+        pendingAudio = false
+        cameraSendingError = nil
+        microphoneSendingError = nil
+        let client = client
+        if video {
+            let capture = LocalCameraCapture()
+            localCameraCapture = capture
+            sendingCamera = true
+            capture.start(
+                maxWidth: maxWidth > 0 ? maxWidth : 1920,
+                maxHeight: maxHeight > 0 ? maxHeight : 1080,
+                maxFps: maxFps > 0 ? maxFps : 60,
+                send: { [weak self, weak capture] flags, timestamp, bytes in
+                    guard let self, let capture, self.localCameraCapture === capture else { return }
+                    try? client?.sendMedia(video: true, flags: flags, timestampUs: timestamp, bytes: bytes)
+                },
+                ready: { [weak self, weak capture] width, height, fps in
+                    guard let self, let capture, self.localCameraCapture === capture else { return }
+                    self.pendingVideo = (width, height, fps)
+                    self.publishLocalReady()
+                },
+                failed: { [weak self, weak capture] message in
+                    Task { @MainActor in
+                        guard let self, let capture, self.localCameraCapture === capture else { return }
+                        self.localCaptureFailed(camera: true, message: message)
+                    }
+                }
+            )
+        }
+        if audio {
+            let capture = LocalMicrophoneCapture()
+            localMicrophoneCapture = capture
+            sendingMicrophone = true
+            capture.start(
+                send: { [weak self, weak capture] timestamp, bytes in
+                    guard let self, let capture, self.localMicrophoneCapture === capture else { return }
+                    try? self.client?.sendMedia(video: false, flags: 0, timestampUs: timestamp, bytes: bytes)
+                },
+                ready: { [weak self, weak capture] in
+                    guard let self, let capture, self.localMicrophoneCapture === capture else { return }
+                    self.pendingAudio = true
+                    self.publishLocalReady()
+                },
+                failed: { [weak self, weak capture] message in
+                    Task { @MainActor in
+                        guard let self, let capture, self.localMicrophoneCapture === capture else { return }
+                        self.localCaptureFailed(camera: false, message: message)
+                    }
+                }
+            )
+        }
+    }
+
+    private func publishLocalReady() {
+        if expectVideo, pendingVideo == nil { return }
+        if expectAudio, !pendingAudio { return }
+        let video = pendingVideo ?? (0, 0, 0)
+        try? client?.mediaReady(
+            width: video.0,
+            height: video.1,
+            fps: video.2,
+            sampleRate: expectAudio ? 48_000 : 0,
+            channels: expectAudio ? 1 : 0
+        )
+        localCameraCapture?.requestKeyframe()
+    }
+
+    private func localCaptureFailed(camera: Bool, message: String) {
+        stopSendingLocalMedia(camera: camera)
+        if camera {
+            cameraSendingError = message
+        } else {
+            microphoneSendingError = message
+        }
+    }
+
+    /// Stops one local capture, updating the format of the session if the other remains.
+    func stopSendingLocalMedia(camera: Bool) {
+        if camera {
+            let capture = localCameraCapture
+            localCameraCapture = nil
+            capture?.stop()
+            sendingCamera = false
+            expectVideo = false
+            pendingVideo = nil
+            cameraSendingError = nil
+        } else {
+            let capture = localMicrophoneCapture
+            localMicrophoneCapture = nil
+            capture?.stop()
+            sendingMicrophone = false
+            expectAudio = false
+            pendingAudio = false
+            microphoneSendingError = nil
+        }
+        if expectVideo || expectAudio {
+            publishLocalReady()
+        } else {
+            sendingTo = nil
+            client?.stopMedia()
+        }
+    }
+
+    private func stopLocalMedia() {
+        let camera = localCameraCapture
+        let microphone = localMicrophoneCapture
+        localCameraCapture = nil
+        localMicrophoneCapture = nil
+        camera?.stop()
+        microphone?.stop()
+        sendingCamera = false
+        sendingMicrophone = false
+        sendingTo = nil
+        expectVideo = false
+        expectAudio = false
+        pendingVideo = nil
+        pendingAudio = false
     }
 
     private func bindFeatures(_ client: NexusClient, dataDirectory: URL) {
@@ -807,7 +1000,7 @@ final class AppModel: ObservableObject {
         }
         features.openStream = { [weak self, weak client] device in
             guard let client, let host = device.lanService?.host, let port = device.lanService?.port else {
-                self?.features.streaming.status = String(localized: "The phone is not on this network.")
+                self?.features.streaming.status = self?.awayMessage(device.deviceId)
                 return false
             }
             do {

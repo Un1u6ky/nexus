@@ -585,9 +585,11 @@ public sealed class FeatureHub : IDisposable
         switch (media)
         {
             case NexusMedia.StreamOpened opened:
-                // The event names no device, so the sender is the phone that speaks the feature.
-                var from = Peers(FeatureName.MediaStreaming, true).FirstOrDefault()?.Name ?? L.T("The phone");
-                Streaming.PhoneOpened(opened.SampleRate, opened.Channels, from);
+                // The core names the sender in the event; without a name, the device that speaks the feature.
+                var from = opened.Device is Guid id
+                    ? session.Devices.FirstOrDefault(device => device.DeviceId == id)?.DeviceName
+                    : Peers(FeatureName.MediaStreaming).FirstOrDefault()?.Name;
+                Streaming.PhoneOpened(opened.SampleRate, opened.Channels, from ?? L.T("the other device"));
                 break;
             case NexusMedia.StreamStopped stopped:
                 if (Streaming.Playing is not null)

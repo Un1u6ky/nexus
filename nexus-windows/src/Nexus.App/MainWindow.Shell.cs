@@ -9,8 +9,8 @@ using Nexus.Protocol;
 
 namespace Nexus.App;
 
-/// The frame of the window, as on the Mac: five sections in the pane (Devices, Share, Screen, Phone, and
-/// Settings at the bottom), My devices under them, the big page title with the section's one device menu at
+/// The frame of the window, as on the Mac: six sections in the pane (Devices, Share, Screen, Phone, Media,
+/// and Settings at the bottom), My devices under them, the big page title with the section's one device menu at
 /// its right, and the section's tabs in a SelectorBar under the title. A section opens on the tab it was left
 /// on, and each section keeps its own device between runs.
 public sealed partial class MainWindow
@@ -21,6 +21,7 @@ public sealed partial class MainWindow
         ["share"] = "Share",
         ["screen"] = "Screen",
         ["phone"] = "Phone",
+        ["media"] = "Media",
         ["settings"] = "Settings",
     };
 
@@ -237,6 +238,7 @@ public sealed partial class MainWindow
         ShareNavItem.Visibility = shell.ShowsSection("share") ? Visibility.Visible : Visibility.Collapsed;
         ScreenNavItem.Visibility = shell.ShowsSection("screen") ? Visibility.Visible : Visibility.Collapsed;
         PhoneNavItem.Visibility = shell.ShowsSection("phone") ? Visibility.Visible : Visibility.Collapsed;
+        MediaNavItem.Visibility = shell.ShowsSection("media") ? Visibility.Visible : Visibility.Collapsed;
         SyncTabs();
         SyncDeviceMenu();
         SyncMyDevices();
@@ -292,13 +294,18 @@ public sealed partial class MainWindow
     }
 
     /// The confirmed devices a section works with: every one for Share, the computers for Screen (and the phones on
-    /// Display, since a phone can be this PC's display), the phones for Phone.
+    /// Display, since a phone can be this PC's display), the phones for Phone, and for Media the phones plus the
+    /// computers that announced they can send their own camera, microphone, or sound.
     private IReadOnlyList<NearbyDevice> Candidates(string name) => model.Devices
         .Where(device => device.Trust == TrustState.Trusted && device.DeviceId != model.LocalId)
         .Where(device => name switch
         {
             "screen" => !IsPhone(device.Platform) || mode == "display",
             "phone" => IsPhone(device.Platform),
+            "media" => IsPhone(device.Platform)
+                || device.Capabilities.Contains(new Capability("camera"))
+                || device.Capabilities.Contains(new Capability("microphone"))
+                || device.Capabilities.Contains(new Capability(FeatureName.MediaStreaming)),
             _ => true,
         })
         .OrderBy(device => device.DeviceName, StringComparer.CurrentCultureIgnoreCase)

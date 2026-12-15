@@ -388,7 +388,7 @@ public sealed class MediaStreamingModel : IDisposable
         if (Playing is not null)
         {
             capture.Stop();
-            Ended("The phone started sending its own sound.");
+            Ended("The other device started sending its own sound.");
         }
 
         Hearing = from;

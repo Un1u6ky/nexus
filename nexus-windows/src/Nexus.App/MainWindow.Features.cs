@@ -124,7 +124,7 @@ public sealed partial class MainWindow
             {
                 RenderDevicePage();
             }
-            else if (mode == "media")
+            else if (mode is "sound" or "camera" or "microphone")
             {
                 RenderMedia();
             }

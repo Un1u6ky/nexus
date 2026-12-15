@@ -111,7 +111,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 `nexus_set_media_callback` ставит отдельный callback, не `NexusEvent`. Указатели внутри `NexusMediaC` живут только на время вызова. Байты нужно скопировать до возврата.
 
-`nexus_media_open` открывает вторую TLS-сессию с уже доверенным устройством. Его зовут Mac, Windows и Linux. `video` и `audio` — `0` или `1`. `nexus_media_ready` и `nexus_media_send` зовут iPhone и Android: первое сообщает размер кадра и формат звука, второе отдаёт один кадр или один блок PCM. `video` в отправке — `1` для кадра и `0` для звука. `nexus_media_stop` закрывает сессию.
+`nexus_media_open` открывает вторую TLS-сессию с уже доверенным устройством. Его зовут Mac, Windows и Linux. `video` и `audio` — `0` или `1`. `nexus_media_ready` и `nexus_media_send` зовут iPhone и Android, а также Mac и Windows, когда доверенный компьютер попросил их камеру или микрофон: первое сообщает размер кадра и формат звука, второе отдаёт один кадр или один блок PCM. `video` в отправке — `1` для кадра и `0` для звука. `nexus_media_stop` закрывает сессию.
 
 `kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. В `OPENED` бит 0 поля `flags` — видео, бит 1 — звук, `bytes` — 16 байт UUID устройства, открывшего сессию. Перед `nexus_core_destroy` callback снимается тем же вызовом с `NULL`.
 
@@ -123,7 +123,7 @@ public static extern void nexus_core_destroy(IntPtr core);
 
 ### Звук компьютера на телефоне
 
-`nexus_stream_open(core, host, port, sample_rate, channels)` открывает третье TLS-соединение к телефону, который объявил `media-streaming`. `sample_rate` — 44100 или 48000, `channels` — 1 или 2. `nexus_stream_send(core, timestamp_us, bytes, len)` отдаёт блок PCM Int16 little-endian, отсчёты каналов идут вперемежку. Блоки, отданные до ответа телефона, ждут в очереди. `nexus_stream_stop(core)` закрывает поток с любой из двух сторон.
+`nexus_stream_open(core, host, port, sample_rate, channels)` открывает третье TLS-соединение к устройству, которое объявило `media-streaming`. `sample_rate` — 44100 или 48000, `channels` — 1 или 2. `nexus_stream_send(core, timestamp_us, bytes, len)` отдаёт блок PCM Int16 little-endian, отсчёты каналов идут вперемежку. Блоки, отданные до ответа телефона, ждут в очереди. `nexus_stream_stop(core)` закрывает поток с любой из двух сторон.
 
 Роли не привязаны к ОС: кто вызвал `nexus_stream_open`, тот шлёт, а другая сторона играет. Так же работает расширение трансляции iPhone, которое шлёт звук экрана на Mac.
 
@@ -254,7 +254,7 @@ The formula is checked with `cargo test -p nexus-ffi pointer::`.
 
 `nexus_set_media_callback` sets a separate callback, not `NexusEvent`. The pointers inside `NexusMediaC` live only for the duration of the call. Copy the bytes before returning.
 
-`nexus_media_open` opens the second TLS session with an already trusted device. The Mac, Windows, and Linux call it. `video` and `audio` are `0` or `1`. `nexus_media_ready` and `nexus_media_send` are called by the iPhone and Android: the first reports the frame size and the sound format, the second hands over one frame or one PCM block. `video` in a send is `1` for a frame and `0` for sound. `nexus_media_stop` closes the session.
+`nexus_media_open` opens the second TLS session with an already trusted device. The Mac, Windows, and Linux call it. `video` and `audio` are `0` or `1`. `nexus_media_ready` and `nexus_media_send` are called by the iPhone and Android, and also by the Mac and Windows when a trusted computer asked for their camera or microphone: the first reports the frame size and the sound format, the second hands over one frame or one PCM block. `video` in a send is `1` for a frame and `0` for sound. `nexus_media_stop` closes the session.
 
 `kind`: `NEXUS_MEDIA_OPENED` `1`, `NEXUS_MEDIA_READY` `2`, `NEXUS_MEDIA_VIDEO` `3`, `NEXUS_MEDIA_AUDIO` `4`, `NEXUS_MEDIA_STOPPED` `5`. In `OPENED`, bit 0 of `flags` is video, bit 1 is sound, and `bytes` holds the 16 UUID bytes of the device that opened the session. Before `nexus_core_destroy` the callback is removed with the same call and `NULL`.
 
@@ -266,7 +266,7 @@ The formula is checked with `cargo test -p nexus-ffi pointer::`.
 
 ### A computer's sound on a phone
 
-`nexus_stream_open(core, host, port, sample_rate, channels)` opens a third TLS connection to a phone that announced `media-streaming`. `sample_rate` is 44100 or 48000, `channels` is 1 or 2. `nexus_stream_send(core, timestamp_us, bytes, len)` hands over a block of PCM Int16 little-endian, with channel samples interleaved. Blocks handed over before the phone answered wait in a queue. `nexus_stream_stop(core)` closes the stream from either side.
+`nexus_stream_open(core, host, port, sample_rate, channels)` opens a third TLS connection to a device that announced `media-streaming`. `sample_rate` is 44100 or 48000, `channels` is 1 or 2. `nexus_stream_send(core, timestamp_us, bytes, len)` hands over a block of PCM Int16 little-endian, with channel samples interleaved. Blocks handed over before the phone answered wait in a queue. `nexus_stream_stop(core)` closes the stream from either side.
 
 The roles are not tied to the OS: whoever called `nexus_stream_open` sends, and the other side plays. The iPhone broadcast extension, which sends the screen's sound to the Mac, works the same way.
 

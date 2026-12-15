@@ -683,6 +683,7 @@ public sealed partial class MainWindow
         AddShortcut("files", "", "Files");
         if (phoneDevice)
         {
+            AddShortcut("sound", "\uE767", "Sound");
             AddShortcut("camera", "", "Camera");
             AddShortcut("microphone", "", "Microphone");
         }

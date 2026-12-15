@@ -48,15 +48,47 @@ public sealed class WindowSectionsTests
         var settings = new WindowSections();
         settings.SetPage("camera", false);
         settings.SetSection("phone", false);
-        Assert.Null(settings.Destination("microphone"));
+        // The camera, microphone, and sound left Phone for Media: hiding Phone no longer hides them.
+        Assert.Equal("microphone", settings.Destination("microphone")?.Tab.Key);
+        Assert.Equal("media", settings.Destination("microphone")?.Section);
 
         settings = JsonSerializer.Deserialize<WindowSections>(JsonSerializer.Serialize(settings))!;
         Assert.False(settings.ShowsSection("phone"));
         settings.SetSection("phone", true);
+        settings.SetSection("media", false);
 
+        Assert.False(settings.ShowsSection("media"));
+        Assert.Null(settings.Destination("microphone"));
+        Assert.Null(settings.Destination("camera"));
+
+        settings.SetSection("media", true);
+
+        Assert.True(settings.ShowsSection("media"));
         Assert.True(settings.ShowsSection("phone"));
         Assert.Null(settings.Destination("camera"));
-        Assert.Equal("media", settings.Destination("microphone")?.Tab.Key);
+        Assert.Equal("microphone", settings.Destination("microphone")?.Tab.Key);
+    }
+
+    [Fact]
+    public void MediaTabsAreSoundCameraMicrophone()
+    {
+        var settings = new WindowSections();
+
+        Assert.Equal(new[] { "sound", "camera", "microphone" }, settings.VisibleTabs("media").Select(tab => tab.Key));
+        Assert.Equal(new[] { "Sound", "Camera", "Microphone" }, settings.VisibleTabs("media").Select(tab => tab.Title));
+        Assert.Equal(new[] { "notifications", "calls", "data" }, settings.VisibleTabs("phone").Select(tab => tab.Key));
+
+        settings.SetPage("camera", false);
+        Assert.Equal(new[] { "sound", "microphone" }, settings.VisibleTabs("media").Select(tab => tab.Key));
+        Assert.Null(settings.Destination("camera"));
+        Assert.NotNull(settings.Destination("microphone"));
+
+        settings.SetPage("sound", false);
+        settings.SetPage("microphone", false);
+        Assert.False(settings.ShowsSection("media"));
+
+        settings.SetSection("media", true);
+        Assert.Equal(new[] { "sound", "camera", "microphone" }, settings.VisibleTabs("media").Select(tab => tab.Key));
     }
 
     [Fact]

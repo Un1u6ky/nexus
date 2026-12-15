@@ -83,6 +83,11 @@
                         <FontIcon Glyph="&#xE8EA;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="MediaNavItem" Content="Media" Tag="media">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE714;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader x:Name="MyDevicesHeader" Content="My devices" />
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
@@ -561,7 +566,7 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <!-- Phone › Camera and sound -->
+                    <!-- Media: Sound, Camera, Microphone, one tab at a time -->
                     <ScrollViewer x:Name="MediaDetail" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,24">
                         <StackPanel Spacing="4">
                             <TextBlock x:Name="MediaEmpty" Visibility="Collapsed" Text="Add a device on the Devices page. It shows up here." Style="{StaticResource RowCaption}" FontSize="14" Margin="2,0,0,8" />
@@ -619,7 +624,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE767;" FontSize="20" VerticalAlignment="Center" />
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock Text="PC sound → phone" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="StreamTitle" Text="PC sound → phone" Style="{StaticResource RowTitle}" />
                                             <TextBlock x:Name="StreamText" Style="{StaticResource RowCaption}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -638,7 +643,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE74F;" FontSize="20" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="Mute this PC while the phone plays" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="StreamMuteTitle" Grid.Column="1" Text="Mute this PC while the phone plays" Style="{StaticResource RowTitle}" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                         <TextBlock x:Name="StreamMuteState" VerticalAlignment="Center" />
                                         <ToggleSwitch x:Name="StreamMute" Toggled="StreamMuteToggled" VerticalAlignment="Center" AutomationProperties.Name="Mute this PC while the phone plays" />
@@ -655,7 +660,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE7F6;" FontSize="20" VerticalAlignment="Center" />
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock Text="Phone sound → PC" Style="{StaticResource RowTitle}" />
+                                            <TextBlock x:Name="HearingTitle" Text="Phone sound → PC" Style="{StaticResource RowTitle}" />
                                             <TextBlock x:Name="HearingText" Style="{StaticResource RowCaption}" />
                                         </StackPanel>
                                         <Button x:Name="HearingStopButton" Grid.Column="2" Content="Stop" Click="HearingStop" VerticalAlignment="Center" Visibility="Collapsed" />

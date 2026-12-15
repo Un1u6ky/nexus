@@ -5,18 +5,19 @@ import NexusRemoteAudio
 import NexusRemoteCamera
 import SwiftUI
 
-/// Media: one tab at a time — this Mac's sound on the phone and the phone's sound here, the phone's camera,
-/// or the phone's microphone into Nexus Microphone — for the phone picked in the toolbar.
+/// Media: one tab at a time — this Mac's sound on the other device and the other device's sound here, the
+/// other device's camera, or its microphone into Nexus Microphone — for the device picked in the toolbar.
+/// A trusted computer can also ask this Mac for its own camera or microphone; the rows then say "Sending to …".
 struct MediaPage: View {
     @ObservedObject var model: AppModel
     @ObservedObject var streaming: MediaStreamingModel
     /// The tab on screen: sound, camera, or microphone.
     let area: AppArea
     let pageVisibility: PageVisibility
-    /// The phone from the toolbar, nil when no trusted phone is known.
+    /// The device from the toolbar, nil when no trusted device is known.
     var phone: TrustedDeviceRecord?
-    /// The phone can play this Mac's sound right now.
-    var phoneTakesSound: Bool
+    /// The device can play this Mac's sound right now.
+    var peerTakesSound: Bool
 
     @State private var preview = false
 
@@ -72,13 +73,21 @@ struct MediaPage: View {
             RowIcon(symbol: "camera.fill", color: .pink)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Camera")
-                Text(model.cameraState)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                RowError(text: model.cameraError)
+                if model.sendingCamera {
+                    Text("Sending to \(model.sendingPeerName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(model.cameraState)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                RowError(text: model.sendingCamera ? nil : (model.cameraError ?? model.cameraSendingError))
             }
             Spacer()
-            if model.canStopCamera {
+            if model.sendingCamera {
+                Button("Stop") { model.stopSendingLocalMedia(camera: true) }
+            } else if model.canStopCamera {
                 HStack(spacing: 6) {
                     Text("Preview")
                         .foregroundStyle(.secondary)
@@ -99,7 +108,11 @@ struct MediaPage: View {
             RowIcon(symbol: "mic.fill", color: .red)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: "\(String(localized: "Microphone")) → Nexus Microphone")
-                if model.canStopAudio {
+                if model.sendingMicrophone {
+                    Text("Sending to \(model.sendingPeerName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if model.canStopAudio {
                     LevelDots(level: model.microphoneLevel)
                 } else if model.microphoneDriver == .missing || model.microphoneDriver == .outdated {
                     Text(model.microphoneDriver == .missing
@@ -112,14 +125,16 @@ struct MediaPage: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                RowError(text: model.microphoneError)
+                RowError(text: model.sendingMicrophone ? nil : (model.microphoneError ?? model.microphoneSendingError))
             }
             Spacer()
-            if model.microphoneDriver == .missing || model.microphoneDriver == .outdated, !model.canStopAudio {
+            if model.microphoneDriver == .missing || model.microphoneDriver == .outdated, !model.canStopAudio, !model.sendingMicrophone {
                 Button(model.microphoneDriver == .missing ? LocalizedStringKey("Install") : LocalizedStringKey("Update"), action: model.installMicrophoneDriver)
                     .disabled(model.installingMicrophoneDriver)
             }
-            if model.canStopAudio {
+            if model.sendingMicrophone {
+                Button("Stop") { model.stopSendingLocalMedia(camera: false) }
+            } else if model.canStopAudio {
                 Button("Stop", action: model.stopRemoteAudio)
             } else {
                 Button("Start", action: model.startRemoteAudio)
@@ -132,10 +147,10 @@ struct MediaPage: View {
             HStack(spacing: 12) {
                 RowIcon(symbol: "speaker.wave.2.fill", color: .orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Mac sound → phone")
+                    Text("Mac sound → \(phone?.deviceName ?? String(localized: "the other device"))")
                     Text(streaming.status ?? (streaming.playing != nil
-                        ? String(localized: "Playing on \(phone?.deviceName ?? String(localized: "the phone"))")
-                        : String(localized: "The phone and its headphones work as a speaker.")))
+                        ? String(localized: "Playing on \(phone?.deviceName ?? String(localized: "the other device"))")
+                        : String(localized: "The other device and its headphones work as a speaker.")))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -146,10 +161,10 @@ struct MediaPage: View {
                     Button("Start") {
                         if let id = phone?.deviceId { streaming.start(id) }
                     }
-                    .disabled(!phoneTakesSound)
+                    .disabled(!peerTakesSound)
                 }
             }
-            Toggle("Mute this Mac while the phone plays", isOn: $streaming.muteHere)
+            Toggle(isOn: $streaming.muteHere) { Text("Mute this Mac while \(phone?.deviceName ?? String(localized: "the other device")) plays") }
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .padding(.leading, 40)
@@ -160,7 +175,7 @@ struct MediaPage: View {
         HStack(spacing: 12) {
             RowIcon(symbol: "headphones", color: .indigo)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Phone sound → Mac")
+                Text("\(streaming.hearing ?? phone?.deviceName ?? String(localized: "The other device")) sound → Mac")
                 if let status = streaming.hearingStatus {
                     Text(status)
                         .font(.caption)

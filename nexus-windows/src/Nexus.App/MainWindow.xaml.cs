@@ -430,7 +430,9 @@ public sealed partial class MainWindow : Window
             case "display":
                 RenderDisplay();
                 break;
-            case "media":
+            case "sound":
+            case "camera":
+            case "microphone":
                 RenderMedia();
                 break;
             case "settings":
@@ -457,7 +459,7 @@ public sealed partial class MainWindow : Window
         {
             panelsShown = mode;
             // A virtual microphone installed while Nexus runs shows up the next time these pages open.
-            if (mode is "media" or "settings")
+            if (mode is "sound" or "camera" or "microphone" or "settings")
             {
                 cableInstalled = null;
             }
@@ -472,7 +474,7 @@ public sealed partial class MainWindow : Window
         DisplayDetail.Visibility = When(mode == "display");
         PointerDetail.Visibility = When(mode == "pointer");
         NotificationsDetail.Visibility = When(mode == "notifications");
-        MediaDetail.Visibility = When(mode == "media");
+        MediaDetail.Visibility = When(mode is "sound" or "camera" or "microphone");
         DataDetail.Visibility = When(mode is "photos" or "contacts" or "calendar");
         SettingsDetail.Visibility = When(mode == "settings");
         if (mode == "desktop" && !monitorsFilled)

@@ -4,6 +4,7 @@
 "%@ could not be reached: %@" = "%@ недоступен: %@";
 "%@ has shared pointer turned off." = "У %@ выключен общий курсор.";
 "%@ is not confirmed. Its person is asked to accept the files. Send only to a device you recognize." = "%@ не подтверждено. Там спросят, принять ли файлы. Отправляйте только на знакомое устройство.";
+"%@ is not on this network." = "%@ нет в этой сети.";
 "%@ is on. Waiting for its screen size." = "%@ включён. Жду размер его экрана.";
 "%@ is this Mac's display." = "%@ — монитор этого Mac.";
 "%@ left" = "Осталось %@";
@@ -12,6 +13,7 @@
 "%@ shows a code too. Allow only if both codes match: another device on this network can take the same name. Allow asks for Face ID, Touch ID, or your passcode." = "%@ тоже показывает код. Разрешайте, только если коды совпадают: другое устройство в этой сети может назваться так же. «Разрешить» спросит Face ID, Touch ID или код-пароль.";
 "%@ shows a code too. Allow only if both codes match: another device on this network can take the same name. Allow asks for Touch ID or your password." = "%@ тоже показывает код. Разрешайте, только если коды совпадают: другое устройство в этой сети может назваться так же. «Разрешить» спросит Touch ID или пароль.";
 "%@ shows the call. Tap Call on the phone." = "%@ показывает звонок. Нажмите «Позвонить» на телефоне.";
+"%@ sound → Mac" = "%@ → звук Mac";
 "%@ stopped the sound." = "%@ остановил звук.";
 "%@ wants to be a display of this Mac" = "%@ хочет стать монитором этого Mac";
 "%@ wants to connect" = "%@ хочет подключиться";
@@ -275,6 +277,7 @@
 "Looking for devices…" = "Ищу устройства…";
 "Looking for new devices on this network…" = "Ищу новые устройства в этой сети…";
 "Mac name" = "Имя этого Mac";
+"Mac sound → %@" = "Звук Mac → %@";
 "Mac sound → phone" = "Звук Mac → телефон";
 "Maintenance" = "Обслуживание";
 "Media" = "Медиа";
@@ -293,6 +296,8 @@
 "Monitor" = "Монитор";
 "Move the pointer off the left or right edge. It appears on the opposite side of %@. The far edge holds it there. Come back through the same edge." = "Уведите курсор за левый или правый край. Он появится с другой стороны %@. Дальний край держит его там. Возвращайтесь через тот же край.";
 "Mute" = "Выключить звук";
+"Mute this Mac while %@" = "Глушить этот Mac, пока играет %@";
+"Mute this Mac while %@ plays" = "Глушить этот Mac, пока играет %@";
 "Mute this Mac while the phone plays" = "Глушить этот Mac, пока играет телефон";
 "Mute this iPhone while sending" = "Глушить этот iPhone во время передачи";
 "My devices" = "Мои устройства";
@@ -628,10 +633,15 @@
 "The newest Nexus release has no update list yet." = "В последнем выпуске Nexus пока нет списка обновлений.";
 "The other computer declined the screen." = "Другой компьютер отказался.";
 "The other computer stopped sharing." = "Другой компьютер перестал показывать экран.";
+"The other device" = "Другое устройство";
+"The other device and its headphones work as a speaker." = "Другое устройство и его наушники работают как динамик.";
 "The other device did not answer in time." = "Другое устройство не ответило вовремя.";
+"The other device did not start the camera." = "Другое устройство не включило камеру.";
+"The other device did not start the microphone." = "Другое устройство не включило микрофон.";
 "The other device is not answering. Open Nexus on it and try again." = "Другое устройство не отвечает. Откройте на нём Nexus и попробуйте снова.";
 "The other device is not on this network." = "Другого устройства нет в этой сети.";
 "The other device stopped the transfer." = "Другое устройство остановило передачу.";
+"The other device's media could not start." = "Камера и микрофон другого устройства не запустились.";
 "The phone and its headphones work as a speaker." = "Телефон с наушниками работает как колонка.";
 "The phone camera as the Nexus Camera source in OBS." = "Камера телефона как источник Nexus Camera в OBS.";
 "The phone camera as the Nexus Camera source in OBS. OBS is not installed on this Mac yet." = "Камера телефона как источник Nexus Camera в OBS. OBS на этом Mac пока не установлен.";
@@ -783,3 +793,4 @@
 "macOS did not turn off the display." = "macOS не выключила экран.";
 "macOS permission is required." = "Нужно разрешение macOS.";
 "muted" = "без звука";
+"the other device" = "другое устройство";
