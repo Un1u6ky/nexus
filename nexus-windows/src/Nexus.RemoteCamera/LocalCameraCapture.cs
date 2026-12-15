@@ -458,12 +458,12 @@ public sealed class LocalCameraCapture : IDisposable
             Mf.JoinApartment();
             Mf.Startup();
             var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
-            int w = 0, h = 0, fps = 30;
+            int w = 0, h = 0, encFps = 30;
             while (running && (w == 0 || h == 0) && DateTimeOffset.UtcNow < deadline)
             {
                 lock (gate)
                 {
-                    (w, h, fps) = (width, height, fps);
+                    (w, h, encFps) = (width, height, fps);
                 }
 
                 if (w == 0)
@@ -472,7 +472,7 @@ public sealed class LocalCameraCapture : IDisposable
                 }
             }
 
-            if (w == 0 || h == 0 || !OpenEncoder(w, h, fps))
+            if (w == 0 || h == 0 || !OpenEncoder(w, h, encFps))
             {
                 if (running)
                 {
@@ -482,7 +482,7 @@ public sealed class LocalCameraCapture : IDisposable
                 return;
             }
 
-            OnReady?.Invoke(w, h, fps);
+            OnReady?.Invoke(w, h, encFps);
             var needInput = true;
             while (running)
             {
