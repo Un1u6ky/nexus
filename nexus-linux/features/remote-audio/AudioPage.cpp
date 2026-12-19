@@ -65,14 +65,14 @@ AudioPage::AudioPage(Session* session, PhoneMedia* media, QWidget* parent) : Pag
     column->addWidget(row_.frame);
     connect(start_, &QPushButton::clicked, this, [this] {
         // Start is never grey: pressed while the phone is away, it says why under the row.
-        error_ = media_->whyNot(media_->audioSelection());
+        error_ = media_->whyNot(media_->audioSelection(), false);
         if (!error_.isEmpty()) {
             render();
             return;
         }
         media_->startAudio();
     });
-    connect(stop_, &QPushButton::clicked, media_, &PhoneMedia::stopAudio);
+    connect(stop_, &QPushButton::clicked, this, [this] { error_.clear(); media_->stopAudio(); });
     connect(media_, &PhoneMedia::changed, this, &AudioPage::render);
 
     // The source is there for as long as Nexus runs, like the Mac's Nexus Microphone.
@@ -94,8 +94,8 @@ AudioPage::AudioPage(Session* session, PhoneMedia* media, QWidget* parent) : Pag
 }
 
 void AudioPage::select(const QString& id) {
-    // The section's phone is the one the microphone opens, unless the camera or the microphone is live.
-    if (id != media_->audioSelection() && media_->cameraConnection == "Not connected" && media_->audioConnection == "Not connected") {
+    // A new Start uses the Media toolbar selection; Stop uses the live session.
+    if (id != media_->audioSelection()) {
         error_.clear();
         media_->selectAudio(id);
     }
@@ -103,20 +103,21 @@ void AudioPage::select(const QString& id) {
 
 void AudioPage::render() {
     const QString& connection = media_->audioConnection;
-    const bool on = connection == "Connected";
-    QString state = on ? L::t(media_->microphoneState) : L::t(connection == "Connecting" ? "Connecting" : "Off");
+    const bool sending = media_->sendingMicrophone();
+    const bool on = connection == "Connected" && !sending;
+    QString state = sending ? L::f("Sending to %@", media_->sendingName()) : on ? L::t(media_->microphoneState) : L::t(connection == "Connecting" ? "Connecting" : "Off");
     // Linux has its own Nexus Microphone through PipeWire: nothing to install.
     if (on && microphone_->isOpen()) {
         state += " · " + L::f("System input: %@", "Nexus Microphone");
     }
     row_.state->setText(state);
-    const bool running = connection != "Not connected";
+    const bool running = sending || connection != "Not connected";
     start_->setVisible(!running);
     stop_->setVisible(running);
     if (running) {
         error_.clear();
     }
-    const QString notice = !error_.isEmpty() ? error_ : media_->noticeFor == "audio" ? media_->notice : QString();
+    const QString notice = !error_.isEmpty() ? error_ : !media_->microphoneSendingError.isEmpty() ? media_->microphoneSendingError : media_->noticeFor == "audio" ? media_->notice : QString();
     setRowError(row_, notice.isEmpty() ? QString() : L::t(notice));
     meter_->setVisible(on);
 }

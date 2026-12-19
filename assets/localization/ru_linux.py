@@ -3,6 +3,18 @@
 # (Linux says "This PC" too), then this file, so a key here wins over the same key in both.
 
 RU_LINUX = {
+    # Media
+    "Nexus microphone capture": "Nexus: захват микрофона",
+    "Nexus sound capture": "Nexus: захват звука",
+    "Nexus device sound": "Nexus: звук устройства",
+    "Mute this PC while %@ plays": "Глушить этот ПК, пока играет %@",
+    "%@ sound → PC": "Звук %@ → ПК",
+    "Stop sending camera and microphone first.": "Сначала остановите передачу камеры и микрофона.",
+    "This device cannot share its camera.": "Это устройство не может передавать видео с камеры.",
+    "This device cannot share its microphone.": "Это устройство не может передавать звук микрофона.",
+    "Linux did not start the camera.": "Не удалось запустить камеру в Linux.",
+    "Linux did not start the microphone.": "Не удалось запустить микрофон в Linux.",
+    "The device did not take the sound.": "Устройство не приняло звук.",
     # Window, tray, settings
     "Start with Linux": "Запускать вместе с Linux",
     "File manager": "Файловый менеджер",

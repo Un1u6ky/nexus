@@ -24,20 +24,20 @@ public:
     SoundPage(Session* session, QWidget* parent);
     ~SoundPage() override;
 
-    QString title() const override { return "Sound on phone"; }
-    QString section() const override { return "phone"; }
-    QString tab() const override { return "media"; }
+    QString title() const override { return "Sound"; }
+    QString section() const override { return "media"; }
+    QString tab() const override { return "sound"; }
     QString featureKey() const override { return "sound"; }
     Glyph glyph() const override { return Glyph::Headphones; }
-    Pick pick() const override { return Pick::Phones; }
-    void select(const QString& id) override { selected_ = id; }
+    Pick pick() const override { return Pick::Media; }
+    void select(const QString& id) override { if (selected_ != id) { selected_ = id; sendNote_.clear(); } }
     QWidget* detail() override { return detail_; }
     void render() override;
 
 private:
     void start();
     void stopSending(const QString& reason);
-    void opened(int sampleRate, int channels);
+    void opened(const QString& id, int sampleRate, int channels);
     void stopped(const QString& reason);
     // Mutes this computer while its sound plays on the phone and the switch is on; see StreamMute.
     void applyMute();
@@ -47,6 +47,7 @@ private:
     ActionRow sendRow_;
     ActionRow playRow_;
     Switch* mute_ = nullptr;
+    QLabel* muteTitle_ = nullptr;
     bool muteHere_ = false;
     std::optional<bool> remembered_;
     QPushButton* start_ = nullptr;
@@ -57,6 +58,7 @@ private:
     QString sendNote_;
     QString playingFrom_;
     QString playNote_;
+    unsigned captureGeneration_ = 0;
     SoundCapture capture_;
     SoundPlayer player_;
 };

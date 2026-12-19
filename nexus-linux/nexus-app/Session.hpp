@@ -35,7 +35,7 @@ struct AppEvent {
 
 // The capabilities this app advertises, the same set as Mac and Windows.
 inline constexpr const char* kCapabilities =
-    "file-transfer,clipboard,device-context,battery,find-device,"
+    "file-transfer,clipboard,device-context,battery,find-device,camera,microphone,"
     "handoff,notifications,calls,messages,device-control,media-control,photos,contacts,calendar,media-streaming,quiet-mode,presence,remote-input";
 
 using MediaHandler = std::function<void(const NexusMediaC& event)>;
@@ -86,9 +86,9 @@ public:
     std::vector<const Device*> peers(const QString& feature, bool phonesOnly = false) const;
     // The next `count` incoming files from this device were asked for here and are taken without a question.
     void expectFiles(const QString& id, int count);
-    // Plays this computer's sound on a phone: PCM Int16 interleaved, 48 kHz stereo.
+    // Plays this computer's sound on a trusted device: PCM Int16 interleaved, 48 kHz stereo.
     bool openStream(const QString& id);
-    void sendStream(std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length);
+    static void sendStream(const std::shared_ptr<Core>& core, std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length);
     void stopStream();
 
     Core* core() const;
@@ -121,6 +121,7 @@ public:
     bool canSend() const;
 
 signals:
+    void closing();
     void changed();
     // code: the six digits both screens show.
     void pairingRequested(QString id, QString name, QString platform, QString fingerprint, QString code);

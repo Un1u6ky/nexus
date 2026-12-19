@@ -2,7 +2,9 @@
 
 #include "SoundBuffer.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <functional>
 #include <memory>
 
@@ -23,7 +25,8 @@ public:
     // Called on the PipeWire thread with each block.
     std::function<void(std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length)> onSamples;
 
-    bool start();
+    std::function<void()> onFailed;
+    bool start(bool microphone = false);
     void stop();
     bool running() const { return stream_ != nullptr; }
 
@@ -45,16 +48,17 @@ public:
     void push(const std::uint8_t* bytes, std::size_t length);
     void close();
     bool playing() const { return stream_ != nullptr; }
-    double level() const { return level_; }
+    double level() const { return level_.load(); }
 
     static void process(void* user);
 
 private:
     pw_thread_loop* loop_ = nullptr;
     pw_stream* stream_ = nullptr;
+    std::mutex bufferLock_;
     std::unique_ptr<SoundBuffer> buffer_;
     int channels_ = 2;
-    double level_ = 0;
+    std::atomic<double> level_{0};
 };
 
 }

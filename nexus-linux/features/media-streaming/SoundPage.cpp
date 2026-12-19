@@ -1,9 +1,11 @@
 #include "SoundPage.hpp"
 
 #include "L.hpp"
-#include "PhoneRows.hpp"
+#include "Session.hpp"
+#include "Uuid.hpp"
 #include "StreamMute.hpp"
 
+#include <algorithm>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QProcess>
@@ -16,27 +18,26 @@
 namespace nexus {
 
 SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_(session) {
-    // It stands under the camera and the microphone on Phone › Camera and sound, in their scroll.
+    // The Sound tab shows sending and receiving together.
     detail_ = new QWidget(parent);
     auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(12);
-
     column->setSpacing(0);
-    // This computer's sound on the phone, with the switch that mutes it here meanwhile, as on the Mac.
-    sendRow_ = listRow("PC sound → phone", Glyph::Speaker, QColor(0xFF, 0x9F, 0x0A), detail_);
+    // This computer's sound on the selected device, with the switch that mutes it here meanwhile.
+    sendRow_ = listRow("", Glyph::Speaker, QColor(0xFF, 0x9F, 0x0A), detail_);
     start_ = button("Start");
     stop_ = button("Stop");
     sendRow_.controls->addWidget(start_);
     sendRow_.controls->addWidget(stop_);
     mute_ = new Switch;
-    QFile muteFile(session_->dataDir() + "/sound-on-phone.txt");
+    QFile muteFile(Session::dataDirectory() + "/sound-on-phone.txt");
     if (muteFile.open(QIODevice::ReadOnly)) {
         muteHere_ = muteFile.readAll().trimmed() == "mute";
     }
     mute_->setChecked(muteHere_);
     auto* muteLine = new QHBoxLayout;
-    muteLine->addWidget(label("Mute this PC while the phone plays", sendRow_.frame), 1);
+    muteTitle_ = label("", sendRow_.frame);
+    muteLine->addWidget(muteTitle_, 1);
     muteLine->addWidget(mute_);
     sendRow_.below->addLayout(muteLine);
     column->addWidget(sendRow_.frame);
@@ -49,26 +50,33 @@ SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_
         applyMute();
     });
 
-    // A phone's sound here.
-    playRow_ = listRow("Phone sound → PC", Glyph::Headphones, QColor(0x7D, 0x7A, 0xFF), detail_);
+    // Another device's sound here.
+    playRow_ = listRow("", Glyph::Headphones, QColor(0x7D, 0x7A, 0xFF), detail_);
     separate(playRow_.frame);
     stopPlaying_ = button("Stop");
     playRow_.controls->addWidget(stopPlaying_);
     column->addWidget(playRow_.frame);
 
-    capture_.onSamples = [this](std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length) {
-        session_->sendStream(timestampUs, bytes, length);
-    };
+    connect(session_, &Session::closing, this, [this] {
+        ++captureGeneration_;
+        capture_.stop();
+        capture_.onSamples = {};
+        sendingTo_.clear();
+        applyMute();
+        player_.close();
+        playingFrom_.clear();
+    });
     session_->setStreamHandler([this](const NexusMediaC& event) {
         if (event.kind == NEXUS_MEDIA_STREAM_AUDIO) {
-            // Phone sound goes straight to the player; only the start and the end touch the page.
+            // Incoming sound goes straight to the player; only the start and the end touch the page.
             player_.push(event.bytes, event.len);
             return;
         }
         if (event.kind == NEXUS_MEDIA_STREAM_OPENED) {
             const int rate = static_cast<int>(event.sample_rate);
             const int channels = static_cast<int>(event.channels);
-            QMetaObject::invokeMethod(this, [this, rate, channels] { opened(rate, channels); }, Qt::QueuedConnection);
+            const QString peer = event.len == 16 ? QString::fromStdString(formatUuid(event.bytes)) : QString();
+            QMetaObject::invokeMethod(this, [this, peer, rate, channels] { opened(peer, rate, channels); }, Qt::QueuedConnection);
         } else {
             const QString reason = QString::fromUtf8(reinterpret_cast<const char*>(event.bytes), static_cast<qsizetype>(event.len));
             QMetaObject::invokeMethod(this, [this, reason] { stopped(reason); }, Qt::QueuedConnection);
@@ -88,7 +96,9 @@ SoundPage::SoundPage(Session* session, QWidget* parent) : Page(parent), session_
 
 SoundPage::~SoundPage() {
     session_->setStreamHandler({});
+    ++captureGeneration_;
     capture_.stop();
+    capture_.onSamples = {};
     sendingTo_.clear();
     applyMute();
     player_.close();
@@ -117,49 +127,74 @@ void SoundPage::start() {
     if (!sendingTo_.isEmpty()) {
         return;
     }
-    // Play is never grey: pressed while the phone is away, it says why under the row.
-    const auto rows = phoneRows(session_, {"media-streaming"});
-    const Device* phone = std::any_of(rows.begin(), rows.end(), [this](const ListRow& row) { return row.id == selected_; }) ? session_->device(selected_) : nullptr;
-    if (phone == nullptr) {
-        sendNote_ = selected_.isEmpty() ? "Add a device on the Devices page first." : session_->device(selected_) != nullptr && session_->device(selected_)->online
-            ? "This phone does not take this PC's sound." : "The phone is not on this network.";
+    const Device* peer = session_->device(selected_);
+    if (peer == nullptr || peer->trust != 1 || !peer->online || peer->host.empty() || peer->port <= 0) {
+        sendNote_ = selected_.isEmpty() ? L::t("Add a device on the Devices page first.") : L::t("The other device is not on this network.");
         render();
         return;
     }
+    const auto peers = session_->peers("media-streaming");
+    if (std::none_of(peers.begin(), peers.end(), [peer](const Device* candidate) { return candidate->id == peer->id; })) {
+        sendNote_ = L::f("%@ cannot play this PC's sound.", QString::fromStdString(peer->name));
+        render();
+        return;
+    }
+    const QString name = QString::fromStdString(peer->name);
     if (player_.playing()) {
-        // One stream at a time: the phone's sound stops before this computer's starts.
+        // One stream at a time: incoming sound stops before this computer's starts.
         session_->stopStream();
         stopped({});
     }
     sendNote_.clear();
     if (!session_->openStream(selected_)) {
-        sendNote_ = session_->status().isEmpty() ? QString("The phone did not take the sound.") : session_->status();
+        sendNote_ = session_->status().isEmpty() ? QString("The device did not take the sound.") : session_->status();
         render();
         return;
     }
+    const auto generation = ++captureGeneration_;
+    capture_.onFailed = [this, generation] {
+        QMetaObject::invokeMethod(this, [this, generation] {
+            if (generation == captureGeneration_ && !sendingTo_.isEmpty()) {
+                session_->stopStream();
+                stopSending("Linux did not start sound capture.");
+            }
+        }, Qt::QueuedConnection);
+    };
+    const auto core = session_->sharedCore();
+    capture_.onSamples = [core](std::uint64_t timestamp, const std::uint8_t* bytes, std::size_t length) {
+        Session::sendStream(core, timestamp, bytes, length);
+    };
     if (!capture_.start()) {
+        capture_.onSamples = {};
         session_->stopStream();
         sendNote_ = "Linux did not start sound capture.";
         render();
         return;
     }
-    sendingTo_ = QString::fromStdString(phone->name);
+    sendingTo_ = name;
     applyMute();
     render();
 }
 
 void SoundPage::stopSending(const QString& reason) {
+    ++captureGeneration_;
     capture_.stop();
+    capture_.onSamples = {};
     sendingTo_.clear();
     applyMute();
     sendNote_ = reason == "stop" ? QString() : reason;
     render();
 }
 
-void SoundPage::opened(int sampleRate, int channels) {
-    // The event names no device, so the sender is the phone that speaks the feature.
-    const auto phones = session_->peers("media-streaming", true);
-    playingFrom_ = phones.empty() ? L::t("The phone") : QString::fromStdString(phones.front()->name);
+void SoundPage::opened(const QString& id, int sampleRate, int channels) {
+    // The incoming connection names its sender, even when a different device is selected.
+    if (!sendingTo_.isEmpty()) {
+        stopSending("The other device started sending its own sound.");
+    }
+    const Device* peer = session_->device(id);
+    const TrustedRecord* record = session_->trustedRecord(id);
+    playingFrom_ = peer != nullptr ? QString::fromStdString(peer->name)
+        : record != nullptr ? QString::fromStdString(record->name) : L::t("The other device");
     playNote_.clear();
     if (!player_.open(sampleRate, channels)) {
         session_->stopStream();
@@ -181,11 +216,16 @@ void SoundPage::stopped(const QString& reason) {
 }
 
 void SoundPage::render() {
-    sendRow_.state->setText(!sendingTo_.isEmpty() ? L::f("Playing on %@", sendingTo_) : L::t("The phone and its headphones work as a speaker."));
+    const Device* peer = session_->device(selected_);
+    const QString name = peer != nullptr ? QString::fromStdString(peer->name) : L::t("the other device");
+    sendRow_.title->setText(L::f("PC sound → %@", sendingTo_.isEmpty() ? name : sendingTo_));
+    muteTitle_->setText(L::f("Mute this PC while %@ plays", sendingTo_.isEmpty() ? name : sendingTo_));
+    playRow_.title->setText(L::f("%@ sound → PC", playingFrom_.isEmpty() ? name : playingFrom_));
+    sendRow_.state->setText(!sendingTo_.isEmpty() ? L::f("Playing on %@", sendingTo_) : L::t("The other device and its headphones work as a speaker."));
     setRowError(sendRow_, sendNote_.isEmpty() ? QString() : L::t(sendNote_));
     start_->setVisible(sendingTo_.isEmpty());
     stop_->setVisible(!sendingTo_.isEmpty());
-    playRow_.state->setText(!playingFrom_.isEmpty() ? L::f("Playing the sound of %@", playingFrom_) : L::t("Nothing is playing from a phone."));
+    playRow_.state->setText(!playingFrom_.isEmpty() ? L::f("Playing the sound of %@", playingFrom_) : L::t("Nothing is playing"));
     setRowError(playRow_, playNote_.isEmpty() ? QString() : L::t(playNote_));
     stopPlaying_->setVisible(!playingFrom_.isEmpty());
 }

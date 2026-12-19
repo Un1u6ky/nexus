@@ -759,7 +759,7 @@ void DevicesPage::renderDevice() {
     }
     const auto allowed = [this](const QString& path) { return !canOpenTab || canOpenTab(path); };
     const std::vector<QString> paths = phone
-        ? std::vector<QString>{"share/files", "phone/media/camera", "phone/media/microphone"}
+        ? std::vector<QString>{"share/files", "media/camera", "media/microphone"}
         : std::vector<QString>{"share/files", "screen/desktop", "screen/pointer"};
     for (const auto& path : paths) {
         key += allowed(path) ? "1" : "0";

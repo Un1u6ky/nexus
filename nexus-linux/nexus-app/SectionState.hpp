@@ -17,11 +17,11 @@ struct SectionTab {
     std::string name;
 };
 
-// The tabs of share, screen, and phone in the order the bar shows them; empty for devices and settings.
+// The tabs of share, screen, phone, and media in the order the bar shows them; empty for devices and settings.
 const std::vector<SectionTab>& sectionTabs(const std::string& section);
 // The second row under Phone › Phone data: photos, contacts, calendar.
 const std::vector<SectionTab>& dataTabs();
-// Each tab contains one feature, except Camera and sound and Phone data.
+// Each tab contains one feature, except Phone data.
 std::vector<SectionTab> tabFeatures(const SectionTab& tab);
 
 struct MenuDevice {

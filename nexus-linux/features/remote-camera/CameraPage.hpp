@@ -24,11 +24,11 @@ class CameraPage : public Page {
 public:
     CameraPage(Session* session, PhoneMedia* media, QWidget* parent);
 
-    QString title() const override { return "Remote camera"; }
-    QString section() const override { return "phone"; }
-    QString tab() const override { return "media"; }
+    QString title() const override { return "Camera"; }
+    QString section() const override { return "media"; }
+    QString tab() const override { return "camera"; }
     QString featureKey() const override { return "camera"; }
-    Pick pick() const override { return Pick::Phones; }
+    Pick pick() const override { return Pick::Media; }
     void select(const QString& id) override;
     Glyph glyph() const override { return Glyph::Camera; }
     QWidget* detail() override { return detail_; }

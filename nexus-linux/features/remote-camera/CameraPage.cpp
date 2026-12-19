@@ -61,7 +61,7 @@ double monotonicMs() {
 }
 
 CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : Page(parent), session_(session), media_(media) {
-    // One row of the Camera and sound list, as on the Mac: Camera with Start, Preview under it, the picture below.
+    // The Camera tab, as on the Mac: Camera with Start, Preview under it, the picture below.
     detail_ = new QWidget(parent);
     auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
@@ -142,7 +142,7 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
 
     connect(start_, &QPushButton::clicked, this, [this] {
         // Start is never grey: pressed while the phone is away, it says why under the row.
-        error_ = media_->whyNot(media_->cameraSelection());
+        error_ = media_->whyNot(media_->cameraSelection(), true);
         if (!error_.isEmpty()) {
             render();
             return;
@@ -152,6 +152,11 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
     });
     // Stop takes the picture away at once instead of leaving the last frame until the phone answers.
     connect(stop_, &QPushButton::clicked, this, [this] {
+        error_.clear();
+        if (media_->sendingCamera()) {
+            media_->stopSending(true);
+            return;
+        }
         stopped_.store(true);
         ++generation_;
         stale_ = true;
@@ -174,8 +179,8 @@ CameraPage::CameraPage(Session* session, PhoneMedia* media, QWidget* parent) : P
 }
 
 void CameraPage::select(const QString& id) {
-    // The section's phone is the one the camera opens, unless the camera or the microphone is live.
-    if (id != media_->cameraSelection() && media_->cameraConnection == "Not connected" && media_->audioConnection == "Not connected") {
+    // A new Start uses the Media toolbar selection; Stop uses the live session.
+    if (id != media_->cameraSelection()) {
         error_.clear();
         media_->selectCamera(id);
     }
@@ -183,19 +188,21 @@ void CameraPage::select(const QString& id) {
 
 void CameraPage::render() {
     const QString& connection = media_->cameraConnection;
-    const bool on = connection == "Connected";
-    row_.state->setText(on ? L::t(media_->cameraState) : L::t(connection == "Connecting" ? "Connecting" : "Off"));
-    const bool running = connection != "Not connected";
+    const bool sending = media_->sendingCamera();
+    const bool on = connection == "Connected" && !sending;
+    row_.state->setText(sending ? L::f("Sending to %@", media_->sendingName()) :
+        on ? L::t(media_->cameraState) : L::t(connection == "Connecting" ? "Connecting" : "Off"));
+    const bool running = sending || connection != "Not connected";
     start_->setVisible(!running);
     stop_->setVisible(running);
     if (running) {
         error_.clear();
     }
-    const QString notice = !error_.isEmpty() ? error_ : media_->noticeFor == "camera" ? media_->notice : QString();
+    const QString notice = !error_.isEmpty() ? error_ : !media_->cameraSendingError.isEmpty() ? media_->cameraSendingError : media_->noticeFor == "camera" ? media_->notice : QString();
     setRowError(row_, notice.isEmpty() ? QString() : L::t(notice));
     const bool installed = decoder_->cameraInstalled();
     install_->setText(installed ? QString() : L::t("Nexus Camera is not installed. Install it in Settings › Drivers and plug-ins."));
-    install_->setVisible(!installed);
+    install_->setVisible(!installed && !sending);
     previewSwitch_->setEnabled(on);
     preview_->setVisible(on && previewOn_);
     preview_->setMinimumHeight(on && previewOn_ ? 280 : 0);

@@ -48,7 +48,7 @@ public:
 
     // The bar above the page while this computer plays the Find device sound.
     void setFindPlaying(bool playing);
-    // A section key (devices, share, screen, phone, settings), optionally with its tab and, under Phone data,
+    // A section key (devices, share, screen, phone, media, settings), optionally with its tab and, under Phone data,
     // the data tab: "share/files", "phone/data/contacts", "screen". For snapshots and for links between pages.
     void showPath(const QString& path);
     void showSection(const QString& section);
@@ -137,7 +137,7 @@ private:
     DevicesPage* devicesPage_ = nullptr;
     NotificationsPage* notifications_ = nullptr;
     QStackedWidget* settings_ = nullptr;
-    QLabel* mediaSessionNote_ = nullptr;
+    std::vector<QLabel*> mediaSessionNotes_;
     QLabel* saveFolder_ = nullptr;
     PresenceCenter* presence_ = nullptr;
     Switch* awayOn_ = nullptr;

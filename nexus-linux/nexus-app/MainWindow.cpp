@@ -86,6 +86,7 @@ const std::map<QString, QString> kSectionTitles = {
     {"share", "Share"},
     {"screen", "Screen"},
     {"phone", "Phone"},
+    {"media", "Media"},
     {"settings", "Settings"},
 };
 
@@ -376,7 +377,7 @@ void MainWindow::addPage(Page* page) {
     hostOf(page->section(), page->tab(), page->dataTab());
     QVBoxLayout* column = columns_.at(page->section() + "/" + page->tab() + "/" + page->dataTab());
     page->detail()->setParent(column->parentWidget());
-    if (page->tab() == "media") {
+    if (page->section() == "media") {
         column->addWidget(page->detail());
         return;
     }
@@ -390,15 +391,18 @@ QWidget* MainWindow::hostOf(const QString& section, const QString& tab, const QS
     if (found != hosts_.end()) {
         return found->second;
     }
-    // A tab can hold more than one page (Camera and sound): they stand one under the other in one scroll.
+    // Media tabs use the same boxed list and scroll as other grouped settings.
     QWidget* host = nullptr;
     QVBoxLayout* column = nullptr;
-    if (tab == "media") {
+    if (section == "media") {
         QScrollArea* scroll = nullptr;
         QVBoxLayout* page = scrollColumn(scroll, details_);
         page->addWidget(boxedList(column));
-        mediaSessionNote_ = noteLabel("Camera and microphone share one session: stopping one leaves the other running.");
-        page->addWidget(mediaSessionNote_);
+        if (tab == "camera" || tab == "microphone") {
+            auto* note = noteLabel("Camera and microphone share one session: stopping one leaves the other running.");
+            mediaSessionNotes_.push_back(note);
+            page->addWidget(note);
+        }
         page->addStretch();
         host = scroll;
     } else {
@@ -438,30 +442,20 @@ bool MainWindow::allowsPath(const QString& path) const {
 }
 
 void MainWindow::renderVisibility() {
-    for (const auto& section : {"share", "screen", "phone"}) {
+    for (const auto& section : {"share", "screen", "phone", "media"}) {
         sidebar_->setSectionVisible(section, memory_.showsSection(section));
     }
-    bool firstMedia = true;
     for (auto* page : pages_) {
         if (page->section() == "devices") {
             continue;
         }
         const bool visible = memory_.allows(page->section().toStdString(), page->tab().toStdString(), page->featureKey().toStdString());
         page->detail()->setVisible(visible);
-        if (visible && page->tab() == "media") {
-            if (auto* row = page->detail()->findChild<QFrame*>("listRow")) {
-                if (firstMedia) {
-                    row->setProperty("separated", false);
-                    row->style()->unpolish(row);
-                    row->style()->polish(row);
-                } else {
-                    separate(row);
-                }
-            }
-            firstMedia = false;
-        }
     }
-    mediaSessionNote_->setVisible(memory_.allows("phone", "media", "camera") && memory_.allows("phone", "media", "microphone"));
+    const bool shared = memory_.allows("media", "camera") && memory_.allows("media", "microphone");
+    for (auto* note : mediaSessionNotes_) {
+        note->setVisible(shared);
+    }
 }
 
 void MainWindow::showPath(const QString& path) {
@@ -584,6 +578,10 @@ std::vector<MenuEntry> MainWindow::menuEntries(Pick pick, bool files) const {
         }
         const bool phone = isPhone(device.platform);
         if ((pick == Pick::Phones && !phone) || (pick == Pick::Computers && phone)) {
+            continue;
+        }
+        if (pick == Pick::Media && !phone && std::none_of(device.capabilities.begin(), device.capabilities.end(),
+                [](const std::string& feature) { return feature == "camera" || feature == "microphone" || feature == "media-streaming"; })) {
             continue;
         }
         entries.push_back({QString::fromStdString(device.id), QString::fromStdString(device.name), QString::fromStdString(device.platform), true});
@@ -1319,7 +1317,7 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote, QuietPage* quiet) 
 void MainWindow::buildCustomization(QVBoxLayout* column) {
     column->addWidget(noteLabel("Choose the pages and features shown in the Nexus window."));
 
-    for (const auto& section : {"share", "screen", "phone"}) {
+    for (const auto& section : {"share", "screen", "phone", "media"}) {
         auto* group = new Switch;
         const auto title = kSectionTitles.at(section);
         group->setAccessibleName(L::t(title));
@@ -1367,7 +1365,7 @@ bool MainWindow::updateWouldInterrupt() const {
             return true;
         }
     }
-    return (media_ != nullptr && (media_->cameraConnection != "Not connected" || media_->audioConnection != "Not connected"))
+    return (media_ != nullptr && (media_->cameraConnection != "Not connected" || media_->audioConnection != "Not connected" || media_->sendingCamera() || media_->sendingMicrophone()))
         || (desktopPage_ != nullptr && desktopPage_->sharing());
 }
 

@@ -182,7 +182,7 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Network)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1 x11 xkbcommon)
+pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavdevice libavformat libavcodec libavutil libswscale libpipewire-0.3 avahi-client libei-1.0 libsecret-1 x11 xkbcommon)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
@@ -217,6 +217,7 @@ add_executable(Nexus
     features/find-device/FindPage.cpp
     features/find-device/BluetoothNearby.cpp
     nexus-app/PhoneMedia.cpp
+    features/remote-camera/LocalCameraCapture.cpp
     features/remote-camera/CameraDecoder.cpp
     features/remote-camera/CameraPage.cpp
     features/remote-audio/PipeWireMicrophone.cpp

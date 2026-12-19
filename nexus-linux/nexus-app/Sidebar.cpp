@@ -129,6 +129,7 @@ Sidebar::Sidebar(QWidget* parent) : QWidget(parent) {
     addSection("share", "Share", Glyph::Transfer, column);
     addSection("screen", "Screen", Glyph::Display, column);
     addSection("phone", "Phone", Glyph::Phone, column);
+    addSection("media", "Media", Glyph::Headphones, column);
     myDevices_ = new QLabel(L::t("My devices"), host);
     myDevices_->setObjectName("navGroup");
     column->addWidget(myDevices_);

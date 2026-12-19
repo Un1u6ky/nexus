@@ -146,6 +146,7 @@ Session::~Session() {
 
 void Session::close() {
     open_.store(false);
+    emit closing();
     if (core_ && core_->raw() != nullptr) {
         nexus_set_media_callback(core_->raw(), nullptr, nullptr);
         nexus_media_stop(core_->raw());
@@ -679,7 +680,7 @@ void Session::expectFiles(const QString& id, int count) {
 bool Session::openStream(const QString& id) {
     const Device* found = device(id);
     if (!core_ || found == nullptr || found->host.empty() || found->port <= 0) {
-        status_ = "The phone is not on this network.";
+        status_ = "The other device is not on this network.";
         emit changed();
         return false;
     }
@@ -693,9 +694,9 @@ bool Session::openStream(const QString& id) {
     return true;
 }
 
-void Session::sendStream(std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length) {
-    if (core_ && open_.load()) {
-        NexusResult result = nexus_stream_send(core_->raw(), timestampUs, bytes, length);
+void Session::sendStream(const std::shared_ptr<Core>& core, std::uint64_t timestampUs, const std::uint8_t* bytes, std::size_t length) {
+    if (core) {
+        NexusResult result = nexus_stream_send(core->raw(), timestampUs, bytes, length);
         if (result.message != nullptr) {
             nexus_string_free(result.message);
         }

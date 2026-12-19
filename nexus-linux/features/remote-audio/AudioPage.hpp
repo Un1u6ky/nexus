@@ -24,11 +24,11 @@ class AudioPage : public Page {
 public:
     AudioPage(Session* session, PhoneMedia* media, QWidget* parent);
 
-    QString title() const override { return "Remote audio"; }
-    QString section() const override { return "phone"; }
-    QString tab() const override { return "media"; }
+    QString title() const override { return "Microphone"; }
+    QString section() const override { return "media"; }
+    QString tab() const override { return "microphone"; }
     QString featureKey() const override { return "microphone"; }
-    Pick pick() const override { return Pick::Phones; }
+    Pick pick() const override { return Pick::Media; }
     void select(const QString& id) override;
     Glyph glyph() const override { return Glyph::Microphone; }
     QWidget* detail() override { return detail_; }

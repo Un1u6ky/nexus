@@ -23,7 +23,9 @@ void expect(bool value, const char* what) {
 int main() {
     expect(sectionTabs("share").size() == 3 && sectionTabs("share").front().key == "files", "Share opens with Files");
     expect(sectionTabs("screen").size() == 3 && sectionTabs("screen")[2].key == "pointer", "Screen ends with Pointer");
-    expect(sectionTabs("phone").size() == 4 && sectionTabs("phone").back().key == "data", "Phone ends with Phone data");
+    expect(sectionTabs("phone").size() == 3 && sectionTabs("phone").back().key == "data", "Phone ends with Phone data");
+    expect(sectionTabs("media").size() == 3 && sectionTabs("media")[0].key == "sound"
+        && sectionTabs("media")[1].key == "camera" && sectionTabs("media")[2].key == "microphone", "Media has Sound, Camera, Microphone");
     expect(sectionTabs("devices").empty() && sectionTabs("settings").empty(), "Devices and Settings have no tabs");
 
     const std::vector<MenuDevice> listed = {{"mac", false}, {"pixel", true}, {"iphone", true}};
@@ -36,9 +38,9 @@ int main() {
 
     SectionMemory memory;
     expect(tabOf(memory, "phone") == "notifications", "a section without a saved tab opens on its first");
-    memory.tabs["phone"] = "media";
+    memory.tabs["media"] = "camera";
     memory.tabs["share"] = "nonsense";
-    expect(tabOf(memory, "phone") == "media", "a section opens on the tab it was left on");
+    expect(tabOf(memory, "media") == "camera", "a section opens on the tab it was left on");
     expect(tabOf(memory, "share") == "files", "an unknown saved tab falls back to the first");
     expect(tabOf(memory, "devices").empty(), "Devices has no tab");
 
@@ -53,14 +55,21 @@ int main() {
     expect(readSections("junk\ntab\tshare\n\ntab\t\tfiles\r\n").tabs.empty(), "broken lines are skipped");
     expect(readSections("tab\tshare\tclipboard\r\n").tabs.at("share") == "clipboard", "a Windows line end is dropped");
 
-    memory.setFeature("media", false); // The tab still has its own individual features.
-    expect(memory.allows("phone", "media", "camera"), "Camera and sound is filtered by its features");
+    const auto migrated = readSections("tab\tphone\tmedia\ndevice\tphone\tpc-2\n");
+    expect(migrated.devices.at("media") == "pc-2" && tabOf(migrated, "media") == "sound"
+        && tabOf(migrated, "phone") == "notifications", "old Phone media selection migrates");
+    expect(readSections("device\tphone\tphone-2\ndevice\tmedia\tpc-3\n").devices.at("media") == "pc-3",
+        "an explicit Media selection survives migration");
+    expect(memory.allows("media", "camera"), "Camera tab is visible");
     memory.setFeature("camera", false);
-    expect(!memory.allows("phone", "media", "camera") && memory.allows("phone", "media", "microphone"),
+    expect(!memory.allows("media", "camera") && memory.allows("media", "microphone"),
         "Camera and microphone are independently visible");
+    expect(tabOf(memory, "media") == "sound", "A hidden Media tab falls back to Sound");
     memory.setFeature("microphone", false);
     memory.setFeature("sound", false);
-    expect(tabOf(memory, "phone") == "notifications", "A fully hidden tab falls back to the first visible one");
+    expect(!memory.showsSection("media"), "A section with all Media tabs hidden disappears");
+    memory.setSection("media", true);
+    expect(memory.visibleTabs("media").size() == 3, "Enabling Media restores its features");
     memory.setFeature("calendar", false);
     expect(dataOf(memory) == "photos", "A hidden saved data page falls back to Photos");
     expect(!memory.allows("phone", "data", "calendar"), "Shortcuts cannot open a hidden data page");
@@ -70,7 +79,7 @@ int main() {
     memory.setSection("phone", false);
     expect(!memory.showsSection("phone") && memory.visibleTabs("phone").empty(), "Hiding Phone hides every tab");
     memory.setSection("phone", true);
-    expect(!memory.allows("phone", "media"), "Reopening a section preserves its feature choices");
+    expect(!memory.allows("phone", "data") && memory.showsSection("media"), "Phone and Media visibility are independent");
     for (const auto& tab : sectionTabs("share")) {
         memory.setFeature(tab.key, false);
     }

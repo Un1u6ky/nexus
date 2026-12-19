@@ -57,7 +57,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Перенос файлов курсором между компьютерами | да | да | — | — | с Linux; на Linux — в загрузки |
 | Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | да |
 | Микрофон телефона на компьютере | да | через виртуальный микрофон | отдаёт | отдаёт | да |
-| Камера и микрофон компьютера на другом компьютере | отдаёт и принимает | отдаёт и принимает | — | — | — |
+| Камера и микрофон компьютера на другом компьютере | отдаёт и принимает | отдаёт и принимает | — | — | отдаёт и принимает |
 | Найти устройство (звук) | да | да | да | да | да |
 | Сведения об устройстве: модель, система, батарея | да | да | да | да | да |
 | Подтверждение сопряжения биометрией | да | да | да | да | паролем |
@@ -69,7 +69,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Уведомления телефона на компьютере | принимает, на Android можно ответить | принимает, на Android можно ответить; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | отдаёт, принимает ответ | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
 | Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет | отдаёт |
 | Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт | играет |
-| Звук компьютера на другом компьютере | отдаёт и играет | отдаёт и играет | — | — | — |
+| Звук компьютера на другом компьютере | отдаёт и играет | отдаёт и играет | — | — | отдаёт и играет |
 | Синхронизация «Не беспокоить» | через «Команды» | да | напрямую с подтверждением, автоматически через Mac | да | да |
 | Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | да |
 | Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | да | да | да | да | да |
@@ -80,7 +80,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 
 «Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. «Только монитор» значит, что телефон показывает новый монитор компьютера в альбомной ориентации, до выреза камеры, и касания работают как мышь, а своего монитора не отдаёт. Новые строки внизу таблицы сделаны для Mac, Windows, iPhone, Android и Linux; протокол у них общий. Приложения Mac, Windows, iPhone, Android и Linux есть и на русском: язык выбирается в настройках. Android отдаёт свои уведомления на компьютер через доступ к уведомлениям, а свой звук — только из приложений, которые это разрешают. iOS не даёт ни одному приложению звонить и отправлять SMS без касания, читать SMS, iMessage и чужие уведомления, поэтому этих частей нет. Исключение — Windows и Linux: они берут все уведомления iPhone прямо у системы по Bluetooth через ANCS, открытый протокол Apple для аксессуаров, как Phone Link; Nexus на iPhone для этого не нужен. Звук iPhone уходит только через системную трансляцию, без защищённого звука вроде Apple Music. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux камера и микрофон телефона видны другим программам как Nexus Camera и Nexus Microphone без драйверов от Nexus: камера через модуль v4l2loopback, микрофон через PipeWire. Mac и Windows также отдают друг другу свою камеру, микрофон и звук: в разделе «Медиа» выбирается другой компьютер, его камера видна здесь же (а на Windows — ещё и как Nexus Camera), его микрофон — как микрофон, а звук играет в динамики; и наоборот, когда этот компьютер попросят. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
-На Mac, Windows и Linux в «Настройки › Разделы в окне Nexus» можно скрыть разделы целиком или выбрать отдельные функции: на Mac и Windows — «Обмен», «Экран», «Телефон» и «Медиа», на Linux — «Обмен», «Экран» и «Телефон». Например, в разделе «Экран» можно оставить только виртуальный монитор. На iPhone и Android в «Настройки › Разделы в окне Nexus» можно настроить вкладки «Обмен», «Медиа» и «Пульт». На телефоне из карточки устройства можно перейти в «Обмен › Файлы» с выбранным получателем и настроить разрешения. Из карточки компьютера доступны ещё вкладки «Пульт» и «Медиа» с этим компьютером.
+На Mac, Windows и Linux в «Настройки › Разделы в окне Nexus» можно скрыть разделы целиком или выбрать отдельные функции: «Обмен», «Экран», «Телефон» и «Медиа». Например, в разделе «Экран» можно оставить только виртуальный монитор. На iPhone и Android в «Настройки › Разделы в окне Nexus» можно настроить вкладки «Обмен», «Медиа» и «Пульт». На телефоне из карточки устройства можно перейти в «Обмен › Файлы» с выбранным получателем и настроить разрешения. Из карточки компьютера доступны ещё вкладки «Пульт» и «Медиа» с этим компьютером.
 
 ### Как это работает
 
@@ -211,7 +211,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | Dragging files across computers with the pointer | yes | yes | — | — | from Linux; into Linux they go to Downloads |
 | Phone camera on a computer | in OBS | yes | sends | sends | yes |
 | Phone microphone on a computer | yes | via a virtual mic | sends | sends | yes |
-| A computer's camera and microphone on another computer | sends and receives | sends and receives | — | — | — |
+| A computer's camera and microphone on another computer | sends and receives | sends and receives | — | — | sends and receives |
 | Find device (a sound) | yes | yes | yes | yes | yes |
 | Device details: model, system, battery | yes | yes | yes | yes | yes |
 | Biometric pairing confirmation | yes | yes | yes | yes | password |
@@ -223,7 +223,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | A phone's notifications on a computer | receives, can answer Android | receives, can answer Android; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | sends, takes an answer | receives; iPhone over Bluetooth (ANCS), Android through Nexus |
 | A computer's sound on the phone | sends | sends | plays | plays | sends |
 | The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends | plays |
-| A computer's sound on another computer | sends and plays | sends and plays | — | — | — |
+| A computer's sound on another computer | sends and plays | sends and plays | — | — | sends and plays |
 | Do Not Disturb sync | through Shortcuts | yes | direct with confirmation, automatic through Mac | yes | yes |
 | Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | yes |
 | Feedback: a mail to nexus_app_feedback@proton.me from Settings | yes | yes | yes | yes | yes |
@@ -234,7 +234,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 
 "Sends" means the phone captures the camera or microphone and sends it to a computer. "Display only" means the phone shows a computer's new monitor in landscape, up to the camera cut-out, with touches working as a mouse, and offers no monitor of its own. The new rows at the bottom are built for Mac, Windows, iPhone, Android, and Linux; they share one protocol. The Mac, Windows, iPhone, Android, and Linux apps also come in Russian: the language is picked in their settings. Android sends its notifications to a computer through notification access, and its own sound only from apps that allow it. iOS lets no app place a call or send an SMS without a tap, or read SMS, iMessage, or other apps' notifications, so those parts do not exist. Windows and Linux are the exception: they take all of an iPhone's notifications straight from the system over Bluetooth through ANCS, Apple's open protocol for accessories, as Phone Link does; Nexus on the iPhone is not needed for that. The iPhone's sound leaves only through the system broadcast, without protected sound such as Apple Music. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. On Linux the phone camera and microphone show in other apps as the Nexus Camera and the Nexus Microphone with no driver of Nexus's own: the camera through the v4l2loopback module, the microphone through PipeWire. A Mac and a Windows PC also send each other their own camera, microphone, and sound: pick the other computer in Media, and its camera shows here (and on Windows also as Nexus Camera), its microphone as a microphone, and its sound through the speakers; and the other way round when this computer is asked. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
-On Mac, Windows, and Linux, Settings › Sections in the Nexus window lets you hide whole sections or choose which features to show in each: Share, Screen, Phone, and Media on the Mac and Windows; Share, Screen, and Phone on Linux. For example, you can keep only the virtual display in Screen. On iPhone and Android, Settings › Sections in the Nexus window lets you customize Share, Media, and Remote. On a phone, the device card opens Share › Files with the recipient selected and includes per-device permissions. A computer card also switches to Remote and Media with that computer selected.
+On Mac, Windows, and Linux, Settings › Sections in the Nexus window lets you hide whole sections or choose which features to show in each: Share, Screen, Phone, and Media. For example, you can keep only the virtual display in Screen. On iPhone and Android, Settings › Sections in the Nexus window lets you customize Share, Media, and Remote. On a phone, the device card opens Share › Files with the recipient selected and includes per-device permissions. A computer card also switches to Remote and Media with that computer selected.
 
 ### How it works
 

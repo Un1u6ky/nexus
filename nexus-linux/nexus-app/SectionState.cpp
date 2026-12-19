@@ -9,7 +9,8 @@ const std::vector<SectionTab>& sectionTabs(const std::string& section) {
     static const std::map<std::string, std::vector<SectionTab>> tabs = {
         {"share", {{"files", "Files"}, {"clipboard", "Clipboard"}, {"handoff", "Handoff"}}},
         {"screen", {{"desktop", "Remote desktop"}, {"display", "Display"}, {"pointer", "Pointer"}}},
-        {"phone", {{"notifications", "Notifications"}, {"calls", "Calls"}, {"media", "Camera and sound"}, {"data", "Phone data"}}},
+        {"phone", {{"notifications", "Notifications"}, {"calls", "Calls"}, {"data", "Phone data"}}},
+        {"media", {{"sound", "Sound"}, {"camera", "Camera"}, {"microphone", "Microphone"}}},
     };
     static const std::vector<SectionTab> none;
     const auto found = tabs.find(section);
@@ -22,9 +23,6 @@ const std::vector<SectionTab>& dataTabs() {
 }
 
 std::vector<SectionTab> tabFeatures(const SectionTab& tab) {
-    if (tab.key == "media") {
-        return {{"camera", "Camera"}, {"microphone", "Microphone"}, {"sound", "Sound"}};
-    }
     if (tab.key == "data") {
         return dataTabs();
     }
@@ -188,6 +186,13 @@ SectionMemory readSections(const std::string& text) {
                 memory.data = value;
             }
         }
+    }
+    // Older versions kept media inside Phone. Preserve its selected device on upgrade.
+    if (!memory.devices.count("media") && memory.devices.count("phone")) {
+        memory.devices["media"] = memory.devices.at("phone");
+    }
+    if (memory.tabs.count("phone") && memory.tabs.at("phone") == "media") {
+        memory.tabs.erase("phone");
     }
     return memory;
 }

@@ -19,6 +19,8 @@ enum class Pick {
     Computers,
     // iPhone and Android phones: the Phone section.
     Phones,
+    // Phones and computers that announced camera, microphone, or media streaming.
+    Media,
 };
 
 // One tab of a section. The window shows the section's title, its device menu, and its tabs above detail().
@@ -31,7 +33,7 @@ public:
 
     // The English name of the tab; the bar shows it through L::t.
     virtual QString title() const = 0;
-    // The key of the section it sits in: devices, share, screen, or phone.
+    // The key of the section it sits in: devices, share, screen, phone, or media.
     virtual QString section() const { return "share"; }
     // The key of its tab, stored between runs. Phone data pages share the tab "data" and differ by dataTab().
     virtual QString tab() const = 0;

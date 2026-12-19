@@ -1,4 +1,7 @@
 #include "PipeWireSound.hpp"
+#include "L.hpp"
+
+#include <QByteArray>
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
@@ -52,25 +55,33 @@ SoundCapture::~SoundCapture() {
     stop();
 }
 
-bool SoundCapture::start() {
+bool SoundCapture::start(bool microphone) {
     stop();
     loop_ = pw_thread_loop_new("nexus-sound-capture", nullptr);
     if (loop_ == nullptr) {
         return false;
     }
-    static const pw_stream_events events = eventsWith(&SoundCapture::process);
+    static const pw_stream_events events = [] {
+        auto value = eventsWith(&SoundCapture::process);
+        value.state_changed = [](void* user, pw_stream_state, pw_stream_state state, const char*) {
+            auto* capture = static_cast<SoundCapture*>(user);
+            if (state == PW_STREAM_STATE_ERROR && capture->onFailed) capture->onFailed();
+        };
+        return value;
+    }();
     pw_thread_loop_lock(loop_);
-    // The monitor of the default sink: everything this computer plays.
+    // Capture the default microphone or everything this computer plays from the default sink monitor.
+    const QByteArray description = L::t(microphone ? "Nexus microphone capture" : "Nexus sound capture").toUtf8();
     pw_properties* props = pw_properties_new(
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Capture",
-        PW_KEY_MEDIA_ROLE, "Music",
-        PW_KEY_STREAM_CAPTURE_SINK, "true",
-        PW_KEY_NODE_NAME, "nexus-sound-capture",
-        PW_KEY_NODE_DESCRIPTION, "Nexus sound to phone",
+        PW_KEY_MEDIA_ROLE, microphone ? "Communication" : "Music",
+        PW_KEY_STREAM_CAPTURE_SINK, microphone ? "false" : "true",
+        PW_KEY_NODE_NAME, microphone ? "nexus-local-microphone" : "nexus-sound-capture",
+        PW_KEY_NODE_DESCRIPTION, description.constData(),
         nullptr);
     pw_properties_setf(props, PW_KEY_NODE_LATENCY, "%d/%d", 480, kRate);
-    stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop_), "Nexus sound to phone", props, &events, this);
+    stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop_), description.constData(), props, &events, this);
     if (stream_ == nullptr) {
         pw_thread_loop_unlock(loop_);
         destroy(loop_, stream_);
@@ -78,7 +89,7 @@ bool SoundCapture::start() {
     }
     std::uint8_t buffer[1024];
     spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
-    const spa_pod* params[1] = {format(&builder, kRate, kChannels)};
+    const spa_pod* params[1] = {format(&builder, kRate, microphone ? 1 : kChannels)};
     const int result = pw_stream_connect(stream_, PW_DIRECTION_INPUT, PW_ID_ANY,
         static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS), params, 1);
     pw_thread_loop_unlock(loop_);
@@ -100,7 +111,8 @@ void SoundCapture::process(void* user) {
         return;
     }
     const spa_data& data = buffer->buffer->datas[0];
-    if (data.data != nullptr && data.chunk != nullptr && data.chunk->size > 0 && self->onSamples) {
+    if (data.data != nullptr && data.chunk != nullptr && data.chunk->size > 0 && data.chunk->offset <= data.maxsize
+        && data.chunk->size <= data.maxsize - data.chunk->offset && self->onSamples) {
         const auto now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         self->onSamples(static_cast<std::uint64_t>(now), static_cast<const std::uint8_t*>(data.data) + data.chunk->offset, data.chunk->size);
     }
@@ -118,25 +130,30 @@ SoundPlayer::~SoundPlayer() {
 bool SoundPlayer::open(int sampleRate, int channels) {
     close();
     channels_ = channels == 1 ? 1 : 2;
-    buffer_ = std::make_unique<SoundBuffer>(sampleRate, channels_);
+    {
+        std::lock_guard<std::mutex> lock(bufferLock_);
+        buffer_ = std::make_unique<SoundBuffer>(sampleRate, channels_);
+    }
     loop_ = pw_thread_loop_new("nexus-phone-sound", nullptr);
     if (loop_ == nullptr) {
+        close();
         return false;
     }
     static const pw_stream_events events = eventsWith(&SoundPlayer::process);
+    const QByteArray description = L::t("Nexus device sound").toUtf8();
     pw_thread_loop_lock(loop_);
     pw_properties* props = pw_properties_new(
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Playback",
         PW_KEY_MEDIA_ROLE, "Music",
         PW_KEY_NODE_NAME, "nexus-phone-sound",
-        PW_KEY_NODE_DESCRIPTION, "Nexus phone sound",
+        PW_KEY_NODE_DESCRIPTION, description.constData(),
         nullptr);
     pw_properties_setf(props, PW_KEY_NODE_LATENCY, "%d/%d", sampleRate / 100, sampleRate);
-    stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop_), "Nexus phone sound", props, &events, this);
+    stream_ = pw_stream_new_simple(pw_thread_loop_get_loop(loop_), description.constData(), props, &events, this);
     if (stream_ == nullptr) {
         pw_thread_loop_unlock(loop_);
-        destroy(loop_, stream_);
+        close();
         return false;
     }
     std::uint8_t buffer[1024];
@@ -146,13 +163,14 @@ bool SoundPlayer::open(int sampleRate, int channels) {
         static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS), params, 1);
     pw_thread_loop_unlock(loop_);
     if (result < 0 || pw_thread_loop_start(loop_) != 0) {
-        destroy(loop_, stream_);
+        close();
         return false;
     }
     return true;
 }
 
 void SoundPlayer::push(const std::uint8_t* bytes, std::size_t length) {
+    std::lock_guard<std::mutex> lock(bufferLock_);
     if (buffer_ && length >= 2) {
         const auto* samples = reinterpret_cast<const std::int16_t*>(bytes);
         buffer_->push(samples, length / 2);
@@ -162,6 +180,8 @@ void SoundPlayer::push(const std::uint8_t* bytes, std::size_t length) {
 
 void SoundPlayer::close() {
     destroy(loop_, stream_);
+    std::lock_guard<std::mutex> lock(bufferLock_);
+    buffer_.reset();
     level_ = 0;
 }
 
