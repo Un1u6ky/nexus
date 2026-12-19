@@ -3,7 +3,7 @@
 namespace nexus {
 
 bool quietTakes(const QuietState& local, const QuietState& incoming) {
-    return incoming.on != local.on && incoming.since >= local.since;
+    return incoming.on != local.on && (incoming.since > local.since || (incoming.since == local.since && incoming.on));
 }
 
 std::optional<bool> quietFromBanners(const std::string& text) {

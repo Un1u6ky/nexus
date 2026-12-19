@@ -3,6 +3,10 @@
 # A key here wins over the same key in ru.py, so "this PC" can replace "this Mac".
 
 RU_WINDOWS = {
+    # Quiet mode
+    "Could not change Do Not Disturb.": "Не удалось изменить режим «Не беспокоить».",
+    "Silence notifications on this PC.": "Отключить звук уведомлений на этом ПК.",
+    "Windows does not report its Do Not Disturb state.": "Windows не сообщает состояние режима «Не беспокоить».",
     # Window, tray, pages
     "Open": "Открыть",
     "Exit": "Выход",

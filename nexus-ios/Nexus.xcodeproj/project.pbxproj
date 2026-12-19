@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BC0000000000000000000091 /* QuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000090 /* QuietMode.swift */; };
+		BC0000000000000000000092 /* QuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000090 /* QuietMode.swift */; };
 		C10000000000000000000004 /* PageVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* PageVisibility.swift */; };
 		C10000000000000000000005 /* PageVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* PageVisibility.swift */; };
 		BB0000000000000000000101 /* NexusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000201 /* NexusApp.swift */; };
@@ -147,6 +149,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		BC0000000000000000000090 /* QuietMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuietMode.swift; sourceTree = "<group>"; };
 		C10000000000000000000006 /* PageVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageVisibility.swift; sourceTree = "<group>"; };
 		BB0000000000000000000005 /* Nexus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nexus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000000000000000000201 /* NexusApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusApp.swift; sourceTree = "<group>"; };
@@ -250,6 +253,13 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		BC0000000000000000000093 /* NexusQuietMode */ = {
+			isa = PBXGroup;
+			children = (BC0000000000000000000090 /* QuietMode.swift */,);
+			name = NexusQuietMode;
+			path = features/quiet-mode/Sources/NexusQuietMode;
+			sourceTree = "<group>";
+		};
 		BB0000000000000000000003 = {
 			isa = PBXGroup;
 			children = (
@@ -306,6 +316,7 @@
 				BC0000000000000000000018 /* NexusDeviceControl */,
 				BC000000000000000000001C /* NexusMediaControl */,
 				BC0000000000000000000020 /* NexusPresence */,
+				BC0000000000000000000093 /* NexusQuietMode */,
 				BC0000000000000000000024 /* NexusPhotoLibrary */,
 				BC0000000000000000000028 /* NexusContacts */,
 				BC000000000000000000002C /* NexusCalendar */,
@@ -876,6 +887,7 @@
 				ED0000000000000000000004 /* TrackpadGesture.swift in Sources */,
 				BC000000000000000000001A /* MediaControl.swift in Sources */,
 				BC000000000000000000001E /* Presence.swift in Sources */,
+				BC0000000000000000000091 /* QuietMode.swift in Sources */,
 				BC0000000000000000000022 /* PhotoSharing.swift in Sources */,
 				BC0000000000000000000026 /* ContactSharing.swift in Sources */,
 				BC000000000000000000002A /* CalendarSharing.swift in Sources */,
@@ -920,6 +932,7 @@
 				ED0000000000000000000005 /* TrackpadGesture.swift in Sources */,
 				BC000000000000000000001B /* MediaControl.swift in Sources */,
 				BC000000000000000000001F /* Presence.swift in Sources */,
+				BC0000000000000000000092 /* QuietMode.swift in Sources */,
 				BC0000000000000000000023 /* PhotoSharing.swift in Sources */,
 				BC0000000000000000000027 /* ContactSharing.swift in Sources */,
 				BC000000000000000000002B /* CalendarSharing.swift in Sources */,

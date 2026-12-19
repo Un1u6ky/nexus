@@ -218,6 +218,8 @@ RU_LINUX = {
     "Copy %@": "Копировать %@",
 
     # Quiet mode
+    "Turn on Quiet mode or Share Do Not Disturb on your other devices.": "На других устройствах включите синхронизацию режима «Не беспокоить».",
+    "No trusted device with Quiet mode is nearby.": "Рядом нет доверенного устройства с режимом «Не беспокоить».",
     "Quiet mode": "Не беспокоить",
     "Do not disturb": "Не беспокоить",
     "Do not disturb is kept the same on this PC and on a trusted Android phone. Turn it on here or on the phone, and the other one follows.": "Режим «Не беспокоить» одинаков на этом ПК и на доверенном телефоне на Android. Включите его здесь или на телефоне, и второе устройство повторит.",
@@ -253,10 +255,9 @@ RU_LINUX = {
     "This phone does not take this PC's sound.": "Этот телефон не принимает звук этого ПК.",
     "Minimize": "Свернуть",
     "Maximize": "Развернуть",
-    # Settings groups, the log window, Do not disturb on an Android phone's page.
+    # Settings groups and the log window.
     "Devices found and lost on the network go into the log too.": "В лог попадают и устройства, найденные и пропавшие в сети.",
     "Nexus Microphone": "Nexus Microphone",
-    "On this PC and on the phone: turn it on here or on the phone, and the other one follows.": "На этом ПК и на телефоне: включите здесь или на телефоне, и второе устройство повторит.",
     "Password for new devices": "Пароль для новых устройств",
     "Right-click a file in Files and choose Share with Nexus. Without the python3-nautilus package it is under Scripts.": "Щёлкните файл правой кнопкой в «Файлах» и выберите «Поделиться через Nexus». Без пакета python3-nautilus этот пункт в разделе «Сценарии».",
     "Run sudo Scripts/install-deps.sh once, restart, and enroll the key when the computer asks (MOK).": "Один раз запустите sudo Scripts/install-deps.sh, перезагрузитесь и подтвердите ключ, когда компьютер спросит (MOK).",

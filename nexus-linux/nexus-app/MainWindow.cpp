@@ -213,7 +213,7 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     // Find is no page now, but its render starts the Bluetooth radio: this computer's advertisement and the
     // listening that finds the others nearby. Without it Linux was seen and saw others only over the LAN.
     connect(session_, &Session::changed, find, &FindPage::render);
-    devicesPage_ = new DevicesPage(session_, presence_, devicePage_, find, quiet, this);
+    devicesPage_ = new DevicesPage(session_, presence_, devicePage_, find, this);
     devicesPage_->canOpenTab = [this](const QString& path) { return allowsPath(path); };
     calls_ = new CallsPage(session_, this);
     const std::vector<Page*> all = {
@@ -236,10 +236,9 @@ MainWindow::MainWindow(Session* session, QWidget* parent) : QMainWindow(parent),
     for (Page* page : all) {
         addPage(page);
     }
-    // Quiet mode sits on Phone › Notifications, Remote control in Settings.
-    notifications_->addGroup("On this computer", quiet->detail());
+    // Quiet mode and remote control each have a page under Settings.
     connect(session_, &Session::changed, quiet, &QuietPage::render);
-    settings_ = buildSettings(remote);
+    settings_ = buildSettings(remote, quiet);
     details_->addWidget(settings_);
 
     connect(find, &FindPage::playingChanged, this, &MainWindow::setFindPlaying);
@@ -863,7 +862,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QApplication::quit();
 }
 
-QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
+QStackedWidget* MainWindow::buildSettings(RemotePage* remote, QuietPage* quiet) {
     auto* stack = new QStackedWidget(details_);
     QScrollArea* scroll = nullptr;
     auto* general = scrollColumn(scroll, stack);
@@ -1006,6 +1005,10 @@ QStackedWidget* MainWindow::buildSettings(RemotePage* remote) {
 
     column->addStretch();
     connect(stack, &QStackedWidget::currentChanged, this, [this] { renderAway(); });
+
+    auto* quietSettings = category(links, "quiet", "Quiet mode", Glyph::Moon);
+    quietSettings->addWidget(quiet->detail());
+    quietSettings->addStretch();
 
     // What Nexus adds to the system, and what to do when it is missing.
     column = category(links, "drivers", "Drivers and plug-ins", Glyph::Plug);

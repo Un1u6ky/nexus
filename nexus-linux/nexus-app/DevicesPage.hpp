@@ -18,7 +18,6 @@ class DevicePage;
 class ExpanderRow;
 class FindPage;
 class PresenceCenter;
-class QuietPage;
 class SearchPulse;
 class Session;
 
@@ -29,7 +28,7 @@ class DevicesPage : public Page {
     Q_OBJECT
 
 public:
-    DevicesPage(Session* session, PresenceCenter* presence, DevicePage* details, FindPage* find, QuietPage* quiet, QWidget* parent);
+    DevicesPage(Session* session, PresenceCenter* presence, DevicePage* details, FindPage* find, QWidget* parent);
 
     QString title() const override { return "Devices"; }
     QString section() const override { return "devices"; }
@@ -64,7 +63,6 @@ private:
     PresenceCenter* presence_;
     DevicePage* details_;
     FindPage* find_;
-    QuietPage* quiet_;
     QStackedWidget* stack_ = nullptr;
     // Home.
     QWidget* thisPc_ = nullptr;

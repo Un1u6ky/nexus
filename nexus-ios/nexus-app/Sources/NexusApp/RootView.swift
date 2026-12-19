@@ -835,6 +835,7 @@ private struct SettingsView: View {
                     Text("Opens iOS Settings, where Nexus has its own language.")
                 }
                 ShareSettings(hub: model.features)
+                QuietModeSettings(quiet: model.features.quiet)
                 Section {
                     NavigationLink {
                         FeedbackView()
@@ -1217,3 +1218,25 @@ private struct ShareSettings: View {
     }
 }
 
+
+private struct QuietModeSettings: View {
+    @ObservedObject var quiet: QuietMode
+
+    var body: some View {
+        Section {
+            Toggle("Share Do Not Disturb", isOn: Binding(get: { quiet.enabled }, set: quiet.setEnabled))
+            if quiet.enabled {
+                if let current = quiet.current {
+                    LabeledContent("Focus", value: current ? String(localized: "On") : String(localized: "Off"))
+                } else {
+                    Button("Allow Focus status access") { Task { await quiet.authorize() } }
+                }
+                if let pending = quiet.pending {
+                    Button(pending.on ? "Turn on Do Not Disturb" : "Turn off Do Not Disturb") { quiet.applyPending() }
+                }
+            }
+        } footer: {
+            Text("For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.")
+        }
+    }
+}

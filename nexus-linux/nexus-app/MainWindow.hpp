@@ -34,6 +34,7 @@ class Page;
 class PointerPage;
 class PresenceCenter;
 class RemotePage;
+class QuietPage;
 class Switch;
 class Session;
 class ResizeFrame;
@@ -96,7 +97,7 @@ private:
     void renderVisibility();
     void loadSections();
     void saveSections() const;
-    QStackedWidget* buildSettings(RemotePage* remote);
+    QStackedWidget* buildSettings(RemotePage* remote, QuietPage* quiet);
     void buildCustomization(QVBoxLayout* column);
     void buildTray();
     void waitForTray(int attempts);

@@ -739,6 +739,7 @@
 
                             <StackPanel x:Name="SettingsWindowSections" Spacing="4" Visibility="Collapsed" />
                             <StackPanel x:Name="SettingsAway" Spacing="4" Visibility="Collapsed" />
+                            <StackPanel x:Name="SettingsQuiet" Spacing="4" Visibility="Collapsed" />
                             <StackPanel x:Name="SettingsRemote" Spacing="4" Visibility="Collapsed" />
                             <StackPanel x:Name="SettingsDrivers" Spacing="4" Visibility="Collapsed" />
                             <StackPanel x:Name="SettingsAbout" Spacing="4" Visibility="Collapsed">

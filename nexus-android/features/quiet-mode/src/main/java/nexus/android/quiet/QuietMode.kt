@@ -25,9 +25,9 @@ data class QuietState(val on: Boolean, val since: Long) {
 object QuietRules {
     /**
      * Whether a state another device sent is taken here: it differs, and it is not older than this
-     * phone's own last change. So the device that changed last wins when two meet again.
+     * phone's own last change. The active mode wins when independent changes have the same timestamp.
      */
-    fun takes(local: QuietState, incoming: QuietState): Boolean = incoming.on != local.on && incoming.since >= local.since
+    fun takes(local: QuietState, incoming: QuietState): Boolean = incoming.on != local.on && (incoming.since > local.since || (incoming.since == local.since && incoming.on))
 
     /** Android's interruption filter: anything but "all" is Do Not Disturb. */
     fun quiet(filter: Int): Boolean = filter != NotificationManager.INTERRUPTION_FILTER_ALL && filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN

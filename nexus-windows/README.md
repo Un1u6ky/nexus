@@ -36,6 +36,8 @@
 - **Обновление.** Настройки › О программе › «Проверить обновления»: Nexus выходит в интернет (на `github.com`) только по этой кнопке и по «Обновить». Установленная версия скачивает `Nexus-<v>-Setup.exe`, проверяет подпись списка и SHA-256 и запускает установщик тихо: он закрывает Nexus и возвращает его в трей, права администратора не нужны. Portable-версия скачивает новый exe рядом с собой, меняется с ним местами и перезапускается; старый файл (`.old`) удаляется при следующем запуске. Папка portable-версии должна быть доступна на запись.
 - **Nexus Direct (экспериментально).** Если общей сети с Mac нет, нажмите «Подтвердить» у нового устройства или нажмите «Nexus Direct» в карточке доверенного Mac, найденного по Bluetooth. При доступной LAN и во время прямого соединения кнопка скрыта. Доверенные устройства могут подключиться автоматически, если Wi-Fi свободен с обеих сторон. ПК создаёт временную точку доступа Wi-Fi Direct, к которой подключается Mac, и закрывает её после сеанса.
 
+- **Не беспокоить.** Настройки › Quiet mode синхронизируют системный режим «Не беспокоить» с доверенными устройствами. Доступность зависит от версии системного интерфейса Windows.
+
 ### Что нужно
 
 - Windows 11 x64 (сборка 22000 и новее) для Setup и Portable.
@@ -168,6 +170,8 @@ The Nexus app for Windows, in C# and WinUI 3. The network, trust, and files go t
 - **Support Nexus.** Settings › About: Boosty and Tribute open the donation pages in the browser.
 - **Update.** Settings › About › Check for updates: Nexus goes to the internet (to `github.com`) only from this button and from Update. An installed copy downloads `Nexus-<v>-Setup.exe`, checks the list's signature and the SHA-256, and runs the installer silently: it closes Nexus and brings it back into the tray, with no administrator rights. The portable exe downloads the new exe next to itself, swaps places with it, and restarts; the old file (`.old`) is deleted at the next start. The portable exe's folder must be writable.
 - **Nexus Direct (experimental).** Without a shared network, choose Confirm for a new Mac or select Nexus Direct on the card of a trusted Mac detected over Bluetooth. The button is hidden when LAN is available or a direct connection is active. Trusted devices can connect automatically when Wi-Fi is free at both ends. The PC creates a temporary Wi-Fi Direct access point that the Mac joins and closes it after the session.
+
+- **Do Not Disturb.** Settings › Quiet mode syncs the Windows Do Not Disturb setting with trusted devices. Availability depends on the system interface in the installed Windows version.
 
 ### Requirements
 

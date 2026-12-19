@@ -9,6 +9,8 @@
 	</array>
 	<key>NexusAppGroup</key>
 	<string>group.$(NEXUS_BUNDLE_ID)</string>
+	<key>NSFocusStatusUsageDescription</key>
+	<string>Nexus shares your Focus status with your trusted devices.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Nexus uses Face ID to confirm a new pairing.</string>
 	<key>NSLocalNetworkUsageDescription</key>

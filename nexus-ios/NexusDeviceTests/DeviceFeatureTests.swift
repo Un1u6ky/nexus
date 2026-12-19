@@ -3,6 +3,15 @@ import UIKit
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
+    func testQuietModeStateTimestamp() {
+        let local = QuietState(on: false, since: 20)
+        XCTAssertFalse(local.takes(QuietState(on: true, since: 19)))
+        XCTAssertTrue(local.takes(QuietState(on: true, since: 20)))
+        XCTAssertFalse(QuietState(on: true, since: 20).takes(local))
+        XCTAssertTrue(local.takes(QuietState(on: false, since: 21)))
+        XCTAssertFalse(local.takes(QuietState(on: false, since: 20)))
+    }
+
     func testReceivedPhotosRecognizeImagesAndSkipOtherFiles() throws {
         let manager = FileManager.default
         let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)

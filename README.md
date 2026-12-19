@@ -70,7 +70,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет | отдаёт |
 | Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт | играет |
 | Звук компьютера на другом компьютере | отдаёт и играет | отдаёт и играет | — | — | — |
-| «Не беспокоить» одинаково на компьютере и телефоне | — | — | — | да | да |
+| Синхронизация «Не беспокоить» | через «Команды» | да | напрямую с подтверждением, автоматически через Mac | да | да |
 | Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | да |
 | Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | да | да | да | да | да |
 | Поддержать Nexus: Boosty и Tribute в Settings › About | да | да | да | да | да |
@@ -224,7 +224,7 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 | A computer's sound on the phone | sends | sends | plays | plays | sends |
 | The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends | plays |
 | A computer's sound on another computer | sends and plays | sends and plays | — | — | — |
-| Do not disturb kept the same on a computer and a phone | — | — | — | yes | yes |
+| Do Not Disturb sync | through Shortcuts | yes | direct with confirmation, automatic through Mac | yes | yes |
 | Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | yes |
 | Feedback: a mail to nexus_app_feedback@proton.me from Settings | yes | yes | yes | yes | yes |
 | Support Nexus: Boosty and Tribute in Settings › About | yes | yes | yes | yes | yes |

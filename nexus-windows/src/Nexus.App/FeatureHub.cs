@@ -14,6 +14,7 @@ using Nexus.Pairing;
 using Nexus.PhoneNotifications;
 using Nexus.PhotoLibrary;
 using Nexus.Presence;
+using Nexus.QuietMode;
 using Nexus.Protocol;
 using Nexus.RemoteDesktop;
 using Nexus.RemoteInput;
@@ -35,6 +36,7 @@ public sealed class FeatureHub : IDisposable
     readonly string dataDirectory;
     DispatcherQueueTimer? awayTimer;
     DispatcherQueueTimer? trackpadTimer;
+    DispatcherQueueTimer? quietTimer;
 
     public FeatureHub(SessionModel session, DispatcherQueue dispatcher)
     {
@@ -47,6 +49,10 @@ public sealed class FeatureHub : IDisposable
         Streaming = new MediaStreamingModel(dataDirectory);
         Away = AwaySettings.Load(dataDirectory);
         Permissions = DevicePermissions.Load(PermissionsFile);
+        Quiet = new QuietModeModel(dataDirectory);
+        Quiet.Send = (json, id) => session.SendFeature(id, json);
+        Quiet.Peers = () => Peers(FeatureName.QuietMode).Select(peer => peer.Id);
+        Quiet.Changed += () => Changed?.Invoke();
 
         Action<TimeSpan, Action> after = Later;
         Action<string, Guid> send = (json, id) => session.SendFeature(id, json);
@@ -117,6 +123,7 @@ public sealed class FeatureHub : IDisposable
         });
     }
 
+    public QuietModeModel Quiet { get; }
     public HandoffModel Handoff { get; }
     public RemoteNotificationList Notifications { get; } = new();
     public CallsModel Calls { get; } = new();
@@ -173,6 +180,11 @@ public sealed class FeatureHub : IDisposable
     public void Start()
     {
         presenceMonitor.Start();
+        Quiet.Tick();
+        quietTimer = dispatcher.CreateTimer();
+        quietTimer.Interval = TimeSpan.FromSeconds(2);
+        quietTimer.Tick += (_, _) => Quiet.Tick();
+        quietTimer.Start();
         session.WatchSignal = Away.Enabled;
         awayTimer = dispatcher.CreateTimer();
         awayTimer.Interval = TimeSpan.FromSeconds(1);
@@ -187,6 +199,7 @@ public sealed class FeatureHub : IDisposable
     public void Dispose()
     {
         session.PairingRemoved -= ForgetPermissions;
+        quietTimer?.Stop();
         awayTimer?.Stop();
         trackpadTimer?.Stop();
         trackpad.Dispose();
@@ -238,6 +251,11 @@ public sealed class FeatureHub : IDisposable
     /// Tells a device that just appeared how this PC is doing.
     void Greet(Guid id)
     {
+        if (Peers(FeatureName.QuietMode).Any(peer => peer.Id == id))
+        {
+            Quiet.Greet(id);
+            Quiet.Request(id);
+        }
         if (session.Devices.Any(device => device.DeviceId == id && device.Trust == TrustState.Trusted && device.Capabilities.Contains(new Capability(FeatureName.Presence))))
         {
             SendPresence(presenceMonitor.Current, id);
@@ -390,6 +408,9 @@ public sealed class FeatureHub : IDisposable
         var request = FeatureWire.Envelope(json);
         switch (feature)
         {
+            case FeatureName.QuietMode:
+                if (Peers(FeatureName.QuietMode).Any(peer => peer.Id == id)) Quiet.Receive(id, json);
+                break;
             case FeatureName.Handoff:
                 Handoff.Receive(json, sender, Permissions.Allows(DevicePermissions.Kind.Links, id));
                 break;

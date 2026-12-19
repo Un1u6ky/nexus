@@ -70,6 +70,7 @@
 "Allow %@ to pair with this Mac." = "Разрешить сопряжение %@ с этим Mac.";
 "Allow %@ to pair with this iPhone." = "Разрешить сопряжение %@ с этим iPhone.";
 "Allow Accessibility for mouse, keyboard, and media keys." = "Для мыши, клавиатуры и клавиш управления медиа разрешите универсальный доступ.";
+"Allow Focus status access" = "Разрешить доступ к состоянию фокусирования";
 "Allow Nexus in Accessibility on your Mac to use the trackpad." = "Чтобы пользоваться сенсорной панелью, разрешите Nexus управлять Mac в разделе «Универсальный доступ».";
 "Allow Nexus in Accessibility settings so the pointer can leave this screen." = "Разрешите Nexus в настройках Универсального доступа, чтобы курсор мог уходить с этого экрана.";
 "Allow Nexus in System Settings, General, Login Items." = "Разрешите Nexus в Системных настройках › Основные › Объекты входа.";
@@ -123,6 +124,7 @@
 "Charging" = "Заряжается";
 "Check for updates" = "Проверить обновления";
 "Check that %@ shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place." = "Проверьте, что %@ показывает тот же код, и разрешите сопряжение там. Если коды разные, отклоните его там: вместо этого устройства отвечает другое.";
+"Checking Focus shortcuts…" = "Проверка команд фокусирования…";
 "Checking for updates…" = "Проверяем обновления…";
 "Choose Downloads" = "Выбрать «Загрузки»";
 "Choose a computer on the Media tab in Nexus first." = "Сначала выберите компьютер на вкладке «Медиа» в Nexus.";
@@ -146,6 +148,7 @@
 "Computer controls" = "Управление компьютером";
 "Computer sound" = "Звук компьютера";
 "Confirm" = "Подтвердить";
+"Confirm Add Shortcut in Shortcuts. Nexus will open the next command automatically." = "Подтвердите добавление команды в приложении «Команды». Nexus автоматически откроет следующую.";
 "Confirm a device here before using it from the other pages." = "Подтвердите устройство здесь, прежде чем пользоваться им на других страницах.";
 "Confirm a device here before using it from the other tabs." = "Подтвердите устройство здесь, прежде чем пользоваться им на других вкладках.";
 "Confirm a device here before using it from the other tabs. Only files can go to a device that is not confirmed." = "Подтвердите устройство здесь, прежде чем пользоваться им на других вкладках. На неподтверждённое устройство можно отправить только файлы.";
@@ -185,7 +188,10 @@
 "Copy text or a photo first, then paste." = "Сначала скопируйте текст или фото, потом вставьте.";
 "Copy text or a photo with Command+C. Paste on %@ with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на %@ обычной вставкой. Недавнее остаётся здесь.";
 "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here." = "Скопируйте текст или фото через Command+C и вставьте на доверенном компьютере обычной вставкой. Недавнее остаётся здесь.";
+"Could not change Focus. Check your shortcuts." = "Не удалось изменить фокусирование. Проверьте команды.";
+"Could not prepare Focus shortcuts. Check your internet connection and try again." = "Не удалось подготовить команды фокусирования. Проверьте подключение к интернету и повторите попытку.";
 "Could not reach GitHub. Check the internet connection and try again." = "Не удалось связаться с GitHub. Проверьте подключение к интернету и попробуйте снова.";
+"Could not read Focus status. Check your shortcuts." = "Не удалось прочитать состояние фокусирования. Проверьте команды.";
 "Could not restore the previous Wi-Fi network." = "Не удалось восстановить подключение к прежней сети Wi-Fi.";
 "Couldn't open the page. The link is %@" = "Не удалось открыть страницу. Ссылка: %@";
 "Cursor speed" = "Скорость курсора";
@@ -204,6 +210,7 @@
 "Display" = "Монитор";
 "Display for %@" = "Монитор для %@";
 "Display off" = "Погасить экран";
+"Do not disturb" = "Не беспокоить";
 "Done" = "Готово";
 "Download" = "Скачать";
 "Downloading Nexus %@…" = "Скачиваем Nexus %@…";
@@ -228,7 +235,9 @@
 "Find device" = "Найти устройство";
 "Find out myself" = "Определять самому";
 "Finish the active session before changing Wi-Fi." = "Перед сменой сети Wi-Fi завершите активный сеанс.";
+"Focus" = "Фокусирование";
 "Folder" = "Папка";
+"For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud." = "Для автоматических изменений на iPhone включите «На всех устройствах» в настройках фокусирования Apple и настройте «Не беспокоить» на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.";
 "Found a bug or have an idea? Write to us. Say which devices you use and what happened." = "Нашли ошибку или есть идея? Напишите нам. Укажите, какие у вас устройства и что произошло.";
 "Frame rate" = "Частота кадров";
 "From %@" = "От %@";
@@ -250,6 +259,7 @@
 "Installing the update. Nexus will start again." = "Ставим обновление. Nexus запустится снова.";
 "It disappears from every page and cannot connect again until you unblock it." = "Оно пропадёт со всех страниц и не сможет подключиться, пока вы его не разблокируете.";
 "It disappears from every tab and cannot connect again until you unblock it." = "Оно пропадёт со всех вкладок и не сможет подключиться, пока вы его не разблокируете.";
+"Keep Do Not Disturb in sync with trusted devices." = "Синхронизировать режим «Не беспокоить» с доверенными устройствами.";
 "Keep the Nexus folder" = "Оставить папку Nexus";
 "Keyboard" = "Клавиатура";
 "Language" = "Язык";
@@ -340,6 +350,7 @@
 "Nexus needs Accessibility to press the media keys." = "Чтобы нажимать медиаклавиши, Nexus нужен Универсальный доступ.";
 "Nexus needs the current Wi-Fi name to reconnect after a Nexus Direct session." = "Чтобы вернуться в прежнюю сеть после сеанса Nexus Direct, приложению нужно узнать название текущей сети Wi-Fi.";
 "Nexus opens in the menu bar when you sign in to this Mac." = "Nexus открывается в строке меню, когда вы входите в этот Mac.";
+"Nexus prepares the required Focus shortcuts. Confirm the imports once in Shortcuts." = "Nexus подготовит необходимые команды фокусирования. Подтвердите их добавление в приложении «Команды» один раз.";
 "Nexus restarts to update. Transfers, screen sharing, and the phone camera and microphone stop." = "Для обновления Nexus перезапустится. Передачи, демонстрация экрана, камера и микрофон телефона остановятся.";
 "Nexus wants to install Nexus Microphone, so other apps can use the phone microphone." = "Nexus хочет установить Nexus Microphone, чтобы другие программы могли брать микрофон телефона.";
 "Nexus wants to remove Nexus Microphone and its other parts from this Mac." = "Nexus хочет удалить с этого Mac Nexus Microphone и другие свои части.";
@@ -469,12 +480,14 @@
 "Plays a sound on this device so you can find it." = "Устройство проиграет звук, чтобы его было легко найти.";
 "Pointer" = "Курсор";
 "Preferences and caches" = "Настройки macOS и кэши";
+"Preparing Focus shortcuts…" = "Подготовка команд фокусирования…";
 "Press Add Display in Nexus on a Mac, Windows, or Linux computer, and it shows up here." = "Нажмите «Добавить монитор» в Nexus на Mac, Windows или Linux, и компьютер появится здесь.";
 "Press Add Display, then Use as Display in Nexus on the phone." = "Нажмите «Добавить монитор», затем «Сделать монитором» в Nexus на телефоне.";
 "Press Use as Display in Nexus on the phone." = "Нажмите «Сделать монитором» в Nexus на телефоне.";
 "Preview" = "Предпросмотр";
 "Preview is off" = "Предпросмотр выключен";
 "Previous" = "Назад";
+"Quiet mode" = "Не беспокоить";
 "Quit Nexus" = "Выйти из Nexus";
 "Quit OBS and open it again: Nexus Camera shows up after a restart." = "Закройте OBS и откройте снова: Nexus Camera появится после перезапуска.";
 "Receive links and text from this device" = "Принимать ссылки и текст с этого устройства";
@@ -532,11 +545,13 @@
 "Sent to %@" = "Отправлено на %@";
 "Sent to %@." = "Отправлено на %@.";
 "Set a device passcode before pairing a new device." = "Задайте код-пароль устройства, прежде чем подключать новое.";
+"Set up Focus automatically" = "Настроить фокусирование автоматически";
 "Settings" = "Настройки";
 "Settings (⌘,)" = "Настройки (⌘,)";
 "Settings, clipboard history, and device details" = "Настройки, история буфера и сведения об устройствах";
 "Settings…" = "Настройки…";
 "Share" = "Обмен";
+"Share Do Not Disturb" = "Синхронизировать «Не беспокоить»";
 "Share Screen" = "Показать экран";
 "Share from this iPhone" = "Доступ с этого iPhone";
 "Share keyboard" = "Общая клавиатура";
@@ -722,6 +737,8 @@
 "Trackpad unavailable. Unlock the computer and enable Remote control in Nexus." = "Сенсорная панель недоступна. Разблокируйте компьютер и разрешите управление с этого телефона в настройках пульта Nexus.";
 "Transfers" = "Передачи";
 "Trusted" = "Доверенное";
+"Turn off Do Not Disturb" = "Выключить «Не беспокоить»";
+"Turn on Do Not Disturb" = "Включить «Не беспокоить»";
 "Two minutes later the clipboard goes back." = "Через две минуты буфер вернётся к прежнему.";
 "Unblock" = "Разблокировать";
 "Unconfirmed" = "Неподтверждённые";

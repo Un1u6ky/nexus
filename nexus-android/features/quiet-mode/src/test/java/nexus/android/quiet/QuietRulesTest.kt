@@ -11,6 +11,7 @@ class QuietRulesTest {
     fun theLastChangeWins() {
         assertTrue(QuietRules.takes(QuietState(false, 10), QuietState(true, 20)))
         assertTrue(QuietRules.takes(QuietState(false, 10), QuietState(true, 10)))
+        assertFalse(QuietRules.takes(QuietState(true, 10), QuietState(false, 10)))
         assertFalse(QuietRules.takes(QuietState(false, 30), QuietState(true, 20)))
         assertFalse(QuietRules.takes(QuietState(true, 10), QuietState(true, 99)))
     }

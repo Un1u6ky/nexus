@@ -5,7 +5,6 @@
 #include "FindPage.hpp"
 #include "L.hpp"
 #include "PresenceCenter.hpp"
-#include "QuietPage.hpp"
 #include "Session.hpp"
 #include "TrustSections.hpp"
 #include "ui/Ui.hpp"
@@ -464,8 +463,8 @@ QString statusLine(const Device& device, const QString& presence = {}) {
 
 }
 
-DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage* details, FindPage* find, QuietPage* quiet, QWidget* parent)
-    : Page(parent), session_(session), presence_(presence), details_(details), find_(find), quiet_(quiet) {
+DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage* details, FindPage* find, QWidget* parent)
+    : Page(parent), session_(session), presence_(presence), details_(details), find_(find) {
     stack_ = new QStackedWidget(parent);
 
     // Home.
@@ -540,7 +539,6 @@ DevicesPage::DevicesPage(Session* session, PresenceCenter* presence, DevicePage*
     });
     connect(presence_, &PresenceCenter::changed, this, &DevicesPage::render);
     connect(details_, &DevicePage::detailsChanged, this, &DevicesPage::render);
-    connect(quiet_, &QuietPage::changed, this, &DevicesPage::render);
 }
 
 QWidget* DevicesPage::detail() {
@@ -756,7 +754,6 @@ void DevicesPage::renderDevice() {
     if (detail != known.end()) {
         key += QString::fromStdString(detail->second.model + detail->second.systemName + detail->second.state) + QString::number(detail->second.percent);
     }
-    key += quiet_->known() ? (quiet_->quiet() ? "q1" : "q0") : "q-";
     for (Kind kind : {Kind::Clipboard, Kind::Remote, Kind::Notifications, Kind::Links, Kind::Pointer}) {
         key += session_->allows(kind, open_) ? "1" : "0";
     }
@@ -858,14 +855,6 @@ void DevicesPage::renderDevice() {
     if (phone) {
         row(Kind::Remote, "Remote: control this PC", "Lock, sleep, volume, tracks, phone mouse and keyboard");
         row(Kind::Notifications, "Notifications on this PC", device.platform == "ios" ? "They come over Bluetooth, as to an accessory." : "They come through Nexus while the phone is on this network.");
-        // Do not disturb, kept the same on this PC and on an Android phone (Quiet mode).
-        if (device.platform == "android" && quiet_->known()) {
-            auto* quiet = new Switch;
-            quiet->setChecked(quiet_->quiet());
-            const QString phone = open_;
-            connect(quiet, &Switch::toggled, this, [this, phone](bool on) { quiet_->setQuiet(on, phone); });
-            device_->addWidget(settingRow("Do not disturb", "On this PC and on the phone: turn it on here or on the phone, and the other one follows.", quiet, host));
-        }
     } else {
         row(Kind::Pointer, "Shared pointer", "The pointer and keyboard go to this computer and come from it");
         row(Kind::Links, "Open links from this device", "Off, its links go to the clipboard");

@@ -13,11 +13,13 @@ import NexusNotifications
 import NexusPhotoLibrary
 import NexusRemoteInput
 import NexusPresence
+import NexusQuietMode
 
 /// Routes feature messages between the Rust core and the feature folders. The pages hold their own
 /// models; this class only knows which device speaks which feature and how to reach it.
 @MainActor
 final class FeatureHub: ObservableObject {
+    let quiet = QuietMode()
     let handoff = HandoffModel()
     let notifications = NotificationsModel()
     let calls = CallsModel()
@@ -68,7 +70,7 @@ final class FeatureHub: ObservableObject {
     static let capabilities = [
         FeatureName.handoff, FeatureName.notifications, FeatureName.calls, FeatureName.messages,
         FeatureName.deviceControl, FeatureName.mediaControl, FeatureName.presence, FeatureName.remoteInput,
-        FeatureName.photos, FeatureName.contacts, FeatureName.calendar, FeatureName.mediaStreaming,
+        FeatureName.photos, FeatureName.contacts, FeatureName.calendar, FeatureName.mediaStreaming, FeatureName.quietMode,
     ]
 
     var deliver: ((String, UUID) -> Void)?
@@ -100,6 +102,9 @@ final class FeatureHub: ObservableObject {
     }
 
     func start(dataDirectory: URL) {
+        quiet.send = { [weak self] json, id in self?.deliver?(json, id) }
+        quiet.peers = { [weak self] in self?.quietPeers() ?? [] }
+        quiet.start()
         contacts.setCache(dataDirectory)
         presenceMonitor.onChange = { [weak self] state in self?.broadcast(state) }
         presenceMonitor.start()
@@ -122,6 +127,10 @@ final class FeatureHub: ObservableObject {
         away.locked()
         awaySignal = away.signal
         return MacControl.lock() == nil
+    }
+
+    private func quietPeers() -> [UUID] {
+        devices().filter { $0.trust == .trusted && $0.online && $0.capabilities.contains(Capability(rawValue: FeatureName.quietMode)) }.map(\.deviceId)
     }
 
     // MARK: Peers
@@ -149,6 +158,10 @@ final class FeatureHub: ObservableObject {
 
     /// Tells a device that just appeared how this Mac is doing.
     func greet(_ id: UUID) {
+        if quietPeers().contains(id) {
+            quiet.greet(id)
+            quiet.request(id)
+        }
         guard devices().contains(where: { $0.deviceId == id && $0.capabilities.contains(Capability(rawValue: FeatureName.presence)) }) else { return }
         sendPresence(presenceMonitor.current, to: id)
     }
@@ -227,6 +240,8 @@ final class FeatureHub: ObservableObject {
         let sender = name(of: id)
         let request = FeatureWire.envelope(json)
         switch feature {
+        case FeatureName.quietMode:
+            if quietPeers().contains(id) { quiet.receive(json, from: id) }
         case FeatureName.handoff:
             handoff.receive(json, from: sender, linksAllowed: permissions.allows(.links, id))
         case FeatureName.notifications:

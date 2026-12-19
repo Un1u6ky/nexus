@@ -792,8 +792,8 @@ private fun SettingsSheet(model: AppModel, onChooseFolder: () -> Unit) {
             val quietAllowed = hub.quietAllowed()
             Group(1) {
                 ToggleRow(
-                    L.t("Do Not Disturb with computers"),
-                    if (hub.shareQuiet && !quietAllowed) L.t("Allow Do Not Disturb access for Nexus in Android settings.") else L.t("Do Not Disturb turns on and off together on this phone and on a trusted Linux computer."),
+                    L.t("Share Do Not Disturb"),
+                    if (hub.shareQuiet && !quietAllowed) L.t("Allow Do Not Disturb access for Nexus in Android settings.") else L.t("Keep Do Not Disturb in sync with trusted devices."),
                     hub.shareQuiet,
                     icon = Icons.Filled.DoNotDisturbOn,
                 ) { on ->

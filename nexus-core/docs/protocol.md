@@ -148,7 +148,7 @@ Windows объявляет в состоянии `move`, `button`, `click`, `scr
 
 Длинный ответ делится на несколько кадров с тем же `requestId`: у страницы фото и контактов есть `offset` и `total`, у календаря — `total`.
 
-Кто какую роль играет, решает приложение. Mac и Windows — управляемые компьютеры и смотрят фото, контакты и календарь телефона. iPhone — пульт и источник: команду `device-control` к нему он отклоняет ошибкой. Mac на запрос своих фото, контактов и календаря отвечает ошибкой. Linux — тоже управляемый компьютер и смотрит данные телефона; на запрос своих фото, контактов, календаря и на просьбу позвонить он отвечает ошибкой. `quiet-mode` объявляют Linux и Android: сторона берёт чужое `state`, если оно отличается от её режима и его `since` не меньше её собственного.
+Кто какую роль играет, решает приложение. Mac и Windows — управляемые компьютеры и смотрят фото, контакты и календарь телефона. iPhone — пульт и источник: команду `device-control` к нему он отклоняет ошибкой. Mac на запрос своих фото, контактов и календаря отвечает ошибкой. Linux — тоже управляемый компьютер и смотрит данные телефона; на запрос своих фото, контактов, календаря и на просьбу позвонить он отвечает ошибкой. `quiet-mode` объявляют все пять приложений. При включённой синхронизации принимается состояние от доверенного устройства, если его `since` новее локального, либо при одинаковом времени чужой режим включён, а локальный выключен. Метка времени при пересылке не меняется. Реализация на каждой платформе учитывает доступность системного механизма фокусирования (см. [features.md](features.md)).
 
 ### Звук компьютера на телефоне
 
@@ -409,7 +409,7 @@ Windows advertises `move`, `button`, `click`, `scroll`, `text`, and `key` in its
 
 A long answer is split into several frames with the same `requestId`: a page of photos and contacts has `offset` and `total`, the calendar has `total`.
 
-The app decides who plays which role. The Mac and Windows are controlled computers and view the phone's photos, contacts, and calendar. The iPhone is the remote and the source: it rejects a `device-control` command sent to it with an error. The Mac answers a request for its own photos, contacts, and calendar with an error. Linux is a controlled computer too and views the phone's data; it answers a request for its own photos, contacts, calendar, and a request to call with an error. `quiet-mode` is announced by Linux and Android: a side takes the other's `state` if it differs from its own mode and its `since` is not earlier than its own.
+The app decides who plays which role. The Mac and Windows are controlled computers and view the phone's photos, contacts, and calendar. The iPhone is the remote and the source: it rejects a `device-control` command sent to it with an error. The Mac answers a request for its own photos, contacts, and calendar with an error. Linux is a controlled computer too and views the phone's data; it answers a request for its own photos, contacts, calendar, and a request to call with an error. `quiet-mode` is announced by all five apps. While sync is enabled, a state from a trusted device is accepted if its `since` is newer than the local value, or if both timestamps are equal and only the incoming mode is active. The timestamp is preserved when forwarded. Each platform accounts for the availability of its system Focus mechanism (see [features.md](features.md)).
 
 ### A computer's sound on a phone
 

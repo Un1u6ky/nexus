@@ -19,6 +19,7 @@ public enum FeatureName {
     public static let remoteInput = "remote-input"
     /// The sound stream from a computer to a phone. Its own TLS connection, not a feature message.
     public static let mediaStreaming = "media-streaming"
+    public static let quietMode = "quiet-mode"
 }
 
 public struct FeatureEnvelope: Codable, Equatable, Sendable {

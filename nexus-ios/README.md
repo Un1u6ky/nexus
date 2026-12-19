@@ -33,6 +33,8 @@
 - **Поддержать Nexus.** Settings › About (отдельная страница рядом с Feedback): кнопки Boosty и Tribute открывают страницы донатов в браузере. Сборка для App Store прячет страницу флагом `NEXUS_STORE_BUILD`: App Store принимает чаевые только через In-App Purchase.
 - **Проверка обновлений.** Settings, отдельная карточка под About, с номером версии: «Проверить обновления» показывает «Вышла версия X» и ссылку на страницу выпуска; Nexus выходит в интернет (на `github.com`) только по этой кнопке. Поставить `.ipa` изнутри приложения iOS не даёт: новую версию ставьте так же, как эту. Если Nexus установлен из source в SideStore, обновление предлагает уже SideStore (см. «Готовый .ipa без Xcode»).
 
+- **Фокусирование.** В настройках включите синхронизацию «Не беспокоить» и разрешите доступ к состоянию фокусирования. Пока Nexus работает, iPhone сообщает состояние доверенным устройствам. Для применения входящего запроса напрямую нужны команды `Nexus Focus On` и `Nexus Focus Off`, которые создаёт Nexus на Mac и которые можно синхронизировать через iCloud. Автоматическое изменение доступно через Mac с включённым «На всех устройствах» в настройках Apple.
+
 ### Что нужно
 
 - Mac с Xcode. Command Line Tools, которыми собирается приложение Mac, iPhone-сборку не делают.
@@ -133,6 +135,8 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **Feedback.** Settings › Feedback (its own page in Settings): the address `nexus_app_feedback@proton.me`, Write an email (opens the mail app with a subject and the Nexus version), and Copy address. The app version is at the very bottom of Settings.
 - **Support Nexus.** Settings › About (its own page next to Feedback): Boosty and Tribute open the donation pages in the browser. An App Store build hides the page with the `NEXUS_STORE_BUILD` flag: the App Store takes tips only through In-App Purchase.
 - **Check for updates.** Settings, its own card under About, with the version: Check for updates shows "Version X is out." and a link to the release page; Nexus goes to the internet (to `github.com`) only from this button. iOS does not let an app install an `.ipa`: install a new version the way you installed this one. When Nexus was installed from the SideStore source, SideStore is the one to offer the update (see "A ready .ipa without Xcode").
+
+- **Focus.** In Settings, enable Share Do Not Disturb and allow Focus status access. While Nexus runs, the iPhone shares its status with trusted devices. To apply a request directly, use the `Nexus Focus On` and `Nexus Focus Off` shortcuts that Nexus creates on the Mac and that can sync through iCloud. Automatic changes are available through a Mac with Share Across Devices enabled in Apple settings.
 
 ### Requirements
 

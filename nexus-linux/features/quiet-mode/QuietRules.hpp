@@ -13,7 +13,7 @@ struct QuietState {
 };
 
 // Whether a state another device sent is taken here: it differs, and it is not older than this
-// device's own last change. So the device that changed last wins when two meet again.
+// device's own last change. The active mode wins when independent changes have the same timestamp.
 bool quietTakes(const QuietState& local, const QuietState& incoming);
 
 // GNOME keeps Do not disturb as "show notification banners": false means quiet. The text is what

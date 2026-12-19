@@ -372,6 +372,10 @@ class FeatureHub(
 
     // Quiet mode
 
+    private fun quietPeers() = devices().filter {
+        it.trust == TRUST_TRUSTED && it.online && it.capabilities.contains(FeatureName.QUIET_MODE)
+    }
+
     fun quietAllowed(): Boolean = quiet.allowed()
 
     fun quietSettings(): Intent = quiet.settings()
@@ -381,7 +385,10 @@ class FeatureHub(
         prefs.edit().putBoolean("shareQuiet", on).apply()
         if (on) {
             quietState = quietState.copy(on = quiet.current())
-            computers(FeatureName.QUIET_MODE).forEach { deliver(quietState.encode(), it.id) }
+            quietPeers().forEach {
+                deliver(quietState.encode(), it.id)
+                deliver(FeatureWire.body(FeatureName.QUIET_MODE, "state-request").toString(), it.id)
+            }
         }
     }
 
@@ -389,9 +396,10 @@ class FeatureHub(
     private fun quietChangedHere() {
         val now = quiet.current()
         if (now == quietState.on) return
-        quietState = QuietState(now, FeatureWire.now())
+        val last = quietState.since
+        quietState = QuietState(now, maxOf(FeatureWire.now(), if (last == Long.MAX_VALUE) last else last + 1))
         prefs.edit().putLong("quietSince", quietState.since).apply()
-        if (shareQuiet) computers(FeatureName.QUIET_MODE).forEach { deliver(quietState.encode(), it.id) }
+        if (shareQuiet) quietPeers().forEach { deliver(quietState.encode(), it.id) }
     }
 
     private fun quietReceived(json: String, kind: String, from: UUID) {
@@ -401,12 +409,14 @@ class FeatureHub(
             return
         }
         val incoming = QuietState.decode(json) ?: return
-        if (!QuietRules.takes(quietState, incoming)) return
-        // The change comes back through the receiver; it matches what is kept here, so it is not sent on.
-        if (quiet.set(incoming.on)) {
-            quietState = incoming
-            prefs.edit().putLong("quietSince", incoming.since).apply()
-        }
+        val newer = incoming.since > quietState.since
+        val differs = incoming.on != quietState.on
+        if (!QuietRules.takes(quietState, incoming) && !(newer && !differs)) return
+        if (differs && !quiet.set(incoming.on)) return
+        quietState = incoming
+        prefs.edit().putLong("quietSince", incoming.since).apply()
+        // Preserve the timestamp across the group, including an active mode that won a tie.
+        if (newer || differs) quietPeers().filter { it.id != from }.forEach { deliver(incoming.encode(), it.id) }
     }
 
     // Sharing switches

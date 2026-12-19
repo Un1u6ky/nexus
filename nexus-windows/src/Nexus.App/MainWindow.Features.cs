@@ -1245,6 +1245,7 @@ public sealed partial class MainWindow
         var cableRow = SettingRow("Virtual microphone", "The phone's microphone as an input for other apps. Nexus has no microphone driver of its own on Windows: install a virtual audio cable, and Nexus finds it.", null, "\uE720");
         ((StackPanel)((Grid)cableRow.Child).Children.OfType<StackPanel>().First()).Children.Add(driverCableState);
         SettingsDrivers.Children.Add(cableRow);
+        BuildQuietSettings();
         BuildSettingsLinks();
         UiText.Translate(SettingsLanguage);
         UiText.Translate(SettingsAway);
@@ -1269,6 +1270,9 @@ public sealed partial class MainWindow
                 awaySummary.Text = hub.Away.Enabled
                     ? hub.TrustedPhones().FirstOrDefault(phone => phone.Id == hub.Away.Phone)?.Name ?? L.T("On")
                     : L.T("Off");
+                break;
+            case SettingsPage.Quiet:
+                RenderQuietSettings();
                 break;
             case SettingsPage.Away:
                 syncingAway = true;

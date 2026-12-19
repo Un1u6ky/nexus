@@ -27,12 +27,13 @@ public static class FeatureName
     public const string Calendar = "calendar";
     /// The sound stream between a computer and a phone. Its own TLS connection, not a feature message.
     public const string MediaStreaming = "media-streaming";
+    public const string QuietMode = "quiet-mode";
 
     /// Every name this PC speaks, after the core's file-transfer and the app's own.
     public static readonly string[] All =
     {
         Handoff, Notifications, Calls, Messages, DeviceControl, MediaControl, Presence,
-        Photos, Contacts, Calendar, MediaStreaming, RemoteInput,
+        Photos, Contacts, Calendar, MediaStreaming, RemoteInput, QuietMode,
     };
 }
 

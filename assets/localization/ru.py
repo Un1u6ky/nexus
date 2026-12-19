@@ -3,6 +3,25 @@
 # Scripts/localize.py turns this table into ru.lproj/Localizable.strings for both apps.
 
 RU = {
+    # Quiet mode
+    "Checking Focus shortcuts…": "Проверка команд фокусирования…",
+    "Preparing Focus shortcuts…": "Подготовка команд фокусирования…",
+    "Confirm Add Shortcut in Shortcuts. Nexus will open the next command automatically.": "Подтвердите добавление команды в приложении «Команды». Nexus автоматически откроет следующую.",
+    "Nexus prepares the required Focus shortcuts. Confirm the imports once in Shortcuts.": "Nexus подготовит необходимые команды фокусирования. Подтвердите их добавление в приложении «Команды» один раз.",
+    "Set up Focus automatically": "Настроить фокусирование автоматически",
+    "Could not prepare Focus shortcuts. Check your internet connection and try again.": "Не удалось подготовить команды фокусирования. Проверьте подключение к интернету и повторите попытку.",
+    "Quiet mode": "Не беспокоить",
+    "Do not disturb": "Не беспокоить",
+    "Share Do Not Disturb": "Синхронизировать «Не беспокоить»",
+    "Keep Do Not Disturb in sync with trusted devices.": "Синхронизировать режим «Не беспокоить» с доверенными устройствами.",
+    "Could not read Focus status. Check your shortcuts.": "Не удалось прочитать состояние фокусирования. Проверьте команды.",
+    "Could not change Focus. Check your shortcuts.": "Не удалось изменить фокусирование. Проверьте команды.",
+    "Focus": "Фокусирование",
+    "Allow Focus status access": "Разрешить доступ к состоянию фокусирования",
+    "Turn on Do Not Disturb": "Включить «Не беспокоить»",
+    "Turn off Do Not Disturb": "Выключить «Не беспокоить»",
+    "For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.": "Для автоматических изменений на iPhone включите «На всех устройствах» в настройках фокусирования Apple и настройте «Не беспокоить» на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.",
+
     "Allow location access to identify your Wi-Fi network, then try again.": "Разрешите доступ к геопозиции, чтобы определить сеть Wi-Fi, и повторите попытку.",
     "Nexus needs the current Wi-Fi name to reconnect after a Nexus Direct session.": "Чтобы вернуться в прежнюю сеть после сеанса Nexus Direct, приложению нужно узнать название текущей сети Wi-Fi.",
     "Nexus Direct": "Nexus Direct",
@@ -767,5 +786,6 @@ RU = {
 }
 
 IOS_INFO_PLIST = {
+    "NSFocusStatusUsageDescription": "Nexus делится состоянием фокусирования с вашими доверенными устройствами.",
     "NSPhotoLibraryAddUsageDescription": "Nexus сохраняет полученные фотографии в приложении «Фото».",
 }

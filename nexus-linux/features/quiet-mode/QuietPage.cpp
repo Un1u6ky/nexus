@@ -13,6 +13,9 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <limits>
+
 namespace nexus {
 namespace {
 
@@ -39,12 +42,12 @@ QuietPage::QuietPage(Session* session, QWidget* parent) : Page(parent), session_
     auto* column = new QVBoxLayout(detail_);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(12);
-    column->addWidget(noteLabel("Do not disturb is kept the same on this PC and on a trusted Android phone. Turn it on here or on the phone, and the other one follows."));
+    column->addWidget(noteLabel("Keep Do Not Disturb in sync with trusted devices."));
     quiet_ = new Switch;
     column->addWidget(settingRow("Do not disturb", "Notifications on this PC stay silent and show no banners.", quiet_));
     sync_ = new Switch;
     sync_->setChecked(syncOn);
-    column->addWidget(settingRow("Keep the same on the phone", "On the Android phone, open Nexus › Settings and turn on Quiet mode. Android asks once for Do Not Disturb access.", sync_));
+    column->addWidget(settingRow("Share Do Not Disturb", "Turn on Quiet mode or Share Do Not Disturb on your other devices.", sync_));
     nearby_ = noteLabel("");
     column->addWidget(nearby_);
 
@@ -77,6 +80,9 @@ QuietPage::QuietPage(Session* session, QWidget* parent) : Page(parent), session_
         save();
         if (on) {
             broadcast();
+            for (const auto* device : session_->peers("quiet-mode")) {
+                session_->sendFeature(QString::fromStdString(device->id), wire::encode(wire::body("quiet-mode", "state-request")));
+            }
         }
     });
     connect(session_, &Session::featureArrived, this, [this](const QString& peerId, const QString& feature, const QString& json) {
@@ -105,31 +111,14 @@ void QuietPage::setLocal(bool on) {
 }
 
 void QuietPage::changedHere(bool on) {
-    const bool changedState = !known_ || state_.on != on;
     known_ = true;
     state_.on = on;
-    state_.since = now();
+    const auto last = state_.since;
+    state_.since = std::max(now(), last == std::numeric_limits<std::uint64_t>::max() ? last : last + 1);
     quiet_->setChecked(on);
     save();
     if (sync_->isChecked()) {
         broadcast();
-    }
-    if (changedState) {
-        emit changed();
-    }
-}
-
-void QuietPage::setQuiet(bool on, const QString& phoneId) {
-    if (!known_) {
-        return;
-    }
-    if (on != state_.on) {
-        setLocal(on);
-        changedHere(on);
-    }
-    // The phone of the page gets it even when the others are not kept the same.
-    if (!sync_->isChecked() && !phoneId.isEmpty()) {
-        send(phoneId);
     }
 }
 
@@ -165,15 +154,26 @@ void QuietPage::receive(const QString& peerId, const QString& json) {
         return;
     }
     const QuietState incoming{message.value("on").toBool(), static_cast<std::uint64_t>(message.value("since").toDouble())};
-    if (!quietTakes(state_, incoming)) {
+    const bool newer = incoming.since > state_.since;
+    const bool differs = incoming.on != state_.on;
+    if (!quietTakes(state_, incoming) && !(newer && !differs)) {
         return;
     }
-    // The watcher sees this change too; it matches what is kept here, so it is not sent back.
     state_ = incoming;
-    quiet_->setChecked(state_.on);
-    setLocal(state_.on);
+    if (differs) {
+        quiet_->setChecked(state_.on);
+        setLocal(state_.on);
+    }
     save();
-    emit changed();
+    // Forward a newer timestamp or the active mode that won a tie.
+    if (newer || differs) {
+        for (const auto* device : session_->peers("quiet-mode")) {
+            const QString id = QString::fromStdString(device->id);
+            if (id != peerId) {
+                send(id);
+            }
+        }
+    }
 }
 
 void QuietPage::save() const {
@@ -189,7 +189,7 @@ void QuietPage::render() {
         names << QString::fromStdString(device->name);
     }
     const QString text = !known_ ? L::t("This desktop does not tell Nexus about Do not disturb. Quiet mode works on GNOME.")
-        : names.isEmpty() ? L::t("No trusted phone with Quiet mode is nearby.") : L::f("Nearby: %@", names.join(", "));
+        : names.isEmpty() ? L::t("No trusted device with Quiet mode is nearby.") : L::f("Nearby: %@", names.join(", "));
     if (text != nearbyText_) {
         nearbyText_ = text;
         nearby_->setText(text);
