@@ -112,10 +112,10 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.documentfile:documentfile:1.1.0")
     // Something pulls in Fragment 1.2.5, whose activity results lint refuses in a release build.
-    implementation("androidx.fragment:fragment:1.9.1")
+    implementation("androidx.fragment:fragment:1.9.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
 }
 
 tasks.configureEach {
