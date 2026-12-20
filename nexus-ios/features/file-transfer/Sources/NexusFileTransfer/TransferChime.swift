@@ -1,5 +1,7 @@
 import AVFoundation
 import Foundation
+import UniformTypeIdentifiers
+import UIKit
 
 enum TransferCue: String, CaseIterable {
     case sending
@@ -164,8 +166,87 @@ enum SendFileStaging {
         }
     }
 
+    static func keep(_ data: Data, named name: String) throws -> URL {
+        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let destination = directory.appendingPathComponent(name)
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            try data.write(to: destination)
+            return destination
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
+        }
+    }
+
     static func remove(_ url: URL) {
         guard owns(url) else { return }
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+}
+
+/// Photos advertises its concrete image or movie type; Files may offer a file URL instead.
+/// Start loading while the drop is active and keep the temporary representation before the callback returns.
+enum DroppedFileImporter {
+    static func contentType(for provider: NSItemProvider) -> UTType? {
+        let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+        return types.first { $0.conforms(to: .movie) || $0.conforms(to: .image) }
+            ?? types.first { $0.conforms(to: .fileURL) }
+            ?? types.first { $0.conforms(to: .item) }
+    }
+
+    static func canLoad(_ provider: NSItemProvider) -> Bool {
+        contentType(for: provider) != nil || provider.canLoadObject(ofClass: UIImage.self)
+    }
+
+    static func load(_ provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
+        guard let type = contentType(for: provider) else {
+            loadImageObject(provider, completion: completion)
+            return
+        }
+        if type.conforms(to: .fileURL) {
+            provider.loadItem(forTypeIdentifier: type.identifier) { item, _ in
+                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                completion(url.flatMap { try? stage($0) })
+            }
+        } else {
+            provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                if let url, let staged = try? stage(url) {
+                    completion(staged)
+                } else if type.conforms(to: .image), let ext = type.preferredFilenameExtension {
+                    provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+                        if let data, let staged = try? SendFileStaging.keep(data, named: imageName(provider, ext: ext)) {
+                            completion(staged)
+                        } else {
+                            loadImageObject(provider, completion: completion)
+                        }
+                    }
+                } else {
+                    loadImageObject(provider, completion: completion)
+                }
+            }
+        }
+    }
+
+    private static func loadImageObject(_ provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
+        guard provider.canLoadObject(ofClass: UIImage.self) else { completion(nil); return }
+        provider.loadObject(ofClass: UIImage.self) { object, _ in
+            let data = (object as? UIImage)?.pngData()
+            completion(data.flatMap { try? SendFileStaging.keep($0, named: imageName(provider, ext: "png")) })
+        }
+    }
+
+    private static func imageName(_ provider: NSItemProvider, ext: String) -> String {
+        let name = (provider.suggestedName ?? "Photo") as NSString
+        let stem = (name.lastPathComponent as NSString).deletingPathExtension
+        return (stem.isEmpty ? "Photo" : stem) + "." + ext
+    }
+
+    static func stage(_ url: URL) throws -> URL {
+        guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try SendFileStaging.keep(url)
     }
 }

@@ -1,5 +1,6 @@
 import LocalAuthentication
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 
 final class DeviceFeatureTests: XCTestCase {
@@ -98,6 +99,48 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertFalse(visibility.shows(.share))
         visibility.setTab(.share, enabled: true)
         XCTAssertEqual(visibility.sharePages, [.files, .clipboard, .links])
+    }
+
+    func testPhotoDropLoadsConcreteImageRepresentation() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { _ in }
+        try bytes.write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let provider = NSItemProvider()
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) { completion in
+            completion(source, false, nil)
+            return nil
+        }
+        XCTAssertEqual(DroppedFileImporter.contentType(for: provider), .png)
+        let imported = expectation(description: "Photo imported")
+        DroppedFileImporter.load(provider) { url in
+            defer { imported.fulfill() }
+            guard let url else { XCTFail("Photo was not imported"); return }
+            defer { SendFileStaging.remove(url) }
+            XCTAssertTrue(SendFileStaging.owns(url))
+            XCTAssertEqual(url.pathExtension, "png")
+            XCTAssertEqual(try? Data(contentsOf: url), bytes)
+        }
+        wait(for: [imported], timeout: 5)
+    }
+
+    func testPhotoDropAcceptsImageObject() {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 3)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 3))
+        }
+        let provider = NSItemProvider(object: image)
+        provider.suggestedName = "Photo"
+        XCTAssertTrue(DroppedFileImporter.canLoad(provider))
+        let imported = expectation(description: "Image object imported")
+        DroppedFileImporter.load(provider) { url in
+            defer { imported.fulfill() }
+            guard let url else { XCTFail("Image was not imported"); return }
+            defer { SendFileStaging.remove(url) }
+            XCTAssertTrue(SendFileStaging.owns(url))
+            XCTAssertNotNil(UIImage(contentsOfFile: url.path))
+        }
+        wait(for: [imported], timeout: 5)
     }
 
     func testFilesWithSameNameHaveIndependentStagingPaths() throws {

@@ -251,6 +251,8 @@ struct InboxView: View {
     var act: (InboxItem) -> Void
     var reply: ((InboxItem, String) -> Bool)? = nil
     var notificationsOnly = false
+    var hasNotificationPhones = false
+    var isVisible = true
     @State private var replying: InboxItem?
     @State private var replyText = ""
     @State private var replyFailed = false
@@ -264,7 +266,10 @@ struct InboxView: View {
                     Toggle("Show notifications from other devices", isOn: $store.showBanners)
                         .onChange(of: store.showBanners) { _, on in if on { LocalAlerts.shared.requestPermission() } }
                     LabeledContent("Bluetooth notifications") {
-                        Text(store.bluetoothConnected ? LocalizedStringKey("Connected") : LocalizedStringKey("Not connected"))
+                        Text(store.bluetoothConnected ? LocalizedStringKey("Connected") :
+                             hasNotificationPhones ? LocalizedStringKey("Not connected") :
+                             LocalizedStringKey("No Android phones available"))
+                            .multilineTextAlignment(.trailing)
                             .foregroundStyle(store.bluetoothConnected ? Color.green : Color.secondary)
                     }
                     Toggle(isOn: $store.copyCodes) {
@@ -371,6 +376,7 @@ struct InboxView: View {
             Button("Done", role: .cancel) {}
         }
         .onAppear { markSeen() }
+        .onChange(of: isVisible) { _, _ in markSeen() }
         .onChange(of: items.count) { _, _ in markSeen() }
     }
 
@@ -401,6 +407,7 @@ struct InboxView: View {
     }
 
     private func markSeen() {
+        guard isVisible else { return }
         if notificationsOnly { store.seenNotifications() } else { store.seenAll() }
     }
 

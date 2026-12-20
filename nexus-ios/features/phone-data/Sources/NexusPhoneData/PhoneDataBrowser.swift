@@ -46,8 +46,7 @@ struct TabletPhoneDataView: View {
 
     private var peers: [FeaturePeer] { phones(kind.feature) }
     private var peer: UUID? {
-        if let selection { return peers.first { $0.id == selection }?.id }
-        return peers.first?.id
+        (peers.first { $0.id == selection } ?? peers.first)?.id
     }
 
     private var source: Source { Source(peer: peer, kind: kind) }
@@ -68,19 +67,19 @@ struct TabletPhoneDataView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             List {
-                Section("Phone") {
-                    Picker("Phone", selection: Binding(get: { peer }, set: { selection = $0 })) {
-                        if peer == nil { Text("Not connected").tag(nil as UUID?) }
-                        ForEach(peers) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    Button("Refresh", systemImage: "arrow.clockwise") { reload() }
-                        .disabled(peer == nil || loading)
-                    if loading { ProgressView() }
-                    if let status { Text(status).foregroundStyle(.secondary) }
-                }
-                if peer == nil {
-                    Section { Text("No trusted phone is nearby.").foregroundStyle(.secondary) }
+                if peers.isEmpty {
+                    Label("No trusted phones online", systemImage: "iphone.slash")
+                        .foregroundStyle(.secondary)
                 } else {
+                    Section("Phone") {
+                        Picker("Phone", selection: Binding(get: { peer }, set: { selection = $0 })) {
+                            ForEach(peers) { Text($0.name).tag(Optional($0.id)) }
+                        }
+                        Button("Refresh", systemImage: "arrow.clockwise") { reload() }
+                            .disabled(loading)
+                        if loading { ProgressView() }
+                        if let status { Text(status).foregroundStyle(.secondary) }
+                    }
                     switch kind {
                     case .photos: photoRows
                     case .contacts: contactRows

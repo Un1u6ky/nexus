@@ -995,6 +995,15 @@ final class AppModel: ObservableObject {
         saveClipboardHistory()
     }
 
+    func sendDropped(urls: [URL], to recipient: UUID) {
+        guard devices.contains(where: { $0.deviceId == recipient && $0.trust == .trusted && $0.canSendFiles }) else {
+            urls.forEach(SendFileStaging.remove)
+            statusMessage = String(localized: "The device is not available.")
+            return
+        }
+        send(urls: urls, to: recipient)
+    }
+
     func send(urls: [URL], to recipient: UUID?, importedVideos: Set<URL> = []) {
         guard !urls.isEmpty,
               let device = devices.first(where: { $0.deviceId == recipient }),

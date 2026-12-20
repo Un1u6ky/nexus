@@ -256,15 +256,24 @@ struct RootView: View {
                         .padding(.vertical, 6)
                     }
                 }
-                tabletContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if pages.count > 1 {
+                    TabView(selection: Binding(get: { tabletPage }, set: { selectTabletPage($0) })) {
+                        ForEach(pages) { page in
+                            tabletContent(page).tag(page)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                } else {
+                    tabletContent(tabletPage).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .background(Color(.systemGroupedBackground))
     }
 
     @ViewBuilder
-    private var tabletContent: some View {
-        switch tabletPage {
+    private func tabletContent(_ page: TabletPage) -> some View {
+        switch page {
         case .devices: devicesPage
         case .files: filesPage()
         case .clipboard: clipboardPage.modifier(TabletWorkspace(maxWidth: 760))
@@ -272,7 +281,10 @@ struct RootView: View {
         case .desktop: tabletDisplayPage(virtual: false)
         case .display: tabletDisplayPage(virtual: true)
         case .controls: remotePage(showControls: true, showTrackpad: true)
-        case .notifications: InboxView(store: model.features.inbox, act: actFromInbox, reply: model.features.replyToNotification, notificationsOnly: true)
+        case .notifications:
+            InboxView(store: model.features.inbox, act: actFromInbox, reply: model.features.replyToNotification,
+                      notificationsOnly: true, hasNotificationPhones: model.features.mobilePeers(FeatureName.notifications).contains { $0.platform == .android },
+                      isVisible: tabletPage == .notifications)
         case .calls:
             TabletCallsView(
                 phones: Array(Set(model.features.mobilePeers(FeatureName.calls) + model.features.mobilePeers(FeatureName.messages))).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending },
@@ -290,7 +302,7 @@ struct RootView: View {
                 replies: model.features.phoneReplies.eraseToAnyPublisher(),
                 send: model.features.sendPhoneJSON
             )
-        case .sound, .camera, .microphone: mediaPage(tablet: tabletPage)
+        case .sound, .camera, .microphone: mediaPage(tablet: page)
         }
     }
 
@@ -665,6 +677,7 @@ struct RootView: View {
             refresh: model.refresh,
             statusMessage: $model.statusMessage,
             send: { urls, recipient in model.send(urls: urls, to: recipient) },
+            sendDropped: { urls, recipient in model.sendDropped(urls: urls, to: recipient) },
             transfers: model.visibleTransfers,
             cancel: model.cancel,
             dismiss: model.dismiss,

@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct FileTransferView: View {
     var startupError: String?
@@ -9,6 +10,7 @@ struct FileTransferView: View {
     var refresh: () -> Void
     @Binding var statusMessage: String?
     var send: ([URL], UUID) -> Void
+    var sendDropped: ([URL], UUID) -> Void
     var transfers: [TransferSnapshot]
     var cancel: (UUID) -> Void
     var dismiss: (UUID) -> Void
@@ -20,7 +22,6 @@ struct FileTransferView: View {
     /// What the warning about an unconfirmed device goes on to: the file importer or the photo picker.
     @State private var asking: PendingPick?
     @State private var pickerRecipient: UUID?
-    @State private var dropTargeted = false
 
     private enum Pick { case files, photos }
 
@@ -37,8 +38,9 @@ struct FileTransferView: View {
                 GeometryReader { geometry in
                     if TabletLayout.usesColumns(workspaceWidth: geometry.size.width) {
                         HStack(spacing: 0) {
-                            List {
-                                sendPanel
+                            VStack(spacing: 0) {
+                                List { sendPanel }
+                                tabletDropPanel
                             }
                             .frame(width: min(390, geometry.size.width * 0.44))
                             Divider()
@@ -47,7 +49,10 @@ struct FileTransferView: View {
                             }
                         }
                     } else {
-                        singleColumn
+                        VStack(spacing: 0) {
+                            singleColumn
+                            tabletDropPanel
+                        }
                     }
                 }
             } else {
@@ -111,24 +116,29 @@ struct FileTransferView: View {
         deviceSection
         if let device = chosen {
             sendSection(device)
-            if UIDevice.current.userInterfaceIdiom == .pad && device.trust == .trusted && device.canSendFiles {
-                Section {
-                    VStack(spacing: 10) {
-                        Label("Drop files here", systemImage: "arrow.down.document")
-                            .font(.headline)
-                        PasteButton(payloadType: DroppedFile.self) { files in
-                            sendFileURLs(files.map(\.url), to: device.deviceId)
-                        }
-                        .keyboardShortcut("v", modifiers: .command)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 110)
-                    .contentShape(Rectangle())
-                    .background(dropTargeted ? Color.accentColor.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
-                    .dropDestination(for: DroppedFile.self) { files, _ in
-                        sendFileURLs(files.map(\.url), to: device.deviceId)
-                    } isTargeted: { dropTargeted = $0 }
+        }
+    }
+
+    // Keep the native drop view outside the scrolling List. Both the wide and compact
+    // iPad layouts expose it to UIKit for drags originating in another app.
+    @ViewBuilder
+    private var tabletDropPanel: some View {
+        if let device = chosen, device.trust == .trusted && device.canSendFiles {
+            VStack(spacing: 10) {
+                NativeFileDropTarget { providers in
+                    importDrop(providers, to: device.deviceId)
                 }
+                .frame(maxWidth: .infinity)
+                .frame(height: 90)
+                PasteButton(payloadType: DroppedFile.self) { files in
+                    sendFileURLs(files.map(\.url), to: device.deviceId)
+                }
+                .keyboardShortcut("v", modifiers: .command)
             }
+            .padding(16)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
         }
     }
 
@@ -140,8 +150,29 @@ struct FileTransferView: View {
             urls.forEach(SendFileStaging.remove)
             return false
         }
-        send(local, recipient)
+        sendDropped(local, recipient)
         return true
+    }
+
+    private func importDrop(_ providers: [NSItemProvider], to recipient: UUID) {
+        guard !providers.isEmpty else { return }
+        let group = DispatchGroup()
+        var urls: [URL] = []
+        for provider in providers {
+            group.enter()
+            DroppedFileImporter.load(provider) { url in
+                DispatchQueue.main.async {
+                    if let url { urls.append(url) }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            if !urls.isEmpty { sendDropped(urls, recipient) }
+            if urls.count != providers.count {
+                statusMessage = String(localized: "Some dropped files could not be opened.")
+            }
+        }
     }
 
     @ViewBuilder
@@ -446,17 +477,87 @@ private enum LibraryExport {
     }
 }
 
-/// A Files drag or paste may expose a temporary URL only while the representation is being imported.
+/// A dedicated UIKit drop target lives outside the list and stays visible while scrolling.
+private struct NativeFileDropTarget: UIViewRepresentable {
+    var receive: ([NSItemProvider]) -> Void
+
+    func makeUIView(context: Context) -> Target { Target() }
+    func updateUIView(_ view: Target, context: Context) { view.receive = receive }
+
+    final class Target: UIView, UIDropInteractionDelegate {
+        var receive: ([NSItemProvider]) -> Void = { _ in }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            layer.cornerRadius = 10
+            backgroundColor = .tertiarySystemFill
+            let label = UILabel()
+            label.text = String(localized: "Drop files here")
+            label.font = .preferredFont(forTextStyle: .headline)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 2
+            label.textAlignment = .center
+            let icon = UIImageView(image: UIImage(systemName: "arrow.down.document"))
+            icon.tintColor = .label
+            icon.contentMode = .scaleAspectFit
+            icon.setContentHuggingPriority(.required, for: .horizontal)
+            let row = UIStackView(arrangedSubviews: [icon, label])
+            row.spacing = 8
+            row.alignment = .center
+            row.isUserInteractionEnabled = false
+            row.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(row)
+            NSLayoutConstraint.activate([
+                row.centerXAnchor.constraint(equalTo: centerXAnchor),
+                row.centerYAnchor.constraint(equalTo: centerYAnchor),
+                row.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8),
+                row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8)
+            ])
+            addInteraction(UIDropInteraction(delegate: self))
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+            session.items.contains { DroppedFileImporter.canLoad($0.itemProvider) }
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
+            backgroundColor = tintColor.withAlphaComponent(0.22)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
+            UIDropProposal(operation: .copy)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+            receive(session.items.map(\.itemProvider))
+            backgroundColor = .tertiarySystemFill
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
+            backgroundColor = .tertiarySystemFill
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) {
+            backgroundColor = .tertiarySystemFill
+        }
+    }
+}
+
+/// A paste may expose a temporary URL only while the representation is being imported.
 private struct DroppedFile: Transferable {
     let url: URL
 
     static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(contentType: .item) { file in
-            SentTransferredFile(file.url)
-        } importing: { received in
-            let scoped = received.file.startAccessingSecurityScopedResource()
-            defer { if scoped { received.file.stopAccessingSecurityScopedResource() } }
-            return Self(url: try SendFileStaging.keep(received.file))
+        FileRepresentation(importedContentType: .image) { received in
+            Self(url: try DroppedFileImporter.stage(received.file))
+        }
+        FileRepresentation(importedContentType: .movie) { received in
+            Self(url: try DroppedFileImporter.stage(received.file))
+        }
+        FileRepresentation(importedContentType: .item) { received in
+            Self(url: try DroppedFileImporter.stage(received.file))
         }
     }
 }

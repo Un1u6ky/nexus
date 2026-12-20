@@ -53,66 +53,69 @@ struct TabletCallsView: View {
     @State private var status: String?
 
     private var peer: FeaturePeer? {
-        if let selection { return phones.first { $0.id == selection } }
-        return phones.first
+        phones.first { $0.id == selection } ?? phones.first
     }
 
     var body: some View {
         List {
-            Section("Phone") {
-                Picker("Phone", selection: Binding(get: { peer?.id }, set: { selection = $0; status = nil })) {
-                    if peer == nil { Text("Not connected").tag(nil as UUID?) }
-                    ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
-                }
-                if phones.isEmpty { Text("No trusted phone is nearby.").foregroundStyle(.secondary) }
-            }
-            Section {
-                TextField("Phone number", text: $number)
-                    .keyboardType(.phonePad)
-                Button("Call", systemImage: "phone.fill") {
-                    guard let peer, let clean = CallDial.clean(number) else { return }
-                    makeCall(CallDial(number: clean), to: peer.id)
-                }
-                .disabled((peer.map { !callPeers.contains($0.id) } ?? true) || CallDial.clean(number) == nil)
-                ForEach(history.recent) { item in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(item.dial.name ?? item.dial.number)
-                            Text(item.phone + " · " + item.date.formatted(date: .omitted, time: .shortened))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Call Again") {
-                            if let peer { makeCall(item.dial, to: peer.id) }
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(peer.map { !callPeers.contains($0.id) } ?? true)
+            if phones.isEmpty {
+                Label("No trusted phones online", systemImage: "iphone.slash")
+                    .foregroundStyle(.secondary)
+            } else {
+                Section("Phone") {
+                    Picker("Phone", selection: Binding(get: { peer?.id }, set: { selection = $0; status = nil })) {
+                        ForEach(phones) { Text($0.name).tag(Optional($0.id)) }
                     }
                 }
-            } header: {
-                Text("Call from the phone")
-            } footer: {
-                Text("The call starts once you tap Call on the phone.")
-            }
-            Section {
-                TextField("To", text: $recipients, prompt: Text("Number or email, comma between several"))
-                TextField("Message", text: $bodyText, axis: .vertical)
-                    .lineLimit(3...8)
-                Button("Write on Phone", systemImage: "message.fill") {
-                    guard let peer else { return }
-                    let draft = MessageCompose(recipients: TabletMessageDraft.recipients(recipients), body: bodyText)
-                    status = message(peer.id, draft) ? String(localized: "Message request sent to the phone.") : String(localized: "The phone is not available for this action.")
+                Section {
+                    TextField("Phone number", text: $number)
+                        .keyboardType(.phonePad)
+                    Button("Call", systemImage: "phone.fill") {
+                        guard let peer, let clean = CallDial.clean(number) else { return }
+                        makeCall(CallDial(number: clean), to: peer.id)
+                    }
+                    .disabled((peer.map { !callPeers.contains($0.id) } ?? true) || CallDial.clean(number) == nil)
+                    ForEach(history.recent) { item in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(item.dial.name ?? item.dial.number)
+                                Text(item.phone + " · " + item.date.formatted(date: .omitted, time: .shortened))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Call Again") {
+                                if let peer { makeCall(item.dial, to: peer.id) }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(peer.map { !callPeers.contains($0.id) } ?? true)
+                        }
+                    }
+                } header: {
+                    Text("Call from the phone")
+                } footer: {
+                    Text("The call starts once you tap Call on the phone.")
                 }
-                .disabled((peer.map { !messagePeers.contains($0.id) } ?? true)
-                          || (TabletMessageDraft.recipients(recipients).isEmpty && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            } header: {
-                Text("Message from the phone")
-            } footer: {
-                Text("The message opens on the phone. Tap Send there.")
+                Section {
+                    TextField("To", text: $recipients, prompt: Text("Number or email, comma between several"))
+                    TextField("Message", text: $bodyText, axis: .vertical)
+                        .lineLimit(3...8)
+                    Button("Write on Phone", systemImage: "message.fill") {
+                        guard let peer else { return }
+                        let draft = MessageCompose(recipients: TabletMessageDraft.recipients(recipients), body: bodyText)
+                        status = message(peer.id, draft) ? String(localized: "Message request sent to the phone.") : String(localized: "The phone is not available for this action.")
+                    }
+                    .disabled((peer.map { !messagePeers.contains($0.id) } ?? true)
+                              || (TabletMessageDraft.recipients(recipients).isEmpty && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                } header: {
+                    Text("Message from the phone")
+                } footer: {
+                    Text("The message opens on the phone. Tap Send there.")
+                }
+                if let status { Section { Text(status).foregroundStyle(.secondary) } }
             }
-            if let status { Section { Text(status).foregroundStyle(.secondary) } }
         }
         .listStyle(.insetGrouped)
+        .onChange(of: peer?.id) { _, _ in status = nil }
     }
 
     private func makeCall(_ dial: CallDial, to id: UUID) {

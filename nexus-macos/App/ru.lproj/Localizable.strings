@@ -171,6 +171,7 @@
 "Confirmed" = "Подтверждённые";
 "Confirmed devices can be used from the other pages." = "Подтверждёнными устройствами можно пользоваться на других страницах.";
 "Confirmed devices can be used from the other tabs." = "Подтверждёнными устройствами можно пользоваться на других вкладках.";
+"Connect" = "Подключиться";
 "Connect and manage your devices." = "Подключайте свои устройства и управляйте ими.";
 "Connected" = "Подключено";
 "Connected over Bluetooth, no signal heard" = "Подключён по Bluetooth, сигнал не слышен";
@@ -373,6 +374,7 @@
 "Nexus wants to remove Nexus Microphone and its other parts from this Mac." = "Nexus хочет удалить с этого Mac Nexus Microphone и другие свои части.";
 "Nexus.app (moved to the Trash)" = "Nexus.app (в Корзину)";
 "Nexus.app is in the Trash." = "Nexus.app в Корзине.";
+"No Android phones available" = "Нет доступных Android-устройств";
 "No battery" = "Без батареи";
 "No blocked devices" = "Заблокированных устройств нет";
 "No confirmed devices" = "Нет подтверждённых устройств";
@@ -397,6 +399,7 @@
 "No trusted phone is nearby." = "Рядом нет доверенного телефона.";
 "No trusted phone is on this network." = "В этой сети нет доверенного телефона.";
 "No trusted phone with the remote is nearby." = "Рядом нет доверенного телефона с пультом.";
+"No trusted phones online" = "Нет доверенных телефонов в сети";
 "Not built yet." = "Пока не сделано.";
 "Not confirmed" = "Не подтверждено";
 "Not connected" = "Не подключено";
@@ -592,6 +595,7 @@
 "Shut down %@?" = "Выключить %@?";
 "Signal" = "Сигнал";
 "Sleep" = "Сон";
+"Some dropped files could not be opened." = "Не удалось открыть некоторые перетащенные файлы.";
 "Something went wrong." = "Что-то пошло не так.";
 "Sound" = "Звук";
 "Sound from %@" = "Звук с %@";
@@ -652,6 +656,7 @@
 "The connection to the other device dropped." = "Соединение с другим устройством оборвалось.";
 "The device could not be trusted." = "Устройству не удалось доверять.";
 "The device has to be online to play a sound." = "Чтобы проиграть звук, устройство должно быть в сети.";
+"The device is not available." = "Устройство недоступно.";
 "The device key and the list of trusted devices" = "Ключ устройства и список доверенных устройств";
 "The device key could not be removed." = "Не удалось удалить ключ устройства.";
 "The device this section works with" = "Устройство, с которым работает этот раздел";
