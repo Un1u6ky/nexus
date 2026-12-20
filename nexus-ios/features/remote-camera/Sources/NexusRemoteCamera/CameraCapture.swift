@@ -27,7 +27,8 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
     /// A keyframe every two seconds made a frame several times larger arrive that often and stall a slow link.
     private static let keyframeSeconds = 10
     private var camera: AVCaptureDevice?
-    private var orientationWatch = 0
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
 
     private enum Tier {
         case high
@@ -106,74 +107,40 @@ final class RemoteCameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         guard session.canAddOutput(output) else { throw CameraError.unavailable }
         session.addOutput(output)
         if let connection = output.connection(with: .video) {
-            if connection.isVideoRotationAngleSupported(90) {
-                connection.videoRotationAngle = 90
-            }
             if device.position == .front, connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = true
             }
         }
-        watchOrientation()
+        watchOrientation(device: device)
     }
 
-    /// Portrait keeps the original upright picture. Landscape turns that picture with the phone.
-    private func applyOrientation(_ orientation: UIDeviceOrientation, to connection: AVCaptureConnection) {
-        guard let angle = Self.rotationAngle(orientation) else { return }
-        guard connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle else { return }
+    /// The camera sensor is mounted differently on landscape iPads and on iPhones.
+    /// Apply the device-specific correction to the actual pixel buffers before encoding.
+    private func watchOrientation(device: AVCaptureDevice) {
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+        rotationCoordinator = coordinator
+        applyRotation(coordinator.videoRotationAngleForHorizonLevelCapture)
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { [weak self] coordinator, change in
+            guard let angle = change.newValue else { return }
+            self?.control.async { [weak self] in
+                guard let self, self.rotationCoordinator === coordinator else { return }
+                self.applyRotation(angle)
+            }
+        }
+    }
+
+    private func applyRotation(_ angle: CGFloat) {
+        guard let connection = session.outputs.first?.connection(with: .video),
+              connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle else { return }
         connection.videoRotationAngle = angle
-    }
-
-    private static func rotationAngle(_ orientation: UIDeviceOrientation) -> CGFloat? {
-        switch orientation {
-        case .portrait, .portraitUpsideDown:
-            return 90
-        case .landscapeLeft:
-            return 180
-        case .landscapeRight:
-            return 0
-        default:
-            return nil
-        }
-    }
-
-    private func watchOrientation() {
-        orientationWatch += 1
-        let token = orientationWatch
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.orientationWatch == token else { return }
-            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            NotificationCenter.default.addObserver(self, selector: #selector(self.turnWithPhone), name: UIDevice.orientationDidChangeNotification, object: nil)
-            // UIKit is read here, on the main thread; the camera is changed on its own queue.
-            let orientation = UIDevice.current.orientation
-            self.control.async {
-                guard self.orientationWatch == token, let connection = self.session.outputs.first?.connection(with: .video) else { return }
-                self.applyOrientation(orientation, to: connection)
-            }
-        }
-    }
-
-    private func ignoreOrientation() {
-        orientationWatch += 1
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
-            UIDevice.current.endGeneratingDeviceOrientationNotifications()
-        }
-    }
-
-    @objc private func turnWithPhone() {
-        DispatchQueue.main.async { [weak self] in
-            let orientation = UIDevice.current.orientation
-            self?.control.async {
-                guard let self, let connection = self.session.outputs.first?.connection(with: .video) else { return }
-                self.applyOrientation(orientation, to: connection)
-            }
-        }
+        requestKeyframe()
     }
 
     private func tearDownLocked() {
-        ignoreOrientation()
+        rotationObservation?.invalidate()
+        rotationObservation = nil
+        rotationCoordinator = nil
         if session.isRunning {
             session.stopRunning()
         }

@@ -41,7 +41,9 @@ object NotificationRules {
     /** Whether a device gets this phone's notifications. An empty feature list means it has not said yet. */
     fun takes(trusted: Boolean, online: Boolean, platform: String, capabilities: List<String>): Boolean {
         if (!trusted || !online) return false
-        if (platform.equals("ios", true) || platform.equals("android", true)) return false
+        if (platform.equals("ios", true) || platform.equals("android", true)) {
+            return "phone-client" in capabilities && "notifications" in capabilities
+        }
         return capabilities.isEmpty() || capabilities.contains("notifications")
     }
 

@@ -23,6 +23,7 @@ import nexus.android.files.PromptLine
 import nexus.android.files.SharedFiles
 import nexus.android.files.SavedCopy
 import nexus.android.files.platformLabel
+import nexus.android.files.presentationPlatform
 import nexus.android.files.SavedItem
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -66,6 +67,7 @@ import nexus.android.files.TransferRecord
 import nexus.android.audio.MicLevel
 import androidx.compose.runtime.mutableFloatStateOf
 import nexus.android.find.BluetoothNearby
+import nexus.android.notifications.NotificationBleServer
 import nexus.android.find.FindPeer
 import nexus.android.find.FindTone
 import org.json.JSONArray
@@ -319,6 +321,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             nearby.presence = { core.presenceId() }
             nearby.resolve = { core.resolvePresence(it) }
+            val notifications = NotificationBleServer().apply {
+                resolve = { core.resolvePresence(it) }
+                key = { id, context -> runCatching { core.udpKey(id, context) }.getOrNull() }
+                enabled = { hub.shareNotifications }
+                transmit = nearby::sendNotification
+                disconnect = nearby::disconnectNotification
+            }
+            nearby.onNotificationLink = notifications::subscribed
+            nearby.onNotificationWrite = notifications::write
+            nearby.onNotificationSent = notifications::sent
+            nearby.onNotificationMtu = notifications::mtu
+            nearby.onNotificationReset = notifications::reset
+            hub.publishNotificationBle = notifications::publish
+            hub.stopNotificationBle = notifications::sharingDisabled
             nearby.start(identity.name, core.port())
             radio = nearby
             refresh()
@@ -1247,7 +1263,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun cardFor(name: String, platform: String, online: Boolean, capabilities: List<String>, id: UUID): DeviceCard {
         val saved = details[id]
         val shares = capabilities.isEmpty() || capabilities.contains("device-context") || capabilities == listOf("file-transfer") || saved != null
-        return DeviceCard(name, platform, online, shares, saved?.first, saved?.second ?: 0L)
+        return DeviceCard(name, presentationPlatform(platform, capabilities, saved?.first?.system), online, shares, saved?.first, saved?.second ?: 0L)
     }
 
     private fun detailsFile(): File = File(getApplication<Application>().filesDir, "Nexus/device-details.json")

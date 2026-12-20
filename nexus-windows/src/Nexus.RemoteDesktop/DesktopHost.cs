@@ -178,7 +178,7 @@ public sealed class DesktopHost : IDisposable
         }
     }
 
-    /// Trusted phones. A phone is only ever a display and asks from its own Nexus, so it is let in without asking.
+    /// Trusted mobile devices may join a new virtual monitor without a screen-sharing prompt.
     public void SetPhones(IEnumerable<Guid> ids)
     {
         lock (gate)
@@ -768,6 +768,11 @@ public sealed class DesktopHost : IDisposable
         lock (gate)
         {
             challenges.Remove(slot);
+            var mobile = phones.Contains(challenge.Device);
+            // A remembered automatic virtual-display approval is not consent to view the existing screen.
+            var known = DisplayRequested is not null
+                ? allowed.Known(challenge.Device) || mobile
+                : !mobile && allowed.Known(challenge.Device);
             if (destination is not null && SameEndPoint(destination, remote) && viewer == challenge.Device)
             {
                 // The same viewer again, for example after its accept was lost: it moves to the new key.
@@ -778,7 +783,7 @@ public sealed class DesktopHost : IDisposable
                 applied.Reset();
                 outcome = AnswerOutcome.Again;
             }
-            else if (destination is not null && !allowed.Known(challenge.Device) && !phones.Contains(challenge.Device))
+            else if (destination is not null && !known)
             {
                 outcome = AnswerOutcome.Busy;
             }
@@ -798,7 +803,7 @@ public sealed class DesktopHost : IDisposable
                     ?? peers.FirstOrDefault(item => SameAddress(item.Host, remote.Address));
                 name = peer?.Name ?? DesktopText.Translate("A computer");
                 pendingName = name;
-                outcome = allowed.Known(challenge.Device) || phones.Contains(challenge.Device) ? AnswerOutcome.Allow : asked ? AnswerOutcome.Wait : AnswerOutcome.Ask;
+                outcome = known ? AnswerOutcome.Allow : asked ? AnswerOutcome.Wait : AnswerOutcome.Ask;
             }
         }
 

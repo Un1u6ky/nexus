@@ -135,3 +135,37 @@ enum PhotoStaging {
         return destination
     }
 }
+
+
+/// Keep input files under separate directories: two iPad windows may send files with the same name.
+enum SendFileStaging {
+    private static var root: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("nexus-send", isDirectory: true)
+    }
+
+    static func owns(_ url: URL) -> Bool {
+        let parent = url.deletingLastPathComponent().standardizedFileURL
+        return parent.deletingLastPathComponent().path == root.standardizedFileURL.path
+            && UUID(uuidString: parent.lastPathComponent) != nil
+    }
+
+    static func keep(_ source: URL) throws -> URL {
+        if owns(source) { return source }
+        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let destination = directory.appendingPathComponent(source.lastPathComponent)
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            try manager.copyItem(at: source, to: destination)
+            return destination
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    static func remove(_ url: URL) {
+        guard owns(url) else { return }
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+}

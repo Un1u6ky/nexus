@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.PhoneIphone
+import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.WifiOff
@@ -361,7 +362,7 @@ private fun DeviceTile(device: NexusDevice, selected: Boolean, size: Int) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            platformIcon(device.platform),
+            platformIcon(presentationPlatform(device.platform, device.capabilities)),
             contentDescription = null,
             tint = if (selected) scheme.onPrimary else scheme.onSecondaryContainer,
             modifier = Modifier.size((size * 0.54f).dp),
@@ -524,6 +525,7 @@ fun DevicesScreen(
     trusted: List<TrustedDevice>,
     status: String?,
     presence: (UUID) -> String? = { null },
+    displayPlatform: (UUID) -> String? = { null },
     onAdd: () -> Unit = {},
     onOpen: (UUID) -> Unit = {},
     onBlocked: () -> Unit = {},
@@ -547,15 +549,16 @@ fun DevicesScreen(
                 Group(confirmed.size) { index ->
                     val device = confirmed[index]
                     val live = online[device.id]
+                    val platform = displayPlatform(device.id) ?: presentationPlatform(device.platform, live?.capabilities.orEmpty())
                     val line = listOfNotNull(
-                        live?.let(::deviceLine) ?: L.t(platformLabel(device.platform)),
+                        live?.let { deviceLine(it, platform) } ?: L.t(platformLabel(platform)),
                         presence(device.id),
                     ).joinToString(" · ")
                     // A device opens its own page with its details, Find device, Remove, and Block.
                     ItemRow(
                         title = device.name,
                         detail = line,
-                        icon = platformIcon(device.platform),
+                        icon = platformIcon(platform),
                         active = live?.online == true,
                         online = live?.online == true,
                         onClick = { onOpen(device.id) },
@@ -612,7 +615,7 @@ fun AddDeviceScreen(
                     ItemRow(
                         title = device.name,
                         detail = deviceLine(device),
-                        icon = platformIcon(device.platform),
+                        icon = platformIcon(presentationPlatform(device.platform, device.capabilities)),
                         online = device.online,
                         pending = true,
                     )
@@ -682,29 +685,33 @@ fun BlockedScreen(trusted: List<TrustedDevice>, onUnblock: (UUID) -> Unit) {
 }
 
 /** The Devices tab says how a device is reached: over the local network, over Bluetooth, or both. */
-fun deviceLine(device: NexusDevice): String = DeviceLines.devices(device).joinToString(" · ") { L.t(it) }
+fun deviceLine(device: NexusDevice, platform: String = presentationPlatform(device.platform, device.capabilities)): String = DeviceLines.devices(device, platform).joinToString(" · ") { L.t(it) }
 
 /** Files says what the device is, whether it is there, and whether it is trusted. */
 private fun sendLine(device: NexusDevice): String = DeviceLines.send(device).joinToString(" · ") { L.t(it) }
 
 /** The parts of the line under a device name, in English. No address: it is of no use to the person. */
 object DeviceLines {
-    fun devices(device: NexusDevice): List<String> = listOfNotNull(
-        platformLabel(device.platform),
+    fun devices(device: NexusDevice, platform: String = presentationPlatform(device.platform, device.capabilities)): List<String> = listOfNotNull(
+        platformLabel(platform),
         "LAN".takeIf { device.lan },
         "BLE".takeIf { device.bluetooth },
         if (device.online) "Online" else "Offline",
     )
 
     fun send(device: NexusDevice): List<String> = listOf(
-        platformLabel(device.platform),
+        platformLabel(presentationPlatform(device.platform, device.capabilities)),
         if (device.online) "Online" else "Offline",
         if (device.trust == TRUST_TRUSTED) "Trusted" else "Not confirmed",
     )
 }
 
+fun presentationPlatform(platform: String, capabilities: List<String>, system: String? = null): String =
+    if (platform.equals("ios", true) && ("phone-client" in capabilities || system?.startsWith("iPadOS", ignoreCase = true) == true)) "ipados" else platform
+
 fun platformLabel(platform: String): String = when (platform.lowercase()) {
     "ios" -> "iOS"
+    "ipados" -> "iPadOS"
     "macos" -> "macOS"
     "windows" -> "Windows"
     "android" -> "Android"
@@ -714,6 +721,7 @@ fun platformLabel(platform: String): String = when (platform.lowercase()) {
 
 fun platformIcon(platform: String): ImageVector = when (platform.lowercase()) {
     "ios" -> Icons.Filled.PhoneIphone
+    "ipados" -> Icons.Filled.TabletMac
     "macos" -> Icons.Filled.Laptop
     "windows" -> Icons.Filled.DesktopWindows
     "android" -> Icons.Filled.Smartphone

@@ -23,6 +23,17 @@ struct InboxItem: Identifiable, Equatable {
     var done = false
     /// False once the history of its device was opened.
     var unread = true
+    var replyable = false
+
+    var isNotification: Bool {
+        if case .notification = kind { return true }
+        return false
+    }
+
+    var code: String? {
+        guard case .notification(_, let title, let body) = kind else { return nil }
+        return OneTimeCode.find(in: title + " " + body)
+    }
 
     var symbol: String {
         switch kind {
@@ -65,6 +76,13 @@ struct InboxItem: Identifiable, Equatable {
 @MainActor
 final class InboxStore: ObservableObject {
     @Published private(set) var items: [InboxItem] = []
+    @Published var bluetoothConnected = false
+    @Published var showBanners = UserDefaults.standard.object(forKey: "Nexus.notificationBanners") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showBanners, forKey: "Nexus.notificationBanners") }
+    }
+    @Published var copyCodes = UserDefaults.standard.object(forKey: "Nexus.copyCodes") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(copyCodes, forKey: "Nexus.copyCodes") }
+    }
 
     /// How many items nobody looked at yet. The Devices tab shows it.
     var unread: Int { items.filter(\.unread).count }
@@ -79,14 +97,39 @@ final class InboxStore: ObservableObject {
 
     func add(_ item: InboxItem) {
         if let remote = item.remoteId {
-            items.removeAll { $0.remoteId == remote }
+            items.removeAll { $0.remoteId == remote && $0.peerId == item.peerId }
         }
         items.insert(item, at: 0)
         if items.count > 100 { items.removeLast(items.count - 100) }
     }
 
-    func dismiss(remoteId: String) {
-        items.removeAll { $0.remoteId == remoteId }
+    /// Android may reuse an id for successive chat messages. Keep distinct received texts and only
+    /// offer the reply action for the latest one. An identical repeat must not overwrite the clipboard again.
+    @discardableResult
+    func addNotification(_ item: InboxItem) -> Bool {
+        guard let remote = item.remoteId else { return false }
+        if let index = items.firstIndex(where: { $0.remoteId == remote && $0.peerId == item.peerId && $0.kind == item.kind }) {
+            let newest = items.firstIndex { $0.remoteId == remote && $0.peerId == item.peerId }
+            if index == newest { items[index].replyable = item.replyable }
+            return false
+        }
+        for index in items.indices where items[index].remoteId == remote && items[index].peerId == item.peerId {
+            items[index].replyable = false
+        }
+        items.insert(item, at: 0)
+        if items.count > 100 { items.removeLast(items.count - 100) }
+        return true
+    }
+
+    func dismissNotification(remoteId: String, from peer: UUID) {
+        for index in items.indices where items[index].remoteId == remoteId && items[index].peerId == peer {
+            items[index].replyable = false
+            LocalAlerts.shared.remove(items[index].id)
+        }
+    }
+
+    func dismiss(remoteId: String, from peer: UUID? = nil) {
+        items.removeAll { $0.remoteId == remoteId && (peer == nil || $0.peerId == peer) }
     }
 
     func markDone(_ id: UUID) {
@@ -105,6 +148,16 @@ final class InboxStore: ObservableObject {
     func seenAll() {
         guard items.contains(where: \.unread) else { return }
         for index in items.indices { items[index].unread = false }
+    }
+
+    func seenNotifications() {
+        for index in items.indices where items[index].isNotification && items[index].unread {
+            items[index].unread = false
+        }
+    }
+
+    func clearNotifications() {
+        items.removeAll(where: \.isNotification)
     }
 
     func clearAll() {
@@ -134,16 +187,27 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
     func prepare() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let copy = UNNotificationAction(identifier: "nexus.copyCode", title: String(localized: "Copy Code"), options: [.foreground])
+        center.setNotificationCategories([UNNotificationCategory(identifier: "nexus.code", actions: [copy], intentIdentifiers: [])])
+        requestPermission()
     }
 
-    func post(_ item: InboxItem, subtitle: String) {
+    func requestPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func post(_ item: InboxItem, subtitle: String, code: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = item.title
         content.subtitle = subtitle
         content.body = item.detail
         content.sound = .default
         content.userInfo = ["inbox": item.id.uuidString]
+        if let code {
+            content.title = String(localized: "Code \(code)")
+            content.categoryIdentifier = "nexus.code"
+            content.userInfo["code"] = code
+        }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: item.id.uuidString, content: content, trigger: nil))
     }
 
@@ -168,6 +232,10 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
+        if response.actionIdentifier == "nexus.copyCode", let code = info["code"] as? String {
+            await MainActor.run { PasteboardAccess.copyCode(code) }
+            return
+        }
         if let raw = info["link"] as? String, let link = URL(string: raw) {
             await MainActor.run { onOpenLink?(link) }
             return
@@ -181,50 +249,106 @@ final class LocalAlerts: NSObject, UNUserNotificationCenterDelegate {
 struct InboxView: View {
     @ObservedObject var store: InboxStore
     var act: (InboxItem) -> Void
+    var reply: ((InboxItem, String) -> Bool)? = nil
+    var notificationsOnly = false
+    @State private var replying: InboxItem?
+    @State private var replyText = ""
+    @State private var replyFailed = false
 
-    private var items: [InboxItem] { store.items }
+    private var items: [InboxItem] { notificationsOnly ? store.items.filter(\.isNotification) : store.items }
 
     var body: some View {
         List {
+            if notificationsOnly {
+                Section {
+                    Toggle("Show notifications from other devices", isOn: $store.showBanners)
+                        .onChange(of: store.showBanners) { _, on in if on { LocalAlerts.shared.requestPermission() } }
+                    LabeledContent("Bluetooth notifications") {
+                        Text(store.bluetoothConnected ? LocalizedStringKey("Connected") : LocalizedStringKey("Not connected"))
+                            .foregroundStyle(store.bluetoothConnected ? Color.green : Color.secondary)
+                    }
+                    Toggle(isOn: $store.copyCodes) {
+                        Text("Copy codes at once")
+                        Text("Codes expire from the clipboard after two minutes.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text("Notifications from an Android phone show here and as a banner.")
+                }
+            }
             if items.isEmpty {
                 Section {
                     Label("No notifications yet.", systemImage: "tray")
                         .foregroundStyle(.secondary)
+                } header: {
+                    if notificationsOnly { Text("Received") }
                 }
             } else {
                 Section {
                     ForEach(items) { item in
-                        Button {
-                            act(item)
-                        } label: {
-                            HStack(alignment: .top, spacing: 12) {
-                                TileIcon(symbol: item.symbol, color: item.done ? .gray : item.color)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .fontWeight(.medium)
-                                        .foregroundStyle(.primary)
-                                    if !item.detail.isEmpty {
-                                        Text(item.detail)
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(3)
-                                    }
-                                    Text(verbatim: item.peerName + " · " + item.date.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.caption)
-                                        .foregroundStyle(.tertiary)
+                        if notificationsOnly {
+                            notificationRow(item)
+                                .swipeActions { Button("Delete", role: .destructive) { store.remove(item.id) } }
+                        } else {
+                            Button {
+                                if item.replyable, reply != nil {
+                                    replyText = ""
+                                    replying = item
+                                } else {
+                                    act(item)
                                 }
-                                Spacer(minLength: 0)
-                                if let action = actionTitle(item) {
-                                    Text(action)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.tint)
+                            } label: {
+                                HStack(alignment: .top, spacing: 12) {
+                                    TileIcon(symbol: item.symbol, color: item.done ? .gray : item.color)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .fontWeight(.medium)
+                                            .foregroundStyle(.primary)
+                                        if !item.detail.isEmpty {
+                                            Text(item.detail)
+                                                .font(.subheadline)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(3)
+                                        }
+                                        Text(verbatim: item.peerName + " · " + item.date.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if item.replyable, reply != nil {
+                                        Text("Reply")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.tint)
+                                    } else if let action = actionTitle(item) {
+                                        Text(action)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.tint)
+                                    }
+                                }
+                            }
+                            .swipeActions {
+                                Button("Delete", role: .destructive) { store.remove(item.id) }
+                                if item.replyable, reply != nil {
+                                    Button("Reply") {
+                                        replyText = ""
+                                        replying = item
+                                    }
+                                    .tint(.accentColor)
+                                }
+                            }
+                            .contextMenu {
+                                if item.replyable, reply != nil {
+                                    Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                                        replyText = ""
+                                        replying = item
+                                    }
                                 }
                             }
                         }
-                        .swipeActions {
-                            Button("Delete", role: .destructive) { store.remove(item.id) }
-                        }
                     }
+                } header: {
+                    if notificationsOnly { Text("Received") }
                 }
             }
         }
@@ -232,12 +356,52 @@ struct InboxView: View {
         .toolbar {
             if !items.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Clear") { store.clearAll() }
+                    Button("Clear") { if notificationsOnly { store.clearNotifications() } else { store.clearAll() } }
                 }
             }
         }
-        .onAppear { store.seenAll() }
-        .onChange(of: items.count) { _, _ in store.seenAll() }
+        .alert("Reply", isPresented: Binding(get: { replying != nil }, set: { if !$0 { replying = nil } }), presenting: replying) { item in
+            TextField("Message", text: $replyText)
+            Button("Send") {
+                if reply?(item, replyText) != true { replyFailed = true }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("The phone is not on this network.", isPresented: $replyFailed) {
+            Button("Done", role: .cancel) {}
+        }
+        .onAppear { markSeen() }
+        .onChange(of: items.count) { _, _ in markSeen() }
+    }
+
+    private func notificationRow(_ item: InboxItem) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            TileIcon(symbol: item.symbol, color: item.color)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).fontWeight(.medium)
+                if !item.detail.isEmpty { Text(item.detail).font(.subheadline) }
+                Text(verbatim: item.peerName + " · " + item.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 8) {
+                if let code = item.code {
+                    Button("Copy \(code)") { PasteboardAccess.copyCode(code) }
+                }
+                if item.replyable, reply != nil {
+                    Button("Reply") {
+                        replyText = ""
+                        replying = item
+                    }
+                }
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    private func markSeen() {
+        if notificationsOnly { store.seenNotifications() } else { store.seenAll() }
     }
 
     private func actionTitle(_ item: InboxItem) -> String? {

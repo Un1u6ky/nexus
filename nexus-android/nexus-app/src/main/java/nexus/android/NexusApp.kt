@@ -261,6 +261,7 @@ fun NexusApp(model: AppModel) {
                                     status = model.status,
                                     // "Online" already says a device is there; only Locked, Idle, or In background add something.
                                     presence = { id -> model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label) },
+                                    displayPlatform = { id -> model.deviceCard(id)?.platform },
                                     onAdd = { model.select("Add device") },
                                     onOpen = model::openDevice,
                                     onBlocked = { model.select("Blocked devices") },
@@ -309,11 +310,12 @@ private fun DeviceArea(model: AppModel, id: UUID) {
     val record = model.trusted.firstOrNull { it.id == id }
     val presence = model.hub.presenceOf(id)?.takeIf { it != nexus.android.core.PresenceKind.Active }?.let(PhonePresence::label)
     val platform = live?.platform ?: record?.platform.orEmpty()
+    val card = model.deviceCard(id)
+    val presentedPlatform = card?.platform ?: platform
     val status = listOfNotNull(
-        live?.let { nexus.android.files.deviceLine(it) } ?: L.t(nexus.android.files.platformLabel(platform)),
+        live?.let { nexus.android.files.deviceLine(it, presentedPlatform) } ?: L.t(nexus.android.files.platformLabel(presentedPlatform)),
         presence,
     ).joinToString(" · ")
-    val card = model.deviceCard(id)
     val computer = !platform.equals("ios", true) && !platform.equals("android", true)
     val visibility = model.pageVisibility
     val actions = buildList {
@@ -323,7 +325,7 @@ private fun DeviceArea(model: AppModel, id: UUID) {
     }
     DevicePage(
         name = live?.name ?: record?.name.orEmpty(),
-        platform = platform,
+        platform = presentedPlatform,
         status = status,
         card = card,
         find = { FindSoundButton(online = live?.online == true, ringing = id in model.findsOut, onPlay = { model.playFind(id) }, onStop = { model.stopRemoteFind(id) }) },

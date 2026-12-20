@@ -100,6 +100,89 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(visibility.sharePages, [.files, .clipboard, .links])
     }
 
+    func testFilesWithSameNameHaveIndependentStagingPaths() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let first = root.appendingPathComponent("first").appendingPathComponent("test.txt")
+        let second = root.appendingPathComponent("second").appendingPathComponent("test.txt")
+        try FileManager.default.createDirectory(at: first.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("one".utf8).write(to: first)
+        try Data("two".utf8).write(to: second)
+        let stagedFirst = try SendFileStaging.keep(first)
+        let stagedSecond = try SendFileStaging.keep(second)
+        defer { SendFileStaging.remove(stagedFirst); SendFileStaging.remove(stagedSecond) }
+        XCTAssertNotEqual(stagedFirst, stagedSecond)
+        XCTAssertEqual(stagedFirst.lastPathComponent, "test.txt")
+        XCTAssertEqual(stagedSecond.lastPathComponent, "test.txt")
+        XCTAssertEqual(try Data(contentsOf: stagedFirst), Data("one".utf8))
+        XCTAssertEqual(try Data(contentsOf: stagedSecond), Data("two".utf8))
+    }
+
+    func testTabletSectionsHaveDesktopOrderAndIndependentVisibility() throws {
+        XCTAssertEqual(TabletSection.allCases, [.devices, .share, .screen, .phone, .media, .remote])
+        XCTAssertEqual(TabletSection.screen.pages, [.desktop, .display])
+        XCTAssertEqual(TabletSection.remote.pages, [.controls])
+        XCTAssertEqual(TabletSection.phone.pages, [.notifications, .calls, .phoneData])
+        XCTAssertEqual(TabletSection.media.pages, [.sound, .camera, .microphone])
+        XCTAssertEqual(TabletPage(rawValue: "Remote camera")?.section, .media)
+        let suite = "nexus-tablet-pages-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var visibility = PageVisibility(defaults: defaults)
+        visibility.setTabletSection(.screen, enabled: false)
+        XCTAssertFalse(visibility.showsTablet(.desktop))
+        XCTAssertTrue(visibility.shows(.remote))
+        visibility.setTabletSection(.screen, enabled: true)
+        visibility.setTabletPage(.desktop, enabled: false)
+        XCTAssertEqual(visibility.tabletPages(in: .screen), [.display])
+        visibility.save(to: defaults)
+        XCTAssertFalse(PageVisibility(defaults: defaults).showsTablet(.desktop))
+    }
+
+    func testTabletMessageRecipientsAcceptNumbersAndEmails() {
+        XCTAssertEqual(TabletMessageDraft.recipients("+1 555 123; person@example.com, invalid"), ["+1 555 123", "person@example.com"])
+    }
+
+    func testTabletDesktopKeyboardUsesPhysicalMacKeyCodes() {
+        XCTAssertEqual(DisplayKeyboard.macCode(for: 4), 0)
+        XCTAssertEqual(DisplayKeyboard.macCode(for: 40), 36)
+        XCTAssertEqual(DisplayKeyboard.macCode(for: 79), 124)
+        XCTAssertEqual(DisplayKeyboard.macCode(for: 227), 55)
+        XCTAssertNil(DisplayKeyboard.macCode(for: 0))
+    }
+
+    func testTabletLayoutUsesCurrentWindowAndPreservesSidebarPreference() {
+        XCTAssertFalse(TabletLayout.compactSidebar(windowWidth: 834, collapsed: false))
+        XCTAssertFalse(TabletLayout.compactSidebar(windowWidth: 1194, collapsed: false))
+        XCTAssertTrue(TabletLayout.compactSidebar(windowWidth: 834, collapsed: true))
+        XCTAssertTrue(TabletLayout.compactSidebar(windowWidth: 500, collapsed: false))
+        XCTAssertEqual(TabletLayout.sidebarWidth(compact: true), 66)
+        XCTAssertEqual(TabletLayout.sidebarWidth(compact: false), 226)
+        XCTAssertFalse(TabletLayout.usesColumns(workspaceWidth: 719))
+        XCTAssertTrue(TabletLayout.usesColumns(workspaceWidth: 720))
+    }
+
+    func testSharedRequestsHaveOneVisibleWindow() {
+        var model = VisibleWindowOrder()
+        let first = UUID()
+        let second = UUID()
+        model.set(first, visible: true)
+        model.set(second, visible: true)
+        XCTAssertEqual(model.first, first)
+        model.set(first, visible: false)
+        XCTAssertEqual(model.first, second)
+        model.set(first, visible: true)
+        XCTAssertEqual(model.first, second)
+        model.prefer(first)
+        XCTAssertEqual(model.first, first)
+        model.prefer(UUID())
+        XCTAssertEqual(model.first, first)
+        model.set(second, visible: false)
+        model.set(first, visible: false)
+        XCTAssertNil(model.first)
+    }
+
     func testTrackpadTapsAndThreeFingerSwipe() {
         var g = TrackpadGesture()
         let p = CGPoint(x: 100, y: 30)
@@ -325,9 +408,39 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertNil(line.shown)
     }
 
+    func testNotificationBleWireMatchesAndroid() throws {
+        let key = Data(0..<32)
+        let hex = "000102030405060708090a0b4702d61bc5e5c21af663f1eed09d0d1fe6f4bd169e142b155e0e86e469006fdc7232d32a3abefb750e0d53e0a1ff3bfbb96dbe"
+        let packet = Data(stride(from: 0, to: hex.count, by: 2).compactMap { offset in
+            let start = hex.index(hex.startIndex, offsetBy: offset)
+            return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)
+        })
+        let decoded = try XCTUnwrap(NotificationBleWire.open(packet, key: key))
+        XCTAssertEqual(decoded.sequence, 1)
+        XCTAssertEqual(decoded.json, "{\"feature\":\"notifications\"}")
+        XCTAssertNil(NotificationBleWire.open(packet, key: Data(repeating: 0, count: 32)))
+        var corrupted = packet
+        corrupted[corrupted.count - 1] ^= 1
+        XCTAssertNil(NotificationBleWire.open(corrupted, key: key))
+        XCTAssertEqual(NotificationBleWire.proof(key, role: "ipad").map { String(format: "%02x", $0) }.joined(), "7175581e9f94a9fe8d2a65007e507aa8")
+    }
+
+    func testNotificationCodeDetectionAndLocalPrivacy() {
+        XCTAssertEqual(OneTimeCode.find(in: "Your verification code is 482913. Do not share it."), "482913")
+        XCTAssertEqual(OneTimeCode.find(in: "Код подтверждения 123 456"), "123456")
+        XCTAssertNil(OneTimeCode.find(in: "Заказ от 19.12.2026, сумма 1234 руб."))
+        XCTAssertNil(OneTimeCode.find(in: "Call +1 555 1234567"))
+        XCTAssertTrue(PasteboardAccess.isPrivate([PasteboardAccess.concealed]))
+        XCTAssertTrue(PasteboardAccess.isPrivate([PasteboardAccess.transient]))
+        XCTAssertFalse(PasteboardAccess.isPrivate(["public.utf8-plain-text"]))
+    }
+
     func testClipboardThumbnailRejectsEmptyData() {
         XCTAssertNil(PasteboardAccess.thumbnail(Data()))
-        XCTAssertEqual(PasteboardAccess.explanation(enabled: false, peerNames: ["Mac"]), "Clipboard sync is off. Copies stay on this iPhone.")
+        let disabled = UIDevice.current.userInterfaceIdiom == .pad
+            ? String(localized: "Clipboard sync is off. Copies stay on this iPad.")
+            : String(localized: "Clipboard sync is off. Copies stay on this iPhone.")
+        XCTAssertEqual(PasteboardAccess.explanation(enabled: false, peerNames: ["Mac"]), disabled)
         XCTAssertTrue(PasteboardAccess.explanation(enabled: true, peerNames: []).contains("Confirm devices"))
         XCTAssertTrue(PasteboardAccess.explanation(enabled: true, peerNames: ["Mac"]).contains("Mac"))
     }

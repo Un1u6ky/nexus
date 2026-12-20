@@ -64,7 +64,7 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastMouse: UInt32 = 0
     private var appliedInput = InputWindow()
     private var knownPeers: [DesktopPeer] = []
-    /// Trusted phones. A phone is only ever a display and asks from its own Nexus, so it is let in without asking.
+    /// Trusted mobile devices may join a new virtual monitor without a screen-sharing prompt.
     private var trustedPhones: Set<UUID> = []
     private var localPublic: Data?
     private var sessionKey: Data?
@@ -891,7 +891,10 @@ final class DesktopHost: NSObject, SCStreamOutput, SCStreamDelegate {
             scheduleEncode(becauseNewFrame: false)
             return
         }
-        let known = allowed.known(challenge.device) || trustedPhones.contains(challenge.device)
+        let mobile = trustedPhones.contains(challenge.device)
+        // Older builds also remembered automatic virtual-display approvals. Never use those as consent
+        // to view an existing screen from a mobile device.
+        let known = displayProvider != nil ? (allowed.known(challenge.device) || mobile) : (!mobile && allowed.known(challenge.device))
         if destination != nil, !known {
             lock.unlock()
             socket.send(DesktopPacket(kind: .reject, session: challenge.session), to: address)

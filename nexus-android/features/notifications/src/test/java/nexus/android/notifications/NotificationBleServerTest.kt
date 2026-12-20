@@ -1,0 +1,77 @@
+package nexus.android.notifications
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+class NotificationBleServerTest {
+    private val peer = UUID.randomUUID()
+    private val secret = ByteArray(32) { it.toByte() }
+    private val address = "tablet"
+    private val messages = mutableListOf<ByteArray>()
+    private val disconnected = mutableListOf<String>()
+    private val server = NotificationBleServer().apply {
+        enabled = { true }
+        key = { id, _ -> secret.takeIf { id == peer } }
+        transmit = { _, bytes -> messages.add(bytes); true }
+        disconnect = { disconnected.add(it) }
+    }
+
+    private fun hello(id: UUID): ByteArray = ByteBuffer.allocate(17).put(1).putLong(id.mostSignificantBits).putLong(id.leastSignificantBits).array()
+
+    @Test fun wireMatchesSwift() {
+        val nonce = ByteArray(12) { it.toByte() }
+        val json = """{"feature":"notifications"}""".toByteArray()
+        val body = ByteBuffer.allocate(8 + json.size).putLong(1).put(json).array()
+        val result = nonce + NotificationBleServer.seal(secret, nonce, body)
+        assertEquals("000102030405060708090a0b4702d61bc5e5c21af663f1eed09d0d1fe6f4bd169e142b155e0e86e469006fdc7232d32a3abefb750e0d53e0a1ff3bfbb96dbe", result.joinToString("") { "%02x".format(it) })
+        assertEquals("7175581e9f94a9fe8d2a65007e507aa8", NotificationBleServer.proof(secret, "ipad").joinToString("") { "%02x".format(it) })
+    }
+
+    @Test fun onlyAuthenticatedTabletReceivesEncryptedNotification() {
+        server.subscribed(address, true)
+        server.write(address, hello(peer))
+        assertEquals(2, messages.single().first().toInt())
+        server.sent(address, true)
+        val json = """{"feature":"notifications","kind":"post","title":"Your code is 482913"}"""
+        server.publish(json)
+        assertEquals(1, messages.size)
+        server.write(address, byteArrayOf(3) + NotificationBleServer.proof(secret, "ipad"))
+        assertEquals(6, messages.last().first().toInt())
+        assertArrayEquals(NotificationBleServer.proof(secret, "android"), messages.last().copyOfRange(1, 17))
+        // Every indication must be confirmed before the next piece is sent, including on the default MTU.
+        repeat(30) { server.sent(address, true) }
+        val frames = messages.drop(2)
+        assertTrue(frames.size > 1)
+        assertTrue(frames.all { it.size <= 20 })
+        assertEquals(4, frames.first().first().toInt())
+        val packet = frames.flatMapIndexed { index, bytes -> bytes.drop(if (index == 0) 3 else 1) }.toByteArray()
+        val encrypted = packet.copyOfRange(12, packet.size)
+        val plain = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(secret, "AES"), GCMParameterSpec(128, packet.copyOfRange(0, 12)))
+            doFinal(encrypted)
+        }
+        assertEquals(1L, ByteBuffer.wrap(plain).long)
+        assertEquals(json, plain.copyOfRange(8, plain.size).toString(Charsets.UTF_8))
+        assertTrue(disconnected.isEmpty())
+    }
+
+    @Test fun unknownAndWrongProofGetNoNotification() {
+        server.subscribed(address, true)
+        server.write(address, hello(UUID.randomUUID()))
+        assertEquals(listOf(address), disconnected)
+        assertTrue(messages.isEmpty())
+        server.forget(address)
+        server.subscribed(address, true)
+        server.write(address, hello(peer))
+        server.sent(address, true)
+        server.write(address, byteArrayOf(3) + ByteArray(16))
+        assertEquals(2, disconnected.size)
+        server.publish("test")
+        assertEquals(1, messages.size)
+    }
+}

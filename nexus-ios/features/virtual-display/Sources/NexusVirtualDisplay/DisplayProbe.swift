@@ -1,12 +1,13 @@
 import Darwin
 import Foundation
 
-/// A computer that offers itself as a display: it pressed Add Display and answered the probe.
+/// A trusted computer offering an existing screen or a virtual display.
 struct DisplayPeer: Identifiable, Equatable {
     var id: UUID
     var name: String
     var host: String
     var port: UInt16
+    var virtual: Bool = true
 }
 
 /// The probe and its answer, kept apart so the tests can read them. The same bytes as on the Mac.
@@ -28,20 +29,19 @@ enum DesktopProbeMessage {
     }
 }
 
-/// Finds the computers that offer a display. The phone asks every trusted computer at the addresses the file
-/// session knows, so it needs no mDNS of its own and works over a mesh network such as Tailscale too. Only a
-/// computer that pressed Add Display answers with the mode "display"; one that shares its screen is not listed.
+/// Probes the trusted computers at the file session addresses. A virtual monitor answers with "display";
+/// a host sharing its existing screen answers with an empty mode.
 final class DisplayProbe {
     /// An answer older than this no longer lists the computer.
     static let lifetime: TimeInterval = 10
 
-    var onPeers: (([UUID: String]) -> Void)?
+    var onPeers: (([DisplayPeer]) -> Void)?
     /// Turns the rotating id in an answer into the trusted computer's id.
     var resolve: ((UUID) -> UUID)?
     private let lock = NSLock()
     private var socket: DesktopSocket?
     private var expected: [String: UUID] = [:]
-    private var seen: [UUID: (host: String, at: Date)] = [:]
+    private var seen: [UUID: (peer: DisplayPeer, at: Date)] = [:]
     private var running = false
 
     /// Sends one probe to every address of every target. The socket opens on the first call.
@@ -106,8 +106,8 @@ final class DisplayProbe {
             lock.unlock()
             return
         }
-        if answer.mode == "display" {
-            seen[id] = (host, Date())
+        if answer.mode == "display" || answer.mode.isEmpty {
+            seen[id] = (DisplayPeer(id: id, name: "", host: host, port: DesktopProbeMessage.port, virtual: answer.mode == "display"), Date())
         } else {
             seen[id] = nil
         }
@@ -118,10 +118,7 @@ final class DisplayProbe {
     private func publish() {
         lock.lock()
         let now = Date()
-        var found: [UUID: String] = [:]
-        for (id, entry) in seen where now.timeIntervalSince(entry.at) < Self.lifetime {
-            found[id] = entry.host
-        }
+        let found = seen.values.filter { now.timeIntervalSince($0.at) < Self.lifetime }.map(\.peer)
         lock.unlock()
         DispatchQueue.main.async { [weak self] in self?.onPeers?(found) }
     }

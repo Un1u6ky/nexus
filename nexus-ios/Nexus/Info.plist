@@ -22,7 +22,7 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Nexus uses Bluetooth to notice a nearby computer when it is not on the same network.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Nexus uses the camera when a trusted Mac asks to watch this iPhone.</string>
+	<string>Nexus uses the camera when a trusted Mac asks to watch this device.</string>
 	<key>NSCameraPortraitEffectEnabled</key>
 	<true/>
 	<key>NSCameraStudioLightEnabled</key>
@@ -32,15 +32,15 @@
 	<key>NSCameraEdgeLightEnabled</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Nexus uses the microphone when a trusted Mac asks to listen to this iPhone.</string>
+	<string>Nexus uses the microphone when a trusted Mac asks to listen to this device.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Nexus shows your photos on a trusted Mac when you turn on Photos under Share from this iPhone, and sends the ones you pick there.</string>
+	<string>Nexus shows your photos on a trusted Mac when you turn on Photos under the access settings for this device, and sends the ones you pick there.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Nexus adds photos you receive to your photo library.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Nexus shows your contacts on a trusted Mac when you turn on Contacts under Share from this iPhone.</string>
+	<string>Nexus shows your contacts on a trusted Mac when you turn on Contacts under the access settings for this device.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Nexus shows your upcoming events on a trusted Mac when you turn on Calendar under Share from this iPhone.</string>
+	<string>Nexus shows your upcoming events on a trusted Mac when you turn on Calendar under the access settings for this device.</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>tel</string>
@@ -73,7 +73,20 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-peripheral</string>
+		<string>bluetooth-central</string>
 		<string>audio</string>
+	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>

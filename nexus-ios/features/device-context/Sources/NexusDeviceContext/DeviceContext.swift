@@ -199,7 +199,7 @@ struct DeviceScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Model, system, and battery of this iPhone and of paired devices nearby.")
+                Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("Model, system, and battery of this iPad and of paired devices nearby.") : LocalizedStringKey("Model, system, and battery of this iPhone and of paired devices nearby."))
                     .foregroundStyle(.secondary)
                 DeviceCard(name: localName, caption: caption, details: local)
                 if peers.isEmpty {
@@ -253,11 +253,32 @@ struct DeviceDetailPage<Mark: View, Actions: View, Permissions: View>: View {
     var block: () -> Void
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var permissions: () -> Permissions
+    var embedded = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingBlock = false
 
     var body: some View {
+        Group {
+            if embedded {
+                detailList
+            } else {
+                detailList
+                    .navigationTitle(name)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .confirmationDialog(Text("Block \(name)?"), isPresented: $confirmingBlock, titleVisibility: .visible) {
+            Button("Block", role: .destructive) {
+                block()
+                if !embedded { dismiss() }
+            }
+        } message: {
+            Text("It disappears from every tab and cannot connect again until you unblock it.")
+        }
+    }
+
+    private var detailList: some View {
         List {
             Section {
                 VStack(spacing: 10) {
@@ -336,7 +357,7 @@ struct DeviceDetailPage<Mark: View, Actions: View, Permissions: View>: View {
             Section {
                 Button("Remove") {
                     remove()
-                    dismiss()
+                    if !embedded { dismiss() }
                 }
                 Button("Block", role: .destructive) { confirmingBlock = true }
             } footer: {
@@ -345,16 +366,6 @@ struct DeviceDetailPage<Mark: View, Actions: View, Permissions: View>: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
-        .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(Text("Block \(name)?"), isPresented: $confirmingBlock, titleVisibility: .visible) {
-            Button("Block", role: .destructive) {
-                block()
-                dismiss()
-            }
-        } message: {
-            Text("It disappears from every tab and cannot connect again until you unblock it.")
-        }
     }
 
     private func modelLine(_ details: DeviceDetails) -> String {
@@ -370,7 +381,7 @@ struct ThisPhoneRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "iphone")
+            Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
                 .font(.title3)
                 .foregroundStyle(.tint)
                 .frame(width: 32)

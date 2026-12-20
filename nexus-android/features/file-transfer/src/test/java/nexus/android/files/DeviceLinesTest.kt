@@ -33,6 +33,14 @@ class DeviceLinesTest {
         )
     }
 
+    @Test fun ipadOsUsesCapabilityOrSavedSystem() {
+        assertEquals("ipados", presentationPlatform("ios", listOf("phone-client")))
+        assertEquals("ipados", presentationPlatform("ios", emptyList(), "iPadOS 27.2"))
+        assertEquals("ios", presentationPlatform("ios", emptyList(), "iOS 27.2"))
+        assertEquals("iPadOS", platformLabel("ipados"))
+        assertEquals("android", presentationPlatform("android", listOf("phone-client")))
+    }
+
     private fun device(online: Boolean, platform: String = "macos", lan: Boolean = false, bluetooth: Boolean = false) = NexusDevice(
         id = UUID(0, 1),
         name = "Desk",

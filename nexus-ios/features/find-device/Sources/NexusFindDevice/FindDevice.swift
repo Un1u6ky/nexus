@@ -21,7 +21,7 @@ struct FindDeviceScreen<Mark: View>: View {
             if playingHere {
                 Section {
                     HStack {
-                        Label("This iPhone is playing a sound.", systemImage: "speaker.wave.3.fill")
+                        Label(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("This iPad is playing a sound.") : LocalizedStringKey("This iPhone is playing a sound."), systemImage: "speaker.wave.3.fill")
                             .symbolEffect(.variableColor.iterative, isActive: true)
                         Spacer()
                         Button("Stop", action: stopHere)
@@ -64,7 +64,7 @@ struct FindDeviceScreen<Mark: View>: View {
             } header: {
                 Text("Nearby devices")
             } footer: {
-                Text("Play a sound on a trusted device that is nearby. This iPhone does not search for itself.")
+                Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("Play a sound on a trusted device that is nearby. This iPad does not search for itself.") : LocalizedStringKey("Play a sound on a trusted device that is nearby. This iPhone does not search for itself."))
             }
         }
         .listStyle(.insetGrouped)

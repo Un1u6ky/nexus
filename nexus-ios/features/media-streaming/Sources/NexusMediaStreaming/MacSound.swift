@@ -191,7 +191,7 @@ struct PhoneSoundView: View {
     /// The computer the broadcast goes to while it runs: the one the extension was started with.
     var sendingTo: PhoneSoundShare.Target?
     var device: UUID? = nil
-    var prepareStart: () -> Bool
+    var prepareStart: (UUID) -> Bool
     @StateObject private var trigger = BroadcastTrigger()
 
     private var chosen: FeaturePeer? {
@@ -209,7 +209,7 @@ struct PhoneSoundView: View {
         // One card: which computer, Start sending with its button, and the mute switch.
         Section {
             if !sharedData {
-                Label("This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode.", systemImage: "exclamationmark.triangle.fill")
+                Label(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("This build has no app group, so the broadcast extension cannot use the iPad's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode.") : LocalizedStringKey("This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode."), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .font(.subheadline)
             } else if computers.isEmpty {
@@ -228,7 +228,11 @@ struct PhoneSoundView: View {
                     Spacer(minLength: 8)
                     // iOS starts and stops a broadcast only from its own picker: the button presses the hidden one.
                     Button {
-                        if sending || prepareStart() { trigger.fire() }
+                        if sending {
+                            trigger.fire()
+                        } else if let chosen, prepareStart(chosen.id) {
+                            trigger.fire()
+                        }
                     } label: {
                         Text(sending ? LocalizedStringKey("Stop") : LocalizedStringKey("Start"))
                             .font(.subheadline.weight(.semibold))
@@ -245,10 +249,10 @@ struct PhoneSoundView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Toggle("Mute this iPhone while sending", isOn: $muteWhileSending)
+                Toggle(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("Mute this iPad while sending") : LocalizedStringKey("Mute this iPhone while sending"), isOn: $muteWhileSending)
             }
         } header: {
-            Text("iPhone sound on a computer")
+            Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("iPad sound on a computer") : LocalizedStringKey("iPhone sound on a computer"))
         }
     }
 }

@@ -442,6 +442,14 @@ pub async fn media_client_session(
                 }
             }
             incoming = recv(&mut link) => {
+                // A new outgoing request or an incoming camera request can replace this session.
+                // Discard late camera and microphone data from the superseded socket.
+                if shared.media_generation.load(Ordering::SeqCst) != generation
+                    || !shared.media.lock().unwrap_or_else(PoisonError::into_inner)
+                        .as_ref().is_some_and(|current| current.tx.same_channel(&tx))
+                {
+                    break;
+                }
                 match incoming {
                     Ok(ProtocolMessage::MediaReady(body)) => {
                         (shared.media_emit)(MediaNotice::Ready {

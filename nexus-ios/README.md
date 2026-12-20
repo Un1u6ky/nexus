@@ -1,4 +1,4 @@
-# Nexus для iPhone · Nexus for iPhone
+# Nexus для iPhone и iPad · Nexus for iPhone and iPad
 
 [Русский](#русский) · [English](#english)
 
@@ -6,7 +6,7 @@
 
 ### Что это
 
-Приложение Nexus для iPhone на SwiftUI. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`. Xcode сам собирает ядро под iPhone при каждой сборке. Общее описание проекта: [README.md](../README.md).
+Приложение Nexus для iPhone и iPad на SwiftUI. Сеть, доверие и файлы идут через Rust-ядро ([nexus-core](../nexus-core)) по `NXS1`. Xcode сам собирает ядро под iOS и iPadOS при каждой сборке. Общее описание проекта: [README.md](../README.md).
 
 ### Что умеет
 
@@ -26,6 +26,7 @@
 - **Камера и микрофон на вкладке Media.** Карточки Camera и Microphone: под названием Connected или Not connected, справа кнопка Stop, которая подсвечивается, пока компьютер подключён; у подключённого микрофона видна шкала громкости.
 - **Звук iPhone на Mac.** На вкладке Media в разделе Sound выберите компьютер и нажмите Start в карточке Start sending (или Пункт управления → долгое нажатие на «Запись экрана» → Nexus). Звук приложений на экране играет на Mac. Пока идёт трансляция, вверху горит красный индикатор, а выбор компьютера заблокирован: другой компьютер выбирается после остановки трансляции. Apple Music, Netflix и другой защищённый звук iOS не отдаёт. Переключатель «Глушить этот iPhone во время передачи» убирает громкость iPhone в ноль сразу, как трансляция началась, и возвращает её, когда трансляция остановлена и Nexus на экране. Переключатель «Mute this iPhone while sending» работает и во время трансляции. Если iOS сама завершила трансляцию, Nexus замечает это за несколько секунд, снимает статус отправки и возвращает громкость.
 - **Второй монитор для компьютера.** На Mac, ПК с Windows или Linux нажмите Add Display в Nexus, и на вкладке Media в разделе Second display появится этот компьютер с кнопкой Use as Display. iPhone становится ещё одним монитором компьютера в альбомной ориентации, размером своего экрана в пикселях без полосы рядом с Dynamic Island и такой же у другого края, где экран скруглён. Касание — щелчок, перетаскивание держит кнопку, удержание полсекунды — правый щелчок, двумя пальцами — прокрутка, тремя — полоска с кнопкой Disconnect. Доверенный iPhone компьютер пускает без вопроса. Когда Nexus уходит в фон, монитор пропадает. Сам iPhone монитором своего экрана не делится.
+- **Дополнительные функции iPad.** В «Экране» можно подключиться к уже демонстрируемому экрану доверенного Mac, Windows или Linux, управлять касанием, мышью, трекпадом и клавиатурой, пользоваться вторым монитором компьютера. На обеих вкладках видны только готовые к подключению доверенные компьютеры. Удалённое управление iPad и создание дополнительного системного монитора на нём недоступны. Сенсорная панель и команды управления компьютером объединены в «Пульте». При первом новом подключении к экрану Mac или Windows нужно разрешение на компьютере с обновлённым Nexus. В «Телефоне» доступны уведомления Android через обновлённый Nexus (разрешите их передачу на телефоне), баннеры, ответы и автоматическое копирование одноразовых кодов. Код хранится локально в буфере две минуты. При подключении по Bluetooth уведомления Android приходят и в свёрнутый Nexus без Wi-Fi; состояние соединения видно на странице уведомлений. Для работы со свёрнутым Android включите там фоновую работу Nexus. После принудительного закрытия приложения iPadOS не гарантирует доставку. Там же — запрос звонка и сообщения с подтверждением на телефоне, чтение контактов, календаря и фото с разрешения телефона, получение оригиналов фото обычной передачей файлов. В «Медиа» можно отдавать камеру и микрофон iPad компьютеру и передавать звук в обе стороны. В «Обмене» доступны перетаскивание и вставка файлов для доверенного получателя. Системные виртуальные устройства и общий курсор iPadOS не предоставляет.
 - **Присутствие.** iPhone сообщает компьютерам, на экране ли Nexus, в фоне или телефон заблокирован; у подтверждённых устройств видно их состояние.
 - **Чего нет, потому что iOS не даёт:** чтение чужих уведомлений, SMS и iMessage, звонок и отправка без касания, снятие звука iPhone без системной трансляции и защищённого звука (Apple Music, Netflix), работа в фоне после того, как iOS приостановила Nexus.
 - **Лог.** Settings › Log, в самом низу настроек: подключения, подтверждения, передачи, решения о входящих файлах и ошибки; Copy log копирует его для письма.
@@ -39,8 +40,8 @@
 
 - Mac с Xcode. Command Line Tools, которыми собирается приложение Mac, iPhone-сборку не делают.
 - Rust ([rustup](https://rustup.rs)). Нужные цели `aarch64-apple-ios` и `aarch64-apple-ios-sim` скрипт сборки добавляет сам.
-- iPhone с iOS 17 или новее.
-- Apple ID. Бесплатного хватает, чтобы поставить на свой iPhone.
+- iPhone с iOS 17 или новее либо iPad с iPadOS 17 или новее (Liquid Glass — с iPadOS 26).
+- Apple ID. Бесплатного хватает, чтобы поставить на свой iPhone или iPad.
 
 ### Сборка
 
@@ -57,8 +58,8 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 ### Установка и запуск
 
 1. Один раз откройте Xcode, чтобы он докачал компоненты.
-2. Подключите iPhone кабелем и нажмите на телефоне «Доверять».
-3. Вверху Xcode вместо симулятора выберите свой iPhone.
+2. Подключите iPhone или iPad кабелем и нажмите на устройстве «Доверять».
+3. Вверху Xcode вместо симулятора выберите свой iPhone или iPad.
 4. Цели Nexus, NexusBroadcast и NexusShare → Signing & Capabilities: включите Automatically manage signing и выберите свою Apple ID в Team у всех трёх. Чтобы Team не попал в файл проекта и в git, вместо этого создайте `nexus-ios/Local.xcconfig` со строкой `DEVELOPMENT_TEAM = ваш Team ID`: git этот файл не отслеживает. Если Xcode скажет, что bundle id `local.nexus.ios` занят, поменяйте настройку `NEXUS_BUNDLE_ID` на уровне проекта (Build Settings → User-Defined), например на `local.nexus.ios.123`: из неё берутся id приложения, расширений (`.broadcast` и `.share`) и App Group (`group.…`). Если Xcode не даёт App Group для бесплатной Apple ID, общая группа потребуется для передачи звука iPhone и импорта видео из меню «Поделиться».
 5. Нажмите Run. Если iPhone пишет, что разработчик не доверенный: «Настройки → Основные → VPN и управление устройством» → доверить своей Apple ID.
 
@@ -88,7 +89,7 @@ nexus-ios/Scripts/build-ipa.sh
 
 ### Тесты
 
-Тесты лежат в `NexusDeviceTests`. В Xcode: Product → Test (⌘U), на подключённом iPhone или в симуляторе. Тесты запускаются внутри приложения Nexus и на английском, какой бы язык ни стоял на телефоне: они сверяют английский текст.
+Тесты лежат в `NexusDeviceTests`. В Xcode: Product → Test (⌘U), на подключённом iPhone или iPad либо в симуляторе. Тесты запускаются внутри приложения Nexus и на английском, какой бы язык ни стоял на телефоне: они сверяют английский текст.
 
 ### Первый запуск
 
@@ -98,7 +99,8 @@ nexus-ios/Scripts/build-ipa.sh
 
 - Язык: Settings › Language открывает Настройки iOS, где у Nexus свой язык (русский или английский).
 
-- Разделы — четыре вкладки внизу экрана: Devices (страница каждого устройства со сведениями и Find device, Add device и Blocked), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (Camera and microphone и Sound) и Remote. Заголовок вкладки стоит в одной строке с колокольчиком и шестерёнкой. Настройки по порядку: этот iPhone, папка для файлов, «Разделы в окне Nexus», язык, Access for this iPhone, Feedback, About и Log. Приложение работает и в вертикальной, и в горизонтальной ориентации: экран поворачивается вместе с iPhone.
+- На iPhone разделы — четыре вкладки внизу экрана: Devices (страница каждого устройства со сведениями и Find device, Add device и Blocked), Share (Files, Clipboard, Links; между ними можно перелистывать свайпом влево и вправо), Media (Camera and microphone и Sound) и Remote. Заголовок вкладки стоит в одной строке с колокольчиком и шестерёнкой. Настройки по порядку: этот iPhone, папка для файлов, «Разделы в окне Nexus», язык, Access for this iPhone, Feedback, About и Log. Приложение работает и в вертикальной, и в горизонтальной ориентации: экран поворачивается вместе с iPhone.
+- На iPad шесть разделов: «Устройства», «Обмен», «Экран», «Телефон», «Медиа» и «Пульт». Они находятся слева в сворачиваемой панели в обеих ориентациях; в узком окне остаются значки. В широком окне список устройств и сведения о выбранном устройстве, а также отправка файлов и история передач видны рядом. Можно открыть несколько окон кнопкой «Новое окно», каждое со своим разделом и выбранными устройствами. Клавиатура: ⌘1–⌘6 — разделы, ⌘⌃S — боковая панель, ⌘, — настройки, ⌘N — новое окно. Мышь и трекпад работают с системными элементами интерфейса.
 - В «Настройки › Разделы в окне Nexus» можно скрыть вкладки «Обмен», «Медиа» и «Пульт» целиком или выбрать отдельные функции. Например, в «Медиа» можно оставить только виртуальный монитор. По умолчанию всё показано, «Устройства» доступны всегда. Выбор сохраняется на iPhone и применяется сразу. Скрытие меняет интерфейс. Настройки доступа, системное меню «Поделиться» и активные сеансы продолжают работать.
 - В фоне iOS приостанавливает камеру. Если вернуться в Nexus в течение 20 секунд, захват возобновится. После этого срока Nexus останавливает камеру. Уже подключённый микрофон может продолжать работу в фоне. Пункт управления и Центр уведомлений сами по себе не останавливают захват.
 - Передача файлов, которая уже идёт, продолжается около полуминуты после ухода Nexus с экрана; если за это время не закончилась, обрывается. Закрытое в переключателе программ приложение обрывает её сразу.
@@ -109,7 +111,7 @@ nexus-ios/Scripts/build-ipa.sh
 
 ### What it is
 
-The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`. Xcode builds the core for iPhone on every build. Project overview: [README.md](../README.md).
+The Nexus app for iPhone and iPad, in SwiftUI. The network, trust, and files go through the Rust core ([nexus-core](../nexus-core)) over `NXS1`. Xcode builds the core for iOS and iPadOS on every build. Project overview: [README.md](../README.md).
 
 ### What it does
 
@@ -129,6 +131,7 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 - **Camera and microphone on the Media tab.** The Camera and Microphone cards: Connected or Not connected under the name, and Stop on the right, which lights up while a computer is connected; a connected microphone shows a level bar.
 - **iPhone sound on the Mac.** On the Media tab under Sound pick a computer and tap Start on the Start sending card (or Control Center → touch and hold Screen Recording → Nexus). The sound of the apps on screen plays on the Mac. A red indicator shows at the top while the broadcast runs, and the choice of computer is locked: pick another computer after the broadcast stops. iOS keeps Apple Music, Netflix, and other protected sound out. Mute this iPhone while sending turns the iPhone's volume to zero as soon as the broadcast starts and brings it back once the broadcast stopped and Nexus is on screen. The "Mute this iPhone while sending" switch also works during a broadcast. When iOS ends the broadcast by itself, Nexus notices within a few seconds, clears the sending state, and brings the volume back.
 - **A second display for a computer.** On a Mac, Windows PC, or Linux computer press Add Display in Nexus, and the Media tab lists that computer under Second display with Use as Display. The iPhone becomes one more monitor of the computer, in landscape, at its own screen size in pixels less the strip beside the Dynamic Island and one as wide at the other end, where the screen is round. A tap clicks, a drag holds the button, a half-second hold is a right click, two fingers scroll, and three fingers show a bar with Disconnect. The computer lets a trusted iPhone in without asking. When Nexus goes to the background, the monitor goes away. The iPhone does not offer a monitor of its own.
+- **Additional iPad features.** Screen connects to a trusted Mac, Windows, or Linux computer already sharing its screen, with touch, mouse, trackpad, and keyboard input, a second display. Both tabs list trusted computers ready to connect. Remote input on iPad and creating an extra system display on it are unavailable. The trackpad and computer controls are combined in Remote. A new connection to a Mac or Windows desktop asks for approval on the updated host. Phone shows Android notifications from an updated Nexus (enable sharing on the phone), banners, replies, and automatic copying of one-time codes. Codes stay in the local clipboard for two minutes. With Bluetooth connected, Android notifications reach Nexus in the background without Wi-Fi; the notifications page shows the connection state. Enable background operation on Android to receive them while Nexus is off screen there too. iPadOS does not guarantee delivery after the app is force-quit. It also has call and message requests confirmed on the phone, reading contacts, calendar, and photos with permission on the phone, and downloading photo originals through file transfer. Media shares the iPad’s camera and microphone with a computer and streams sound in both directions. Share also supports dragging and pasting files to a trusted recipient. iPadOS does not provide system-wide virtual devices or the shared pointer.
 - **Presence.** The iPhone tells computers whether Nexus is on screen, in the background, or the phone is locked; confirmed devices show theirs.
 - **Not there, because iOS does not allow it:** reading other apps' notifications, SMS, and iMessage; calling or sending without a tap; capturing the iPhone's sound without the system broadcast, or protected sound (Apple Music, Netflix); working in the background once iOS suspended Nexus.
 - **Log.** Settings › Log, at the very bottom of Settings: connections, pairings, transfers, answers to incoming files, and errors; Copy log copies it for an email.
@@ -142,8 +145,8 @@ The Nexus app for iPhone, in SwiftUI. The network, trust, and files go through t
 
 - A Mac with Xcode. The Command Line Tools that build the Mac app cannot build for iPhone.
 - Rust ([rustup](https://rustup.rs)). The build script adds the `aarch64-apple-ios` and `aarch64-apple-ios-sim` targets itself.
-- An iPhone with iOS 17 or newer.
-- An Apple ID. A free one is enough for your own iPhone.
+- An iPhone with iOS 17 or newer or an iPad with iPadOS 17 or newer (Liquid Glass on iPadOS 26 and later).
+- An Apple ID. A free one is enough for your own iPhone or iPad.
 
 ### Build
 
@@ -160,8 +163,8 @@ xcodebuild -project Nexus.xcodeproj -scheme Nexus -configuration Debug \
 ### Install and run
 
 1. Open Xcode once so it downloads its components.
-2. Connect the iPhone with a cable and tap Trust on the phone.
-3. At the top of Xcode pick your iPhone instead of a simulator.
+2. Connect the iPhone or iPad with a cable and tap Trust on the device.
+3. At the top of Xcode pick your iPhone or iPad instead of a simulator.
 4. Nexus, NexusBroadcast, and NexusShare targets → Signing & Capabilities: turn on Automatically manage signing and pick your Apple ID as the Team on all three. To keep the team out of the project file and out of git, create `nexus-ios/Local.xcconfig` with the line `DEVELOPMENT_TEAM = your team ID` instead: git ignores that file. If Xcode says the bundle id `local.nexus.ios` is taken, change the project-level `NEXUS_BUNDLE_ID` setting (Build Settings → User-Defined), for example to `local.nexus.ios.123`: the app id, the extension IDs (`.broadcast` and `.share`), and the app group (`group.…`) all come from it. If Xcode gives no app group to a free Apple ID, the App Group is required for sending iPhone sound and importing videos from the Share sheet.
 5. Press Run. If the iPhone says the developer is not trusted: Settings → General → VPN & Device Management → trust your Apple ID.
 
@@ -191,7 +194,7 @@ It lands in `nexus-ios/build/Nexus-<version>.ipa`. On GitHub the "iPhone .ipa" w
 
 ### Tests
 
-The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a connected iPhone or in the simulator. They run inside the Nexus app and in English, whatever the phone's language: they compare the English text.
+The tests are in `NexusDeviceTests`. In Xcode: Product → Test (⌘U), on a connected iPhone or iPad, or in the simulator. They run inside the Nexus app and in English, whatever the phone's language: they compare the English text.
 
 ### First launch
 
@@ -201,7 +204,8 @@ Allow Local Network, Bluetooth, the camera, the microphone, and notifications. W
 
 - Language: Settings › Language opens iOS Settings, where Nexus has its own language (Russian or English).
 
-- The sections are four tabs at the bottom of the screen: Devices (each device's own page with its details and Find device, Add device, and Blocked), Share (Files, Clipboard, Links; swipe left or right to move between them), Media (Camera and microphone, and Sound), and Remote. The tab's title sits on the same line as the bell and the gear. Settings, in order: this iPhone, the save folder, Sections in the Nexus window, the language, Access for this iPhone, Feedback, About, and Log. The app works in portrait and in landscape: the screen turns with the iPhone.
+- On iPhone, the sections are four tabs at the bottom of the screen: Devices (each device's own page with its details and Find device, Add device, and Blocked), Share (Files, Clipboard, Links; swipe left or right to move between them), Media (Camera and microphone, and Sound), and Remote. The tab's title sits on the same line as the bell and the gear. Settings, in order: this iPhone, the save folder, Sections in the Nexus window, the language, Access for this iPhone, Feedback, About, and Log. The app works in portrait and in landscape: the screen turns with the iPhone.
+- On iPad, the six sections (Devices, Share, Screen, Phone, Media, Remote) sit in a collapsible sidebar on the left in both orientations; narrow windows show icons. Wide windows show the device list alongside its details, and file sending alongside transfer history. New window opens another window with its own section and selected devices. Keyboard shortcuts: ⌘1–⌘6 for sections, ⌘⌃S for the sidebar, ⌘, for settings, and ⌘N for a new window. Mouse and trackpad work with the system controls.
 - Settings → Sections in the Nexus window lets you hide Share, Media, and Remote or choose individual features, for example to keep only the virtual display in Media. Everything is shown by default, and Devices is always available. Changes apply immediately and are saved on the iPhone. Hiding pages changes the interface. Access settings, the system Share sheet, and active sessions keep working.
 - iOS pauses the camera in the background. Return to Nexus within 20 seconds to resume capture. After that, Nexus stops the camera. An already connected microphone can keep running in the background. Opening Control Center or Notification Center by itself does not stop capture.
 - A file transfer that is already running goes on for about half a minute after Nexus leaves the screen; if it has not finished by then, it breaks. Closing the app in the app switcher breaks it at once.

@@ -51,6 +51,38 @@ class BluetoothNearby(private val context: Context) {
     /** Turns an advertised id back into a trusted device's id. */
     var resolve: ((UUID) -> UUID)? = null
 
+    var onNotificationLink: ((String, Boolean) -> Unit)? = null
+    var onNotificationWrite: ((String, ByteArray) -> Unit)? = null
+    var onNotificationSent: ((String, Boolean) -> Unit)? = null
+    var onNotificationMtu: ((String, Int) -> Unit)? = null
+    var onNotificationReset: (() -> Unit)? = null
+    private val notificationDevices = java.util.concurrent.ConcurrentHashMap<String, BluetoothDevice>()
+    private val notificationMtus = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    @SuppressLint("MissingPermission")
+    fun sendNotification(address: String, bytes: ByteArray): Boolean {
+        val device = notificationDevices[address] ?: return false
+        val gatt = server ?: return false
+        val characteristic = gatt.getService(SERVICE)?.getCharacteristic(NOTIFICATIONS) ?: return false
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                gatt.notifyCharacteristicChanged(device, characteristic, true, bytes) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.value = bytes
+                @Suppress("DEPRECATION")
+                gatt.notifyCharacteristicChanged(device, characteristic, true)
+            }
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun disconnectNotification(address: String) {
+        notificationMtus.remove(address)
+        val device = notificationDevices.remove(address) ?: return
+        runCatching { server?.cancelConnection(device) }
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val adapter = manager?.adapter
@@ -182,6 +214,9 @@ class BluetoothNearby(private val context: Context) {
         server?.close()
         server = null
         serverReady = false
+        notificationDevices.clear()
+        notificationMtus.clear()
+        onNotificationReset?.invoke()
     }
 
     private fun listenAdapter() {
@@ -328,6 +363,9 @@ class BluetoothNearby(private val context: Context) {
         gattOf.values.forEach { runCatching { it.close() } }
         gattOf.clear()
         serverLinks.clear()
+        notificationDevices.clear()
+        notificationMtus.clear()
+        onNotificationReset?.invoke()
         doneReading.clear()
         reading.clear()
         partial.clear()
@@ -577,6 +615,13 @@ class BluetoothNearby(private val context: Context) {
         extended.value = byteArrayOf(0x01, 0x00)
         find.addDescriptor(extended)
         service.addCharacteristic(find)
+        val notifications = BluetoothGattCharacteristic(
+            NOTIFICATIONS,
+            BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_INDICATE,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
+        )
+        notifications.addDescriptor(BluetoothGattDescriptor(CCCD, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE))
+        service.addCharacteristic(notifications)
         server?.addService(service)
     }
 
@@ -610,6 +655,12 @@ class BluetoothNearby(private val context: Context) {
             offset: Int,
             value: ByteArray?,
         ) {
+            if (characteristic.uuid == NOTIFICATIONS) {
+                val valid = !preparedWrite && offset == 0 && value?.size == 17 && notificationDevices.containsKey(device.address)
+                if (responseNeeded) server?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, offset, null)
+                if (valid && value != null) main.post { onNotificationWrite?.invoke(device.address, value) }
+                return
+            }
             if (characteristic.uuid != FIND) {
                 if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
                 return
@@ -635,12 +686,47 @@ class BluetoothNearby(private val context: Context) {
             if (packet != null) main.post { onFind?.invoke(packet) }
         }
 
+        @SuppressLint("MissingPermission")
+        override fun onDescriptorReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, descriptor: BluetoothGattDescriptor) {
+            val valid = descriptor.uuid == CCCD && descriptor.characteristic.uuid == NOTIFICATIONS && offset == 0
+            val value = if (notificationDevices.containsKey(device.address)) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+            server?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, offset, if (valid) value else null)
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onDescriptorWriteRequest(device: BluetoothDevice, requestId: Int, descriptor: BluetoothGattDescriptor,
+            preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray?) {
+            val on = value?.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE) == true
+            val off = value?.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE) == true
+            val valid = descriptor.uuid == CCCD && descriptor.characteristic.uuid == NOTIFICATIONS && !preparedWrite && offset == 0 && (on || off)
+            if (valid) {
+                if (on) notificationDevices[device.address] = device else notificationDevices.remove(device.address)
+                main.post {
+                    onNotificationLink?.invoke(device.address, on)
+                    if (on) notificationMtus[device.address]?.let { onNotificationMtu?.invoke(device.address, it) }
+                }
+            }
+            if (responseNeeded) server?.sendResponse(device, requestId, if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, offset, null)
+        }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            main.post { onNotificationSent?.invoke(device.address, status == BluetoothGatt.GATT_SUCCESS) }
+        }
+
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            notificationMtus[device.address] = mtu
+            main.post { onNotificationMtu?.invoke(device.address, mtu) }
+        }
+
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             // The advertisement is not started again here: each start draws a new address, the computer took
             // it for another phone and linked again, every few seconds.
             if (newState == BluetoothProfile.STATE_CONNECTED) serverLinks.add(device.address)
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 partial.forget(device.address)
+                notificationDevices.remove(device.address)
+                notificationMtus.remove(device.address)
+                main.post { onNotificationLink?.invoke(device.address, false) }
                 serverLinks.remove(device.address)
                 // The computer is done with us too: now our side of the link can go.
                 if (doneReading.remove(device.address)) main.post { gattOf[device.address]?.let { runCatching { it.disconnect() } } }
@@ -876,6 +962,8 @@ class BluetoothNearby(private val context: Context) {
         val SERVICE: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757301")
         val INFO: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757302")
         val FIND: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757303")
+        val NOTIFICATIONS: UUID = UUID.fromString("E7584E58-5553-426C-4500-4E6578757305")
+        private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
         fun parse(data: ByteArray, fallbackName: String?): NearbyAdvertisement? {
             var bytes = data

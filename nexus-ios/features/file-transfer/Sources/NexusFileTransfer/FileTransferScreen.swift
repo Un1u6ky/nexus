@@ -8,7 +8,7 @@ struct FileTransferView: View {
     @Binding var selectedID: UUID?
     var refresh: () -> Void
     @Binding var statusMessage: String?
-    var send: ([URL]) -> Void
+    var send: ([URL], UUID) -> Void
     var transfers: [TransferSnapshot]
     var cancel: (UUID) -> Void
     var dismiss: (UUID) -> Void
@@ -18,49 +18,40 @@ struct FileTransferView: View {
     @State private var importing = false
     @State private var showingAll = false
     /// What the warning about an unconfirmed device goes on to: the file importer or the photo picker.
-    @State private var asking: Pick?
+    @State private var asking: PendingPick?
+    @State private var pickerRecipient: UUID?
+    @State private var dropTargeted = false
 
-    private enum Pick: Identifiable {
-        case files, photos
-        var id: Self { self }
+    private enum Pick { case files, photos }
+
+    private struct PendingPick: Identifiable {
+        let id = UUID()
+        let pick: Pick
+        let recipient: UUID
+        let name: String
     }
 
     var body: some View {
-        List {
-            deviceSection
-            if let device = chosen {
-                sendSection(device)
-            }
-            if !transfers.isEmpty {
-                Section("Transfers") {
-                    ForEach(transfers) { transfer in
-                        TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
-                    }
-                }
-            }
-            Section {
-                if recent.isEmpty {
-                    Text("Files sent and received show up here.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(recent.prefix(TransferHistory.shown)) { RecentTransferRow(record: $0) }
-                }
-            } header: {
-                HStack {
-                    Text("Recent transfers")
-                    Spacer()
-                    if recent.count > TransferHistory.shown {
-                        Button { showingAll = true } label: {
-                            HStack(spacing: 2) {
-                                Text("All")
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
+        Group {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                GeometryReader { geometry in
+                    if TabletLayout.usesColumns(workspaceWidth: geometry.size.width) {
+                        HStack(spacing: 0) {
+                            List {
+                                sendPanel
+                            }
+                            .frame(width: min(390, geometry.size.width * 0.44))
+                            Divider()
+                            List {
+                                historyPanel
                             }
                         }
-                        .font(.subheadline)
-                        .textCase(nil)
+                    } else {
+                        singleColumn
                     }
                 }
+            } else {
+                singleColumn
             }
         }
         .listStyle(.insetGrouped)
@@ -68,10 +59,14 @@ struct FileTransferView: View {
         .refreshable { refresh() }
         .photosPicker(isPresented: $choosingPhotos, selection: $photoItems, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { send(urls) }
+            if case .success(let urls) = result, let recipient = pickerRecipient {
+                send(urls, recipient)
+            }
+            pickerRecipient = nil
         }
         .onChange(of: photoItems) { _, items in
-            guard !items.isEmpty else { return }
+            guard !items.isEmpty, let recipient = pickerRecipient else { return }
+            pickerRecipient = nil
             let chosen = items
             photoItems = []
             Task {
@@ -79,7 +74,7 @@ struct FileTransferView: View {
                 if urls.isEmpty {
                     statusMessage = String(localized: "Those photos could not be opened.")
                 } else {
-                    send(urls)
+                    send(urls, recipient)
                 }
             }
         }
@@ -88,8 +83,8 @@ struct FileTransferView: View {
         .alert(String(localized: "Send to an unconfirmed device?"), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { pick in
             Button("Send") { open(pick) }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("\(chosen?.deviceName ?? "") is not confirmed. Its person is asked to accept the files. Send only to a device you recognize.")
+        } message: { pick in
+            Text("\(pick.name) is not confirmed. Its person is asked to accept the files. Send only to a device you recognize.")
         }
         .sheet(isPresented: $showingAll) {
             NavigationStack {
@@ -101,6 +96,86 @@ struct FileTransferView: View {
                     }
             }
             .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var singleColumn: some View {
+        List {
+            sendPanel
+            historyPanel
+        }
+    }
+
+    @ViewBuilder
+    private var sendPanel: some View {
+        deviceSection
+        if let device = chosen {
+            sendSection(device)
+            if UIDevice.current.userInterfaceIdiom == .pad && device.trust == .trusted && device.canSendFiles {
+                Section {
+                    VStack(spacing: 10) {
+                        Label("Drop files here", systemImage: "arrow.down.document")
+                            .font(.headline)
+                        PasteButton(payloadType: DroppedFile.self) { files in
+                            sendFileURLs(files.map(\.url), to: device.deviceId)
+                        }
+                        .keyboardShortcut("v", modifiers: .command)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 110)
+                    .contentShape(Rectangle())
+                    .background(dropTargeted ? Color.accentColor.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                    .dropDestination(for: DroppedFile.self) { files, _ in
+                        sendFileURLs(files.map(\.url), to: device.deviceId)
+                    } isTargeted: { dropTargeted = $0 }
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    private func sendFileURLs(_ urls: [URL], to recipient: UUID) -> Bool {
+        let local = urls.filter(\.isFileURL)
+        guard !local.isEmpty,
+              devices.contains(where: { $0.deviceId == recipient && $0.trust == .trusted && $0.canSendFiles }) else {
+            urls.forEach(SendFileStaging.remove)
+            return false
+        }
+        send(local, recipient)
+        return true
+    }
+
+    @ViewBuilder
+    private var historyPanel: some View {
+        if !transfers.isEmpty {
+            Section("Transfers") {
+                ForEach(transfers) { transfer in
+                    TransferProgressView(snapshot: transfer, cancel: { cancel(transfer.id) }, dismiss: { dismiss(transfer.id) })
+                }
+            }
+        }
+        Section {
+            if recent.isEmpty {
+                Text("Files sent and received show up here.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(recent.prefix(TransferHistory.shown)) { RecentTransferRow(record: $0) }
+            }
+        } header: {
+            HStack {
+                Text("Recent transfers")
+                Spacer()
+                if recent.count > TransferHistory.shown {
+                    Button { showingAll = true } label: {
+                        HStack(spacing: 2) {
+                            Text("All")
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                    .font(.subheadline)
+                    .textCase(nil)
+                }
+            }
         }
     }
 
@@ -120,11 +195,15 @@ struct FileTransferView: View {
     }
 
     private func guarded(_ pick: Pick) {
-        if chosen?.trust == .trusted { open(pick) } else { asking = pick }
+        guard let chosen else { return }
+        let pending = PendingPick(pick: pick, recipient: chosen.deviceId, name: chosen.deviceName)
+        if chosen.trust == .trusted { open(pending) } else { asking = pending }
     }
 
-    private func open(_ pick: Pick) {
-        switch pick {
+    private func open(_ pending: PendingPick) {
+        guard devices.contains(where: { $0.deviceId == pending.recipient && $0.canSendFiles }) else { return }
+        pickerRecipient = pending.recipient
+        switch pending.pick {
         case .files: importing = true
         case .photos: choosingPhotos = true
         }
@@ -165,7 +244,7 @@ struct FileTransferView: View {
                         Text(target.deviceName)
                         Text(DeviceLink.summary(target))
                     } icon: {
-                        Image(systemName: platformSymbol(target.platform) ?? "desktopcomputer")
+                        Image(systemName: target.isIPad ? "ipad" : (platformSymbol(target.platform) ?? "desktopcomputer"))
                     }
                     .tag(target.deviceId)
                 }
@@ -224,7 +303,7 @@ private struct ChosenDeviceCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            PlatformMark(device.platform)
+            PlatformMark(device.platform, isIPad: device.isIPad)
                 .frame(width: 30, height: 30)
                 .foregroundStyle(.tint)
                 .frame(width: 52, height: 52)
@@ -367,6 +446,21 @@ private enum LibraryExport {
     }
 }
 
+/// A Files drag or paste may expose a temporary URL only while the representation is being imported.
+private struct DroppedFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .item) { file in
+            SentTransferredFile(file.url)
+        } importing: { received in
+            let scoped = received.file.startAccessingSecurityScopedResource()
+            defer { if scoped { received.file.stopAccessingSecurityScopedResource() } }
+            return Self(url: try SendFileStaging.keep(received.file))
+        }
+    }
+}
+
 private struct LibraryImage: Transferable {
     let url: URL
 
@@ -395,13 +489,15 @@ private struct LibraryMovie: Transferable {
 /// the same way the drawn Linux mark does.
 struct PlatformMark: View {
     let platform: DevicePlatform
+    let isIPad: Bool
 
-    init(_ platform: DevicePlatform) {
+    init(_ platform: DevicePlatform, isIPad: Bool = false) {
         self.platform = platform
+        self.isIPad = isIPad
     }
 
     var body: some View {
-        if let symbol = platformSymbol(platform) {
+        if let symbol = isIPad ? "ipad" : platformSymbol(platform) {
             Image(systemName: symbol)
                 .resizable()
                 .scaledToFit()
@@ -444,7 +540,7 @@ struct DeviceRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            PlatformMark(device.platform)
+            PlatformMark(device.platform, isIPad: device.isIPad)
                 .frame(width: 24, height: 24)
                 .foregroundStyle(device.online ? Color.accentColor : Color.secondary)
                 .overlay(alignment: .bottomTrailing) {
@@ -470,7 +566,7 @@ struct DeviceRow: View {
 enum DeviceLink {
     static func summary(_ device: NearbyDevice) -> String {
         // How the device is reached (LAN, BLE) is on the Devices tab.
-        var parts = [device.platform.rawValue]
+        var parts = [device.isIPad ? "iPadOS" : device.platform.rawValue]
         parts.append(device.online ? String(localized: "Online") : String(localized: "Offline"))
         switch device.trust {
         case .trusted: parts.append(String(localized: "Trusted"))
@@ -587,7 +683,7 @@ struct SaveFolderSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Where should received files go?")
                     .font(.title3)
-                Text("Pick Downloads in On My iPhone, and every file you receive shows up there in Files. Without it, files go to the Nexus folder.")
+                Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("Pick Downloads in On My iPad, and every file you receive shows up there in Files. Without it, files go to the Nexus folder.") : LocalizedStringKey("Pick Downloads in On My iPhone, and every file you receive shows up there in Files. Without it, files go to the Nexus folder."))
                     .foregroundStyle(.secondary)
                 Button("Choose Downloads") { choosing = true }
                     .buttonStyle(.borderedProminent)

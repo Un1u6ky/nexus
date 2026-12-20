@@ -88,6 +88,64 @@ enum SharePage: String, CaseIterable, Identifiable {
     }
 }
 
+/// iPad follows the desktop navigation while iPhone retains its four tabs.
+enum TabletSection: String, CaseIterable {
+    case devices = "Devices"
+    case share = "Share"
+    case screen = "Screen"
+    case phone = "Phone"
+    case media = "Media"
+    case remote = "Remote"
+
+    var pages: [TabletPage] {
+        switch self {
+        case .devices: [.devices]
+        case .share: [.files, .clipboard, .handoff]
+        case .screen: [.desktop, .display]
+        case .phone: [.notifications, .calls, .phoneData]
+        case .media: [.sound, .camera, .microphone]
+        case .remote: [.controls]
+        }
+    }
+}
+
+enum TabletPage: String, CaseIterable, Identifiable {
+    case devices = "Confirm devices"
+    case files = "File transfer"
+    case clipboard = "Clipboard sync"
+    case handoff = "Links"
+    case desktop = "Remote desktop"
+    case display = "Virtual display"
+    case controls = "Remote"
+    case notifications = "Inbox"
+    case calls = "Calls"
+    case phoneData = "Phone data"
+    case sound = "Sound"
+    case camera = "Remote camera"
+    case microphone = "Remote audio"
+
+    var id: String { rawValue }
+    var section: TabletSection { TabletSection.allCases.first { $0.pages.contains(self) } ?? .devices }
+
+    var title: String {
+        switch self {
+        case .devices: "Devices"
+        case .files: "Files"
+        case .clipboard: "Clipboard"
+        case .handoff: "Handoff"
+        case .desktop: "Remote desktop"
+        case .display: "Display"
+        case .controls: "Remote"
+        case .notifications: "Notifications"
+        case .calls: "Calls"
+        case .phoneData: "Phone data"
+        case .sound: "Sound"
+        case .camera: "Camera"
+        case .microphone: "Microphone"
+        }
+    }
+}
+
 /// Only hidden tabs and features are saved. New features are visible by default.
 struct PageVisibility {
     private static let key = "Nexus.hiddenPages"
@@ -153,11 +211,71 @@ struct PageVisibility {
         set("feature." + feature.rawValue, enabled: enabled)
     }
 
+    func tabletSectionEnabled(_ section: TabletSection) -> Bool {
+        section == .devices || !hidden.contains("tablet.section." + section.rawValue)
+    }
+
+    func tabletPageEnabled(_ page: TabletPage) -> Bool {
+        page == .devices || !hidden.contains("tablet.page." + page.rawValue)
+    }
+
+    func tabletPages(in section: TabletSection) -> [TabletPage] {
+        guard tabletSectionEnabled(section) else { return [] }
+        return section.pages.filter(tabletPageEnabled)
+    }
+
+    func showsTablet(_ section: TabletSection) -> Bool { !tabletPages(in: section).isEmpty }
+    func showsTablet(_ page: TabletPage) -> Bool { tabletPages(in: page.section).contains(page) }
+
+    mutating func setTabletSection(_ section: TabletSection, enabled: Bool) {
+        guard section != .devices else { return }
+        set("tablet.section." + section.rawValue, enabled: enabled)
+        if enabled, !showsTablet(section) {
+            for page in section.pages { setTabletPage(page, enabled: true) }
+        }
+    }
+
+    mutating func setTabletPage(_ page: TabletPage, enabled: Bool) {
+        guard page != .devices else { return }
+        set("tablet.page." + page.rawValue, enabled: enabled)
+    }
+
     private mutating func set(_ key: String, enabled: Bool) {
         if enabled {
             hidden.remove(key)
         } else {
             hidden.insert(key)
+        }
+    }
+}
+
+/// Widths are measured in points in the current window and, for columns, in its workspace.
+enum TabletLayout {
+    static func compactSidebar(windowWidth: CGFloat, collapsed: Bool) -> Bool {
+        collapsed || windowWidth < 620
+    }
+
+    static func sidebarWidth(compact: Bool) -> CGFloat { compact ? 66 : 226 }
+
+    static func usesColumns(workspaceWidth: CGFloat) -> Bool { workspaceWidth >= 720 }
+}
+
+/// Incoming requests belong to one visible window, with explicit actions able to choose which window.
+struct VisibleWindowOrder {
+    private var windows: [UUID] = []
+    var first: UUID? { windows.first }
+
+    mutating func prefer(_ id: UUID) {
+        guard let index = windows.firstIndex(of: id), index != 0 else { return }
+        windows.remove(at: index)
+        windows.insert(id, at: 0)
+    }
+
+    mutating func set(_ id: UUID, visible: Bool) {
+        if visible {
+            if !windows.contains(id) { windows.append(id) }
+        } else {
+            windows.removeAll { $0 == id }
         }
     }
 }

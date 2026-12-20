@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FA1700000000000000000001 /* PhoneDataBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000002 /* PhoneDataBrowser.swift */; };
 		BC0000000000000000000091 /* QuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000090 /* QuietMode.swift */; };
 		BC0000000000000000000092 /* QuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000090 /* QuietMode.swift */; };
 		C10000000000000000000004 /* PageVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* PageVisibility.swift */; };
@@ -58,6 +59,11 @@
 		BC0000000000000000000005 /* FeatureWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000003 /* FeatureWire.swift */; };
 		BC0000000000000000000007 /* Handoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000006 /* Handoff.swift */; };
 		BC0000000000000000000008 /* Handoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000006 /* Handoff.swift */; };
+		FA1800000000000000000001 /* OneTimeCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1800000000000000000003 /* OneTimeCode.swift */; };
+		FA1800000000000000000002 /* OneTimeCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1800000000000000000003 /* OneTimeCode.swift */; };
+		FA1900000000000000000003 /* NotificationBleWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1900000000000000000005 /* NotificationBleWire.swift */; };
+		FA1900000000000000000004 /* NotificationBleWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1900000000000000000005 /* NotificationBleWire.swift */; };
+		FA1900000000000000000001 /* NotificationBleClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1900000000000000000002 /* NotificationBleClient.swift */; };
 		BC000000000000000000000B /* Inbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000A /* Inbox.swift */; };
 		BC000000000000000000000E /* Calls.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000D /* Calls.swift */; };
 		BC000000000000000000000F /* Calls.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000D /* Calls.swift */; };
@@ -149,6 +155,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		FA1700000000000000000002 /* PhoneDataBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "features/phone-data/Sources/NexusPhoneData/PhoneDataBrowser.swift"; sourceTree = SOURCE_ROOT; };
 		BC0000000000000000000090 /* QuietMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuietMode.swift; sourceTree = "<group>"; };
 		C10000000000000000000006 /* PageVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageVisibility.swift; sourceTree = "<group>"; };
 		BB0000000000000000000005 /* Nexus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nexus.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -186,6 +193,9 @@
 		BC0000000000000000000001 /* FeatureHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureHub.swift; sourceTree = "<group>"; };
 		BC0000000000000000000003 /* FeatureWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureWire.swift; sourceTree = "<group>"; };
 		BC0000000000000000000006 /* Handoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Handoff.swift; sourceTree = "<group>"; };
+		FA1800000000000000000003 /* OneTimeCode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../nexus-macos/features/notifications/Sources/NexusNotifications/OneTimeCode.swift"; sourceTree = SOURCE_ROOT; };
+		FA1900000000000000000005 /* NotificationBleWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationBleWire.swift; sourceTree = "<group>"; };
+		FA1900000000000000000002 /* NotificationBleClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationBleClient.swift; sourceTree = "<group>"; };
 		BC000000000000000000000A /* Inbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inbox.swift; sourceTree = "<group>"; };
 		BC000000000000000000000D /* Calls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calls.swift; sourceTree = "<group>"; };
 		BC0000000000000000000011 /* Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Messages.swift; sourceTree = "<group>"; };
@@ -320,6 +330,7 @@
 				BC0000000000000000000024 /* NexusPhotoLibrary */,
 				BC0000000000000000000028 /* NexusContacts */,
 				BC000000000000000000002C /* NexusCalendar */,
+				FA1700000000000000000002 /* PhoneDataBrowser.swift */,
 				BC0000000000000000000030 /* NexusMediaStreaming */,
 				C20000000000000000000030 /* NexusVirtualDisplay */,
 			);
@@ -547,6 +558,9 @@
 			isa = PBXGroup;
 			children = (
 				BC000000000000000000000A /* Inbox.swift */,
+				FA1900000000000000000002 /* NotificationBleClient.swift */,
+				FA1900000000000000000005 /* NotificationBleWire.swift */,
+				FA1800000000000000000003 /* OneTimeCode.swift */,
 			);
 			name = NexusNotifications;
 			path = features/notifications/Sources/NexusNotifications;
@@ -880,6 +894,9 @@
 				BC0000000000000000000004 /* FeatureWire.swift in Sources */,
 				BC0000000000000000000007 /* Handoff.swift in Sources */,
 				BC000000000000000000000B /* Inbox.swift in Sources */,
+				FA1900000000000000000001 /* NotificationBleClient.swift in Sources */,
+				FA1900000000000000000003 /* NotificationBleWire.swift in Sources */,
+				FA1800000000000000000001 /* OneTimeCode.swift in Sources */,
 				BC000000000000000000000E /* Calls.swift in Sources */,
 				BC0000000000000000000012 /* Messages.swift in Sources */,
 				BC0000000000000000000016 /* RemoteScreen.swift in Sources */,
@@ -891,6 +908,7 @@
 				BC0000000000000000000022 /* PhotoSharing.swift in Sources */,
 				BC0000000000000000000026 /* ContactSharing.swift in Sources */,
 				BC000000000000000000002A /* CalendarSharing.swift in Sources */,
+				FA1700000000000000000001 /* PhoneDataBrowser.swift in Sources */,
 				BC000000000000000000002E /* MacSound.swift in Sources */,
 				C20000000000000000000011 /* DisplayPacket.swift in Sources */,
 				C20000000000000000000012 /* DisplaySocket.swift in Sources */,
@@ -918,6 +936,8 @@
 				BB000000000000000000059A /* SavedFiles.swift in Sources */,
 				BE0000000000000000000009 /* ReceivedPhotos.swift in Sources */,
 				BB000000000000000000050D /* ClipboardBoard.swift in Sources */,
+				FA1800000000000000000002 /* OneTimeCode.swift in Sources */,
+				FA1900000000000000000004 /* NotificationBleWire.swift in Sources */,
 				BB000000000000000000050E /* CameraStatus.swift in Sources */,
 				BB00000000000000000005AA /* AudioStatus.swift in Sources */,
 				BB000000000000000000050F /* TransferChime.swift in Sources */,
@@ -1087,7 +1107,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "nexus-app/Sources/CNexus/Nexus-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1133,7 +1153,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "nexus-app/Sources/CNexus/Nexus-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -1150,7 +1170,7 @@
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 			};
 			name = Debug;
@@ -1168,7 +1188,7 @@
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nexus.app/Nexus";
 			};
 			name = Release;
@@ -1212,7 +1232,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_OBJC_BRIDGING_HEADER = "nexus-app/Sources/CNexus/Nexus-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1255,7 +1275,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_OBJC_BRIDGING_HEADER = "nexus-app/Sources/CNexus/Nexus-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -1277,7 +1297,7 @@
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1299,7 +1319,7 @@
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};

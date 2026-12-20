@@ -9,13 +9,16 @@ import UIKit
 final class FeatureHub: ObservableObject {
     let quiet = QuietMode()
     let inbox = InboxStore()
+    let tabletCalls = TabletCallsHistory()
+    /// Replies go to the requesting iPad window. Each browser matches both the peer and request ID.
+    let phoneReplies = PassthroughSubject<(peer: UUID, feature: String, json: String), Never>()
     let sound = MacSoundPlayer()
     let lockScreen = LockScreenRemote()
     private let photoSharing = PhotoSharing()
     private let contactSharing = ContactSharing()
     private let calendarSharing = CalendarSharing()
     enum DevicePermission: String, CaseIterable {
-        case clipboard, links
+        case clipboard, links, notifications
     }
 
     @Published private var deniedPermissions = UserDefaults.standard.dictionary(forKey: "Nexus.devicePermissions") as? [String: [String]] ?? [:] {
@@ -135,7 +138,7 @@ final class FeatureHub: ObservableObject {
         LocalAlerts.shared.onOpenLink = { UIApplication.shared.open($0) }
         HandoffIntentBridge.send = { [weak self] text in
             guard let self else { return String(localized: "Nexus is not running.") }
-            guard let computer = self.computers(FeatureName.handoff).first else { return String(localized: "No trusted computer is nearby.") }
+            guard let computer = self.handoffPeers().first else { return String(localized: "No trusted computer is nearby.") }
             guard let message = HandoffDraft.message(for: text) else { return String(localized: "There is nothing to open.") }
             self.sendHandoff(message, to: computer)
             return String(localized: "Sent to \(computer.name).")
@@ -158,8 +161,50 @@ final class FeatureHub: ObservableObject {
     func computers(_ feature: String) -> [FeaturePeer] {
         devices()
             .filter { $0.trust == .trusted && $0.online && $0.capabilities.contains(Capability(rawValue: feature)) }
-            .filter { $0.platform != .ios && $0.platform != .android }
+            .filter {
+                let mobile = $0.platform == .ios || $0.platform == .android
+                let phoneClient = $0.capabilities.contains(Capability(rawValue: "phone-client"))
+                return !mobile || (phoneClient && (feature == FeatureName.handoff || feature == FeatureName.mediaStreaming))
+            }
             .map { FeaturePeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, online: $0.online) }
+    }
+
+    func mobilePeers(_ feature: String) -> [FeaturePeer] {
+        devices().filter {
+            $0.trust == .trusted && $0.online && ($0.platform == .ios || $0.platform == .android)
+                && $0.capabilities.contains(Capability(rawValue: feature))
+        }.map { FeaturePeer(id: $0.deviceId, name: $0.deviceName, platform: $0.platform, online: $0.online) }
+    }
+
+    func handoffPeers() -> [FeaturePeer] {
+        let computers = computers(FeatureName.handoff)
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return computers }
+        let known = Set(computers.map(\.id))
+        return computers + mobilePeers(FeatureName.handoff).filter { !known.contains($0.id) }
+    }
+
+    @discardableResult
+    func sendPhoneRequest<T: Encodable>(_ message: T, feature: String, to id: UUID) -> Bool {
+        guard let json = FeatureWire.encode(message), FeatureWire.envelope(json)?.feature == feature else { return false }
+        return sendPhoneJSON(json, to: id)
+    }
+
+    func sendPhoneJSON(_ json: String, to id: UUID) -> Bool {
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+              let envelope = FeatureWire.envelope(json),
+              mobilePeers(envelope.feature).contains(where: { $0.id == id }),
+              let deliver else { return false }
+        deliver(json, id)
+        if envelope.feature == FeatureName.calls, let dial = FeatureWire.decode(CallDial.self, json) {
+            tabletCalls.record(dial, on: name(of: id))
+        }
+        return true
+    }
+
+    func replyToNotification(_ item: InboxItem, text: String) -> Bool {
+        guard let peer = item.peerId, let remote = item.remoteId, item.replyable, allows(.notifications, from: peer),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return sendPhoneRequest(NotificationReply(id: remote, text: text), feature: FeatureName.notifications, to: peer)
     }
 
     private func name(of id: UUID) -> String {
@@ -186,9 +231,9 @@ final class FeatureHub: ObservableObject {
 
     func remoteError(for id: UUID) -> String? { remoteErrors[id] }
 
-    func refreshRemote() {
+    func refreshRemote(to recipient: UUID? = nil) {
         let peers = computers(FeatureName.deviceControl)
-        guard let id = remoteSelection ?? peers.first?.id,
+        guard let id = recipient ?? remoteSelection ?? peers.first?.id,
               let target = peers.first(where: { $0.id == id }) else { return }
         send(ControlStateRequest(), to: target.id)
     }
@@ -231,7 +276,9 @@ final class FeatureHub: ObservableObject {
 
     private func soundCandidates() -> [PhoneSoundShare.Target] {
         devices().compactMap { device in
-            guard device.trust == .trusted, device.online, device.platform != .ios, device.platform != .android,
+            guard device.trust == .trusted, device.online,
+                  UIDevice.current.userInterfaceIdiom == .pad || (device.platform != .ios && device.platform != .android)
+                    || device.capabilities.contains(Capability(rawValue: "phone-client")),
                   device.capabilities.contains(Capability(rawValue: FeatureName.mediaStreaming)),
                   let host = device.lanService?.host, !host.isEmpty,
                   let port = device.lanService?.port, port != 0 else { return nil }
@@ -241,7 +288,11 @@ final class FeatureHub: ObservableObject {
 
     func soundPeers(including selected: UUID?) -> [FeaturePeer] {
         let ids = Set(soundCandidates().map(\.id))
-        let ready = computers(FeatureName.mediaStreaming).filter { ids.contains($0.id) }
+        let computers = computers(FeatureName.mediaStreaming)
+        let known = Set(computers.map(\.id))
+        let peers = computers + (UIDevice.current.userInterfaceIdiom == .pad
+            ? mobilePeers(FeatureName.mediaStreaming).filter { !known.contains($0.id) } : [])
+        let ready = peers.filter { ids.contains($0.id) }
         guard let selected, !ids.contains(selected),
               let device = devices().first(where: { $0.deviceId == selected && $0.trust == .trusted }) else { return ready }
         return [FeaturePeer(id: selected, name: device.deviceName, platform: device.platform, online: false)] + ready
@@ -353,12 +404,23 @@ final class FeatureHub: ObservableObject {
                 inbox.add(InboxItem(peerId: id, peerName: sender, kind: .text(text), done: true))
             }
         case FeatureName.notifications:
+            guard UIDevice.current.userInterfaceIdiom != .pad || allows(.notifications, from: id) else { return }
             if kind == "dismiss", let dismiss = FeatureWire.decode(NotificationDismiss.self, json) {
-                inbox.dismiss(remoteId: dismiss.id)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    inbox.dismissNotification(remoteId: dismiss.id, from: id)
+                } else {
+                    inbox.dismiss(remoteId: dismiss.id, from: id)
+                }
             } else if let post = FeatureWire.decode(NotificationPost.self, json) {
-                let item = InboxItem(remoteId: post.id, peerId: id, peerName: sender, kind: .notification(app: post.app, title: post.title, body: post.body))
-                inbox.add(item)
-                LocalAlerts.shared.post(item, subtitle: sender)
+                let item = InboxItem(remoteId: post.id, peerId: id, peerName: sender, kind: .notification(app: post.app, title: post.title, body: post.body), date: UIDevice.current.userInterfaceIdiom == .pad ? Date(timeIntervalSince1970: TimeInterval(post.time)) : Date(), replyable: post.reply == true)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    guard inbox.addNotification(item) else { return }
+                    if let code = item.code, inbox.copyCodes { PasteboardAccess.copyCode(code) }
+                    if inbox.showBanners { LocalAlerts.shared.post(item, subtitle: sender, code: item.code) }
+                } else {
+                    inbox.add(item)
+                    LocalAlerts.shared.post(item, subtitle: sender)
+                }
             }
         case FeatureName.calls:
             guard let dial = FeatureWire.decode(CallDial.self, json) else { return }
@@ -389,11 +451,23 @@ final class FeatureHub: ObservableObject {
         case FeatureName.presence:
             presence.receive(json, from: id)
         case FeatureName.photos:
-            photoSharing.handle(json, kind: kind, from: id, enabled: sharePhotos)
+            if ["list", "thumbs", "fetch"].contains(kind) {
+                photoSharing.handle(json, kind: kind, from: id, enabled: sharePhotos)
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                phoneReplies.send((id, feature, json))
+            }
         case FeatureName.contacts:
-            if kind == "list" { contactSharing.handle(json, from: id, enabled: shareContacts) }
+            if kind == "list" {
+                contactSharing.handle(json, from: id, enabled: shareContacts)
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                phoneReplies.send((id, feature, json))
+            }
         case FeatureName.calendar:
-            if kind == "list" { calendarSharing.handle(json, from: id, enabled: shareCalendar) }
+            if kind == "list" {
+                calendarSharing.handle(json, from: id, enabled: shareCalendar)
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                phoneReplies.send((id, feature, json))
+            }
         default:
             break
         }

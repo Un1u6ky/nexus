@@ -77,6 +77,8 @@ class FeatureHub(
     /** A line for the connection log when a feature message did not leave. */
     var trouble: (String) -> Unit = {}
     var foregroundChanged: () -> Unit = {}
+    var publishNotificationBle: (String) -> Unit = {}
+    var stopNotificationBle: () -> Unit = {}
 
     private val prefs = app.getSharedPreferences("nexus", Context.MODE_PRIVATE)
 
@@ -197,8 +199,10 @@ class FeatureHub(
 
     /** Trusted computers on the network that announced this feature. */
     fun computers(feature: String): List<NexusDevice> = devices().filter {
-        it.trust == TRUST_TRUSTED && it.online && it.capabilities.contains(feature) &&
-            !it.platform.equals("ios", true) && !it.platform.equals("android", true)
+        val mobile = it.platform.equals("ios", true) || it.platform.equals("android", true)
+        val phoneClient = "phone-client" in it.capabilities &&
+            (feature == FeatureName.HANDOFF || feature == FeatureName.MEDIA_STREAMING)
+        it.trust == TRUST_TRUSTED && it.online && it.capabilities.contains(feature) && (!mobile || phoneClient)
     }
 
     fun handoffPeers(): List<HandoffPeer> = computers(FeatureName.HANDOFF).map { HandoffPeer(it.id, it.name) }
@@ -426,7 +430,10 @@ class FeatureHub(
             FeatureName.PHOTOS -> "sharePhotos".also { sharePhotos = on }
             FeatureName.CONTACTS -> "shareContacts".also { shareContacts = on }
             FeatureName.CALENDAR -> "shareCalendar".also { shareCalendar = on }
-            else -> "shareNotifications".also { shareNotifications = on }
+            else -> "shareNotifications".also {
+                shareNotifications = on
+                if (!on) stopNotificationBle()
+            }
         }
         prefs.edit().putBoolean(key, on).apply()
     }
@@ -457,13 +464,14 @@ class FeatureHub(
 
     private fun notificationPosted(item: PhoneNotification) {
         if (!shareNotifications) return
+        val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time, item.reply)
+        publishNotificationBle(json)
         val peers = notificationPeers()
         if (client == null || peers.isEmpty()) {
             // Nexus is still starting or no computer is in sight. The notification waits a short while for one.
             heldNotifications.add(item)
             return
         }
-        val json = NotificationWire.post(item.id, item.app, item.title, item.body, item.time, item.reply)
         peers.forEach { deliver(json, it.id) }
     }
 
@@ -481,6 +489,7 @@ class FeatureHub(
         if (!shareNotifications) return
         heldNotifications.remove(id)
         val json = NotificationWire.dismiss(id)
+        publishNotificationBle(json)
         notificationPeers().forEach { deliver(json, it.id) }
     }
 

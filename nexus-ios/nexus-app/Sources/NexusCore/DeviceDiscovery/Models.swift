@@ -31,6 +31,10 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
     public var lastSeen: Date
     public var online: Bool
 
+    public var isIPad: Bool {
+        platform == .ios && capabilities.contains(Capability(rawValue: "phone-client"))
+    }
+
     public var canSendFiles: Bool {
         let files = capabilities.isEmpty || capabilities.contains(.fileTransfer)
         let lan = transports.contains(.localNetwork) && lanService?.host?.isEmpty == false && (lanService?.port ?? 0) != 0

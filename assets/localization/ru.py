@@ -20,6 +20,7 @@ RU = {
     "Allow Focus status access": "Разрешить доступ к состоянию фокусирования",
     "Turn on Do Not Disturb": "Включить «Не беспокоить»",
     "Turn off Do Not Disturb": "Выключить «Не беспокоить»",
+    "For automatic changes on this iPad, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.": "Для автоматического изменения на этом iPad включите «На всех устройствах» в настройках фокусирования Apple и настройте тихий режим на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.",
     "For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.": "Для автоматических изменений на iPhone включите «На всех устройствах» в настройках фокусирования Apple и настройте «Не беспокоить» на Mac. Для прямых запросов используйте команды Nexus Focus On и Nexus Focus Off с Mac, синхронизированные через iCloud.",
 
     "Allow location access to identify your Wi-Fi network, then try again.": "Разрешите доступ к геопозиции, чтобы определить сеть Wi-Fi, и повторите попытку.",
@@ -33,6 +34,25 @@ RU = {
     "Nexus cannot identify the current Wi-Fi network to restore it.": "Nexus не удалось определить текущую сеть Wi-Fi для последующего восстановления подключения.",
     "Could not restore the previous Wi-Fi network.": "Не удалось восстановить подключение к прежней сети Wi-Fi.",
     # Sidebar, tabs, pages
+    "Drop files here": "Перетащите файлы сюда",
+    "Notifications from this device": "Уведомления с этого устройства",
+    "Hide controls": "Скрыть элементы управления",
+    "Show controls": "Показать элементы управления",
+    "Load more": "Загрузить ещё",
+    "Search": "Поиск",
+    "Video": "Видео",
+    "The computer stopped sharing its screen.": "Компьютер прекратил демонстрацию экрана.",
+    "Waiting for %@ to allow screen sharing…": "Ожидаем разрешения на просмотр экрана от %@…",
+    "Start screen sharing in Nexus on a trusted computer to connect here.": "Запустите демонстрацию экрана в Nexus на доверенном компьютере, чтобы подключиться здесь.",
+    "Call request sent to the phone.": "Запрос на звонок отправлен на телефон.",
+    "Message request sent to the phone.": "Запрос на отправку сообщения передан на телефон.",
+    "The phone is not available for this action.": "Телефон недоступен для этого действия.",
+    "Allow access to this data in Nexus on the phone.": "Разрешите доступ к этим данным в Nexus на телефоне.",
+    "Expand sidebar": "Развернуть боковую панель",
+    "Collapse sidebar": "Свернуть боковую панель",
+    "New window": "Новое окно",
+    "This iPad": "Этот iPad",
+    "This iPad is playing a sound.": "Этот iPad играет звук.",
     "Confirm devices": "Подтверждение устройств",
     "Device info": "Об устройствах",
     "Find device": "Найти устройство",
@@ -142,6 +162,7 @@ RU = {
     "Check that %@ shows the same code, then allow it there. If the codes differ, reject it there: another device is answering in its place.": "Проверьте, что %@ показывает тот же код, и разрешите сопряжение там. Если коды разные, отклоните его там: вместо этого устройства отвечает другое.",
     "Allow this computer only if you recognize it. Trust is tied to its key, not its name. Allow asks for Touch ID or your password.": "Разрешайте, только если узнаёте этот компьютер. Доверие привязано к его ключу, а не к имени. «Разрешить» спросит Touch ID или пароль.",
     "Allow %@ to pair with this Mac.": "Разрешить сопряжение %@ с этим Mac.",
+    "Allow %@ to pair with this iPad.": "Разрешить сопряжение %@ с этим iPad.",
     "Allow %@ to pair with this iPhone.": "Разрешить сопряжение %@ с этим iPhone.",
     "Pairing was not confirmed.": "Сопряжение не подтверждено.",
     "Set a device passcode before pairing a new device.": "Задайте код-пароль устройства, прежде чем подключать новое.",
@@ -150,6 +171,7 @@ RU = {
 
     # Device info
     "Model, system, and battery of this Mac and of paired devices nearby.": "Модель, система и батарея этого Mac и подключённых устройств рядом.",
+    "Model, system, and battery of this iPad and of paired devices nearby.": "Модель, система и заряд этого iPad и сопряжённых устройств поблизости.",
     "Model, system, and battery of this iPhone and of paired devices nearby.": "Модель, система и батарея этого iPhone и подключённых устройств рядом.",
     "Model, system, and battery of this iPhone and of paired devices nearby, and a sound to find one.": "Модель, система и батарея этого iPhone и подключённых устройств рядом, а ещё звук, чтобы найти устройство.",
     "No paired device is nearby.": "Рядом нет подключённых устройств.",
@@ -165,6 +187,7 @@ RU = {
     "This Mac is playing a sound.": "Этот Mac играет звук.",
     "This iPhone is playing a sound.": "Этот iPhone играет звук.",
     "Play a sound on a trusted device that is nearby. This Mac does not search for itself.": "Включите звук на доверенном устройстве рядом. Этот Mac сам себя не ищет.",
+    "Play a sound on a trusted device that is nearby. This iPad does not search for itself.": "Включите звук на доверенном устройстве рядом. Этот iPad сам себя не ищет.",
     "Play a sound on a trusted device that is nearby. This iPhone does not search for itself.": "Включите звук на доверенном устройстве рядом. Этот iPhone сам себя не ищет.",
 
     # File transfer
@@ -207,6 +230,7 @@ RU = {
     "Nothing copied yet.": "Пока ничего не скопировано.",
     "Copied text and photos show up here.": "Здесь появляются скопированные тексты и фото.",
     "Clipboard sync is off. Copies stay on this Mac.": "Общий буфер выключен. Скопированное остаётся на этом Mac.",
+    "Clipboard sync is off. Copies stay on this iPad.": "Общий буфер выключен. Скопированное остаётся на этом iPad.",
     "Clipboard sync is off. Copies stay on this iPhone.": "Общий буфер выключен. Скопированное остаётся на этом iPhone.",
     "Copy text or a photo with Command+C. Paste on %@ with its usual Paste. Recent copies stay here.": "Скопируйте текст или фото через Command+C и вставьте на %@ обычной вставкой. Недавнее остаётся здесь.",
     "Copy text or a photo with Command+C. Paste on a trusted computer with its usual Paste. Recent copies stay here.": "Скопируйте текст или фото через Command+C и вставьте на доверенном компьютере обычной вставкой. Недавнее остаётся здесь.",
@@ -313,6 +337,9 @@ RU = {
     # Notifications and inbox
     "Show notifications from other devices": "Показывать уведомления с других устройств",
     "Copy codes at once": "Сразу копировать коды",
+    "Bluetooth notifications": "Уведомления по Bluetooth",
+    "iPadOS": "iPadOS",
+    "Codes expire from the clipboard after two minutes.": "Через две минуты код удалится из буфера обмена.",
     "A one-time code goes to the clipboard as soon as it comes. It stays out of the clipboard history and is not sent to your other devices; after two minutes what was copied before comes back.": "Одноразовый код попадает в буфер обмена, как только приходит. Он не сохраняется в истории буфера и не уходит на другие ваши устройства; через две минуты в буфер возвращается то, что было скопировано до него.",
     "Notifications that a phone shares show here and as a banner. A code from a text message is copied at once, ready to paste; it stays out of clipboard history and is not sent to your other devices, and after two minutes what was copied before comes back. An Android phone can share the notifications of its apps, and a message from it can be answered with Reply. An iPhone shares none: iOS gives no app the notifications of other apps.": "Уведомления, которыми делится телефон, появляются здесь и баннером. Код из сообщения сразу копируется — его остаётся вставить; он не попадает в историю буфера и не уходит на другие ваши устройства, а через две минуты в буфер возвращается то, что было скопировано до него. Телефон на Android может делиться уведомлениями своих приложений, а на сообщение с него можно ответить кнопкой «Ответить». iPhone не делится ничем: iOS не даёт ни одному приложению чужие уведомления.",
     "Reply": "Ответить",
@@ -393,14 +420,17 @@ RU = {
     "iOS did not start the sound.": "iOS не запустила звук.", "muted": "без звука",
     "A computer plays its sound here from its Sound on phone page. It keeps playing with the screen off. Play, pause, and skip on the lock screen go back to the computer.": "Компьютер играет здесь свой звук со страницы «Звук на телефоне». Звук идёт и с выключенным экраном, а пауза и перемотка на экране блокировки уходят на компьютер.",
     "Sound from %@": "Звук с %@",
+    "iPad sound on a computer": "Звук iPad на компьютере",
     "iPhone sound on a computer": "Звук iPhone на компьютере",
     "No trusted computer that plays phone sound is nearby.": "Рядом нет доверенного компьютера, который играет звук телефона.",
     "Start sending": "Начать передачу",
     "Sending to %@": "Передаётся на %@",
     "Stop with the red indicator at the top of the screen. The computer can be changed after that.": "Остановите красным индикатором вверху экрана. После этого можно выбрать другой компьютер.",
     "Tap the button, then Start Broadcast.": "Нажмите кнопку, затем «Начать трансляцию».",
+    "Mute this iPad while sending": "Глушить этот iPad во время передачи",
     "Mute this iPhone while sending": "Глушить этот iPhone во время передачи",
     "iOS sends the sound of the apps on screen through its own screen broadcast, so a red indicator shows while it runs. Mute this iPhone turns its volume to zero and brings it back when the broadcast stops and Nexus is on screen. You can also start it from Control Center: touch and hold Screen Recording, choose Nexus. iOS keeps Apple Music, Netflix, and other protected sound out of it, and Nexus does not use the picture.": "iOS передаёт звук приложений на экране через свою трансляцию экрана, поэтому, пока она идёт, горит красный индикатор. «Глушить этот iPhone» убирает громкость в ноль и возвращает её, когда трансляция остановлена и Nexus на экране. Трансляцию можно запустить и из Пункта управления: удерживайте «Запись экрана» и выберите Nexus. Apple Music, Netflix и другой защищённый звук iOS не отдаёт, а картинку Nexus не использует.",
+    "This build has no app group, so the broadcast extension cannot use the iPad's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode.": "В этой сборке нет группы приложений, поэтому расширение трансляции не может использовать идентификатор iPad. Подпишите цели Nexus и NexusBroadcast с группой приложений в Xcode.",
     "This build has no app group, so the broadcast extension cannot use the iPhone's identity. Sign the Nexus and NexusBroadcast targets with an app group in Xcode.": "У этой сборки нет App Group, поэтому расширение трансляции не может взять ключ этого iPhone. Подпишите цели Nexus и NexusBroadcast с App Group в Xcode.",
 
     # Camera and microphone (phone)
@@ -550,6 +580,7 @@ RU = {
 
     # iPhone: where received files go
     "Where should received files go?": "Куда сохранять полученные файлы?",
+    "Pick Downloads in On My iPad, and every file you receive shows up there in Files. Without it, files go to the Nexus folder.": "Выберите «Загрузки» в разделе «На iPad», и каждый полученный файл появится там в «Файлах». Иначе файлы попадут в папку Nexus.",
     "Pick Downloads in On My iPhone, and every file you receive shows up there in Files. Without it, files go to the Nexus folder.": "Выберите «Загрузки» в разделе «На iPhone», и каждый полученный файл появится там в «Файлах». Иначе файлы попадут в папку Nexus.",
     "Choose Downloads": "Выбрать «Загрузки»",
     "Keep the Nexus folder": "Оставить папку Nexus",
@@ -574,6 +605,7 @@ RU = {
     "No blocked devices": "Заблокированных устройств нет",
     "No notifications yet.": "Уведомлений пока нет.",
     "Camera and microphone": "Камера и микрофон",
+    "Access for this iPad": "Доступ для этого iPad",
     "Access for this iPhone": "Доступ для этого iPhone",
     "Copy log": "Скопировать лог",
     "Log copied": "Лог скопирован",
@@ -786,6 +818,11 @@ RU = {
 }
 
 IOS_INFO_PLIST = {
+    "NSCameraUsageDescription": "Nexus использует камеру, когда доверенный Mac запрашивает видео с этого устройства.",
+    "NSMicrophoneUsageDescription": "Nexus использует микрофон, когда доверенный Mac запрашивает звук с этого устройства.",
+    "NSPhotoLibraryUsageDescription": "Nexus показывает ваши фото на доверенном Mac, если вы разрешили доступ к фото этого устройства в настройках, и отправляет выбранные там снимки.",
+    "NSContactsUsageDescription": "Nexus показывает ваши контакты на доверенном Mac, если вы разрешили доступ к контактам этого устройства в настройках.",
+    "NSCalendarsFullAccessUsageDescription": "Nexus показывает предстоящие события на доверенном Mac, если вы разрешили доступ к календарю этого устройства в настройках.",
     "NSFocusStatusUsageDescription": "Nexus делится состоянием фокусирования с вашими доверенными устройствами.",
     "NSPhotoLibraryAddUsageDescription": "Nexus сохраняет полученные фотографии в приложении «Фото».",
 }

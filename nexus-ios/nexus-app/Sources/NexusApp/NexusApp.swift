@@ -4,18 +4,26 @@ import UIKit
 @main
 struct NexusApp: App {
     @UIApplicationDelegateAdaptor(NexusAppDelegate.self) private var delegate
-    @StateObject private var model = AppModel()
+    @StateObject private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         AppLaunch.markStarted()
+        let model = AppModel()
+        _model = StateObject(wrappedValue: model)
+        NexusAppDelegate.restoreBluetooth = { [weak model] in
+            guard let model else { return }
+            model.start()
+            if UIApplication.shared.applicationState == .background { model.sceneChanged(to: .background) }
+        }
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "workspace") {
             RootView(model: model)
-                .onOpenURL { url in
-                    model.acceptShared(url)
-                }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            model.sceneChanged(to: phase)
         }
     }
 }

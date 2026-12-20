@@ -40,6 +40,9 @@ class NotificationRulesTest {
         assertTrue("its features are not known yet", NotificationRules.takes(true, true, "macos", emptyList()))
         assertFalse(NotificationRules.takes(true, true, "linux", listOf("clipboard")))
         assertFalse(NotificationRules.takes(true, true, "ios", listOf("notifications")))
+        assertTrue(NotificationRules.takes(true, true, "ios", listOf("notifications", "phone-client")))
+        assertFalse(NotificationRules.takes(true, true, "ios", listOf("phone-client")))
+        assertFalse(NotificationRules.takes(false, true, "ios", listOf("notifications", "phone-client")))
         assertFalse(NotificationRules.takes(false, true, "macos", listOf("notifications")))
         assertFalse(NotificationRules.takes(true, false, "macos", listOf("notifications")))
     }

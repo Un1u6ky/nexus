@@ -57,8 +57,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var area: AppArea = .devices
     @Published private(set) var pageVisibility = PageVisibility()
     @Published var trusting: UUID?
-    @Published var settingsOpen = false
-    @Published var choosingFolder = false
+    /// The windows share the node, but only one visible window presents incoming requests.
+    @Published private(set) var presentationWindow: UUID?
+    private var visibleWindows = VisibleWindowOrder()
+    @Published var trackpadWindow: UUID?
+    @Published var displayWindow: UUID?
+
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var cameraConnected = false
     @Published var microphoneConnected = false
@@ -89,6 +93,7 @@ final class AppModel: ObservableObject {
     private var dataDirectory = URL(fileURLWithPath: "/")
     private var deviceDetailFile: URL { dataDirectory.appendingPathComponent("device-details.json") }
     private var radio: BluetoothNearby?
+    private var notificationBle: NotificationBleClient?
     private var selfId = UUID()
     private let findAlarm = FindAlarm()
     private var pendingFind = false
@@ -242,7 +247,8 @@ final class AppModel: ObservableObject {
                 autoAcceptFiles: false,
                 loopbackOnly: false
             )
-            try client.setCapabilities((["file-transfer", "clipboard", "device-context", "battery", "find-device"] + FeatureHub.capabilities).joined(separator: ","))
+            let tabletCapabilities = UIDevice.current.userInterfaceIdiom == .pad ? ["phone-client"] : []
+            try client.setCapabilities((["file-transfer", "clipboard", "device-context", "battery", "find-device"] + FeatureHub.capabilities + tabletCapabilities).joined(separator: ","))
             UIDevice.current.isBatteryMonitoringEnabled = true
             client.deliverOnMain = true
             client.onEvent = { [weak self] event in
@@ -284,6 +290,21 @@ final class AppModel: ObservableObject {
             radio.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
             radio.start(name: identity.name, listenPort: client.listeningPort)
             self.radio = radio
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                let notifications = NotificationBleClient()
+                notifications.presence = { [weak client] in client?.presenceID() }
+                notifications.resolve = { [weak client] id in client?.resolvePresence(id) ?? id }
+                notifications.key = { [weak client] id, context in try? client?.udpKey(id, context: context) }
+                notifications.onMessage = { [weak self] id, json in
+                    guard let self, let envelope = FeatureWire.envelope(json), envelope.feature == FeatureName.notifications,
+                          ["post", "dismiss"].contains(envelope.kind) else { return }
+                    self.features.receive(from: id, feature: FeatureName.notifications, json: json)
+                }
+                notifications.onConnected = { [weak self] count in self?.features.inbox.bluetoothConnected = count > 0 }
+                let ids = (try? client.trusted())?.filter { $0.state == .trusted && $0.platform == "android" }.map(\.id) ?? []
+                notifications.start(trusted: Set(ids))
+                notificationBle = notifications
+            }
             let bridge = LanBridge(localPort: client.listeningPort)
             let advertiser = LanAdvertiser()
             advertiser.presence = { [weak client] in client?.presenceID() }
@@ -448,6 +469,7 @@ final class AppModel: ObservableObject {
             // on screen, and the camera and microphone keep running there. Leaving the screen comes as .background.
             break
         case .active:
+            notificationBle?.resume()
             receivedPhotos.importWhenActive()
             if started { importSharedVideos() }
             if let pending = pendingBackground {
@@ -498,6 +520,23 @@ final class AppModel: ObservableObject {
             }
         }
         pollTimer = timer
+    }
+
+    func setWindow(_ id: UUID, visible: Bool) {
+        visibleWindows.set(id, visible: visible)
+        if presentationWindow != visibleWindows.first {
+            presentationWindow = visibleWindows.first
+        }
+    }
+
+    /// Explicit actions open their sheets in the window that initiated them unless another request is on screen.
+    func preferWindow(_ id: UUID) {
+        guard pairingPrompt == nil, pairingCode == nil, incomingOffer == nil, !askSaveFolder,
+              !choosingShareTarget, features.composing == nil else { return }
+        visibleWindows.prefer(id)
+        if presentationWindow != visibleWindows.first {
+            presentationWindow = visibleWindows.first
+        }
     }
 
     func customizePages(_ change: (inout PageVisibility) -> Void) {
@@ -956,9 +995,10 @@ final class AppModel: ObservableObject {
         saveClipboardHistory()
     }
 
-    func send(urls: [URL], importedVideos: Set<URL> = []) {
-        guard !urls.isEmpty, let selectedDevice, selectedDevice.canSendFiles else { return }
-        let device = selectedDevice
+    func send(urls: [URL], to recipient: UUID?, importedVideos: Set<URL> = []) {
+        guard !urls.isEmpty,
+              let device = devices.first(where: { $0.deviceId == recipient }),
+              device.canSendFiles else { return }
         statusMessage = nil
         TransferChime.sending()
         let deviceId = device.deviceId
@@ -993,6 +1033,7 @@ final class AppModel: ObservableObject {
                 do {
                     guard let client else { throw NexusError.io(String(localized: "Nexus is not running.")) }
                     let stored = imported ? url : Self.materialize(url)
+                    defer { if !imported { SendFileStaging.remove(stored) } }
                     await MainActor.run {
                         self?.pendingFileNames.append(fileName)
                         self?.peerNames[deviceId] = deviceName
@@ -1073,7 +1114,10 @@ final class AppModel: ObservableObject {
     func allowPairing() {
         guard let id = pairingPrompt?.deviceId else { return }
         let name = pairingPrompt?.deviceName ?? "this device"
-        DeviceApproval.confirm(reason: String(localized: "Allow \(name) to pair with this iPhone.")) { [weak self] ok, message in
+        let reason = UIDevice.current.userInterfaceIdiom == .pad
+            ? String(localized: "Allow \(name) to pair with this iPad.")
+            : String(localized: "Allow \(name) to pair with this iPhone.")
+        DeviceApproval.confirm(reason: reason) { [weak self] ok, message in
             guard let self else { return }
             if let message {
                 self.statusMessage = message
@@ -1161,13 +1205,17 @@ final class AppModel: ObservableObject {
 
     func removeTrusted(_ id: UUID) {
         record("[PAIRING] removed \(nameOf(id))")
-        if let client, (try? client.removeTrust(id)) != nil { features.resetPermissions(for: id) }
+        if let client, (try? client.removeTrust(id)) != nil {
+            features.resetPermissions(for: id)
+        }
         refresh()
     }
 
     func blockTrusted(_ id: UUID) {
         record("[PAIRING] blocked \(nameOf(id))")
-        if let client, (try? client.block(id)) != nil { features.resetPermissions(for: id) }
+        if let client, (try? client.block(id)) != nil {
+            features.resetPermissions(for: id)
+        }
         refresh()
     }
 
@@ -1183,10 +1231,6 @@ final class AppModel: ObservableObject {
         } catch {
             statusMessage = (error as? NexusError)?.userMessage ?? String(localized: "The name could not be saved.")
         }
-    }
-
-    var selectedDevice: NearbyDevice? {
-        devices.first { $0.deviceId == selectedID }
     }
 
     var visibleTransfers: [TransferSnapshot] {
@@ -1249,6 +1293,7 @@ final class AppModel: ObservableObject {
             }
             if !Self.sameTrusted(trusted, next) {
                 trusted = next
+                notificationBle?.updateTrusted(Set(next.filter { $0.state == .trusted && $0.platform == .android }.map(\.deviceId)))
             }
         }
         deliverSharedFiles()
@@ -1292,7 +1337,7 @@ final class AppModel: ObservableObject {
         sharedFiles = []
         sharedVideos = []
         deliverSharedFiles()
-        send(urls: urls, importedVideos: imported)
+        send(urls: urls, to: id, importedVideos: imported)
     }
 
     func dismissSharedVideos() {
@@ -1453,15 +1498,7 @@ final class AppModel: ObservableObject {
     }
 
     nonisolated private static func materialize(_ url: URL) -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-send", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appendingPathComponent(url.lastPathComponent)
-        if destination.path == url.path { return url }
-        try? FileManager.default.removeItem(at: destination)
-        if (try? FileManager.default.copyItem(at: url, to: destination)) != nil {
-            return destination
-        }
-        return url
+        (try? SendFileStaging.keep(url)) ?? url
     }
 
     private static func restoredSaveDirectory() -> URL {
@@ -1656,7 +1693,8 @@ final class AppModel: ObservableObject {
 
     /// A finished transfer goes to Recent transfers: from which device to which, and when.
     private func rememberTransfer(_ snapshot: TransferSnapshot) {
-        let here = deviceName.isEmpty ? String(localized: "This iPhone") : deviceName
+        let localName = UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "This iPad") : String(localized: "This iPhone")
+        let here = deviceName.isEmpty ? localName : deviceName
         let peer = snapshot.peerName.isEmpty ? String(localized: "Device") : snapshot.peerName
         let incoming = snapshot.direction == .incoming
         recentTransfers = TransferHistory.add(recentTransfers, TransferRecord(

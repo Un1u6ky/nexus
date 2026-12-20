@@ -528,7 +528,7 @@ final class BluetoothNearby: NSObject, CBCentralManagerDelegate, CBPeripheralMan
         return parsed
     }
 
-    private static func parse(_ data: Data, fallbackName: String?) -> NearbyAdvertisement? {
+    static func parse(_ data: Data, fallbackName: String?) -> NearbyAdvertisement? {
         var bytes = [UInt8](data)
         if bytes.count >= 2, bytes[0] == 0x58, bytes[1] == 0x4E {
             bytes.removeFirst(2)

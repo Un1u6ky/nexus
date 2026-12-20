@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.PhoneIphone
+import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -242,6 +243,7 @@ internal fun glyph(platform: String, system: String, model: String): ImageVector
     val text = "$platform $system $model".lowercase()
     return when {
         "android" in text -> Icons.Filled.Smartphone
+        "ipad" in text -> Icons.Filled.TabletMac
         "iphone" in text || "ios" in text -> Icons.Filled.PhoneIphone
         "mac" in text -> Icons.Filled.Laptop
         "windows" in text -> Icons.Filled.DesktopWindows

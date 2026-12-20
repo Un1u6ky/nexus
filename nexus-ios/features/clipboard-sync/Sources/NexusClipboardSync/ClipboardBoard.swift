@@ -6,8 +6,23 @@ public enum ClipboardPayload: Equatable {
 }
 
 public enum PasteboardAccess {
+    static let concealed = "org.nspasteboard.ConcealedType"
+    static let transient = "org.nspasteboard.TransientType"
+
+    static func isPrivate(_ types: [String]) -> Bool {
+        types.contains(concealed) || types.contains(transient)
+    }
+
+    /// iPadOS removes expired items even when Nexus is suspended. No reading of another app's clipboard is needed.
+    @MainActor
+    static func copyCode(_ code: String, to board: UIPasteboard = .general) {
+        board.setItems([["public.utf8-plain-text": code, concealed: Data(), transient: Data()]],
+                       options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+    }
+
     public static func paste() -> ClipboardPayload? {
         let board = UIPasteboard.general
+        guard !isPrivate(board.types) else { return nil }
         if let image = board.image, let png = image.pngData(), !png.isEmpty {
             return .image(png)
         }
@@ -28,7 +43,7 @@ public enum PasteboardAccess {
 
     public static func explanation(enabled: Bool, peerNames: [String]) -> String {
         if !enabled {
-            return String(localized: "Clipboard sync is off. Copies stay on this iPhone.")
+            return UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "Clipboard sync is off. Copies stay on this iPad.") : String(localized: "Clipboard sync is off. Copies stay on this iPhone.")
         }
         if peerNames.isEmpty {
             return String(localized: "Confirm a device on the Confirm devices page. Paste then sends the current text or photo.")

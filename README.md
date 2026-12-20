@@ -17,7 +17,7 @@ nexus/
 
 ### Что это
 
-Nexus связывает свои устройства: Mac, ПК на Windows, iPhone, телефон на Android и Linux. Он передаёт файлы, синхронизирует буфер обмена, показывает экран одного компьютера на другом, ведёт один курсор на два компьютера и превращает телефон в камеру и микрофон для компьютера. Аккаунт, облако и сервер не нужны: устройства находят друг друга в локальной сети, запоминают друг друга по ключу и говорят напрямую.
+Nexus связывает свои устройства: Mac, ПК на Windows, iPhone, iPad, телефон на Android и Linux. Он передаёт файлы, синхронизирует буфер обмена, показывает экран одного компьютера на другом, ведёт один курсор на два компьютера и превращает телефон в камеру и микрофон для компьютера. Аккаунт, облако и сервер не нужны: устройства находят друг друга в локальной сети, запоминают друг друга по ключу и говорят напрямую.
 
 [Сайт Nexus](https://nexus-devices.pages.dev/) · [Релизы на GitHub](https://github.com/Un1u6ky/nexus/releases)
 
@@ -47,40 +47,40 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 
 ### Что умеет
 
-| Возможность | macOS | Windows | iPhone | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| Передача файлов и папок | да | да | да | да | да |
-| Буфер обмена: текст и фото, история с повторной отправкой | да | да | да | да | да |
-| Удалённый стол: экран и управление | да | да | — | — | да |
-| Виртуальный монитор: экран другого компьютера или телефона как второй монитор, 60 или 120 Гц | да | да, со своим драйвером Nexus Display | только монитор | только монитор | показывает монитор другого ПК, создаёт свой в GNOME на Wayland |
-| Общий курсор и клавиатура | да | да | — | — | да |
-| Перенос файлов курсором между компьютерами | да | да | — | — | с Linux; на Linux — в загрузки |
-| Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | да |
-| Микрофон телефона на компьютере | да | через виртуальный микрофон | отдаёт | отдаёт | да |
-| Камера и микрофон компьютера на другом компьютере | отдаёт и принимает | отдаёт и принимает | — | — | отдаёт и принимает |
-| Найти устройство (звук) | да | да | да | да | да |
-| Сведения об устройстве: модель, система, батарея | да | да | да | да | да |
-| Подтверждение сопряжения биометрией | да | да | да | да | паролем |
-| Продолжение: ссылка или текст на другом устройстве, с историей | да | да | да | да | да |
-| Телефон как пульт: медиаклавиши, громкость, блокировка, сон, выключение | управляется | управляется | пульт | пульт | управляется |
-| Телефон как сенсорная панель и клавиатура для Mac, Windows и Linux, с масштабированием и переключением окон или рабочих столов | принимает ввод | принимает ввод | управляет | управляет | принимает ввод |
-| Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт | смотрит |
-| Звонок и SMS через телефон (касание на телефоне) | просит | просит | показывает | показывает | просит |
-| Уведомления телефона на компьютере | принимает, на Android можно ответить | принимает, на Android можно ответить; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | отдаёт, принимает ответ | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
-| Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет | отдаёт |
-| Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт | играет |
-| Звук компьютера на другом компьютере | отдаёт и играет | отдаёт и играет | — | — | отдаёт и играет |
-| Синхронизация «Не беспокоить» | через «Команды» | да | напрямую с подтверждением, автоматически через Mac | да | да |
-| Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | да |
-| Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | да | да | да | да | да |
-| Поддержать Nexus: Boosty и Tribute в Settings › About | да | да | да | да | да |
-| Обновление по кнопке в Settings (About или карточка под ним), с проверкой подписи | да | да | только сообщает о новой версии; установленную из source в SideStore обновляет сам SideStore | да | да |
-| Удаление из настроек: драйверы, данные, ключ устройства и само приложение | да | да | — (удаляется системой) | — (удаляется системой) | да |
-| Nexus Direct без общей сети (экспериментально) | подключается к точке доступа Windows | создаёт точку доступа для Mac | — | — | — |
+| Возможность | macOS | Windows | iPhone | iPad | Android | Linux |
+| --- | --- | --- | --- | --- | --- | --- |
+| Передача файлов и папок | да | да | да | да | да | да |
+| Буфер обмена: текст и фото, история с повторной отправкой | да | да | да | да | да | да |
+| Удалённый стол: экран и управление | да | да | — | смотрит и управляет | — | да |
+| Виртуальный монитор: экран другого компьютера или телефона как второй монитор, 60 или 120 Гц | да | да, со своим драйвером Nexus Display | только монитор | только монитор | только монитор | показывает монитор другого ПК, создаёт свой в GNOME на Wayland |
+| Общий курсор и клавиатура | да | да | — | — | — | да |
+| Перенос файлов курсором между компьютерами | да | да | — | — | — | с Linux; на Linux — в загрузки |
+| Камера телефона на компьютере | в OBS | да | отдаёт | отдаёт | отдаёт | да |
+| Микрофон телефона на компьютере | да | через виртуальный микрофон | отдаёт | отдаёт | отдаёт | да |
+| Камера и микрофон компьютера на другом компьютере | отдаёт и принимает | отдаёт и принимает | — | — | — | отдаёт и принимает |
+| Найти устройство (звук) | да | да | да | да | да | да |
+| Сведения об устройстве: модель, система, батарея | да | да | да | да | да | да |
+| Подтверждение сопряжения биометрией | да | да | да | да | да | паролем |
+| Продолжение: ссылка или текст на другом устройстве, с историей | да | да | да | да | да | да |
+| Телефон как пульт: медиаклавиши, громкость, блокировка, сон, выключение | управляется | управляется | пульт | пульт | пульт | управляется |
+| Телефон как сенсорная панель и клавиатура для Mac, Windows и Linux, с масштабированием и переключением окон или рабочих столов | принимает ввод | принимает ввод | управляет | управляет | управляет | принимает ввод |
+| Фото, контакты и календарь телефона на компьютере | смотрит | смотрит | отдаёт | отдаёт и смотрит | отдаёт | смотрит |
+| Звонок и SMS через телефон (касание на телефоне) | просит | просит | показывает | просит и показывает | показывает | просит |
+| Уведомления телефона на компьютере | принимает, на Android можно ответить | принимает, на Android можно ответить; все уведомления iPhone — по Bluetooth (ANCS) | через Nexus — нет; все — по Bluetooth на Windows и Linux | принимает Android по LAN и BLE, отвечает и копирует коды | отдаёт, принимает ответ | принимает; iPhone — по Bluetooth (ANCS), Android — через Nexus |
+| Звук компьютера на телефоне | отдаёт | отдаёт | играет | играет и отдаёт | играет | отдаёт |
+| Звук телефона на компьютере (трансляция iOS, захват звука Android) | играет | играет | отдаёт | отдаёт и играет | отдаёт | играет |
+| Звук компьютера на другом компьютере | отдаёт и играет | отдаёт и играет | — | отдаёт и играет | — | отдаёт и играет |
+| Синхронизация «Не беспокоить» | через «Команды» | да | напрямую с подтверждением, автоматически через Mac | напрямую с подтверждением, автоматически через Mac | да | да |
+| Присутствие и блокировка компьютера, когда телефон ушёл | да | да | да | да | да | да |
+| Обратная связь: письмо на nexus_app_feedback@proton.me из настроек | да | да | да | да | да | да |
+| Поддержать Nexus: Boosty и Tribute в Settings › About | да | да | да | да | да | да |
+| Обновление по кнопке в Settings (About или карточка под ним), с проверкой подписи | да | да | только сообщает о новой версии; установленную из source в SideStore обновляет сам SideStore | только сообщает о новой версии; установленную из source в SideStore обновляет сам SideStore | да | да |
+| Удаление из настроек: драйверы, данные, ключ устройства и само приложение | да | да | — (удаляется системой) | — (удаляется системой) | — (удаляется системой) | да |
+| Nexus Direct без общей сети (экспериментально) | подключается к точке доступа Windows | создаёт точку доступа для Mac | — | — | — | — |
 
 «Отдаёт» значит, что телефон снимает камеру или микрофон и шлёт на компьютер. «Только монитор» значит, что телефон показывает новый монитор компьютера в альбомной ориентации, до выреза камеры, и касания работают как мышь, а своего монитора не отдаёт. Новые строки внизу таблицы сделаны для Mac, Windows, iPhone, Android и Linux; протокол у них общий. Приложения Mac, Windows, iPhone, Android и Linux есть и на русском: язык выбирается в настройках. Android отдаёт свои уведомления на компьютер через доступ к уведомлениям, а свой звук — только из приложений, которые это разрешают. iOS не даёт ни одному приложению звонить и отправлять SMS без касания, читать SMS, iMessage и чужие уведомления, поэтому этих частей нет. Исключение — Windows и Linux: они берут все уведомления iPhone прямо у системы по Bluetooth через ANCS, открытый протокол Apple для аксессуаров, как Phone Link; Nexus на iPhone для этого не нужен. Звук iPhone уходит только через системную трансляцию, без защищённого звука вроде Apple Music. На Windows звук телефона уходит в уже установленный виртуальный микрофон, например Virtual Audio Cable: свой звуковой драйвер Windows ставит, только если он подписан через платную подписку. На Linux камера и микрофон телефона видны другим программам как Nexus Camera и Nexus Microphone без драйверов от Nexus: камера через модуль v4l2loopback, микрофон через PipeWire. Mac и Windows также отдают друг другу свою камеру, микрофон и звук: в разделе «Медиа» выбирается другой компьютер, его камера видна здесь же (а на Windows — ещё и как Nexus Camera), его микрофон — как микрофон, а звук играет в динамики; и наоборот, когда этот компьютер попросят. Полный список с планами: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
-На Mac, Windows и Linux в «Настройки › Разделы в окне Nexus» можно скрыть разделы целиком или выбрать отдельные функции: «Обмен», «Экран», «Телефон» и «Медиа». Например, в разделе «Экран» можно оставить только виртуальный монитор. На iPhone и Android в «Настройки › Разделы в окне Nexus» можно настроить вкладки «Обмен», «Медиа» и «Пульт». На телефоне из карточки устройства можно перейти в «Обмен › Файлы» с выбранным получателем и настроить разрешения. Из карточки компьютера доступны ещё вкладки «Пульт» и «Медиа» с этим компьютером.
+На Mac, Windows и Linux в «Настройки › Разделы в окне Nexus» можно скрыть разделы целиком или выбрать отдельные функции: «Обмен», «Экран», «Телефон» и «Медиа». Например, в разделе «Экран» можно оставить только виртуальный монитор. На iPhone и Android в «Настройки › Разделы в окне Nexus» можно настроить вкладки «Обмен», «Медиа» и «Пульт». На телефоне из карточки устройства можно перейти в «Обмен › Файлы» с выбранным получателем и настроить разрешения. Из карточки компьютера доступны ещё вкладки «Пульт» и «Медиа» с этим компьютером. На iPad пять основных разделов Mac («Устройства», «Обмен», «Экран», «Телефон», «Медиа») и отдельный «Пульт» с сенсорной панелью и управлением компьютером. В Nexus доступны удалённый экран компьютера и данные телефона. iPad поддерживает многооконность и адаптивную компоновку.
 
 ### Как это работает
 
@@ -99,7 +99,7 @@ Nexus связывает свои устройства: Mac, ПК на Windows, 
 | --- | --- | --- | --- |
 | macOS | Mac | Swift из Command Line Tools, Xcode не обязателен | [nexus-macos/README.md](nexus-macos/README.md) |
 | Windows | Windows | .NET SDK 10 | [nexus-windows/README.md](nexus-windows/README.md) |
-| iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
+| iPhone / iPad | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows или Linux | Gradle из терминала, Android Studio не обязательна | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6 и пакеты из `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
 
@@ -171,7 +171,7 @@ Nexus распространяется по лицензии GNU General Public 
 
 ### What it is
 
-Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phone, and Linux. It sends files, syncs the clipboard, shows one computer's screen on another, drives two computers with one pointer, and turns a phone into a camera and microphone for a computer. No account, cloud, or server is needed: devices find each other on the local network, remember each other by key, and talk directly.
+Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an iPad, an Android phone, and Linux. It sends files, syncs the clipboard, shows one computer's screen on another, drives two computers with one pointer, and turns a phone into a camera and microphone for a computer. No account, cloud, or server is needed: devices find each other on the local network, remember each other by key, and talk directly.
 
 [Nexus website](https://nexus-devices.pages.dev/) · [GitHub Releases](https://github.com/Un1u6ky/nexus/releases)
 
@@ -201,40 +201,40 @@ Nexus connects your own devices: a Mac, a Windows PC, an iPhone, an Android phon
 
 ### What it does
 
-| Feature | macOS | Windows | iPhone | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| Files and folders | yes | yes | yes | yes | yes |
-| Clipboard: text and photos, with history and resending | yes | yes | yes | yes | yes |
-| Remote desktop: screen and control | yes | yes | — | — | yes |
-| Virtual display: another computer's or a phone's screen as a second monitor, 60 or 120 Hz | yes | yes, with its own Nexus Display driver | display only | display only | shows another PC’s display, creates its own in GNOME on Wayland |
-| Shared pointer and keyboard | yes | yes | — | — | yes |
-| Dragging files across computers with the pointer | yes | yes | — | — | from Linux; into Linux they go to Downloads |
-| Phone camera on a computer | in OBS | yes | sends | sends | yes |
-| Phone microphone on a computer | yes | via a virtual mic | sends | sends | yes |
-| A computer's camera and microphone on another computer | sends and receives | sends and receives | — | — | sends and receives |
-| Find device (a sound) | yes | yes | yes | yes | yes |
-| Device details: model, system, battery | yes | yes | yes | yes | yes |
-| Biometric pairing confirmation | yes | yes | yes | yes | password |
-| Handoff: a link or text on another device, with history | yes | yes | yes | yes | yes |
-| A phone as a remote: media keys, volume, lock, sleep, shut down | controlled | controlled | remote | remote | controlled |
-| Phone as a trackpad and keyboard for Mac, Windows, and Linux, with pinch-to-zoom and window or desktop switching | receives input | receives input | controls | controls | receives input |
-| The phone's photos, contacts, and calendar on a computer | views | views | shares | shares | views |
-| A call or SMS through the phone (a tap on the phone) | asks | asks | shows | shows | asks |
-| A phone's notifications on a computer | receives, can answer Android | receives, can answer Android; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | sends, takes an answer | receives; iPhone over Bluetooth (ANCS), Android through Nexus |
-| A computer's sound on the phone | sends | sends | plays | plays | sends |
-| The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends | plays |
-| A computer's sound on another computer | sends and plays | sends and plays | — | — | sends and plays |
-| Do Not Disturb sync | through Shortcuts | yes | direct with confirmation, automatic through Mac | yes | yes |
-| Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | yes |
-| Feedback: a mail to nexus_app_feedback@proton.me from Settings | yes | yes | yes | yes | yes |
-| Support Nexus: Boosty and Tribute in Settings › About | yes | yes | yes | yes | yes |
-| Update from a button in Settings (About, or the card under it), with a signature check | yes | yes | only tells about a new version; SideStore itself updates a copy installed from its source | yes | yes |
-| Uninstall from Settings: drivers, data, the device key, and the app itself | yes | yes | — (the system removes it) | — (the system removes it) | yes |
-| Nexus Direct without a shared network (experimental) | joins the Windows access point | hosts an access point for Mac | — | — | — |
+| Feature | macOS | Windows | iPhone | iPad | Android | Linux |
+| --- | --- | --- | --- | --- | --- | --- |
+| Files and folders | yes | yes | yes | yes | yes | yes |
+| Clipboard: text and photos, with history and resending | yes | yes | yes | yes | yes | yes |
+| Remote desktop: screen and control | yes | yes | — | views and controls | — | yes |
+| Virtual display: another computer's or a phone's screen as a second monitor, 60 or 120 Hz | yes | yes, with its own Nexus Display driver | display only | display only | display only | shows another PC’s display, creates its own in GNOME on Wayland |
+| Shared pointer and keyboard | yes | yes | — | — | — | yes |
+| Dragging files across computers with the pointer | yes | yes | — | — | — | from Linux; into Linux they go to Downloads |
+| Phone camera on a computer | in OBS | yes | sends | sends | sends | yes |
+| Phone microphone on a computer | yes | via a virtual mic | sends | sends | sends | yes |
+| A computer's camera and microphone on another computer | sends and receives | sends and receives | — | — | — | sends and receives |
+| Find device (a sound) | yes | yes | yes | yes | yes | yes |
+| Device details: model, system, battery | yes | yes | yes | yes | yes | yes |
+| Biometric pairing confirmation | yes | yes | yes | yes | yes | password |
+| Handoff: a link or text on another device, with history | yes | yes | yes | yes | yes | yes |
+| A phone as a remote: media keys, volume, lock, sleep, shut down | controlled | controlled | remote | remote | remote | controlled |
+| Phone as a trackpad and keyboard for Mac, Windows, and Linux, with pinch-to-zoom and window or desktop switching | receives input | receives input | controls | controls | controls | receives input |
+| The phone's photos, contacts, and calendar on a computer | views | views | shares | shares and views | shares | views |
+| A call or SMS through the phone (a tap on the phone) | asks | asks | shows | asks and shows | shows | asks |
+| A phone's notifications on a computer | receives, can answer Android | receives, can answer Android; all iPhone notifications over Bluetooth (ANCS) | none through Nexus; all over Bluetooth to Windows and Linux | receives Android over LAN and BLE, can reply and copy codes | sends, takes an answer | receives; iPhone over Bluetooth (ANCS), Android through Nexus |
+| A computer's sound on the phone | sends | sends | plays | plays and sends | plays | sends |
+| The phone's sound on a computer (iOS broadcast, Android audio capture) | plays | plays | sends | sends and plays | sends | plays |
+| A computer's sound on another computer | sends and plays | sends and plays | — | sends and plays | — | sends and plays |
+| Do Not Disturb sync | through Shortcuts | yes | direct with confirmation, automatic through Mac | direct with confirmation, automatic through Mac | yes | yes |
+| Presence, and locking the computer when the phone goes away | yes | yes | yes | yes | yes | yes |
+| Feedback: a mail to nexus_app_feedback@proton.me from Settings | yes | yes | yes | yes | yes | yes |
+| Support Nexus: Boosty and Tribute in Settings › About | yes | yes | yes | yes | yes | yes |
+| Update from a button in Settings (About, or the card under it), with a signature check | yes | yes | only tells about a new version; SideStore itself updates a copy installed from its source | only tells about a new version; SideStore itself updates a copy installed from its source | yes | yes |
+| Uninstall from Settings: drivers, data, the device key, and the app itself | yes | yes | — (the system removes it) | — (the system removes it) | — (the system removes it) | yes |
+| Nexus Direct without a shared network (experimental) | joins the Windows access point | hosts an access point for Mac | — | — | — | — |
 
 "Sends" means the phone captures the camera or microphone and sends it to a computer. "Display only" means the phone shows a computer's new monitor in landscape, up to the camera cut-out, with touches working as a mouse, and offers no monitor of its own. The new rows at the bottom are built for Mac, Windows, iPhone, Android, and Linux; they share one protocol. The Mac, Windows, iPhone, Android, and Linux apps also come in Russian: the language is picked in their settings. Android sends its notifications to a computer through notification access, and its own sound only from apps that allow it. iOS lets no app place a call or send an SMS without a tap, or read SMS, iMessage, or other apps' notifications, so those parts do not exist. Windows and Linux are the exception: they take all of an iPhone's notifications straight from the system over Bluetooth through ANCS, Apple's open protocol for accessories, as Phone Link does; Nexus on the iPhone is not needed for that. The iPhone's sound leaves only through the system broadcast, without protected sound such as Apple Music. On Windows the phone sound goes to an already installed virtual microphone, such as Virtual Audio Cable: Windows installs an audio driver of its own only when it is signed through a paid subscription. On Linux the phone camera and microphone show in other apps as the Nexus Camera and the Nexus Microphone with no driver of Nexus's own: the camera through the v4l2loopback module, the microphone through PipeWire. A Mac and a Windows PC also send each other their own camera, microphone, and sound: pick the other computer in Media, and its camera shows here (and on Windows also as Nexus Camera), its microphone as a microphone, and its sound through the speakers; and the other way round when this computer is asked. The full list with plans: [nexus-core/docs/features.md](nexus-core/docs/features.md).
 
-On Mac, Windows, and Linux, Settings › Sections in the Nexus window lets you hide whole sections or choose which features to show in each: Share, Screen, Phone, and Media. For example, you can keep only the virtual display in Screen. On iPhone and Android, Settings › Sections in the Nexus window lets you customize Share, Media, and Remote. On a phone, the device card opens Share › Files with the recipient selected and includes per-device permissions. A computer card also switches to Remote and Media with that computer selected.
+On Mac, Windows, and Linux, Settings › Sections in the Nexus window lets you hide whole sections or choose which features to show in each: Share, Screen, Phone, and Media. For example, you can keep only the virtual display in Screen. On iPhone and Android, Settings › Sections in the Nexus window lets you customize Share, Media, and Remote. On a phone, the device card opens Share › Files with the recipient selected and includes per-device permissions. A computer card also switches to Remote and Media with that computer selected. On iPad, Devices, Share, Screen, Phone, and Media match the Mac sections, with a separate Remote section for the trackpad and computer controls. A computer’s shared screen and phone data are available within Nexus. iPad supports multiple windows and an adaptive workspace.
 
 ### How it works
 
@@ -253,7 +253,7 @@ Details: [architecture.md](nexus-core/docs/architecture.md), [protocol.md](nexus
 | --- | --- | --- | --- |
 | macOS | Mac | Swift from the Command Line Tools; Xcode is optional | [nexus-macos/README.md](nexus-macos/README.md) |
 | Windows | Windows | .NET SDK 10 | [nexus-windows/README.md](nexus-windows/README.md) |
-| iPhone | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
+| iPhone / iPad | Mac | Xcode | [nexus-ios/README.md](nexus-ios/README.md) |
 | Android | Mac, Windows, or Linux | Gradle from a terminal; Android Studio is optional | [nexus-android/README.md](nexus-android/README.md) |
 | Linux | Linux | CMake, Qt 6, and the packages from `Scripts/install-deps.sh` | [nexus-linux/README.md](nexus-linux/README.md) |
 

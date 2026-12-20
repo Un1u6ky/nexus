@@ -1,9 +1,59 @@
 import SwiftUI
+import Combine
 
 struct RootView: View {
     @State private var trackpadPeer: FeaturePeer?
     @ObservedObject var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
+    @State private var windowID = UUID()
+    @SceneStorage("Nexus.sidebarCollapsed") private var sidebarCollapsed = false
+    @SceneStorage("Nexus.windowArea") private var windowArea = AppArea.devices.rawValue
+    @State private var windowRecipient: UUID?
+    @State private var windowRemote: UUID?
+    @State private var windowMedia: UUID?
+    @State private var windowSoundTarget: UUID?
+    @State private var windowPhone: UUID?
+    @State private var lastTabletPage: [TabletSection: TabletPage] = [:]
+    @State private var settingsOpen = false
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var area: AppArea { model.area }
+    private var tabletPage: TabletPage { TabletPage(rawValue: windowArea == "Trackpad" ? TabletPage.controls.rawValue : windowArea) ?? .devices }
+    private var presentsSharedSheets: Bool { !isPad || model.presentationWindow == windowID }
+
+    private func selectArea(_ area: AppArea, fromDevice id: UUID? = nil) {
+        if isPad, let page = TabletPage(rawValue: area.rawValue) {
+            selectTabletPage(page, fromDevice: id)
+        } else {
+            model.selectArea(area, fromDevice: id)
+        }
+    }
+
+    private func selectTabletPage(_ page: TabletPage, fromDevice id: UUID? = nil) {
+        guard model.pageVisibility.showsTablet(page) else { return }
+        if let id {
+            switch page.section {
+            case .devices: break
+            case .share: if page == .files { windowRecipient = id }
+            case .screen: break
+            case .remote: windowRemote = id
+            case .phone: windowPhone = id
+            case .media: windowMedia = id
+            }
+        } else if page.section == .media && tabletPage.section != .media {
+            windowMedia = nil
+        }
+        lastTabletPage[page.section] = page
+        windowArea = page.rawValue
+    }
+
+    private func selectTabletSection(_ section: TabletSection, fromDevice id: UUID? = nil) {
+        let pages = model.pageVisibility.tabletPages(in: section)
+        guard let page = lastTabletPage[section].flatMap({ pages.contains($0) ? $0 : nil }) ?? pages.first else { return }
+        selectTabletPage(page, fromDevice: id)
+    }
+
     /// What computers sent, behind the bell at the top of every tab.
     @State private var inboxOpen = false
     /// The launch animation over the window, only for the first window of a launch by hand.
@@ -13,18 +63,54 @@ struct RootView: View {
         // The monitor takes the window's place instead of covering it: the tabs come back laid out for the
         // window as it is then, not for the landscape screen a cover left them in.
         ZStack {
-            if let peer = model.display.showing {
+            if let peer = model.display.showing, !isPad || model.displayWindow == windowID {
                 DisplayFullScreen(display: model.display, peer: peer)
             } else {
-                tabs
+                navigation
             }
         }
-        .task { model.start() }
-        .fullScreenCover(item: $trackpadPeer) { peer in
+        .task {
+            model.start()
+            if isPad {
+                model.setWindow(windowID, visible: scenePhase != .background)
+                windowSoundTarget = model.features.soundTarget
+                reconcileArea()
+            }
+        }
+        .onOpenURL { url in
+            if isPad {
+                model.setWindow(windowID, visible: true)
+                model.preferWindow(windowID)
+                selectArea(.fileTransfer)
+            }
+            model.acceptShared(url)
+        }
+        .onDisappear {
+            if isPad {
+                model.setWindow(windowID, visible: false)
+                if model.displayWindow == windowID { model.display.disconnect() }
+                if model.trackpadWindow == windowID { model.trackpadWindow = nil }
+            }
+        }
+        .fullScreenCover(item: $trackpadPeer, onDismiss: {
+            if model.trackpadWindow == windowID { model.trackpadWindow = nil }
+        }) { peer in
             TrackpadScreen(hub: model.features, peer: peer.id) { model.trackpadOpen = $0 }
         }
         .onChange(of: scenePhase) { _, phase in
-            model.sceneChanged(to: phase)
+            if isPad {
+                model.setWindow(windowID, visible: phase != .background)
+                if phase == .background && model.displayWindow == windowID {
+                    model.display.disconnect()
+                }
+            }
+        }
+        .onChange(of: isPad ? model.pageVisibility.showsTablet(tabletPage) : model.pageVisibility.allows(area)) { _, _ in reconcileArea() }
+        .onChange(of: presentsSharedSheets) { _, owns in
+            if owns && !model.sharedFiles.isEmpty { selectArea(.fileTransfer) }
+        }
+        .onChange(of: model.sharedFiles) { _, files in
+            if isPad && presentsSharedSheets && !files.isEmpty { selectArea(.fileTransfer) }
         }
         .overlay {
             if splashing {
@@ -55,6 +141,22 @@ struct RootView: View {
                     .tag(AppTab.remote)
             }
         }
+    }
+
+    private func reconcileArea() {
+        if isPad {
+            if !model.pageVisibility.showsTablet(tabletPage) {
+                selectTabletPage(model.pageVisibility.tabletPages(in: tabletPage.section).first ?? .devices)
+            }
+        } else if !model.pageVisibility.allows(area) {
+            selectArea(model.pageVisibility.entry(for: AppTab(area)) ?? .devices)
+        }
+    }
+
+    private var navigation: some View {
+        Group {
+            if isPad { tabletNavigation } else { tabs }
+        }
         .sheet(isPresented: $inboxOpen) {
             NavigationStack {
                 InboxView(store: model.features.inbox, act: actFromInbox)
@@ -75,46 +177,222 @@ struct RootView: View {
         .background {
             // iOS hides its own volume indicator while a volume view is in the window, so it is there
             // only for the moment Nexus mutes the phone or brings its volume back.
-            if model.features.volumeViewNeeded {
+            if presentsSharedSheets && model.features.volumeViewNeeded {
                 HiddenVolumeView().frame(width: 1, height: 1).accessibilityHidden(true)
             }
         }
-        .sheet(isPresented: $model.settingsOpen) {
+        .sheet(isPresented: $settingsOpen) {
             SettingsView(model: model)
         }
-        .sheet(item: $model.pairingPrompt) { prompt in
+        .sheet(item: sharedBinding($model.pairingPrompt)) { prompt in
             PairingSheet(prompt: prompt, allow: model.allowPairing, reject: model.rejectPairing)
         }
-        .sheet(item: $model.pairingCode) { notice in
+        .sheet(item: sharedBinding($model.pairingCode)) { notice in
             PairingCodeSheet(notice: notice, close: model.dismissPairingCode)
         }
-        .sheet(isPresented: $model.askSaveFolder) {
+        .sheet(isPresented: sharedFlag($model.askSaveFolder)) {
             SaveFolderSheet(choose: model.chooseSaveDirectory, keep: model.keepSaveFolder)
         }
-        .sheet(item: $model.incomingOffer) { offer in
+        .sheet(item: sharedBinding($model.incomingOffer)) { offer in
             IncomingSheet(offer: offer, confirmed: model.trusted.contains { $0.deviceId == offer.peerId && $0.state == .trusted }, directory: model.saveDirectory, accept: model.acceptIncoming, decline: model.declineIncoming, chooseDirectory: model.chooseSaveDirectory)
         }
-        .sheet(isPresented: $model.choosingShareTarget, onDismiss: model.dismissSharedVideos) {
+        .sheet(isPresented: sharedFlag($model.choosingShareTarget), onDismiss: { if presentsSharedSheets { model.dismissSharedVideos() } }) {
             ShareTargetSheet(devices: model.devices.filter(\.canSendFiles)) { device in
+                if isPad { windowRecipient = device.deviceId }
                 model.sendShared(to: device.deviceId)
             }
         }
     }
 
+    private func sharedBinding<Value>(_ binding: Binding<Value?>) -> Binding<Value?> {
+        Binding(get: { presentsSharedSheets ? binding.wrappedValue : nil },
+                set: { if presentsSharedSheets { binding.wrappedValue = $0 } })
+    }
+
+    private func sharedFlag(_ binding: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { presentsSharedSheets && binding.wrappedValue },
+                set: { if presentsSharedSheets { binding.wrappedValue = $0 } })
+    }
+
+    private var tabletNavigation: some View {
+        GeometryReader { geometry in
+            let compact = TabletLayout.compactSidebar(windowWidth: geometry.size.width, collapsed: sidebarCollapsed)
+            HStack(spacing: 0) {
+                tabletSidebar(compact: compact, canExpand: !TabletLayout.compactSidebar(windowWidth: geometry.size.width, collapsed: false))
+                    .frame(width: TabletLayout.sidebarWidth(compact: compact))
+                    .padding(.leading, 10)
+                    .padding(.vertical, 8)
+                page(String(localized: String.LocalizationValue(tabletPage.section.rawValue))) {
+                    tabletWorkspace
+                }
+                .id(tabletPage.section)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Color(.systemGroupedBackground))
+            .animation(.easeInOut(duration: 0.25), value: compact)
+        }
+    }
+
+    private var tabletWorkspace: some View {
+        let pages = model.pageVisibility.tabletPages(in: tabletPage.section)
+        return GeometryReader { geometry in
+            VStack(spacing: 0) {
+                if pages.count > 1 {
+                    let selection = Binding(get: { tabletPage }, set: { selectTabletPage($0) })
+                    if geometry.size.width < (pages.count > 3 ? 660 : 420) {
+                        Picker("Page", selection: selection) {
+                            ForEach(pages) { Text(LocalizedStringKey($0.title)).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                    } else {
+                        Picker("Page", selection: selection) {
+                            ForEach(pages) { Text(LocalizedStringKey($0.title)).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                    }
+                }
+                tabletContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    @ViewBuilder
+    private var tabletContent: some View {
+        switch tabletPage {
+        case .devices: devicesPage
+        case .files: filesPage()
+        case .clipboard: clipboardPage.modifier(TabletWorkspace(maxWidth: 760))
+        case .handoff: shareContent(.links)
+        case .desktop: tabletDisplayPage(virtual: false)
+        case .display: tabletDisplayPage(virtual: true)
+        case .controls: remotePage(showControls: true, showTrackpad: true)
+        case .notifications: InboxView(store: model.features.inbox, act: actFromInbox, reply: model.features.replyToNotification, notificationsOnly: true)
+        case .calls:
+            TabletCallsView(
+                phones: Array(Set(model.features.mobilePeers(FeatureName.calls) + model.features.mobilePeers(FeatureName.messages))).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending },
+                selection: $windowPhone,
+                callPeers: Set(model.features.mobilePeers(FeatureName.calls).map(\.id)),
+                messagePeers: Set(model.features.mobilePeers(FeatureName.messages).map(\.id)),
+                history: model.features.tabletCalls,
+                call: { id, dial in model.features.sendPhoneRequest(dial, feature: FeatureName.calls, to: id) },
+                message: { id, compose in model.features.sendPhoneRequest(compose, feature: FeatureName.messages, to: id) }
+            )
+        case .phoneData:
+            TabletPhoneDataView(
+                phones: model.features.mobilePeers,
+                selection: $windowPhone,
+                replies: model.features.phoneReplies.eraseToAnyPublisher(),
+                send: model.features.sendPhoneJSON
+            )
+        case .sound, .camera, .microphone: mediaPage(tablet: tabletPage)
+        }
+    }
+
+    private func tabletDisplayPage(virtual: Bool) -> some View {
+        List {
+            DisplaySection(display: model.display, virtual: virtual, use: { peer in
+                guard model.display.showing == nil else { return }
+                model.displayWindow = windowID
+                model.display.use(peer, virtual: virtual)
+            })
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    private func tabletSidebar(compact: Bool, canExpand: Bool) -> some View {
+        VStack(spacing: 8) {
+            HStack {
+                if !compact {
+                    Text(verbatim: "Nexus")
+                        .font(.title2.bold())
+                    Spacer(minLength: 0)
+                }
+                Button {
+                    sidebarCollapsed.toggle()
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.title3)
+                        .frame(width: 32, height: 36)
+                }
+                .accessibilityLabel(compact ? Text("Expand sidebar") : Text("Collapse sidebar"))
+                .help(compact ? Text("Expand sidebar") : Text("Collapse sidebar"))
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(!canExpand)
+            }
+            .padding(.horizontal, compact ? 0 : 8)
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(TabletSection.allCases.filter { model.pageVisibility.showsTablet($0) }, id: \.self) { item in
+                        sidebarButton(item.title, symbol: item.symbol, compact: compact, selected: tabletPage.section == item) {
+                            model.preferWindow(windowID)
+                            selectTabletSection(item)
+                        }
+                        .keyboardShortcut(item.shortcut, modifiers: .command)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+
+            sidebarButton("New window", symbol: "plus.rectangle.on.rectangle", compact: compact) {
+                openWindow(id: "workspace")
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            sidebarButton("Settings", symbol: "gearshape", compact: compact) {
+                settingsOpen = true
+            }
+            .keyboardShortcut(",", modifiers: .command)
+        }
+        .padding(8)
+        .frame(maxHeight: .infinity)
+        .modifier(TabletSidebarSurface())
+    }
+
+    private func sidebarButton(_ title: LocalizedStringKey, symbol: String, compact: Bool, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                    .frame(width: 28)
+                if !compact {
+                    Text(title)
+                        .font(.body.weight(selected ? .semibold : .regular))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+        .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 13))
+        .hoverEffect(.highlight)
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(Text(title))
+    }
+
     private var tab: Binding<AppTab> {
         Binding(
-            get: { AppTab(model.area) },
+            get: { AppTab(area) },
             set: { tab in
-                guard tab != AppTab(model.area), let entry = model.pageVisibility.entry(for: tab) else { return }
-                model.selectArea(entry)
+                guard tab != AppTab(area), let entry = model.pageVisibility.entry(for: tab) else { return }
+                selectArea(entry)
             }
         )
     }
 
     private var composing: Binding<ComposeSheet?> {
         Binding(
-            get: { model.features.composing.map(ComposeSheet.init) },
-            set: { if $0 == nil { model.features.composing = nil } }
+            get: { presentsSharedSheets ? model.features.composing.map(ComposeSheet.init) : nil },
+            set: { if presentsSharedSheets && $0 == nil { model.features.composing = nil } }
         )
     }
 
@@ -125,6 +403,7 @@ struct RootView: View {
             return
         }
         inboxOpen = false
+        if isPad { model.preferWindow(windowID) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.features.act(item) }
     }
 
@@ -132,6 +411,7 @@ struct RootView: View {
     private func page<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             content()
+                .modifier(TabletWorkspace(maxWidth: isPad && (tabletPage.section == .media || tabletPage.section == .screen) ? 900 : 1080))
                 .navigationTitle(LocalizedStringKey(title))
                 .toolbarTitleDisplayMode(.inlineLarge)
                 .toolbar {
@@ -150,12 +430,14 @@ struct RootView: View {
                                 }
                         }
                         .accessibilityLabel("Notifications")
-                        Button {
-                            model.settingsOpen = true
-                        } label: {
-                            Image(systemName: "gearshape")
+                        if !isPad {
+                            Button {
+                                settingsOpen = true
+                            } label: {
+                                Image(systemName: "gearshape")
+                            }
+                            .accessibilityLabel("Settings")
                         }
-                        .accessibilityLabel("Settings")
                     }
                 }
         }
@@ -170,7 +452,10 @@ struct RootView: View {
             local: model.localDevice,
             statusMessage: model.statusMessage,
             trusting: model.trusting,
-            trust: model.trustDevice,
+            trust: { id in
+                if isPad { model.preferWindow(windowID) }
+                model.trustDevice(id)
+            },
             removeTrusted: model.removeTrusted,
             blockTrusted: model.blockTrusted,
             refresh: model.refresh,
@@ -190,34 +475,67 @@ struct RootView: View {
     private func deviceActions(_ record: TrustedDeviceRecord) -> some View {
         let computer = record.platform != .ios && record.platform != .android
         let visibility = model.pageVisibility
-        let mediaAvailable = visibility.shows(.media)
-        if visibility.shows(.files) || (computer && (visibility.shows(.remote) || mediaAvailable)) {
-            HStack(spacing: 8) {
-                if visibility.shows(.files) {
-                    Button {
-                        model.selectArea(.fileTransfer, fromDevice: record.deviceId)
-                    } label: {
-                        DeviceActionTile(title: "Files", symbol: "square.and.arrow.up")
+        if isPad {
+            let middle: TabletSection = computer ? .screen : .phone
+            let mediaAvailable = computer ? visibility.showsTablet(.media) : visibility.showsTablet(.sound)
+            if visibility.showsTablet(.files) || visibility.showsTablet(middle) || mediaAvailable {
+                HStack(spacing: 8) {
+                    if visibility.showsTablet(.files) {
+                        Button { selectTabletPage(.files, fromDevice: record.deviceId) } label: {
+                            DeviceActionTile(title: "Files", symbol: "square.and.arrow.up")
+                        }
+                    }
+                    if visibility.showsTablet(middle) {
+                        Button { selectTabletSection(middle, fromDevice: record.deviceId) } label: {
+                            DeviceActionTile(title: middle.title, symbol: middle.symbol)
+                        }
+                    }
+                    if mediaAvailable {
+                        Button {
+                            if computer {
+                                selectTabletSection(.media, fromDevice: record.deviceId)
+                            } else {
+                                selectTabletPage(.sound, fromDevice: record.deviceId)
+                            }
+                        } label: {
+                            DeviceActionTile(title: "Media", symbol: "play.rectangle")
+                        }
                     }
                 }
-                if computer && visibility.shows(.remote) {
-                    Button {
-                        model.selectArea(.remote, fromDevice: record.deviceId)
-                    } label: {
-                        DeviceActionTile(title: "Remote", symbol: "av.remote")
-                    }
-                }
-                if computer && mediaAvailable {
-                    Button {
-                        model.selectArea(.remoteCamera, fromDevice: record.deviceId)
-                    } label: {
-                        DeviceActionTile(title: "Media", symbol: "play.rectangle")
-                    }
-                }
+                .buttonStyle(.bordered)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
-            .buttonStyle(.bordered)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
+        } else {
+            let mediaAvailable = visibility.shows(.media)
+            if visibility.shows(.files) || (computer && (visibility.shows(.remote) || mediaAvailable)) {
+                HStack(spacing: 8) {
+                    if visibility.shows(.files) {
+                        Button {
+                            selectArea(.fileTransfer, fromDevice: record.deviceId)
+                        } label: {
+                            DeviceActionTile(title: "Files", symbol: "square.and.arrow.up")
+                        }
+                    }
+                    if computer && visibility.shows(.remote) {
+                        Button {
+                            selectArea(.remote, fromDevice: record.deviceId)
+                        } label: {
+                            DeviceActionTile(title: "Remote", symbol: "av.remote")
+                        }
+                    }
+                    if computer && mediaAvailable {
+                        Button {
+                            selectArea(.remoteCamera, fromDevice: record.deviceId)
+                        } label: {
+                            DeviceActionTile(title: "Media", symbol: "play.rectangle")
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
         }
     }
 
@@ -225,7 +543,10 @@ struct RootView: View {
         let id = record.deviceId
         return Group {
             Toggle("Shared clipboard", isOn: permission(.clipboard, for: id))
-            if record.platform != .ios && record.platform != .android {
+            if isPad && (record.platform == .ios || record.platform == .android) {
+                Toggle("Notifications from this device", isOn: permission(.notifications, for: id))
+            }
+            if isPad || (record.platform != .ios && record.platform != .android) {
                 Toggle("Receive links and text from this device", isOn: permission(.links, for: id))
             }
         }
@@ -252,24 +573,44 @@ struct RootView: View {
                 shareContent(first)
             } else {
                 let shown = Binding(
-                    get: { SharePage(model.area).flatMap { pages.contains($0) ? $0 : nil } ?? first },
-                    set: { model.selectArea($0.area) }
+                    get: { SharePage(area).flatMap { pages.contains($0) ? $0 : nil } ?? first },
+                    set: { selectArea($0.area) }
                 ).animation(.easeInOut(duration: 0.25))
-                VStack(spacing: 0) {
-                    Picker("Page", selection: shown) {
-                        ForEach(pages) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                if isPad {
+                    GeometryReader { geometry in
+                        shareTabs(pages, shown: shown, compact: geometry.size.width < 420)
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    TabView(selection: shown) {
-                        ForEach(pages) { shareContent($0).tag($0) }
-                    }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                } else {
+                    shareTabs(pages, shown: shown, compact: false)
                 }
-                .background(Color(.systemGroupedBackground))
             }
         }
+    }
+
+    private func shareTabs(_ pages: [SharePage], shown: Binding<SharePage>, compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            if compact {
+                Picker("Page", selection: shown) {
+                    ForEach(pages) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            } else {
+                Picker("Page", selection: shown) {
+                    ForEach(pages) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
+            TabView(selection: shown) {
+                ForEach(pages) { shareContent($0).tag($0) }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+        }
+        .background(Color(.systemGroupedBackground))
     }
 
     @ViewBuilder
@@ -278,36 +619,41 @@ struct RootView: View {
         case .files:
             filesPage()
         case .clipboard:
-            clipboardPage
+            clipboardPage.modifier(TabletWorkspace(maxWidth: 760))
         case .links:
             LinksView(
-                computers: model.features.computers(FeatureName.handoff),
+                computers: model.features.handoffPeers(),
                 history: model.features.handoffHistory,
                 delete: model.features.deleteHandoff,
                 clear: model.features.clearHandoffHistory
             ) { message, peer in
                 model.features.sendHandoff(message, to: peer)
             }
+            .modifier(TabletWorkspace(maxWidth: 760))
         }
     }
 
-    private func remotePage() -> some View {
+    private func remotePage(showControls: Bool? = nil, showTrackpad: Bool? = nil) -> some View {
         let hub = model.features
         let computers = hub.computers(FeatureName.deviceControl)
-        let selected = hub.remoteSelection ?? computers.first?.id
+        let selected = (isPad ? windowRemote : hub.remoteSelection) ?? computers.first?.id
         let trackpad = model.features.computers(FeatureName.remoteInput).first { $0.id == selected }
         return RemoteScreen(
             computers: computers,
-            selection: Binding(get: { hub.remoteSelection }, set: { hub.remoteSelection = $0 }),
+            selection: isPad ? $windowRemote : Binding(get: { hub.remoteSelection }, set: { hub.remoteSelection = $0 }),
             state: selected.flatMap { hub.remoteStates[$0] },
             error: selected.flatMap { hub.remoteError(for: $0) },
             command: { feature, action, value in
                 guard let selected, hub.computers(FeatureName.deviceControl).contains(where: { $0.id == selected }) else { return }
                 hub.command(feature, action, value, to: selected)
             },
-            refresh: hub.refreshRemote,
-            trackpad: model.pageVisibility.shows(.trackpad) ? trackpad.map { peer in { trackpadPeer = peer } } : nil,
-            showsControls: model.pageVisibility.shows(.remoteControl)
+            refresh: { hub.refreshRemote(to: isPad ? windowRemote : nil) },
+            trackpad: (showTrackpad ?? model.pageVisibility.shows(.trackpad)) && model.trackpadWindow == nil ? trackpad.map { peer in {
+                guard model.trackpadWindow == nil else { return }
+                model.trackpadWindow = windowID
+                trackpadPeer = peer
+            } } : nil,
+            showsControls: showControls ?? model.pageVisibility.shows(.remoteControl)
         )
     }
 
@@ -315,10 +661,10 @@ struct RootView: View {
         FileTransferView(
             startupError: model.startupError,
             devices: model.devices,
-            selectedID: $model.selectedID,
+            selectedID: isPad ? $windowRecipient : $model.selectedID,
             refresh: model.refresh,
             statusMessage: $model.statusMessage,
-            send: { model.send(urls: $0) },
+            send: { urls, recipient in model.send(urls: urls, to: recipient) },
             transfers: model.visibleTransfers,
             cancel: model.cancel,
             dismiss: model.dismiss,
@@ -339,10 +685,10 @@ struct RootView: View {
         )
     }
 
-    private func mediaPage() -> some View {
-        let camera = model.pageVisibility.shows(.camera)
-        let microphone = model.pageVisibility.shows(.microphone)
-        let peer = model.mediaDevice
+    private func mediaPage(tablet: TabletPage? = nil) -> some View {
+        let camera = tablet.map { $0 == .camera } ?? model.pageVisibility.shows(.camera)
+        let microphone = tablet.map { $0 == .microphone } ?? model.pageVisibility.shows(.microphone)
+        let peer = isPad ? windowMedia : model.mediaDevice
         let hub = model.features
         let captureMatches = peer == nil || model.captureDevice == peer
         let soundMatches = peer == nil || hub.soundSource == peer
@@ -370,7 +716,7 @@ struct RootView: View {
                     Text(camera && microphone ? LocalizedStringKey("Camera and microphone") : LocalizedStringKey(camera ? "Camera" : "Microphone"))
                 }
             }
-            if model.pageVisibility.shows(.sound) {
+            if tablet.map({ $0 == .sound }) ?? model.pageVisibility.shows(.sound) {
                 Section {
                     MacSoundView(player: hub.sound, matchesDevice: soundMatches) {
                         if peer == nil || hub.soundSource == peer { hub.stopSound() }
@@ -381,9 +727,14 @@ struct RootView: View {
                 PhoneSoundView(
                     computers: hub.soundPeers(including: peer),
                     target: Binding(
-                        get: { model.mediaDevice ?? hub.soundTarget },
+                        get: { peer ?? (isPad ? windowSoundTarget : hub.soundTarget) },
                         set: {
-                            if model.mediaDevice != nil { model.mediaDevice = $0 }
+                            if isPad {
+                                windowSoundTarget = $0
+                                if windowMedia != nil { windowMedia = $0 }
+                            } else if model.mediaDevice != nil {
+                                model.mediaDevice = $0
+                            }
                             hub.soundTarget = $0
                         }
                     ),
@@ -392,14 +743,69 @@ struct RootView: View {
                     muteWhileSending: Binding(get: { model.features.muteWhileSending }, set: { model.features.muteWhileSending = $0 }),
                     sendingTo: hub.sendingSound ? PhoneSoundShare.target : nil,
                     device: peer,
-                    prepareStart: { hub.prepareSound(to: peer) }
+                    prepareStart: { chosen in hub.prepareSound(to: isPad ? chosen : peer) }
                 )
             }
-            if model.pageVisibility.shows(.virtualDisplay) {
-                DisplaySection(display: model.display, device: peer)
+            if tablet == nil && model.pageVisibility.shows(.virtualDisplay) {
+                DisplaySection(display: model.display, device: peer, use: { peer in
+                    guard model.display.showing == nil else { return }
+                    model.displayWindow = windowID
+                    model.display.use(peer)
+                })
             }
         }
         .listStyle(.insetGrouped)
+    }
+}
+
+private struct TabletWorkspace: ViewModifier {
+    var maxWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content
+                .frame(maxWidth: maxWidth)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(.systemGroupedBackground))
+        } else {
+            content
+        }
+    }
+}
+
+private struct TabletSidebarSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 24))
+        } else {
+            content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        }
+    }
+}
+
+private extension TabletSection {
+    var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
+
+    var symbol: String {
+        switch self {
+        case .devices: "macbook.and.iphone"
+        case .share: "arrow.left.arrow.right"
+        case .screen: "rectangle.on.rectangle"
+        case .phone: "iphone.gen3.radiowaves.left.and.right"
+        case .media: "play.rectangle.fill"
+        case .remote: "av.remote"
+        }
+    }
+
+    var shortcut: KeyEquivalent {
+        switch self {
+        case .devices: "1"
+        case .share: "2"
+        case .screen: "3"
+        case .phone: "4"
+        case .media: "5"
+        case .remote: "6"
+        }
     }
 }
 
@@ -461,7 +867,37 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
     var actions: (TrustedDeviceRecord) -> Actions
     var permissions: (TrustedDeviceRecord) -> Permissions
 
+    @State private var selectedInlineDevice: UUID?
+    private var inlineDevice: TrustedDeviceRecord? {
+        confirmedRecords.first { $0.deviceId == selectedInlineDevice } ?? confirmedRecords.first
+    }
+
     var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            GeometryReader { geometry in
+                if TabletLayout.usesColumns(workspaceWidth: geometry.size.width) {
+                    HStack(spacing: 0) {
+                        deviceList(inline: true)
+                            .frame(width: min(360, geometry.size.width * 0.42))
+                        Divider()
+                        if let record = inlineDevice {
+                            detailPage(record, embedded: true)
+                                .id(record.deviceId)
+                        } else {
+                            ContentUnavailableView("No paired device is nearby.", systemImage: "desktopcomputer")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                } else {
+                    deviceList(inline: false)
+                }
+            }
+        } else {
+            deviceList(inline: false)
+        }
+    }
+
+    private func deviceList(inline: Bool) -> some View {
         List {
             Section {
                 EmptyView()
@@ -474,7 +910,7 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
             if findPlaying {
                 Section {
                     HStack {
-                        Label("This iPhone is playing a sound.", systemImage: "speaker.wave.3.fill")
+                        Label(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("This iPad is playing a sound.") : LocalizedStringKey("This iPhone is playing a sound."), systemImage: "speaker.wave.3.fill")
                             .symbolEffect(.variableColor.iterative, isActive: true)
                         Spacer()
                         Button("Stop", action: stopFind)
@@ -494,7 +930,7 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
             Section {
                 ThisPhoneRow(name: localName, details: local)
             } header: {
-                Text("This iPhone")
+                Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("This iPad") : LocalizedStringKey("This iPhone"))
             }
 
             Section {
@@ -503,14 +939,18 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(confirmedRecords) { record in
-                        NavigationLink {
-                            detailPage(record)
-                        } label: {
-                            let saved = details[record.deviceId]
-                            DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, device(record.deviceId), label: presenceLabels[record.deviceId]), online: isOnline(record.deviceId)) {
-                                if let saved {
-                                    BatteryBadge(percent: saved.percent, state: saved.state)
-                                }
+                        if inline {
+                            Button { selectedInlineDevice = record.deviceId } label: {
+                                confirmedRow(record)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(inlineDevice?.deviceId == record.deviceId ? Color.accentColor.opacity(0.12) : nil)
+                            .accessibilityAddTraits(inlineDevice?.deviceId == record.deviceId ? .isSelected : [])
+                        } else {
+                            NavigationLink {
+                                detailPage(record)
+                            } label: {
+                                confirmedRow(record)
                             }
                         }
                     }
@@ -565,23 +1005,38 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
         .refreshable { refresh() }
     }
 
-    private func detailPage(_ record: TrustedDeviceRecord) -> some View {
+    private func confirmedRow(_ record: TrustedDeviceRecord) -> some View {
+        let saved = details[record.deviceId]
+        let tablet = isIPad(record)
+        return DeviceLine(platform: record.platform, name: record.deviceName, detail: reach(record.platform, device(record.deviceId), label: presenceLabels[record.deviceId], isIPad: tablet), online: isOnline(record.deviceId), isIPad: tablet) {
+            if let saved {
+                BatteryBadge(percent: saved.percent, state: saved.state)
+            }
+        }
+    }
+
+    private func detailPage(_ record: TrustedDeviceRecord, embedded: Bool = false) -> some View {
         let id = record.deviceId
         return DeviceDetailPage(
             name: record.deviceName,
-            status: reach(record.platform, device(id), label: presenceLabels[id]),
+            status: reach(record.platform, device(id), label: presenceLabels[id], isIPad: isIPad(record)),
             online: isOnline(id),
             shares: canShare(id),
             details: details[id],
-            mark: { PlatformMark(record.platform) },
+            mark: { PlatformMark(record.platform, isIPad: isIPad(record)) },
             ringing: findsOut.contains(id),
             play: { play(id) },
             stopSound: { stopSound(id) },
             remove: { removeTrusted(id) },
             block: { blockTrusted(id) },
             actions: { actions(record) },
-            permissions: { permissions(record) }
+            permissions: { permissions(record) },
+            embedded: embedded
         )
+    }
+
+    private func isIPad(_ record: TrustedDeviceRecord) -> Bool {
+        record.platform == .ios && (device(record.deviceId)?.isIPad == true || details[record.deviceId]?.system.hasPrefix("iPadOS") == true)
     }
 
     private func device(_ id: UUID) -> NearbyDevice? {
@@ -606,8 +1061,8 @@ private struct DevicesPage<Actions: View, Permissions: View>: View {
 }
 
 /// Under the name: what the device is and how it is reached, "Mac · LAN · BLE · Online".
-fileprivate func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil) -> String {
-    var parts = [platformName(platform)]
+fileprivate func reach(_ platform: DevicePlatform, _ device: NearbyDevice?, label: String? = nil, isIPad: Bool = false) -> String {
+    var parts = [isIPad || device?.isIPad == true ? "iPadOS" : platformName(platform)]
     if let device {
         if device.transports.contains(.localNetwork) { parts.append("LAN") }
         if device.transports.contains(.bluetooth) { parts.append("BLE") }
@@ -658,7 +1113,7 @@ private struct AddDevicePage: View {
                 Section {
                     ForEach(devices) { device in
                         VStack(alignment: .leading, spacing: 8) {
-                            DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online, pending: true) {
+                            DeviceLine(platform: device.platform, name: device.deviceName, detail: reach(device.platform, device), online: device.online, isIPad: device.isIPad, pending: true) {
                                 EmptyView()
                             }
                             HStack(spacing: 8) {
@@ -738,13 +1193,14 @@ private struct DeviceLine<Actions: View>: View {
     let name: String
     let detail: String
     let online: Bool?
+    var isIPad = false
     /// An online device that still waits for confirmation: its dot is orange, not green.
     var pending = false
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(spacing: 12) {
-            PlatformMark(platform)
+            PlatformMark(platform, isIPad: isIPad)
                 .frame(width: 24, height: 24)
                 .foregroundStyle(.tint)
                 .overlay(alignment: .bottomTrailing) {
@@ -785,6 +1241,7 @@ struct TileIcon: View {
 private struct SettingsView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var choosingFolder = false
 
     /// The app's version as the App Store shows it, with the build number when it differs.
     static var version: String {
@@ -797,14 +1254,14 @@ private struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("This iPhone") {
+                Section(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("This iPad") : LocalizedStringKey("This iPhone")) {
                     TextField("Name", text: $model.nameDraft)
                     Button("Save name") { model.renameDevice(model.nameDraft) }
                         .disabled(model.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Section {
                     Text(model.saveDirectory.lastPathComponent)
-                    Button("Choose folder") { model.choosingFolder = true }
+                    Button("Choose folder") { choosingFolder = true }
                 } header: {
                     Text("Save folder")
                 } footer: {
@@ -881,7 +1338,7 @@ private struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .fileImporter(isPresented: $model.choosingFolder, allowedContentTypes: [.folder]) { result in
+            .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result {
                     model.chooseSaveDirectory(url)
                 }
@@ -902,21 +1359,41 @@ private struct PageCustomizationView: View {
                 Text("Choose the pages and features shown in the Nexus window.")
             }
 
-            ForEach(AppTab.allCases.filter { $0 != .devices }, id: \.self) { tab in
-                Section {
-                    Toggle(LocalizedStringKey(tab.rawValue), isOn: Binding(
-                        get: { model.pageVisibility.shows(tab) },
-                        set: { enabled in model.customizePages { $0.setTab(tab, enabled: enabled) } }
-                    ))
-                    .fontWeight(.semibold)
-
-                    ForEach(tab.features, id: \.self) { feature in
-                        Toggle(LocalizedStringKey(feature.rawValue), isOn: Binding(
-                            get: { model.pageVisibility.featureEnabled(feature) },
-                            set: { enabled in model.customizePages { $0.setFeature(feature, enabled: enabled) } }
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                ForEach(TabletSection.allCases.filter { $0 != .devices }, id: \.self) { section in
+                    Section {
+                        Toggle(section.title, isOn: Binding(
+                            get: { model.pageVisibility.showsTablet(section) },
+                            set: { enabled in model.customizePages { $0.setTabletSection(section, enabled: enabled) } }
                         ))
-                        .padding(.leading, 14)
-                        .disabled(!model.pageVisibility.tabEnabled(tab))
+                        .fontWeight(.semibold)
+                        ForEach(section.pages) { page in
+                            Toggle(LocalizedStringKey(page.title), isOn: Binding(
+                                get: { model.pageVisibility.tabletPageEnabled(page) },
+                                set: { enabled in model.customizePages { $0.setTabletPage(page, enabled: enabled) } }
+                            ))
+                            .padding(.leading, 14)
+                            .disabled(!model.pageVisibility.tabletSectionEnabled(section))
+                        }
+                    }
+                }
+            } else {
+                ForEach(AppTab.allCases.filter { $0 != .devices }, id: \.self) { tab in
+                    Section {
+                        Toggle(LocalizedStringKey(tab.rawValue), isOn: Binding(
+                            get: { model.pageVisibility.shows(tab) },
+                            set: { enabled in model.customizePages { $0.setTab(tab, enabled: enabled) } }
+                        ))
+                        .fontWeight(.semibold)
+
+                        ForEach(tab.features, id: \.self) { feature in
+                            Toggle(LocalizedStringKey(feature.rawValue), isOn: Binding(
+                                get: { model.pageVisibility.featureEnabled(feature) },
+                                set: { enabled in model.customizePages { $0.setFeature(feature, enabled: enabled) } }
+                            ))
+                            .padding(.leading, 14)
+                            .disabled(!model.pageVisibility.tabEnabled(tab))
+                        }
                     }
                 }
             }
@@ -974,7 +1451,7 @@ private struct FeedbackView: View {
         parts.scheme = "mailto"
         parts.path = address
         parts.queryItems = [
-            URLQueryItem(name: "subject", value: "Nexus feedback (iPhone)"),
+            URLQueryItem(name: "subject", value: UIDevice.current.userInterfaceIdiom == .pad ? "Nexus feedback (iPad)" : "Nexus feedback (iPhone)"),
             URLQueryItem(name: "body", value: "\n\n—\nNexus \(version), \(device.systemName) \(device.systemVersion)"),
         ]
         return parts.url
@@ -1213,7 +1690,7 @@ private struct ShareSettings: View {
             Toggle("Contacts", isOn: Binding(get: { hub.shareContacts }, set: { hub.setShare(FeatureName.contacts, $0) }))
             Toggle("Calendar", isOn: Binding(get: { hub.shareCalendar }, set: { hub.setShare(FeatureName.calendar, $0) }))
         } header: {
-            Text("Access for this iPhone")
+            Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("Access for this iPad") : LocalizedStringKey("Access for this iPhone"))
         }
     }
 }
@@ -1236,7 +1713,7 @@ private struct QuietModeSettings: View {
                 }
             }
         } footer: {
-            Text("For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.")
+            Text(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("For automatic changes on this iPad, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud.") : LocalizedStringKey("For automatic changes on this iPhone, enable Share Across Devices in Apple Focus settings and configure Quiet mode on your Mac. For direct requests, use the Nexus Focus On and Nexus Focus Off shortcuts from your Mac, synced through iCloud."))
         }
     }
 }
