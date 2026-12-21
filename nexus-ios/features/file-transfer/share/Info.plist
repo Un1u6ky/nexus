@@ -16,6 +16,7 @@
 		<dict>
 			<key>NSExtensionActivationRule</key>
 			<string>
+				(
 				SUBQUERY(extensionItems, $item,
 					SUBQUERY($item.attachments, $attachment,
 						ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.movie"
@@ -28,6 +29,14 @@
 						OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image"
 					).@count == $item.attachments.@count
 				).@count == extensionItems.@count
+				)
+				OR
+				SUBQUERY(extensionItems, $item,
+					SUBQUERY($item.attachments, $attachment,
+						ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+						AND NOT (ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url")
+					).@count &gt; 0
+				).@count &gt; 0
 			</string>
 		</dict>
 	</dict>

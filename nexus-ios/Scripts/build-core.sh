@@ -25,5 +25,8 @@ cargo build -p nexus-ffi --release --target "$TARGET" --manifest-path "$REPO/Car
 
 DEST="$IOS/Rust/lib/$SDK"
 mkdir -p "$DEST"
-cp "$REPO/target/$TARGET/release/libnexus_ffi.a" "$DEST/libnexus_ffi.a"
+ARCHIVE_TMP="$(mktemp "$DEST/.libnexus_ffi.XXXXXX")"
+trap 'rm -f "$ARCHIVE_TMP"' EXIT
+cp "$REPO/target/$TARGET/release/libnexus_ffi.a" "$ARCHIVE_TMP"
+mv -f "$ARCHIVE_TMP" "$DEST/libnexus_ffi.a"
 echo "Built $DEST/libnexus_ffi.a"

@@ -21,6 +21,11 @@ struct RootView: View {
     private var area: AppArea { model.area }
     private var tabletPage: TabletPage { TabletPage(rawValue: windowArea == "Trackpad" ? TabletPage.controls.rawValue : windowArea) ?? .devices }
     private var presentsSharedSheets: Bool { !isPad || model.presentationWindow == windowID }
+    private var canPresentShareTarget: Bool {
+        presentsSharedSheets && !model.askSaveFolder && model.pairingPrompt == nil
+            && model.pairingCode == nil && model.incomingOffer == nil
+            && !settingsOpen && !inboxOpen && model.features.composing == nil
+    }
 
     private func selectArea(_ area: AppArea, fromDevice id: UUID? = nil) {
         if isPad, let page = TabletPage(rawValue: area.rawValue) {
@@ -100,6 +105,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if isPad {
                 model.setWindow(windowID, visible: phase != .background)
+                if phase == .active { model.importSharedLinks() }
                 if phase == .background && model.displayWindow == windowID {
                     model.display.disconnect()
                 }
@@ -196,11 +202,32 @@ struct RootView: View {
         .sheet(item: sharedBinding($model.incomingOffer)) { offer in
             IncomingSheet(offer: offer, confirmed: model.trusted.contains { $0.deviceId == offer.peerId && $0.state == .trusted }, directory: model.saveDirectory, accept: model.acceptIncoming, decline: model.declineIncoming, chooseDirectory: model.chooseSaveDirectory)
         }
-        .sheet(isPresented: sharedFlag($model.choosingShareTarget), onDismiss: { if presentsSharedSheets { model.dismissSharedVideos() } }) {
-            ShareTargetSheet(devices: model.devices.filter(\.canSendFiles)) { device in
+        .sheet(isPresented: Binding(
+            get: {
+                canPresentShareTarget && !model.sharedLinks.isEmpty && !model.choosingShareTarget
+            },
+            set: { presented in
+                if !presented && canPresentShareTarget && !model.choosingShareTarget {
+                    model.discardSharedLinks()
+                }
+            }
+        )) {
+            SharedLinkTargetSheet(model: model)
+                .onAppear { model.markSharedLinksPresented() }
+                .onChange(of: model.sharedLinks) { _, _ in model.markSharedLinksPresented() }
+        }
+        .sheet(isPresented: Binding(
+            get: { canPresentShareTarget && model.choosingShareTarget },
+            set: { presented in
+                if !presented && canPresentShareTarget { model.discardSharedFiles() }
+            }
+        )) {
+            ShareTargetSheet(model: model) { device in
                 if isPad { windowRecipient = device.deviceId }
                 model.sendShared(to: device.deviceId)
             }
+            .onAppear { model.markSharedFilesPresented() }
+            .onChange(of: model.sharedFiles) { _, _ in model.markSharedFilesPresented() }
         }
     }
 
@@ -822,23 +849,91 @@ private extension TabletSection {
     }
 }
 
-private struct ShareTargetSheet: View {
-    var devices: [NearbyDevice]
-    var choose: (NearbyDevice) -> Void
-    @Environment(\.dismiss) private var dismiss
+private struct SharedLinkTargetSheet: View {
+    @ObservedObject var model: AppModel
+    @State private var error: String?
 
     var body: some View {
         NavigationStack {
-            List(devices) { device in
-                Button {
-                    choose(device)
-                    dismiss()
-                } label: {
-                    DeviceRow(device: device)
+            List {
+                if let link = model.sharedLinks.first {
+                    Section {
+                        Label {
+                            Text(link.url.absoluteString)
+                                .textSelection(.enabled)
+                        } icon: {
+                            Image(systemName: "link")
+                        }
+                    }
+                    Section {
+                        let peers = model.features.handoffPeers()
+                        if peers.isEmpty {
+                            Label("Waiting for a trusted device that can receive this link.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(peers) { peer in
+                            Button {
+                                if !model.sendSharedLink(link, to: peer) {
+                                    error = String(localized: "The link could not be sent. Try again.")
+                                }
+                            } label: {
+                                Label(peer.name, systemImage: peer.isPhone ? "iphone" : "desktopcomputer")
+                            }
+                        }
+                    }
+                    if let error { Text(error).foregroundStyle(.red) }
                 }
             }
             .navigationTitle("Send to")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if !model.discardSharedLinks() {
+                            error = String(localized: "The shared link could not be removed.")
+                        }
+                    }
+                }
+            }
+            .onChange(of: model.sharedLinks.first?.id) { _, _ in error = nil }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+private struct ShareTargetSheet: View {
+    @ObservedObject var model: AppModel
+    var choose: (NearbyDevice) -> Void
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let devices = model.devices.filter(\.canSendFiles)
+                if devices.isEmpty {
+                    Label("Waiting for a computer that can receive this file.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(devices) { device in
+                    Button {
+                        choose(device)
+                    } label: {
+                        DeviceRow(device: device)
+                    }
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .navigationTitle("Send to")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if !model.discardSharedFiles() {
+                            error = String(localized: "The shared files could not be removed.")
+                        }
+                    }
+                }
+            }
         }
         .presentationDetents([.medium])
     }

@@ -8,35 +8,73 @@ final class ShareViewController: UIViewController {
         super.viewDidLoad()
         show()
         importing = Task {
+            let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
+            let providers = items.flatMap { $0.attachments ?? [] }
+            let links = providers.filter(SharedLinks.canImport)
+            // Movies and mixed photo/video shares keep using the existing file import.
+            let sharesLinks = !links.isEmpty && !providers.contains {
+                $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+            }
             do {
-                try await saveAttachments()
-                show(String(localized: "Open Nexus to choose a computer and send the files.", bundle: Self.strings))
+                if sharesLinks {
+                    let urls = try await readLinks(links)
+                    guard let container = PhoneSoundShare.container else { throw CocoaError(.fileWriteNoPermission) }
+                    let model = ShareSender(links: urls, container: container) { [weak self] in
+                        self?.extensionContext?.completeRequest(returningItems: nil)
+                    }
+                    showView(AnyView(ShareSenderView(model: model)))
+                } else {
+                    let batch = try await saveAttachments(providers)
+                    do {
+                        let lease = try SharedVideos.prepareForSending(batch)
+                        showFiles(batch, lease: lease)
+                    } catch {
+                        // A complete batch is still available via the main app.
+                        try SharedVideos.publish(batch)
+                        show(String(localized: "Open Nexus to choose a computer and send the files.", bundle: Self.strings))
+                    }
+                }
             } catch is CancellationError {
                 return
             } catch {
-                show(String(localized: "Nexus could not import the shared files.", bundle: Self.strings))
+                show(sharesLinks
+                    ? String(localized: "Nexus could not import the shared link.", bundle: Self.strings)
+                    : String(localized: "Nexus could not import the shared files.", bundle: Self.strings))
             }
         }
     }
 
-    private func saveAttachments() async throws {
-        guard let container = PhoneSoundShare.container else { throw CocoaError(.fileWriteNoPermission) }
-        let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
-        let providers = items.flatMap { $0.attachments ?? [] }
-        guard !providers.isEmpty else { throw CocoaError(.fileReadUnknown) }
-        let batch = try SharedVideos.stage(in: container)
-        defer { try? FileManager.default.removeItem(at: batch) }
+    private func readLinks(_ providers: [NSItemProvider]) async throws -> [URL] {
+        var urls: [URL] = []
         for provider in providers {
-            let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-            guard let type = types.first(where: { $0.conforms(to: .movie) })
-                    ?? types.first(where: { $0.conforms(to: .image) }) else {
-                throw CocoaError(.fileReadUnsupportedScheme)
-            }
             try Task.checkCancellation()
-            try await Self.copyFile(from: provider, type: type, into: batch)
+            let link = try await SharedLinks.read(from: provider)
+            if !urls.contains(link) { urls.append(link) }
         }
         try Task.checkCancellation()
-        try SharedVideos.publish(batch)
+        return urls
+    }
+
+    private func saveAttachments(_ providers: [NSItemProvider]) async throws -> URL {
+        guard let container = PhoneSoundShare.container else { throw CocoaError(.fileWriteNoPermission) }
+        guard !providers.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        let batch = try SharedVideos.stage(in: container)
+        do {
+            for provider in providers {
+                let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+                guard let type = types.first(where: { $0.conforms(to: .movie) })
+                        ?? types.first(where: { $0.conforms(to: .image) }) else {
+                    throw CocoaError(.fileReadUnsupportedScheme)
+                }
+                try Task.checkCancellation()
+                try await Self.copyFile(from: provider, type: type, into: batch)
+            }
+            try Task.checkCancellation()
+            return batch
+        } catch {
+            try? FileManager.default.removeItem(at: batch)
+            throw error
+        }
     }
 
     private static func copyFile(from provider: NSItemProvider, type: UTType, into batch: URL) async throws {
@@ -59,12 +97,12 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private static let strings: Bundle = {
+    static let strings: Bundle = {
         let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
         return Bundle(url: app) ?? .main
     }()
 
-    private var host: UIHostingController<ShareStatusView>?
+    private var host: UIHostingController<AnyView>?
 
     private func show(_ message: String? = nil) {
         let status = ShareStatusView(message: message) { [weak self] in
@@ -76,11 +114,22 @@ final class ShareViewController: UIViewController {
                 extensionContext?.completeRequest(returningItems: nil)
             }
         }
+        showView(AnyView(status))
+    }
+
+    private func showFiles(_ batch: URL, lease: SharedVideos.Lease) {
+        let model = ShareSender(batch: batch, lease: lease) { [weak self] in
+            self?.extensionContext?.completeRequest(returningItems: nil)
+        }
+        showView(AnyView(ShareSenderView(model: model)))
+    }
+
+    private func showView(_ content: AnyView) {
         if let host {
-            host.rootView = status
+            host.rootView = content
             return
         }
-        let host = UIHostingController(rootView: status)
+        let host = UIHostingController(rootView: content)
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

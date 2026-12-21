@@ -42,6 +42,7 @@ final class AppModel: ObservableObject {
     @Published var startupError: String?
     @Published var statusMessage: String?
     @Published var sharedFiles: [URL] = []
+    @Published private(set) var sharedLinks: [SharedLink] = []
     private var sharedVideos: Set<URL> = []
     @Published var choosingShareTarget = false
     @Published var verboseLogs = false
@@ -225,6 +226,10 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
         importSharedVideos(recovering: true)
+        if let container = PhoneSoundShare.container {
+            SharedLinks.discardPresented(in: container)
+        }
+        importSharedLinks()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support")
         let ownDirectory = support.appendingPathComponent("Nexus", isDirectory: true)
@@ -349,10 +354,13 @@ final class AppModel: ObservableObject {
         features.devices = { [weak self] in self?.devices ?? [] }
         features.isActive = { [weak self] in self?.active ?? false }
         features.deliver = { [weak self, weak client] json, id in
+            guard let client else { return false }
             do {
-                try client?.sendFeature(json, to: id)
+                try client.sendFeature(json, to: id)
+                return true
             } catch {
                 self?.record("[FEATURE] \((error as? NexusError)?.userMessage ?? "send failed")")
+                return false
             }
         }
         features.writeInput = { [weak client] json, id in
@@ -471,7 +479,10 @@ final class AppModel: ObservableObject {
         case .active:
             notificationBle?.resume()
             receivedPhotos.importWhenActive()
-            if started { importSharedVideos() }
+            if started {
+                importSharedVideos()
+                importSharedLinks()
+            }
             if let pending = pendingBackground {
                 // Back before the grace ran out: nothing was stopped. The camera encoder may be gone, though.
                 pending.cancel()
@@ -1286,6 +1297,21 @@ final class AppModel: ObservableObject {
             for device in found {
                 peerNames[device.id] = device.name
             }
+            if active, let container = PhoneSoundShare.container {
+                let peers = found.filter {
+                    $0.trust == .trusted && $0.online && $0.lan && !$0.host.isEmpty && $0.port != 0
+                }.map {
+                    SharedPeer(id: $0.id, name: $0.name, platform: $0.platform, host: $0.host,
+                               port: $0.port, capabilities: $0.capabilities)
+                }.sorted { $0.id.uuidString < $1.id.uuidString }
+                if !peers.isEmpty {
+                    try? SharedPeerCache.save(peers, in: container)
+                } else if let records {
+                    // If discovery has just restarted, retain last-known addresses only for devices still trusted.
+                    let trusted = Set(records.filter { $0.state == .trusted }.map(\.id))
+                    try? SharedPeerCache.save(SharedPeerCache.load(in: container).filter { trusted.contains($0.id) }, in: container)
+                }
+            }
         }
         if let records {
             let next = records.map { record in
@@ -1328,14 +1354,66 @@ final class AppModel: ObservableObject {
         deliverSharedFiles()
     }
 
+    func importSharedLinks() {
+        guard let container = PhoneSoundShare.container else { return }
+        features.importSharedHandoffHistory(in: container)
+        let pending = SharedLinks.pending(in: container)
+        guard pending != sharedLinks else { return }
+        sharedLinks = pending
+        if !pending.isEmpty { selectArea(.handoff) }
+    }
+
+    func markSharedLinksPresented() {
+        SharedLinks.markPresented(sharedLinks)
+    }
+
+    func sendSharedLink(_ link: SharedLink, to peer: FeaturePeer) -> Bool {
+        guard sharedLinks.contains(link),
+              features.handoffPeers().contains(where: { $0.id == peer.id }) else { return false }
+        guard features.sendHandoff(HandoffOpen(url: link.url.absoluteString), to: peer) else { return false }
+        return discardSharedLink(link)
+    }
+
+    @discardableResult
+    func discardSharedLink(_ link: SharedLink) -> Bool {
+        do {
+            try SharedLinks.remove(link)
+            sharedLinks.removeAll { $0.id == link.id }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    func discardSharedLinks() -> Bool {
+        for link in sharedLinks {
+            discardSharedLink(link)
+        }
+        return sharedLinks.isEmpty
+    }
+
     private func importSharedVideos(recovering: Bool = false) {
         guard let container = PhoneSoundShare.container else { return }
+        let receipts = SharedVideos.sentRecords(in: container)
+        if !receipts.isEmpty {
+            let records = receipts.map(\.record)
+            let ids = Set(records.map(\.id))
+            let combined = records + recentTransfers.filter { !ids.contains($0.id) }
+            recentTransfers = Array(combined.sorted { $0.date > $1.date }.prefix(TransferHistory.limit))
+            TransferHistory.save(recentTransfers)
+            for receipt in receipts { try? FileManager.default.removeItem(at: receipt.file) }
+        }
         let files = SharedVideos.takePending(in: container, recovering: recovering)
         guard !files.isEmpty else { return }
         sharedVideos.formUnion(files)
         sharedFiles.append(contentsOf: files)
         selectArea(.fileTransfer)
         deliverSharedFiles()
+    }
+
+    func markSharedFilesPresented() {
+        SharedVideos.markPresented(sharedVideos)
     }
 
     func sendShared(to id: UUID) {
@@ -1349,37 +1427,31 @@ final class AppModel: ObservableObject {
         send(urls: urls, to: id, importedVideos: imported)
     }
 
-    func dismissSharedVideos() {
-        guard !sharedVideos.isEmpty else { return }
-        sharedFiles.removeAll { sharedVideos.contains($0) }
-        sharedVideos.forEach(SharedVideos.remove)
-        sharedVideos = []
+    @discardableResult
+    func discardSharedFiles() -> Bool {
+        for file in sharedFiles {
+            if sharedVideos.contains(file) {
+                do {
+                    try SharedVideos.discard(file)
+                } catch {
+                    continue
+                }
+                sharedVideos.remove(file)
+            } else {
+                // Only delete an owned temporary copy, never the user's original document.
+                SendFileStaging.remove(file)
+            }
+            sharedFiles.removeAll { $0 == file }
+        }
         deliverSharedFiles()
+        return sharedFiles.isEmpty
     }
 
-    private var offeredShareChoice = false
-
     private func deliverSharedFiles() {
-        guard !sharedFiles.isEmpty else {
-            if choosingShareTarget {
-                choosingShareTarget = false
-            }
-            offeredShareChoice = false
-            return
+        let hasPendingFiles = !sharedFiles.isEmpty
+        if choosingShareTarget != hasPendingFiles {
+            choosingShareTarget = hasPendingFiles
         }
-        guard devices.contains(where: \.canSendFiles) else {
-            let waiting = String(localized: "Waiting for a computer that can receive this file.")
-            if statusMessage != waiting {
-                statusMessage = waiting
-            }
-            return
-        }
-        if statusMessage != nil {
-            statusMessage = nil
-        }
-        guard !offeredShareChoice else { return }
-        offeredShareChoice = true
-        choosingShareTarget = true
     }
 
     private func rememberClipboardText(_ text: String, from peer: UUID? = nil) {

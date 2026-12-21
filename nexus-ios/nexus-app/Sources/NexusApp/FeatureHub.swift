@@ -97,7 +97,7 @@ final class FeatureHub: ObservableObject {
         send(InputMessage.stateRequest, to: id)
     }
 
-    var deliver: ((String, UUID) -> Void)?
+    var deliver: ((String, UUID) -> Bool)?
     var sendFile: ((URL, UUID) -> Void)?
     var devices: () -> [NearbyDevice] = { [] }
     var isActive: () -> Bool = { true }
@@ -119,7 +119,7 @@ final class FeatureHub: ObservableObject {
                 self?.checkSending()
             }
         }
-        let reply: (String, UUID) -> Void = { [weak self] json, id in self?.deliver?(json, id) }
+        let reply: (String, UUID) -> Void = { [weak self] json, id in _ = self?.deliver?(json, id) }
         photoSharing.reply = reply
         photoSharing.sendFile = { [weak self] url, id in self?.sendFile?(url, id) }
         contactSharing.reply = reply
@@ -140,13 +140,13 @@ final class FeatureHub: ObservableObject {
             guard let self else { return String(localized: "Nexus is not running.") }
             guard let computer = self.handoffPeers().first else { return String(localized: "No trusted computer is nearby.") }
             guard let message = HandoffDraft.message(for: text) else { return String(localized: "There is nothing to open.") }
-            self.sendHandoff(message, to: computer)
+            guard self.sendHandoff(message, to: computer) else { return String(localized: "Could not send. Try again.") }
             return String(localized: "Sent to \(computer.name).")
         }
     }
 
     func start() {
-        quiet.send = { [weak self] json, id in self?.deliver?(json, id) }
+        quiet.send = { [weak self] json, id in _ = self?.deliver?(json, id) }
         quiet.peers = { [weak self] in self?.quietPeers() ?? [] }
         quiet.start()
         LocalAlerts.shared.prepare()
@@ -194,7 +194,7 @@ final class FeatureHub: ObservableObject {
               let envelope = FeatureWire.envelope(json),
               mobilePeers(envelope.feature).contains(where: { $0.id == id }),
               let deliver else { return false }
-        deliver(json, id)
+        _ = deliver(json, id)
         if envelope.feature == FeatureName.calls, let dial = FeatureWire.decode(CallDial.self, json) {
             tabletCalls.record(dial, on: name(of: id))
         }
@@ -211,16 +211,19 @@ final class FeatureHub: ObservableObject {
         devices().first { $0.deviceId == id }?.deviceName ?? String(localized: "Computer")
     }
 
-    private func send<T: Encodable>(_ message: T, to id: UUID) {
-        guard let json = FeatureWire.encode(message) else { return }
-        deliver?(json, id)
+    @discardableResult
+    private func send<T: Encodable>(_ message: T, to id: UUID) -> Bool {
+        guard let json = FeatureWire.encode(message) else { return false }
+        return deliver?(json, id) ?? false
     }
 
     // MARK: Outgoing
 
-    func sendHandoff(_ message: HandoffOpen, to peer: FeaturePeer) {
-        send(message, to: peer.id)
+    @discardableResult
+    func sendHandoff(_ message: HandoffOpen, to peer: FeaturePeer) -> Bool {
+        guard send(message, to: peer.id) else { return false }
         remember(HandoffRecord(peerName: peer.name, incoming: false, shown: message.url ?? message.text ?? ""))
+        return true
     }
 
     func command(_ feature: String, _ action: String, _ value: Double?, to id: UUID? = nil) {
@@ -257,6 +260,16 @@ final class FeatureHub: ObservableObject {
 
     private func remember(_ record: HandoffRecord) {
         saveHandoffHistory(HandoffHistory.adding(record, to: handoffHistory))
+    }
+
+    func importSharedHandoffHistory(in container: URL) {
+        let receipts = SharedLinks.sentRecords(in: container)
+        guard !receipts.isEmpty else { return }
+        let records = receipts.map(\.record)
+        let ids = Set(records.map(\.id))
+        let combined = records + handoffHistory.filter { !ids.contains($0.id) }
+        saveHandoffHistory(Array(combined.sorted { $0.date > $1.date }.prefix(HandoffHistory.limit)))
+        for receipt in receipts { try? FileManager.default.removeItem(at: receipt.file) }
     }
 
     func deleteHandoff(_ id: UUID) {

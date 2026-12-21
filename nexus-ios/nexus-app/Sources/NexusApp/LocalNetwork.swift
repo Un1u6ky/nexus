@@ -201,8 +201,8 @@ final class LanBrowser {
     }
 
     func stop() {
-        bonjourQueue.async { [weak self] in
-            self?.stopOnQueue()
+        bonjourQueue.async { [self] in
+            stopOnQueue()
         }
     }
 

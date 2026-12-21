@@ -34,6 +34,61 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertFalse(ReceivedPhotos.isPhotoFile(directory.appendingPathComponent("Missing.jpg")))
     }
 
+    func testSharedPeerCacheAndLinkReceipt() throws {
+        let container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+        let peer = SharedPeer(id: UUID(), name: "Mac", platform: "macos", host: "192.168.1.2",
+                              port: 3030, capabilities: ["file-transfer", "handoff"])
+        XCTAssertTrue(SharedPeerCache.load(in: container).isEmpty)
+        try SharedPeerCache.save([peer], in: container)
+        let cached = SharedPeerCache.load(in: container)
+        XCTAssertEqual(cached, [peer])
+        // The extension may get no Bonjour results while the app knows the Mac's address.
+        XCTAssertEqual(SharedPeerCache.recipients(cached: cached, live: [], trusted: [peer.id], capability: "file-transfer"), [peer])
+        XCTAssertEqual(SharedPeerCache.recipients(cached: cached, live: [], trusted: [peer.id], capability: "handoff"), [peer])
+        XCTAssertTrue(SharedPeerCache.recipients(cached: cached, live: [], trusted: [], capability: "handoff").isEmpty)
+        let moved = SharedPeer(id: peer.id, name: peer.name, platform: peer.platform, host: "192.168.1.3",
+                               port: 3031, capabilities: [])
+        let updated = SharedPeerCache.recipients(cached: cached, live: [moved], trusted: [peer.id], capability: "handoff")
+        XCTAssertEqual(updated.first?.host, moved.host)
+        XCTAssertEqual(updated.first?.capabilities, peer.capabilities)
+        try SharedPeerCache.save([], in: container)
+        XCTAssertTrue(SharedPeerCache.load(in: container).isEmpty)
+
+        let record = HandoffRecord(peerName: peer.name, incoming: false, shown: "https://example.com/")
+        try SharedLinks.recordSent(record, in: container)
+        XCTAssertEqual(SharedLinks.sentRecords(in: container).map(\.record), [record])
+    }
+
+    func testSharedLinksReadURLProvider() async throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/a?q=one%20two"))
+        let provider = NSItemProvider(object: url as NSURL)
+        XCTAssertTrue(SharedLinks.canImport(provider))
+        let imported = try await SharedLinks.read(from: provider)
+        XCTAssertEqual(imported, url)
+        XCTAssertFalse(SharedLinks.canImport(NSItemProvider(object: "A note" as NSString)))
+        XCTAssertFalse(SharedLinks.canImport(NSItemProvider(object: URL(fileURLWithPath: "/private/file") as NSURL)))
+    }
+
+    func testSharedLinksPersistUntilRemovedAndRejectUnsafeSchemes() throws {
+        let container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: container) }
+        let first = try XCTUnwrap(URL(string: "https://example.com/a?q=one%20two"))
+        let second = try XCTUnwrap(URL(string: "http://example.org/b"))
+        XCTAssertTrue(SharedLinks.pending(in: container).isEmpty)
+        try SharedLinks.save(first, in: container)
+        try SharedLinks.save(second, in: container)
+        XCTAssertThrowsError(try SharedLinks.save(URL(fileURLWithPath: "/private/file"), in: container))
+        XCTAssertThrowsError(try SharedLinks.save(try XCTUnwrap(URL(string: "shortcuts://run-shortcut")), in: container))
+
+        let pending = SharedLinks.pending(in: container)
+        XCTAssertEqual(Set(pending.map(\.url)), Set([first, second]))
+        XCTAssertEqual(SharedLinks.pending(in: container), pending)
+        try SharedLinks.remove(try XCTUnwrap(pending.first { $0.url == first }))
+        XCTAssertEqual(SharedLinks.pending(in: container).map(\.url), [second])
+    }
+
     func testSharedVideosOnlyImportPublishedBatchesAndKeepDuplicateNames() throws {
         let manager = FileManager.default
         let container = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -55,6 +110,106 @@ final class DeviceFeatureTests: XCTestCase {
         XCTAssertEqual(Set(SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary)), Set(imported))
 
         imported.forEach(SharedVideos.remove)
+        XCTAssertTrue(SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary).isEmpty)
+    }
+
+    func testDiscardDeferredShareDoesNotReturnAfterRestart() throws {
+        let manager = FileManager.default
+        let container = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: container) }
+        let temporary = container.appendingPathComponent("app-temporary")
+        let batch = try SharedVideos.stage(in: container)
+        for name in ["first.mov", "second.mov"] {
+            let item = batch.appendingPathComponent(UUID().uuidString)
+            try manager.createDirectory(at: item, withIntermediateDirectories: false)
+            try Data(name.utf8).write(to: item.appendingPathComponent(name))
+        }
+        try SharedVideos.publish(batch)
+        let imported = SharedVideos.takePending(in: container, temporaryDirectory: temporary)
+        XCTAssertEqual(imported.count, 2)
+        for file in imported { try SharedVideos.discard(file) }
+        XCTAssertTrue(SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary).isEmpty)
+        try SharedVideos.discard(try XCTUnwrap(imported.first))
+
+        try SharedLinks.save(try XCTUnwrap(URL(string: "https://example.com/1")), in: container)
+        try SharedLinks.save(try XCTUnwrap(URL(string: "https://example.com/2")), in: container)
+        let links = SharedLinks.pending(in: container)
+        XCTAssertEqual(links.count, 2)
+        for link in links { try SharedLinks.remove(link) }
+        XCTAssertTrue(SharedLinks.pending(in: container).isEmpty)
+        try SharedLinks.remove(try XCTUnwrap(links.first))
+    }
+
+    func testRestartAbandonsPresentedDeferredShareButKeepsNewItems() throws {
+        let manager = FileManager.default
+        let container = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: container) }
+        let temporary = container.appendingPathComponent("app-temporary")
+        func publish(_ name: String) throws {
+            let batch = try SharedVideos.stage(in: container)
+            let item = batch.appendingPathComponent(UUID().uuidString)
+            try manager.createDirectory(at: item, withIntermediateDirectories: false)
+            try Data(name.utf8).write(to: item.appendingPathComponent(name))
+            try SharedVideos.publish(batch)
+        }
+        try publish("shown.mov")
+        let shown = SharedVideos.takePending(in: container, temporaryDirectory: temporary)
+        XCTAssertEqual(shown.map(\.lastPathComponent), ["shown.mov"])
+        SharedVideos.markPresented(Set(shown))
+
+        try publish("not-shown.mov")
+        let notShown = SharedVideos.takePending(in: container, temporaryDirectory: temporary)
+        XCTAssertEqual(notShown.map(\.lastPathComponent), ["not-shown.mov"])
+        try publish("new.mov")
+
+        // A new process must discard the old picker, but preserve imports it never showed.
+        let afterRestart = SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary)
+        XCTAssertEqual(Set(afterRestart.map(\.lastPathComponent)), ["not-shown.mov", "new.mov"])
+        XCTAssertFalse(manager.fileExists(atPath: try XCTUnwrap(shown.first).path))
+        SharedVideos.markPresented(Set(afterRestart))
+        XCTAssertTrue(SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary).isEmpty)
+
+        let old = try XCTUnwrap(URL(string: "https://example.com/old"))
+        let fresh = try XCTUnwrap(URL(string: "https://example.com/new"))
+        try SharedLinks.save(old, in: container)
+        SharedLinks.markPresented(SharedLinks.pending(in: container))
+        // Returning from the background within the same process still retains the link.
+        XCTAssertEqual(SharedLinks.pending(in: container).map(\.url), [old])
+        try SharedLinks.save(fresh, in: container)
+        SharedLinks.discardPresented(in: container)
+        XCTAssertEqual(SharedLinks.pending(in: container).map(\.url), [fresh])
+        SharedLinks.markPresented(SharedLinks.pending(in: container))
+        SharedLinks.discardPresented(in: container)
+        XCTAssertTrue(SharedLinks.pending(in: container).isEmpty)
+    }
+
+    func testSharedVideoSendingLeaseAndHistory() throws {
+        let manager = FileManager.default
+        let container = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: container) }
+        let temporary = container.appendingPathComponent("app-temporary")
+        let batch = try SharedVideos.stage(in: container)
+        for name in ["sent.mov", "pending.mov"] {
+            let directory = batch.appendingPathComponent(UUID().uuidString)
+            try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+            try Data(name.utf8).write(to: directory.appendingPathComponent(name))
+        }
+        var lease: SharedVideos.Lease? = try SharedVideos.prepareForSending(batch)
+        XCTAssertNotNil(lease)
+        XCTAssertEqual(Set(SharedVideos.files(in: batch).map(\.lastPathComponent)), ["sent.mov", "pending.mov"])
+        // The app must not take a batch that is being sent by the extension.
+        XCTAssertTrue(SharedVideos.takePending(in: container, temporaryDirectory: temporary).isEmpty)
+        let sent = try XCTUnwrap(SharedVideos.files(in: batch).first { $0.lastPathComponent == "sent.mov" })
+        let record = TransferRecord(id: UUID(), file: sent.lastPathComponent, from: "iPhone", to: "Mac",
+                                    date: Date(), incoming: false)
+        try SharedVideos.recordSent(record, in: container)
+        SharedVideos.remove(sent)
+        XCTAssertEqual(SharedVideos.sentRecords(in: container).map(\.record), [record])
+        // A terminated extension releases its lock; only the remaining video is recovered.
+        lease = nil
+        let recovered = SharedVideos.takePending(in: container, temporaryDirectory: temporary)
+        XCTAssertEqual(recovered.map(\.lastPathComponent), ["pending.mov"])
+        recovered.forEach(SharedVideos.remove)
         XCTAssertTrue(SharedVideos.takePending(in: container, recovering: true, temporaryDirectory: temporary).isEmpty)
     }
 

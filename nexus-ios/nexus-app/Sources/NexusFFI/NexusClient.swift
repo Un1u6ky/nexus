@@ -646,6 +646,14 @@ public final class NexusClient: @unchecked Sendable {
         }
     }
 
+    public func writeHandoff(_ json: String, to peer: UUID) throws {
+        guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
+        var id = NexusUuid(bytes: peer.uuid)
+        try json.withCString { json in
+            try check(nexus_write_handoff(core, &id, json))
+        }
+    }
+
     public func writeInput(_ json: String, to peer: UUID) throws {
         guard let core else { throw NexusError.io(String(localized: "Nexus is not running.")) }
         var id = NexusUuid(bytes: peer.uuid)

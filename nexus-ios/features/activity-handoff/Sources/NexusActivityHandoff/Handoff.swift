@@ -2,35 +2,6 @@ import AppIntents
 import SwiftUI
 import UIKit
 
-/// A link or text that went to or came from a computer.
-struct HandoffRecord: Identifiable, Equatable, Codable {
-    var id = UUID()
-    var peerName: String
-    var incoming: Bool
-    var shown: String
-    var date = Date()
-}
-
-/// The last links and texts that went to or came from a computer, newest first: five, as on the Mac, Windows,
-/// and Android. They are kept so the list is still there the next time Nexus opens.
-enum HandoffHistory {
-    static let limit = 5
-    static let key = "Nexus.handoffHistory"
-
-    static func adding(_ record: HandoffRecord, to history: [HandoffRecord]) -> [HandoffRecord] {
-        Array(([record] + history).prefix(limit))
-    }
-
-    static func encode(_ history: [HandoffRecord]) -> Data? {
-        try? JSONEncoder().encode(Array(history.prefix(limit)))
-    }
-
-    static func decode(_ data: Data?) -> [HandoffRecord] {
-        guard let data, let saved = try? JSONDecoder().decode([HandoffRecord].self, from: data) else { return [] }
-        return Array(saved.prefix(limit))
-    }
-}
-
 enum HandoffDraft {
     /// The message for what the person typed or pasted: a link when it is one, plain text otherwise.
     static func message(for typed: String) -> HandoffOpen? {
@@ -49,9 +20,10 @@ struct LinksView: View {
     var history: [HandoffRecord]
     var delete: (UUID) -> Void
     var clear: () -> Void
-    var send: (HandoffOpen, FeaturePeer) -> Void
+    var send: (HandoffOpen, FeaturePeer) -> Bool
     @State private var draft = ""
     @State private var target: UUID?
+    @State private var failed = false
 
     private var chosen: FeaturePeer? { computers.first { $0.id == target } ?? computers.first }
 
@@ -77,11 +49,14 @@ struct LinksView: View {
                         Spacer()
                         Button("Open on Computer", systemImage: "arrow.up.forward.app") {
                             guard let peer = chosen, let message = HandoffDraft.message(for: draft) else { return }
-                            send(message, peer)
-                            draft = ""
+                            failed = !send(message, peer)
+                            if !failed { draft = "" }
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(HandoffDraft.message(for: draft) == nil)
+                    }
+                    if failed {
+                        Text("Could not send. Try again.").foregroundStyle(.red)
                     }
                 }
             } header: {

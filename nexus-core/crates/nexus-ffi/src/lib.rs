@@ -1316,6 +1316,25 @@ pub unsafe extern "C" fn nexus_write_input(core: *mut NexusCore, peer: *const Ne
     })
 }
 
+/// Writes a handoff on an open trusted session and waits for the write.
+///
+/// # Safety
+///
+/// Every pointer argument is NULL or valid for this call, as the crate documentation describes.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_write_handoff(core: *mut NexusCore, peer: *const NexusUuid, json: *const c_char) -> NexusResult {
+    guard(|| {
+        if core.is_null() || peer.is_null() {
+            return fail(NexusError::InvalidArgument("null argument".into()));
+        }
+        let json = match c_str(json) {
+            Ok(json) => json.to_string(),
+            Err(err) => return fail(err),
+        };
+        from_result((*core).node.write_handoff(uuid_from(&*peer), &json))
+    })
+}
+
 /// Plays this computer's sound on a phone at host:port. PCM Int16, interleaved, 44100 or 48000 Hz, 1 or 2 channels.
 ///
 /// # Safety

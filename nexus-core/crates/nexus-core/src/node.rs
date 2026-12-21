@@ -966,7 +966,7 @@ impl NexusNode {
         // A state request may open a session. Input belongs to that session only:
         // replaying an uncertain click or key after reconnect would apply it twice.
         if feature == "remote-input" && envelope.kind != "state-request" {
-            return self.queue_input(peer, json).map(drop);
+            return self.queue_feature(peer, json).map(drop);
         }
         let located = record.or_else(|| self.discover().ok().and_then(|list| list.into_iter().find(|item| item.device_id == peer)));
         let Some(info) = located else {
@@ -1015,7 +1015,7 @@ impl NexusNode {
         Ok(())
     }
 
-    fn queue_input(&self, peer: Uuid, json: &str) -> Result<oneshot::Receiver<Result<(), NexusError>>, NexusError> {
+    fn queue_feature(&self, peer: Uuid, json: &str) -> Result<oneshot::Receiver<Result<(), NexusError>>, NexusError> {
         let tx = self.inner.links.lock().unwrap_or_else(PoisonError::into_inner).get(&peer).cloned();
         let disconnected = || NexusError::InvalidArgument("peer is not connected".into());
         let tx = tx.ok_or_else(disconnected)?;
@@ -1030,8 +1030,20 @@ impl NexusNode {
         if envelope.feature != "remote-input" || envelope.kind == "state-request" {
             return Err(NexusError::Unsupported);
         }
-        let result = self.queue_input(peer, json)?;
+        let result = self.queue_feature(peer, json)?;
         result.blocking_recv().map_err(|_| NexusError::Io("connection closed".into()))?
+    }
+
+    /// Wait for the already-open session to write a handoff before its caller exits.
+    pub fn write_handoff(&self, peer: Uuid, json: &str) -> Result<(), NexusError> {
+        let envelope = nexus_protocol::check_feature(json.as_bytes())
+            .map_err(|_| NexusError::InvalidArgument("invalid handoff".into()))?;
+        if envelope.feature != "handoff" || envelope.kind != "open" {
+            return Err(NexusError::Unsupported);
+        }
+        self.queue_feature(peer, json)?
+            .blocking_recv()
+            .map_err(|_| NexusError::Io("connection closed".into()))?
     }
 
     pub fn reply_device_status(&self, peer: Uuid, model: &str, system: &str, battery_percent: Option<u8>, battery_state: &str) -> Result<(), NexusError> {
@@ -3602,6 +3614,25 @@ mod tests {
         assert!(client.send_feature(id, r#"{"feature":"handoff","kind":"open","url":"file:///"}"#).is_err());
         let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
         let _ = std::fs::remove_dir_all(&client.inner.config.data_dir);
+    }
+
+    #[test]
+    fn handoff_written_before_a_short_lived_sender_closes() {
+        let caps = vec![Capability::FileTransfer, Capability::Handoff];
+        let server = temp_node("handoff-write-s", true);
+        server.set_capabilities(caps.clone());
+        let port = server.start().unwrap();
+        let client = temp_node("handoff-write-c", true);
+        client.set_capabilities(caps);
+        let id = client.connect("127.0.0.1", port).unwrap();
+        let json = r#"{"feature":"handoff","kind":"open","url":"https://example.com/"}"#;
+        assert!(client.write_handoff(id, r#"{"feature":"handoff","kind":"open","url":"file:///"}"#).is_err());
+        client.write_handoff(id, json).unwrap();
+        let data_dir = client.inner.config.data_dir.clone();
+        drop(client);
+        server.wait_for(Duration::from_secs(5), |event| matches!(event, NexusEvent::FeatureReceived { json: got, .. } if got == json)).unwrap();
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&server.inner.config.data_dir);
     }
 
     /// A phone answers a computer's thumbnail request with many full-size thumbnails at once, on the
